@@ -187,11 +187,6 @@ export async function readFrozenMacroLedger(
   return JSON.parse(await obj.text()) as MacroFrozenLedger;
 }
 
-/**
- * Hydrates a stored `MacroValuationPack` so legacy pre-upgrade D1 snapshot rows still expose
- * `yieldCurveAnalysis`, `activeSignals`, and the `yield_curve_inversion_recession` stress shock
- * before the next scheduled macro sync runs.
- */
 export function hydrateMacroValuationPack(input: {
   pack: MacroValuationPack;
   summary?: MacroSnapshotSummary | null;

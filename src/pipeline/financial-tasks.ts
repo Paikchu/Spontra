@@ -27,12 +27,6 @@ import { reserveDailyBudget, type TaskImplementation, type TaskOutcome } from ".
 const SECOND = 1000, MINUTE = 60 * SECOND, HOUR = 60 * MINUTE;
 const until = (at: string | null | undefined, now: Date, floor = SECOND) => Math.max(floor, (at ? Date.parse(at) : now.getTime()) - now.getTime());
 
-/**
- * A collection job lists the issuer's filings once, when it starts. A filing discovered while the job was active (it
- * was waiting to retry, or a run was claimed from the old listing) is therefore not in that job: when the job ends, the
- * newest filing collection reads (discovery's `collectable`) is compared with the job's listing, and a missing one
- * starts a new collection. Each accession restarts at most once, so a filing a job cannot list never loops.
- */
 async function missedFiling(db: D1Database, ticker: string, jobId: string): Promise<string | null> {
   const state = await db.prepare("SELECT json_extract(payload, '$.collectable[0]') newest FROM sec_cache WHERE cache_key = ?").bind(`sec:discovery:v1:${ticker}`).first<{ newest: string | null }>();
   if (!state?.newest) return null;
@@ -52,7 +46,6 @@ async function missedFiling(db: D1Database, ticker: string, jobId: string): Prom
   return state.newest;
 }
 
-/** Read-note model calls per UTC day across all issuers; a cap, not a target. */
 const reserveReadNote = (env: AnalysisEnv, now: Date) =>
   reserveDailyBudget(env.DB!, "read-note-calls", Number(env.READ_NOTE_DAILY_CALLS) || 120, now);
 
@@ -61,25 +54,16 @@ async function dataPolicy(env: AnalysisEnv) {
   return dataTickers(policyEnv);
 }
 
-/** The archiving reader for this company (sec-archive): the only way a task downloads a filing, and it stores what it reads. */
 const archiveReader = (env: AnalysisEnv, ticker: string, causeId: string) => archivingReader({ DB: env.DB!, SEC_FILINGS: env.SEC_FILINGS, SEC_USER_AGENT: env.SEC_USER_AGENT }, ticker, causeId);
 
 export const FINANCIAL_TASKS = {
-  /**
-   * One collection step for the company: starts a collection when a filing arrived and none is active, then reads
-   * one batch of documents. Continues at once while the job is preparing, after its back-off when it must retry.
-   * A job that ended unavailable for a transient reason is tried again six hours later, at most three times running.
-   */
   collect: {
-    // `discovery-listing`: new filings come from discovery's listing; the move re-collects filings the reports index hid.
     version: `${SEC_FLOW_PARSER_VERSION}:${READ_NOTE_VERSION}:discovery-listing`,
     async run(env, ticker, { causeId, now }): Promise<TaskOutcome> {
       const db = env.DB!;
-      // Paused, not finished: the filing that asked for this run is collected when collection is switched back on.
       if (env.SEC_DATA_COLLECTION_ENABLED !== "true") return { status: "later", afterMs: HOUR, detail: { waiting: "collection paused" } };
       const policy = await dataPolicy(env);
       if (!allowData(policy, ticker)) return { status: "done", detail: { skipped: "not a data company" } };
-      // An admin maintenance task owns this issuer's data while it runs; other issuers' tasks do not hold this one up.
       const cik = await knownCik(db, ticker);
       if (await new FinancialMaintenanceStore(db).hasActiveDataTasksFor(ticker, cik)) return { status: "later", afterMs: 5 * MINUTE, detail: { waiting: "maintenance" } };
       let job = await claimJobFor(db, ticker, now);
@@ -90,17 +74,13 @@ export const FINANCIAL_TASKS = {
         }
         await startCollection(db, ticker, cik ?? (await discoverDataIssuer(ticker, edgarListings(env, { delayMs: 1000 }))).cik, now);
         job = await claimJobFor(db, ticker, now);
-        // Another owner (a collection or maintenance task the checks above did not see) has the issuer: wait, never drop the filing.
         if (!job) return { status: "later", afterMs: 5 * MINUTE, detail: { waiting: "collection owned elsewhere" } };
       }
       const reader = archiveReader(env, ticker, causeId);
-      // An issuer that already publishes takes only its new filings, each read once by a read note; nothing published
-      // is read again. An issuer's first publication still comes from the full read below.
       const current = aiIsEnabled(env) ? (await readCompletePublication(db, job.cik).catch(() => null))?.flow : null;
       if (current) {
         const newest = newestPair(current).quarters[0]!;
         const filings = await newFilings(db, ticker, job.cik, newest);
-        // Discovery records the listing on its next run (every ten minutes); the job stays claimed until then.
         if (!filings) return { status: "later", afterMs: 10 * MINUTE, detail: { waiting: "discovery listing" } };
         const listed = JSON.parse(await db.prepare("SELECT json_extract(payload, '$.collectable') c FROM sec_cache WHERE cache_key = ?").bind(`sec:discovery:v1:${ticker}`).first<{ c: string | null }>().then(r => r?.c ?? "[]")) as string[];
         const history = await issuerHistory(db, job.cik, ticker);
@@ -116,14 +96,10 @@ export const FINANCIAL_TASKS = {
         if (collected.reasons.includes("SOURCE_TEMPORARILY_UNAVAILABLE")) return { status: "later", afterMs: HOUR, detail };
         return { status: "done", detail };
       }
-      // A quarter whose earnings release is out is published from the release, ahead of its 10-Q.
-      // A newest quarter no structure balanced asks for a judgement (presentation-task.ts) in the publication's own
-      // transaction; the publication stands meanwhile.
       const collected = await collectComplete(job, policy, new D1CompleteStore(db, causeId, { announceDegraded: true }), j => readSecDocumentBatch(j, reader), (j, previous) => readReleaseQuarter(j, previous, reader));
       const result = { published: collected.published, reasons: collected.reasons };
       const after = await latestJob(db, ticker);
       if (after && ["queued", "retry"].includes(after.status)) return { status: "later", afterMs: until(after.next_attempt_at, now), detail: result };
-      // Still running: this run's lease ran out mid-batch (its writes did not take), or another run holds it. Claim again when it frees.
       if (after?.status === "running") return { status: "later", afterMs: until(after.lease_until, now), detail: { ...result, waiting: "running" } };
       const missed = after ? await missedFiling(db, ticker, after.job_id) : null;
       if (missed && await startCollection(db, ticker, after!.cik, new Date())) return { status: "later", afterMs: SECOND, detail: { ...result, restarted: missed } };
@@ -135,7 +111,6 @@ export const FINANCIAL_TASKS = {
     },
   },
 
-  /** Brings quarterly revenue history up to date after a publication: a finished scan restarts, an unfinished one continues. */
   history: {
     version: HISTORY_VERSION,
     async run(env, ticker, { causeId, now }): Promise<TaskOutcome> {
@@ -150,7 +125,6 @@ export const FINANCIAL_TASKS = {
     },
   },
 
-  /** Re-projects a few archived filings at a time whose capital projection is older than the current version. */
   reproject: {
     version: CAPITAL_VERSION,
     async run(env, _ticker, { causeId }): Promise<TaskOutcome> {
@@ -159,7 +133,6 @@ export const FINANCIAL_TASKS = {
     },
   },
 
-  /** One step of the admin's financial maintenance tasks, then sleeps until the earliest one may run again. */
   maintenance: {
     version: "maintenance.v1",
     async run(env, _ticker, { now }): Promise<TaskOutcome> {
@@ -171,12 +144,7 @@ export const FINANCIAL_TASKS = {
     },
   },
 
-  /**
-   * Fetches one transcript within the daily budget, then sleeps until the next one is due: the next queued period, a
-   * throttled one a minute later, a failed one's retry the next day, or the next UTC day when the budget is spent.
-   */
   transcript: {
-    // v2: labels in fiscal sequence (a mislabelled call is fetched again), 6-K and 20-F periods, burst throttling apart.
     version: "transcript.v2-sequence",
     async run(env, _ticker, { now, causeId }): Promise<TaskOutcome> {
       const result = await syncTranscript(env, now, fetch, causeId);
@@ -189,7 +157,6 @@ export const FINANCIAL_TASKS = {
       const next = await env.DB!.prepare(`SELECT MIN(CASE WHEN status = 'fetching' THEN lease_until ELSE next_attempt_at END) AS next FROM company_transcripts
         WHERE status IN ('queued','retry','fetching') AND ticker IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(tickers)).first<{ next: string | null }>();
       if (!next?.next) return { status: "done", detail: result };
-      // The provider's free tier allows a handful of calls a minute; one every 20 seconds stays well inside it.
       return { status: "later", afterMs: until(next.next, now, 20 * SECOND), detail: result };
     },
   },

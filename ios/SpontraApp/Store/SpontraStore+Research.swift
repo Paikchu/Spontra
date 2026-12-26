@@ -2,7 +2,6 @@ import Foundation
 import SwiftUI
 
 extension SpontraStore {
-    // MARK: v2 ResearchAgent Publications
 
     func loadLatestBusinessPublication(ticker: String) async throws -> ResearchPublicationDetailDTO? {
         let (list, _) = try await api.fetchResearchPublications(skill: "business", ticker: ticker, limit: 1)

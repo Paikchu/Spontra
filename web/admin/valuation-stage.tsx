@@ -5,7 +5,7 @@ export function AppValuation({ ticker }: { ticker?: string }) {
         {ticker ? `${ticker} · 公司估值暂未开放` : "公司估值暂未开放"}
       </h2>
       <p className="max-w-md text-sm leading-6 text-muted-foreground">
-        估值分析模块已暂停并与主系统解耦，不再自动生成或读取旧估值报告。后续将以独立 Skill 形式重新开放。
+        请在「财报与动态」和「公司业务」中查看已发布的研究报告。
       </p>
     </section>
   );

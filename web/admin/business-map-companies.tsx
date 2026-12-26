@@ -36,9 +36,7 @@ import { CompanyUsage } from './company-usage';
 import './business-map-companies.css';
 
 const stages: Record<string,string> = {identify:'识别公司',waiting_issuer:'等待同公司任务',collect:'采集及核验最新财报',history:'补充季度历史',audit:'检查披露完整性',complete:'任务结束'};
-/** The financial map's preparation in order (financial-maintenance-runner.ts); waiting for the issuer comes before all of it. */
 const TASK_PHASES = ['identify','collect','history','audit'] as const;
-/** Which run a feature's progress line belongs to, when the feature has more than one kind of run. */
 const RUN_LABEL: Record<string,string> = {report:'文件摘要',valuation:'估值评估'};
 const errors: Record<string,string> = {
   SEC_ISSUER_NOT_FOUND:'SEC 目录无此代码',
@@ -71,7 +69,6 @@ const errors: Record<string,string> = {
   DOCUMENT_TOO_LARGE:'文件过大',
 };
 const active = new Set(['queued','running','cancel_requested']);
-/** The four analysis layers: `map` as the data foundation, and three independent features above it. */
 const LAYER_LABEL: Record<Layer,string> = {map:'财务报表',filings:'财报解读',tree:'公司业务',valuation:'估值评估'};
 const FEATURE_LABEL: Record<Feature,string> = LAYER_LABEL;
 const LAYER_HINT: Record<Layer,string> = {
@@ -80,7 +77,6 @@ const LAYER_HINT: Record<Layer,string> = {
   tree:'自动运行的公司业务分析（基于 SEC 原文、财务数据与联网研究）',
   valuation:'公司估值模块暂未开放',
 };
-/** One problem per code: a filing's code (`<accession>:<code>`) joins the others of the same code, with its filing listed. */
 function groupIssues(codes:string[]):Array<{code:string;label:string;filings:string[]}> {
   const groups=new Map<string,{code:string;label:string;filings:string[]}>();
   for(const raw of codes){
@@ -94,7 +90,6 @@ function issueText(code:string) { const parts=code.split(':'); if(parts[0]==='UN
 
 export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTicker,onOpenCompany}:{onUnauthorized:()=>void;onAuthenticated:()=>void;companyTicker?:string;onOpenCompany?:(ticker:string)=>void}) {
   const [data,setData]=useState<BusinessMapCompanies|null>(null);
-  // The directory: every listed issuer, paged and searched on the server; by default the companies with layer 1 on.
   const [directory,setDirectory]=useState<BusinessMapDirectory|null>(null);
   const [query,setQuery]=useState(()=>companyTicker??""),[typed,setTyped]=useState(query);
   const [scope,setScope]=useState<'on'|'scheduled'|'all'>('on'),[page,setPage]=useState(1);
@@ -102,7 +97,6 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
   const [error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(''),[refresh,setRefresh]=useState(0);
   const lock=useRef(false),pending=useRef(new Set<string>()),switched=useRef(0),callbacks=useRef({onUnauthorized,onAuthenticated});
   const pendingMap=useRef(new Set<string>());
-  // Messages float over the page and leave on their own, so nothing below them moves.
   useEffect(()=>{if(!notice)return;const timer=setTimeout(()=>setNotice(''),2500);return()=>clearTimeout(timer);},[notice]);
   useEffect(()=>{if(!error)return;const timer=setTimeout(()=>setError(''),6000);return()=>clearTimeout(timer);},[error]);
   useEffect(()=>{callbacks.current={onUnauthorized,onAuthenticated};},[onUnauthorized,onAuthenticated]);
@@ -111,7 +105,6 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
   useEffect(()=>{
     const controller=new AbortController(),started=switched.current;
     void adminApi<BusinessMapCompanies>('business-map/companies',{signal:controller.signal}).then(result=>{
-      // A read that started before a switch moved would flip it back; the next read picks the switch up.
       if(controller.signal.aborted||pending.current.size||pendingMap.current.size||switched.current!==started)return;setData(result);setLoadError('');callbacks.current.onAuthenticated();
     }).catch(err=>{if(controller.signal.aborted)return;if(isAdminUnauthorized(err))callbacks.current.onUnauthorized();else setLoadError(err.message);});
     return ()=>controller.abort();
@@ -124,10 +117,8 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
     }).catch(err=>{if(controller.signal.aborted)return;if(isAdminUnauthorized(err))callbacks.current.onUnauthorized();else setLoadError(err.message);});
     return ()=>controller.abort();
   },[query,scope,page,refresh]);
-  // Every five seconds while a company is being prepared or a layer runs, every thirty otherwise: the list is a heavy read.
   const working=!!data?.companies.some(c=>(c.task&&active.has(c.task.status))||(c.collection&&['queued','running','retry'].includes(c.collection.status))||FEATURES.some(f=>c.features[f].run !== null));
   usePolling(()=>{if(!lock.current&&!pending.current.size&&!pendingMap.current.size)setRefresh(n=>n+1);},working?5000:30000);
-  /** Layer 1 (`map`) on or off for a company, or its financial map prepared again (enabled undefined). */
   async function mutate(symbol:string,enabled?:boolean) {
     if(lock.current||pendingMap.current.has(symbol)||[...pending.current].some(k=>k.startsWith(`${symbol}:`)))return;
     if(enabled===false&&!window.confirm(`关闭 ${symbol} 的财务报表？财报、公司业务与估值评估也将关闭。`))return;
@@ -149,10 +140,6 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
       if(err instanceof AdminApiError&&err.status>=400&&err.status<500)completeRequestId(key,getSessionStorage());
     } finally {lock.current=false;pendingMap.current.delete(symbol);setBusy('');}
   }
-  /**
-   * One feature switch for one company, or its global generation switch (symbol null). The switch moves at once (closing
-   * a layer closes any dependents in `layersAbove`); a refused request puts it back and says why. The regular refresh brings run states.
-   */
   async function switchFeature(symbol:string|null,feature:Feature,on:boolean) {
     const key=`${symbol??'*'}:${feature}`;
     if(pending.current.has(key)||(symbol&&pendingMap.current.has(symbol)))return;
@@ -175,7 +162,6 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
     }
     finally {pending.current.delete(key);setRefresh(n=>n+1);}
   }
-  /** The project's scheduled-analysis switch, or one company's own (symbol given), which decides for it whatever the project's says. */
   async function switchScheduledAnalysis(symbol:string|null,on:boolean) {
     const key=`scheduled-analysis:${symbol??'*'}`;
     if(!data||pending.current.has(key)||pending.current.has('scheduled-analysis:*')||symbol===null&&[...pending.current].some(k=>k.startsWith('scheduled-analysis:')))return;
@@ -335,7 +321,6 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
     </nav>}
   </section>;
 }
-/** Project-wide switches moved out of the table header into a single toolbar menu. */
 function GlobalControls({data,pausedCount,onFeature,onScheduled}:{data:BusinessMapCompanies|null;pausedCount:number;onFeature:(f:Feature,on:boolean)=>void;onScheduled:(on:boolean)=>void}) {
   const [open,setOpen]=useState(false);
   return <Popover open={open} onOpenChange={setOpen}>
@@ -430,7 +415,6 @@ function LayerSwitchControl({compact,id,ticker,layer,layers,company,disabled,onM
   </Tooltip>;
 }
 
-/** Layer switches after one moved: closing a layer closes any dependents in `layersAbove`. */
 function applyLayers(layers:Record<Layer,boolean>,feature:Feature,on:boolean):Record<Layer,boolean> {
   return {...layers,[feature]:on,...(on?{}:Object.fromEntries(layersAbove(feature).map(l=>[l,false])))};
 }
@@ -438,18 +422,14 @@ const coverage=(q:NonNullable<BusinessMapCompany['publication']['revenueCoverage
 const presentationSource:Record<string,string>={calculation:'申报计算链',statement:'报表行',profile:'模型判定（算术核验）',degraded:'未拆分（合计）'};
 const taskStatus:Record<string,string>={succeeded:'已完成',partial:'部分完成',failed:'失败',cancelled:'已停止'};
 
-/** A scan's progress as a labelled bar. */
 function Meter({label,completed,total,done=false}:{label:string;completed:number;total:number;done?:boolean}) {
-  // A scan that stopped once the newest pair verified is finished, not two tenths done.
   return <div className="bm-meter" data-done={done||undefined}><span>{label}</span><b>{done?`已完成 · 读取 ${completed} 份`:`${completed}/${total}`}</b><progress aria-label={label} value={done?1:completed} max={done?1:Math.max(total,1)}/></div>;
 }
-/** Ordered phases as a chain of named steps: the phases before `current` done, `current` in progress. */
 function Phases({phases,current,label}:{phases:readonly string[];current:number;label:string}) {
   return <ol className="bm-chain" aria-label={label}>
     {phases.map((p,i)=><li key={p} data-state={i<current?'done':i===current?'current':undefined} aria-current={i===current?'step':undefined}>{p}</li>)}
   </ol>;
 }
-/** One run in flight as a line: what runs, its phases, the phase and step it is on, how many steps and how long. */
 function RunProgress({run,name}:{run:BusinessMapCompany['features'][Feature]['progress'][number];name:string}) {
   return <div className="bm-run" role="listitem">
     <span>{name}</span>
@@ -466,20 +446,16 @@ function TaskProgress({task}:{task:NonNullable<BusinessMapCompany['task']>}) {
     <small>{fmtDateTime(task.updatedAt, { format: "ymdhm", fallback: "刚刚" })}</small>
   </div>;
 }
-/** Per-document notes from a scan (a filing without a quarter, a fact format the reader skips): not problems with the data. */
 const NOTE=/^(?:\d{10}-\d{2}-\d{6}:)?(?:NO_DIRECT_COMPARABLE_QUARTER|NO_QUARTERLY_PERIOD|RESTATEMENT_REVIEW_REQUIRED)$|^UNSUPPORTED_SOURCE_FACTS:/;
 
-/** The list with one switch moved: a company's feature (closing it closes any dependents) or a global one. */
 function applySwitch(d:BusinessMapCompanies,symbol:string|null,feature:Feature,on:boolean):BusinessMapCompanies {
   if(!symbol)return {...d,generation:{...d.generation,[feature]:on}};
-  // Optimistically move only the switch (and clear failure on retry); task states are replaced by the next server response.
   const moved=(f:BusinessMapCompany['features'][Feature],value:boolean)=>({...f,on:value,...(value?{failure:null}:{})});
   const closed=on?[]:layersAbove(feature).filter((l):l is Feature=>l!=='map');
   return {...d,companies:d.companies.map(c=>c.ticker!==symbol?c:{...c,features:{...c.features,[feature]:moved(c.features[feature],on),
     ...Object.fromEntries(closed.map(l=>[l,moved(c.features[l],false)]))}})};
 }
 
-/** A refused request restores only the switches it moved; other companies and controls keep their latest state. */
 function restoreSwitch(d:BusinessMapCompanies,before:BusinessMapCompanies,symbol:string|null,feature:Feature,on:boolean):BusinessMapCompanies {
   if(!symbol)return {...d,generation:{...d.generation,[feature]:before.generation[feature]}};
   const old=before.companies.find(c=>c.ticker===symbol);
@@ -496,7 +472,6 @@ function CompanyDetails({company:c,busy,onJudge,onUnauthorized}:{company:Busines
   const running=!!c.task&&active.has(c.task.status);
   const ready=c.publication.status==='ready';
   const revenuePending=c.publication.revenueCoverage?.some(q=>q.status==='unverified');
-  // A maintenance task's findings count while it is the latest work on the company; a later collection supersedes them.
   const taskCurrent=!!c.task&&(active.has(c.task.status)||!c.collection||c.task.updatedAt>=c.collection.updatedAt);
   const taskIssues=taskCurrent?[...(c.task?.issues??[]),...(c.task?.errorCode?[c.task.errorCode]:[])]:[];
   const notes=taskIssues.filter(code=>NOTE.test(code));

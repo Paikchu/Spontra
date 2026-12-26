@@ -20,16 +20,13 @@ test("action deduplication blocks 3rd identical call and resets after write/edit
   const fpB = canonicalToolFingerprint("grep", { query: "revenue", path: "/workspace/in" });
   assert.equal(fpA, fpB);
 
-  // 1st and 2nd identical calls pass
   assert.deepEqual(evaluateBeforeTool(state, { name: "grep", arguments: { path: "/workspace/in", query: "revenue" } }), {});
   assert.deepEqual(evaluateBeforeTool(state, { name: "grep", arguments: { query: "revenue", path: "/workspace/in" } }), {});
 
-  // 3rd identical call is blocked
   const blocked = evaluateBeforeTool(state, { name: "grep", arguments: { path: "/workspace/in", query: "revenue" } });
   assert.ok(blocked.block?.includes("重复调用拦截"));
   assert.equal(state.stats.blockedDuplicates, 1);
 
-  // Mutating tool clears dedup epoch
   assert.deepEqual(evaluateBeforeTool(state, { name: "edit", arguments: { path: "/workspace/out/calc.js" } }), {});
   evaluateAfterTool(state, { name: "edit", arguments: {} }, { isError: false });
   assert.deepEqual(evaluateBeforeTool(state, { name: "grep", arguments: { path: "/workspace/in", query: "revenue" } }), {});
@@ -42,26 +39,22 @@ test("consecutive error circuit breaker catches isError and non-zero exec exitCo
   assert.equal(isToolResultFailure("exec", { isError: false, output: [{ type: "text", text: '{"exitCode":1,"stderr":"boom"}' }] }), true);
   assert.equal(isToolResultFailure("exec", { isError: false, output: [{ type: "text", text: '{"exitCode":0,"result":{}}' }] }), false);
 
-  // Errors 1 & 2: no warning yet
   assert.deepEqual(evaluateAfterTool(state, execCall, { isError: true, output: [] }), {});
   assert.deepEqual(
     evaluateAfterTool(state, execCall, { isError: false, output: [{ type: "text", text: '{"exitCode":1}' }] }),
     {},
   );
-  // Error 3: circuit warning
   const warn3 = evaluateAfterTool(state, execCall, { isError: true, output: [] });
   assert.ok(warn3.appendWarning?.includes("已连续 3 次工具调用失败"));
   assert.equal(warn3.tripCircuit, undefined);
   assert.equal(state.stats.errorCircuitWarnings, 1);
 
-  // Success resets consecutive errors
   assert.deepEqual(
     evaluateAfterTool(state, execCall, { isError: false, output: [{ type: "text", text: '{"exitCode":0,"result":{"ok":true}}' }] }),
     {},
   );
   assert.equal(state.consecutiveErrors, 0);
 
-  // 6 consecutive failures trips circuit
   for (let i = 1; i <= 5; i += 1) {
     const stepRes = evaluateAfterTool(state, execCall, { isError: true, output: [] });
     assert.equal(stepRes.tripCircuit, undefined);
@@ -80,13 +73,11 @@ test("stagnation monitor detects workspace delta, warns at 6 zero-delta turns, e
   const digest0 = await computeWorkspaceOutDigest(ws.fs);
   assert.deepEqual(evaluateTurnProgress(state, digest0, 1), {});
 
-  // New read marks progress even when /workspace/out is unchanged
   evaluateBeforeTool(state, { name: "read", arguments: { path: "/workspace/in/filing/manifest.json" } });
   evaluateAfterTool(state,{name:"read", arguments:{}},{output:[{type:"text",text:"manifest"}]});
   assert.deepEqual(evaluateTurnProgress(state, digest0, 2), {});
   assert.equal(state.zeroDeltaTurns, 0);
 
-  // Repeating the same read without touching /workspace/out counts as zero delta
   for (let turn = 3; turn <= 7; turn += 1) {
     evaluateBeforeTool(state, { name: "read", arguments: { path: "/workspace/in/filing/manifest.json" } });
     const res = evaluateTurnProgress(state, digest0, turn);
@@ -94,19 +85,16 @@ test("stagnation monitor detects workspace delta, warns at 6 zero-delta turns, e
     assert.equal(res.earlyExit, undefined);
   }
 
-  // 6th zero-delta turn triggers steering warning
   const warn = evaluateTurnProgress(state, digest0, 8);
   assert.ok(warn.steerMessage?.includes("进度停滞"));
   assert.equal(state.stats.stagnationWarnings, 1);
 
-  // Writing a file resets zero-delta counter
   await ws.fs.writeFile("/workspace/out/calc.js", "export default async () => ({ computations: [] });");
   const digest1 = await computeWorkspaceOutDigest(ws.fs);
   assert.notEqual(digest1, digest0);
   assert.deepEqual(evaluateTurnProgress(state, digest1, 9), {});
   assert.equal(state.zeroDeltaTurns, 0);
 
-  // 10 consecutive zero-delta turns triggers early exit
   for (let i = 1; i <= 9; i += 1) {
     evaluateTurnProgress(state, digest1, 9 + i);
   }
@@ -114,7 +102,6 @@ test("stagnation monitor detects workspace delta, warns at 6 zero-delta turns, e
   assert.equal(stop.earlyExit, true);
   assert.equal(state.stats.stopReason, "stagnation");
 
-  // Round-trip serialization
   const parsed = parseGuardrailState(JSON.stringify(state));
   assert.deepEqual(parsed.stats, state.stats);
 });

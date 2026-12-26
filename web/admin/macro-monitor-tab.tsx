@@ -167,7 +167,6 @@ export function MacroMonitorTab({
   const handleToggleCustomSeries = onToggleCustomSeries;
   return (
         <TabsContent value="monitor" className="space-y-4 pt-2">
-          {/* BTMM: Live Macro Benchmark Quote Tape */}
           <section className="space-y-1.5" aria-label="核心基准实时报价带">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -199,9 +198,7 @@ export function MacroMonitorTab({
             </div>
           </section>
 
-          {/* Split Analytical Stage: CRVF Snapshot Curve + TradingView Multi-Line Hero Stage */}
           <section className="grid gap-3 lg:grid-cols-12" aria-label="收益率曲线与 TradingView 多线主工作台">
-            {/* CRVF: Cross-Section US Treasury Par Yield Curve & Tenor Matrix */}
             <div className="bbg-panel lg:col-span-5 flex flex-col gap-3 p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -235,7 +232,6 @@ export function MacroMonitorTab({
                 compareLabel={compareCurveDate ? `基准 ${compareCurveDate}` : null}
               />
 
-              {/* Compact 8-Tenor Matrix */}
               <div className="bbg-well min-w-0 overflow-x-auto" tabIndex={0}>
                 <Table className="bbg-mono text-[11px]">
                   <TableHeader>
@@ -282,7 +278,6 @@ export function MacroMonitorTab({
                 </Table>
               </div>
 
-              {/* Raw Spreads Strip */}
               <div className="flex flex-wrap gap-1.5 text-[11px]">
                 {CURVE_SPREADS.map(sp => {
                   const row = seriesById.get(sp.seriesId);
@@ -316,7 +311,6 @@ export function MacroMonitorTab({
               </div>
             </div>
 
-            {/* Right: TradingView Multi-Line Interactive Hero Workbench (Defaults to All 8 US Treasury Maturities) */}
             <div className="lg:col-span-7 min-w-0 flex flex-col gap-2" aria-label="TradingView 主叠加图工作台">
               <div className="bbg-panel flex flex-wrap items-center justify-between gap-2 px-3.5 py-2">
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -385,7 +379,6 @@ export function MacroMonitorTab({
             </div>
           </section>
 
-          {/* Consolidated Category Multi-Line Deck (18 Charts covering all 67 Series) */}
           <section className="space-y-4" aria-label="品类多线图表区">
             <div className="bbg-panel p-3.5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -434,7 +427,6 @@ export function MacroMonitorTab({
                 </div>
               </div>
 
-              {/* Asset-Class Category Filter Pills */}
               <div className="flex flex-wrap gap-1.5" role="group" aria-label="按资产与宏观看板分类筛选">
                 <button
                   type="button"

@@ -6,8 +6,6 @@ import importPlugin from "eslint-plugin-import";
 import jsxA11y from "eslint-plugin-jsx-a11y";
 import globals from "globals";
 
-// No Next.js in this repo: the rule set eslint-config-next used to supply (minus its @next/next rules),
-// wired directly so lint does not need the `next` package.
 const eslintConfig = defineConfig([
   {
     name: "spontra/base",

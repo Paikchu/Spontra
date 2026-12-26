@@ -8,7 +8,6 @@ const searchResponse = z.object({ results: z.array(z.object({ title: z.string(),
 const pageResponse = z.object({ content: z.string().min(1) });
 export type WebApiCall = { stage: "web-search" | "web-fetch"; durationMs: number; searchCalls: number; error?: string };
 
-/** Raw Search/Fetch APIs for scheduled retrieval and page reads. No Messages API or model is involved. */
 type WebApiOptions = { apiKey: string; signal?: AbortSignal; fetcher?: typeof fetch; record?: (call: WebApiCall) => Promise<void> };
 export class DeepSeekWebProvider implements SearchProvider {
   readonly id = "deepseek-search-api:v1";
@@ -39,7 +38,6 @@ export class DeepSeekWebProvider implements SearchProvider {
 
   async search(input: SearchRequest): Promise<SearchData> {
     const r = normalizeSearch(input);
-    // Preserve restrictions in both the query and the returned set. Never ask the search service for SEC text.
     const domainTerms = r.includeDomains?.length ? r.includeDomains.map(d => `site:${d}`).join(" OR ") : "";
     const suffix = [domainTerms, `-site:${SEC_DOMAIN}`, r.startDate ? `after:${r.startDate}` : "", r.endDate ? `before:${r.endDate}` : ""].filter(Boolean).join(" ");
     const room = 128 - [...suffix].length - 1;
@@ -76,7 +74,6 @@ export type WebLedgerContext = {
   conversationId?: string;
 };
 
-/** Shared DeepSeek Search/Fetch provider wired to the `ai_usage` ledger. */
 export function createDeepSeekWebProvider(
   env: { DB?: D1Database },
   apiKey: string,

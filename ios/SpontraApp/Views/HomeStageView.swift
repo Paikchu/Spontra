@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// 主页舞台：ChatGPT Dots 风格单用户唯一持久 Agent 对话流 + 顶部离线简报通知窗 + 底部悬浮输入条。
 struct HomeStageView: View {
     @Environment(SpontraStore.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -11,8 +10,6 @@ struct HomeStageView: View {
     @State private var activeBriefingIndex: Int = 0
     @State private var dictation = SpeechDictationController()
     @FocusState private var isComposerFocused: Bool
-    // 注意：不要用 scrollTo(edge: .bottom)。边缘型 ScrollPosition 会在内容增高时被系统「钉」在底部、
-    // 单帧硬跳，动画无效；统一用基于偏移量的 scrollTo(y:)，由贴底跟随逻辑以动画驱动。
     @State private var chatScrollPosition = ScrollPosition()
     @State private var chatBottomTargetY: CGFloat = 0
     @State private var followBottomTask: Task<Void, Never>?
@@ -25,8 +22,6 @@ struct HomeStageView: View {
         let bottomTargetY: CGFloat
     }
 
-    /// 内容增长后合并同一布局周期内的多次高度变化再平滑跟随：
-    /// LazyVStack 插入新行时会先按估算高度布局、同帧再修正为实测高度，延迟 ~20ms 可完全吸收估算尖峰。
     private func scheduleFollowBottom(_ animation: Animation?) {
         followBottomTask?.cancel()
         followBottomTask = Task { @MainActor in
@@ -45,14 +40,10 @@ struct HomeStageView: View {
         }
     }
 
-    /// `ScrollPosition.scrollTo(y:)` 使用扣除顶部 inset 后的 0-based 坐标系（0 = 内容顶边贴齐顶部安全区），
-    /// 而 `containerSize.height` 已扣除上下安全区/输入框/键盘高度，因此精确贴底目标为 `contentSize.height - containerSize.height`。
     private static func bottomScrollTargetY(_ geo: ScrollGeometry) -> CGFloat {
         max(0, geo.contentSize.height - geo.containerSize.height)
     }
 
-    /// `ScrollGeometry.contentOffset.y` 以全屏顶边为原点（顶边对齐时为 `-contentInsets.top`），
-    /// 因此真实底部对应的 `contentOffset.y` 为 `bottomScrollTargetY(geo) - contentInsets.top`。
     private static func distanceFromBottom(_ geo: ScrollGeometry) -> CGFloat {
         (bottomScrollTargetY(geo) - geo.contentInsets.top) - geo.contentOffset.y
     }
@@ -75,7 +66,6 @@ struct HomeStageView: View {
                 chatStreamStage
             }
 
-            // 顶部离线简报通知窗（有未读简报时悬浮展示；滚动或打字时自动收拢为单行胶囊）
             if store.account.isSignedIn, !unreadBriefings.isEmpty {
                 topOfflineBriefingWindow
                     .padding(.top, Self.dotsHeaderClearance)
@@ -114,8 +104,6 @@ struct HomeStageView: View {
         }
     }
 
-    // MARK: - 未登录欢迎态（Dots 风格引导气泡 + 一键登录卡）
-
     private var signedOutStage: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 10) {
@@ -130,7 +118,7 @@ struct HomeStageView: View {
                 dotsAgentBubble(
                     UserAgentBubbleDTO(
                         bubbleId: "guest_2",
-                        text: "你可以随时在这里发起**美股财报、估值、宏观行业与实时市场分析**，也可以在离线期间接收新财报与风控红线简报。",
+                        text: "你可以在这里查询**公司业务、财报和宏观数据**，也可以查看新报告和风控提醒。",
                         emphasis: "normal"
                     )
                 )
@@ -176,8 +164,6 @@ struct HomeStageView: View {
             .padding(.bottom, 40)
         }
     }
-
-    // MARK: - 顶部离线简报通知窗（仅离线防遗漏简报，支持展开/自动收拢）
 
     @ViewBuilder
     private var topOfflineBriefingWindow: some View {
@@ -346,22 +332,14 @@ struct HomeStageView: View {
     private func briefingActionTitle(for item: UserBriefingItemDTO) -> String {
         switch item.target {
         case .researchPublication: "打开研究报告"
-        case .filing, .marketReport: "打开完整报告"
-        case .valuation: "查看估值模型"
-        case .companyStream: "查看个股动态"
+        case .filing: "查看申报详情"
+        case .marketReport: "查看历史报告说明"
+        case .valuation, .companyStream: "查看个股动态"
         case .macroStage: "查看宏观信号"
         case .portfolio: "前往持仓页"
         case .threadItem: "定位到对话"
         }
     }
-
-    // MARK: - Dots 对话流（扁平化行模型 + 贴底跟随滚动）
-    //
-    // 1. 每个气泡 / 卡片 / 时间戳都是 LazyVStack 中一个稳定 ID 的行，流式气泡与落库气泡共用同一 ID
-    //    （按 clientMessageId + 序号），完成瞬间只是文本替换，不再出现整段闪烁、重排。
-    // 2. 滚动采用「贴底跟随」：ScrollPosition + onScrollGeometryChange，内容增长、键盘弹出 /
-    //    输入框增高导致视口变化时保持底部对齐；用户上滑回看历史时暂停跟随，不再每个 delta 强制 scrollTo。
-    // 3. 流式文本由 StreamingMarkdownBubble 缓存解析后的 Markdown AttributedString 直接渲染。
 
     fileprivate enum ChatRow: Identifiable {
         case timestamp(id: String, label: String)
@@ -395,7 +373,6 @@ struct HomeStageView: View {
         return item.itemId
     }
 
-    /// 将落库对话条目转换为时间轴列表。
     private func timelineEntries() -> [TimelineEntry] {
         store.agentItems.map { TimelineEntry.thread($0, FinanceFormat.parseISO($0.createdAt)) }
     }
@@ -410,8 +387,6 @@ struct HomeStageView: View {
         }
 
         let items = store.agentItems
-        // 「已读 / 发送中」固定挂在最后一条用户消息下：若按「最后一条条目」判定，回复落库瞬间标签消失，
-        // 上方内容缩短 ~16pt，整屏会在完成时向下顿一下。
         let lastItemId = items.last(where: \.isUser)?.itemId
         var previousDate: Date?
         var isFirstEntry = true
@@ -521,8 +496,6 @@ struct HomeStageView: View {
                 .padding(.top, Self.dotsHeaderClearance + topBriefingOffset + 8)
                 .padding(.bottom, 16)
             }
-            // 仅用于首屏停在最新消息。不能用无 role 的 defaultScrollAnchor(.bottom)：它同时作用于 sizeChanges，
-            // 每多一行字就在单帧内硬跳 ~25pt。之后由「贴底跟随」状态机以动画接管。
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .scrollPosition($chatScrollPosition)
             .scrollDismissesKeyboard(.interactively)
@@ -534,8 +507,6 @@ struct HomeStageView: View {
                 if next == .interacting {
                     followBottomTask?.cancel()
                 }
-                // 手势结束（拖动 → 惯性 / 静止）时按最终位置判定是否继续贴底跟随。
-                // 不能只依赖下方几何回调：首帧拖动的位移可能早于 phase 变为 .interacting 到达。
                 let userDriven = old == .interacting || old == .decelerating
                 if next == .decelerating || (next == .idle && userDriven) {
                     isFollowingBottom = Self.distanceFromBottom(context.geometry) < 56
@@ -546,8 +517,6 @@ struct HomeStageView: View {
                     }
                 }
             }
-            // 用户手势离开底部 → 暂停跟随（便于回看历史）；重新滑到底部 → 恢复跟随。
-            // 内容增长导致的「离底」不算用户意图，只在拖动 / 惯性阶段才取消跟随。
             .onScrollGeometryChange(for: Bool.self) { geo in
                 Self.distanceFromBottom(geo) < 56
             } action: { _, isNearBottom in
@@ -557,7 +526,6 @@ struct HomeStageView: View {
                     isFollowingBottom = false
                 }
             }
-            // 内容增长（流式文字换行、新气泡 / 卡片）或可视区域变化（键盘升降、输入框增高）时保持贴底
             .onScrollGeometryChange(for: ChatViewportMetrics.self) { geo in
                 ChatViewportMetrics(
                     contentHeight: geo.contentSize.height.rounded(),
@@ -573,26 +541,21 @@ struct HomeStageView: View {
                 let growth = new.contentHeight - old.contentHeight
                 guard growth > 0 || viewportShrank else { return }
                 if reduceMotion || growth > new.visibleHeight * 0.6 {
-                    // 首次加载 / 整段同步等大幅增长：直接对齐，避免长距离滚动动画
                     followBottomTask?.cancel()
                     scrollChatToBottom(nil)
                 } else if viewportShrank {
-                    // 键盘弹出：用贴近系统键盘的弹簧曲线，与键盘同步上移
                     followBottomTask?.cancel()
                     scrollChatToBottom(.interpolatingSpring(mass: 3, stiffness: 1000, damping: 500))
                 } else {
-                    // 流式文字换行 / 新气泡 / 新卡片：短促平滑滚动；连续触发时系统无缝重定向到新底部
                     scheduleFollowBottom(.smooth(duration: 0.28))
                 }
             }
             .onChange(of: isComposerFocused) { _, focused in
-                // 唤起键盘即表示要继续对话：回到最新消息并恢复跟随
                 guard focused else { return }
                 isFollowingBottom = true
                 scrollChatToBottom(reduceMotion ? nil : DesignTokens.Motion.chatInsert)
             }
             .onChange(of: store.streamingClientMessageId) { _, newId in
-                // 用户发出新消息时，即使正在回看历史也平滑回到底部并恢复跟随
                 guard newId != nil else { return }
                 isFollowingBottom = true
                 scrollChatToBottom(reduceMotion ? nil : DesignTokens.Motion.chatInsert)
@@ -666,8 +629,6 @@ struct HomeStageView: View {
         StreamingMarkdownBubble(text: bubble.text, isMuted: bubble.isMuted)
     }
 
-    // MARK: - 底部悬浮输入胶囊（Dots Composer Bar）
-
     private var composerArea: some View {
         VStack(spacing: 8) {
             if let speechErr = dictation.errorMessage {
@@ -704,7 +665,6 @@ struct HomeStageView: View {
             }
 
             HStack(alignment: .bottom, spacing: 8) {
-                // 左侧「+」快捷上下文菜单
                 Menu {
                     Button {
                         appendAttachment(
@@ -874,7 +834,6 @@ struct HomeStageView: View {
     }
 
     #if DEBUG
-    /// 模拟器真机调试脚本：`-agentFocusComposer` 唤起键盘，`-agentAutoSend <文本>` 自动输入并发送。
     private func runAgentPreviewScript() async {
         let args = ProcessInfo.processInfo.arguments
         guard SpontraAccount.isAgentPreview else { return }
@@ -891,8 +850,6 @@ struct HomeStageView: View {
     }
     #endif
 
-    // MARK: - 时间戳分隔
-
     private func timestampDivider(_ label: String) -> some View {
         Text(label)
             .font(.caption2.monospacedDigit())
@@ -901,8 +858,6 @@ struct HomeStageView: View {
             .padding(.vertical, 6)
     }
 }
-
-// MARK: - 用户消息行
 
 private struct ChatUserMessageRow: View, Equatable {
     let item: UserThreadItemDTO
@@ -953,8 +908,6 @@ private struct ChatUserMessageRow: View, Equatable {
     }
 }
 
-// MARK: - 单行独立入场动效（不作用在 LazyVStack 容器上，避免影响相邻流式气泡重绘）
-
 private struct ChatRowAppearModifier: ViewModifier {
     let shouldAnimate: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -981,8 +934,6 @@ private struct ChatRowAppearModifier: ViewModifier {
             }
     }
 }
-
-// MARK: - 流式 Markdown 气泡（缓存解析结果，直接渲染避免高频逐帧重排）
 
 private struct StreamingMarkdownBubble: View {
     let text: String

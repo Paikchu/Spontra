@@ -76,7 +76,6 @@ async function readToolRows(db: D1Database): Promise<Row[]> {
   return rows?.results ?? [];
 }
 
-/** Materializes all currently visible env-backed slots so admin edits/deletes remain durable without dropping siblings. */
 async function ensureStoredSeeded(
   db: D1Database,
   env: AnalysisEnv,
@@ -131,7 +130,6 @@ function visionOptionsForTool(
   return options;
 }
 
-/** Every AI tool, custom provider configuration, and discovered reasoning efforts. */
 export async function aiModelSettings(db: D1Database, env: AnalysisEnv): Promise<AiModelSettings> {
   const [rows, storedProviders] = await Promise.all([
     readToolRows(db),
@@ -254,7 +252,6 @@ export async function aiModelSettings(db: D1Database, env: AnalysisEnv): Promise
   };
 }
 
-/** Handles `/admin/ai/models*` and `/admin/ai/providers*`. */
 export async function handleAiModelsAdminRequest(request: Request, env: AnalysisEnv, now = Date.now()): Promise<Response> {
   if (!(await authenticateAdmin(request, env.REPORT_ADMIN_PASSWORD, now))) return json({ error: "请登录管理后台。" }, 401);
   if (!env.DB) return json({ error: "数据服务尚未连接。" }, 503);
@@ -438,7 +435,6 @@ async function saveProvider(request: Request, env: AnalysisEnv, now: number): Pr
     return json({ error: `激活 ${name} 前请先填写或配置 API Key。` }, 400);
   }
 
-  // Always resolve the model's supported reasoning levels (live API query if key available, else catalog/inferred).
   const capabilities = effectiveKey
     ? await discoverModelCapabilities({ baseUrl, apiKey: effectiveKey, modelName, providerId: existing?.providerId })
     : (() => {
@@ -464,7 +460,6 @@ async function saveProvider(request: Request, env: AnalysisEnv, now: number): Pr
     updatedAt: nowIso,
   });
 
-  // Sync any tool rows referencing this provider so model name & effort compatibility stay consistent.
   if (existing) {
     const toolRows = await readToolRows(env.DB!);
     for (const row of toolRows) {

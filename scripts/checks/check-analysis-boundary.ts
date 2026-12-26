@@ -6,9 +6,6 @@ import { validateRegistry } from "../../src/pipeline/registry.ts";
 import { AGENT_TIERS, canDependOnTier, type AgentTier } from "../../src/agents/types.ts";
 import { checkProductCode, selfTest } from "./check-issuer-literals.ts";
 
-/**
- * Pure browser-safe contracts and helper modules under `src/` that `web/` is allowed to value-import.
- */
 const BROWSER_SAFE_SRC = new Set([
   "src/foundation/policy/features-contract.ts",
   "src/foundation/policy/features-runtime.ts",

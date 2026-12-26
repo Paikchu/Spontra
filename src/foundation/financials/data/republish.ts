@@ -6,12 +6,9 @@ import {historyFromSnapshot, reconcileRounding, roundingCompatible} from '../run
 import {readRevenueHistory} from './history.ts';
 import {contentPublishedStatement} from '../../publishing/publication/publish.ts';
 
-/** Rebuild only revenue presentation from stored history. The stored complete statements remain
- * the authority for their accounting totals. No extraction, network fetch, event, or model dispatch. */
 function rebuildPublication(flow: PublicBusinessFlow, history: RevenueHistoryQuarter[], at: string): PublicBusinessFlow {
   const quarters = flow.quarters.map(q => {
     let h = history.find(h => h.periodEnd === q.periodEnd && h.periodStart === q.periodStart && h.currency === q.currency);
-    // A company total alone is not evidence of a verified business split.
     if (!h || !(h.segments.length > 1 || h.segmentDisclosure === 'single_reportable_segment')) return q;
     if (h.scale !== q.scale) {
       const factor = h.scale / q.scale;
@@ -46,17 +43,12 @@ function rebuildPublication(flow: PublicBusinessFlow, history: RevenueHistoryQua
   return rebuilt;
 }
 
-/** One immutable version per maintenance request. Pointer and all affected cache revisions commit
- * together, fenced by both the task lease and the version read. Only shared post-publication processing
- * is notified; financials.published would restart generation workflows and is deliberately not sent. */
 export async function republishStoredFinancials(db: D1Database, target: {ticker:string;cik:string;taskId:string;leaseToken:string}, now = new Date()): Promise<string> {
   const version = `reread:${target.taskId}`, at = now.toISOString();
   const prior = await db.prepare('SELECT version_id FROM financial_complete_versions WHERE version_id=?').bind(version).first();
   if (prior) return version;
   const current = await db.prepare(`SELECT v.payload_json,v.version_id FROM financial_complete_current c JOIN financial_complete_versions v ON v.version_id=c.version_id WHERE c.cik=?`).bind(target.cik).first<{payload_json:string;version_id:string}>();
   if (!current) throw new Error('REPUBLICATION_NO_COMPLETE_STATEMENTS');
-  // Recover from earlier rereads that damaged presentation. Generation orders publications,
-  // as it does for the current pointer; keep current itself as the write fence below.
   const base = await db.prepare(`SELECT payload_json FROM financial_complete_versions
     WHERE cik=? AND version_id NOT GLOB 'reread:*' ORDER BY generation DESC LIMIT 1`)
     .bind(target.cik).first<{payload_json:string}>() ?? current;
@@ -67,7 +59,6 @@ export async function republishStoredFinancials(db: D1Database, target: {ticker:
     SELECT generation FROM financial_complete_versions WHERE cik=? UNION ALL SELECT generation FROM financial_collection_jobs WHERE cik=?)`)
     .bind(target.cik,target.cik).first<{generation:number|null}>();
   const nextGeneration = Math.max(now.getTime(),(generation?.generation??0)+1);
-  // Resolve share classes separately to stay within D1's compound SELECT limit.
   const tickerSources = await Promise.all([
     db.prepare('SELECT DISTINCT ticker FROM financial_collection_jobs WHERE cik=?').bind(target.cik).all<{ticker:string}>(),
     db.prepare('SELECT DISTINCT ticker FROM sec_filings WHERE cik=?').bind(target.cik).all<{ticker:string}>(),
@@ -85,7 +76,6 @@ export async function republishStoredFinancials(db: D1Database, target: {ticker:
     db.prepare(`UPDATE financial_complete_current SET version_id=?,generation=? WHERE cik=? AND version_id=? AND ${owns}
       AND EXISTS(SELECT 1 FROM financial_complete_versions WHERE version_id=?)`)
       .bind(version,nextGeneration,target.cik,current.version_id,...owned,version),
-    // Include share classes already served through this issuer, not only the requested ticker.
     ...tickers.flatMap(ticker=>['company','fundamentals','capital'].map(resource=>db.prepare(`INSERT INTO publication_revisions(ticker,resource,revision)
       SELECT ?,?,? WHERE ${owns} AND EXISTS(SELECT 1 FROM financial_complete_current WHERE cik=? AND version_id=?)
       ON CONFLICT(ticker,resource) DO UPDATE SET revision=CASE WHEN publication_revisions.revision>=excluded.revision THEN strftime('%Y-%m-%dT%H:%M:%fZ',publication_revisions.revision,'+0.001 seconds') ELSE excluded.revision END`)

@@ -1,4 +1,3 @@
-/* Business Map workspace; flat editorial hierarchy aligned 1:1 with SpontraApp BusinessGuideStage & CompanyBusinessMapStageView. */
 .bm-guide {
   --bm-seg-0: var(--chart-2, #0e8b7c);
   --bm-seg-1: var(--primary, #264ba9);
@@ -11,7 +10,6 @@
   gap: 24px;
 }
 
-/* L1 Block 1: Overview & Outlook */
 .bm-overview {
   display: flex;
   flex-direction: column;
@@ -171,7 +169,6 @@
 .bm-outlook-item-icon[data-tone="down"] { color: var(--danger); }
 .bm-outlook-item-icon[data-tone="accent"] { color: var(--primary); }
 
-/* L1 Block 2: Segments Revenue / Profit Pool & List */
 .bm-segments {
   display: flex;
   flex-direction: column;
@@ -399,7 +396,6 @@
   line-height: 1.5;
 }
 
-/* L2 Business Document Reader */
 .stream-article-pane .bm-guide {
   max-width: 100%;
 }

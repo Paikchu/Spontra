@@ -47,8 +47,6 @@ struct PortfolioStageView: View {
         }
     }
 
-    // MARK: - 状态卡片
-
     private var signInPromptCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label("需要登录受邀账号", systemImage: "lock.shield")
@@ -118,8 +116,6 @@ struct PortfolioStageView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .cardSurface()
     }
-
-    // MARK: - 主内容
 
     @ViewBuilder
     private func dashboardContent(_ dashboard: PortfolioDashboardDTO) -> some View {
@@ -397,7 +393,7 @@ struct PortfolioStageView: View {
         let modules: [(icon: String, title: String, subtitle: String)] = [
             ("chart.pie.fill", "净资产与多空敞口", "总净值、现金占比、Top1/Top5 集中度"),
             ("shield.lefthalf.filled", "保证金与压力测试", "安全边际、杠杆率、Beta 与情景回撤"),
-            ("list.bullet.rectangle.portrait", "持仓与估值联动", "股票/ETF/期权明细，直达站内研报"),
+            ("list.bullet.rectangle.portrait", "持仓与公司动态", "查看股票、ETF 和期权明细，进入公司动态"),
             ("sparkles", "AI 组合风控诊断", "结合宏观与流动性一键生成风险建议"),
         ]
         let columns = [
@@ -634,8 +630,6 @@ struct PortfolioStageView: View {
             .background(color.opacity(0.14), in: Capsule())
     }
 
-    // MARK: - AI 诊断卡片
-
     private func diagnosisCard(_ diagnosis: PortfolioAiDiagnosisDTO, history: [PortfolioDiagnosisSummaryDTO]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -698,7 +692,7 @@ struct PortfolioStageView: View {
                     }
                     .padding(.top, 8)
                 } label: {
-                    Text(isDiagnosisExpanded ? "收起完整风险与行动建议" : "展开风险清单、期权与估值评述")
+                    Text(isDiagnosisExpanded ? "收起完整风险与行动建议" : "展开风险清单、期权分析与行动建议")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(DesignTokens.Colors.techBlue)
                 }
@@ -739,8 +733,6 @@ struct PortfolioStageView: View {
             .padding(.vertical, 4)
             .background(color.opacity(0.14), in: Capsule())
     }
-
-    // MARK: - 券商账户
 
     private func accountsSection(_ dashboard: PortfolioDashboardDTO) -> some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -813,8 +805,6 @@ struct PortfolioStageView: View {
         }
     }
 
-    // MARK: - 压力测试
-
     private func stressTestCard(_ tests: [PortfolioStressTestDTO], baseCurrency: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("情景压力测试")
@@ -850,8 +840,6 @@ struct PortfolioStageView: View {
             }
         }
     }
-
-    // MARK: - 统一持仓
 
     private func positionsSection(_ snapshot: PortfolioRiskSnapshotDTO, dashboard: PortfolioDashboardDTO) -> some View {
         let filtered = snapshot.positions.filter { pos in
@@ -984,11 +972,11 @@ struct PortfolioStageView: View {
                 }
             }
 
-            if covered, let link = pos.researchLink {
+            if covered {
                 HStack(spacing: 6) {
                     Image(systemName: "doc.text.magnifyingglass")
                         .font(.caption2)
-                    Text(valuationBadgeText(link))
+                    Text("查看公司动态")
                         .font(.caption2.weight(.medium))
                     Spacer()
                     Image(systemName: "chevron.right")
@@ -1015,8 +1003,6 @@ struct PortfolioStageView: View {
             }
         }
     }
-
-    // MARK: - 近期订单与流水
 
     private func recentOrdersSection(_ dashboard: PortfolioDashboardDTO) -> some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -1108,12 +1094,6 @@ struct PortfolioStageView: View {
                 .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius, style: .continuous))
             }
         }
-    }
-
-    // MARK: - 格式化辅助
-
-    private func valuationBadgeText(_ link: PortfolioResearchLinkDTO) -> String {
-        link.covered ? "查看研究报告" : "查看财报动态"
     }
 
     private func macroLabel(_ raw: String) -> String {

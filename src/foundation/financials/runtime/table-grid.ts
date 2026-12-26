@@ -11,7 +11,6 @@ function columnLabel(index: number): string {
   return label;
 }
 
-/** One entry per non-empty physical cell. Spans are coordinates, not copies of the amount. */
 export function sourceTableText(grid: TableGrid): string {
   return grid.rows.map((row, index) => {
     const cells = row.cells.filter(cell => cell.text).map(cell => {
@@ -26,10 +25,6 @@ export function sourceTableText(grid: TableGrid): string {
 
 const ancestor = (n: Element, tag: string): Element | null => { for (let p = n.parent; p; p = p.parent) if (p.local === tag) return p; return null; };
 
-/**
- * The cells of one HTML table, each placed in the column it occupies once earlier row spans are counted.
- * Shared by the financial statements extractor and the filing library so both read a table the same way.
- */
 export function tableGrid(table: Element): TableGrid {
   const rows = descendants(table).filter(n => n.local === 'tr' && ancestor(n, 'table') === table);
   const occupied = new Map<number, number>(), issues: string[] = [];

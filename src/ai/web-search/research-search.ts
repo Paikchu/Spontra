@@ -12,12 +12,10 @@ function resolveDeepSeekSearchKey(env: Pick<AnalysisEnv, "DEEPSEEK_API_KEY" | "A
   return (fromProviders || env.DEEPSEEK_API_KEY || "").trim();
 }
 
-/** Whether the research agents can search: reads D1-configured DeepSeek provider or env secret. */
 export function researchSearchConfigured(env: Pick<AnalysisEnv, "DB" | "DEEPSEEK_API_KEY" | "AI_PROVIDERS">): boolean {
   return !!env.DB && !!resolveDeepSeekSearchKey(env);
 }
 
-/** Cached web search for research agents; results persist in D1 and R2, HTML converts via `env.AI.toMarkdown`. */
 export function researchSearch(env: AnalysisEnv, ledger?: { runId: string; kind?: string }) {
   const apiKey = resolveDeepSeekSearchKey(env);
   if (!env.DB || !apiKey) throw new Error("research_search_not_configured");

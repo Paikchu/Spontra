@@ -1,12 +1,6 @@
 import type { BusinessFlowQuarter, FlowAmount, FlowMetric, PublicBusinessFlow } from '../business-flow-contract.ts';
 import type { Fact } from './parser.ts';
 
-/**
- * A restatement is what two filings disagree on: the same concept for the same period, reported with different values.
- * Nothing here reads the filing's wording ("reclassified", "recast"); a reclassification that moves no figure changes
- * nothing, and a figure that moved is found whatever the note says. Each finding names the newer and the older filing
- * and the concepts whose values the newer one changed.
- */
 export type Restated = { newer: string; older: string; newerFiledAt: string; concepts: string[] };
 
 const local = (concept: string) => concept.split(':').at(-1)!;
@@ -40,11 +34,6 @@ export function restatedConcepts(facts: Fact[]): Restated[] {
 const accessions = (q: BusinessFlowQuarter) => new Set(Object.values(q.figures).flatMap(a => a?.lineage?.map(l => l.accession) ?? []));
 const filedAt = (q: BusinessFlowQuarter, accession: string) => q.sources.find(s => s.id === accession)?.publishedAt ?? '';
 
-/**
- * Marks the previous quarter's lines that a later filing restated: their comparability key changes, so the page shows
- * no change for them, and the current quarter lists them so the publication gate accepts the pair. Lines no filing
- * changed keep comparing. The figures themselves stay as their own filing reported them.
- */
 export function markBasisChanges(flow: PublicBusinessFlow, restated: Restated[] | undefined): PublicBusinessFlow {
   const [current, previous] = [...flow.quarters].sort((a, b) => b.periodEnd.localeCompare(a.periodEnd));
   if (!current || !previous || !restated?.length) return flow;

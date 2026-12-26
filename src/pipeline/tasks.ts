@@ -140,7 +140,7 @@ export async function runTaskMessage(env: AnalysisEnv, message: TaskMessage, now
     await db.prepare("DELETE FROM pipeline_due WHERE ticker = ? AND task = ? AND due_at = ?").bind(message.ticker, message.task, row.due_at).run();
     return { outcome: "done", detail: { skipped: `${scope} is off for this company` } };
   }
-  const pausedAt = (await scheduledAnalysisPauses(db)).at(message.ticker, message.task);
+  const pausedAt = (await scheduledAnalysisPauses(db)).pausedAt(message.ticker);
   if (beforePause(row.first_requested_at, pausedAt)) {
     await db.prepare("UPDATE pipeline_due SET held_at = ? WHERE ticker = ? AND task = ? AND due_at = ?").bind(now.toISOString(), message.ticker, message.task, row.due_at).run();
     return { outcome: "held" };

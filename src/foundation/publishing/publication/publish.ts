@@ -3,7 +3,6 @@ import { outboxInsertMany, outboxStatement, type OutboxEvent } from "../../../pi
 type PublicationEvent = OutboxEvent;
 type WriteGuard = { sql: string; binds: unknown[] };
 
-/** Emits `financials.published` when a republication completes (retired `content.published` removed). */
 export function contentPublishedStatement(db: D1Database, ticker: string, at = new Date().toISOString(), guard?: WriteGuard, causeId?: string): D1PreparedStatement {
   return outboxStatement(db, { type: "financials.published", ticker, causeId }, at, guard);
 }

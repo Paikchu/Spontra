@@ -48,7 +48,6 @@ function filingFromRow(row: PublicFilingRow): SecFilingWithSummary {
   };
 }
 
-/** The filing list's row for one filing, as SQL and values. */
 export function filingIndexInsert(filing: SecFiling): { sql: string; values: unknown[] } {
   return {
     sql: `
@@ -73,7 +72,6 @@ export function filingIndexInsert(filing: SecFiling): { sql: string; values: unk
   };
 }
 
-/** Pure SEC filings index & cache repository (no retired summary/job/memory tables). */
 export class D1SecRepository {
   private readonly database: D1Like;
   private readonly cache: D1CacheStore;

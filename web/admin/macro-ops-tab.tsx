@@ -3,7 +3,6 @@ import { TabsContent } from "@/web/shared/ui/tabs";
 import type { MacroAdminStatusResponse } from "@/src/foundation/macro/contract";
 import { fmtDateTime } from "./admin-utils";
 
-/** Pure deterministic macro data sync history (Macro Research Agent removed). */
 export function MacroOpsTab({
   status,
 }: {

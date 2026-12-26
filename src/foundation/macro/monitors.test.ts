@@ -24,7 +24,6 @@ import { parseTreasuryCurveCsv } from "./providers/treasury-curve.ts";
 import { parseTreasury10yAuctionRows } from "./providers/treasury-fiscal.ts";
 import type { ProviderPoint } from "./providers/types.ts";
 import { readLatestMacroValuationPack } from "./snapshot.ts";
-// Macro stage compiler removed along with the macro research agent.
 import {
   defaultMacroHarnessConfig,
   downsampleSeriesPoints,
@@ -116,7 +115,6 @@ describe("macro multi-signal monitor engine & yield curve inversion", () => {
     assert.equal(ycSignal.severity, "normal");
     assert.equal(selectNotableMacroSignals(res.signals).length, 0);
 
-    // Derived spreads & 8-tenor par curve
     const { pack } = await buildMacroValuationPack({
       snapshotId: "snap_normal",
       asOf: dates.at(-1)!,
@@ -140,7 +138,6 @@ describe("macro multi-signal monitor engine & yield curve inversion", () => {
 
   it("detects deep broad yield curve inversion, consecutive inverted days, ERP uplift, and anomaly triggers", async () => {
     const dates = makeDates(25);
-    // First 10 days normal, last 15 days deeply inverted (10Y-2Y = -42bps, 10Y-3M = -68bps)
     const pts = new Map<string, ProviderPoint[]>([
       ["macro_us_ust_3m", dates.map((d, i) => ({ date: d, value: i < 10 ? 4.1 : 4.98 }))],
       ["macro_us_ust_2y", dates.map((d, i) => ({ date: d, value: i < 10 ? 4.2 : 4.72 }))],
@@ -174,7 +171,6 @@ describe("macro multi-signal monitor engine & yield curve inversion", () => {
     assert.ok(res.anomalies.some((a) => a.seriesId === "macro_us_curve_10y_2y" && a.severity === "trigger"));
     assert.ok(res.anomalies.some((a) => a.seriesId === "macro_us_curve_10y_3m" && a.severity === "trigger"));
 
-    // ERP uplift check when curve is inverted vs positive
     const erpNormal = computeDeterministicErpPct({
       hyOasBps: 360,
       realRate10yPct: 1.9,
@@ -194,7 +190,6 @@ describe("macro multi-signal monitor engine & yield curve inversion", () => {
 
   it("detects bull-steepening un-inversion transition and triggers materiality gate on curve inversion flip", async () => {
     const dates = makeDates(20);
-    // Inverted for days 0..17, then sharp bull steepening on day 18..19 (2Y drops faster than 10Y, flipping slope > 0)
     const pts = new Map<string, ProviderPoint[]>([
       ["macro_us_ust_3m", dates.map((d, i) => ({ date: d, value: i < 18 ? 4.85 : 4.05 }))],
       ["macro_us_ust_2y", dates.map((d, i) => ({ date: d, value: i < 18 ? 4.65 : 3.95 }))],
@@ -254,7 +249,6 @@ describe("macro multi-signal monitor engine & yield curve inversion", () => {
     assert.equal(ycSignal?.severity, "alert");
     assert.ok(selectNotableMacroSignals(res.signals).some((s) => s.signalId === ycSignal?.signalId));
 
-    // Materiality diff detects flip even from a legacy pack without yieldCurveAnalysis
     const { pack: nextPack } = await buildMacroValuationPack({
       snapshotId: "snap_uninvert",
       asOf: dates.at(-1)!,
@@ -283,7 +277,6 @@ describe("macro multi-signal monitor engine & yield curve inversion", () => {
 
   it("synthesizes Sahm Rule indicator and fires multi-macro monitors (Sahm, credit, real rates, liquidity) plus custom pluggable monitors", () => {
     const monthly = makeMonthlyDates(16);
-    // Unemployment steady at 3.8% then climbs to 4.4% -> 3m avg rises >= 0.5pp above trailing 12m min
     const unrateValues = [3.8, 3.8, 3.8, 3.8, 3.8, 3.8, 3.8, 3.8, 3.8, 3.9, 4.0, 4.1, 4.2, 4.4, 4.5, 4.6];
     const daily = makeDates(35);
     const pts = new Map<string, ProviderPoint[]>([
@@ -391,18 +384,16 @@ describe("macro multi-signal monitor engine & yield curve inversion", () => {
     ]);
     const ok = parseTreasuryCurveCsv(csv, buckets);
     assert.equal(ok, true);
-    // 4/1/2026 had a blank 10 Yr cell: MUST NOT produce a 0.00% point
     assert.equal(buckets.get("10y")?.length, 2);
     assert.equal(buckets.get("10y")?.some((p) => p.value === 0), false);
-    assert.equal(buckets.get("6m")?.length, 2); // N/A skipped
-    assert.equal(buckets.get("20y")?.length, 2); // '.' skipped
-    assert.equal(buckets.get("1y")?.[0]?.date, "2026-04-01"); // M/D/YYYY normalized
+    assert.equal(buckets.get("6m")?.length, 2);
+    assert.equal(buckets.get("20y")?.length, 2);
+    assert.equal(buckets.get("1y")?.[0]?.date, "2026-04-01");
     assert.equal(buckets.get("1y")?.[0]?.value, 4.15);
   });
 
   it("expires un-inversion alert after >10 positive trading days and avoids repeating transition='uninverted' on day 2", () => {
     const dates = makeDates(35);
-    // Days 0..9 inverted, days 10..34 positive (+40bps) -> 25 positive observations after inversion
     const ptsExpired = new Map<string, ProviderPoint[]>([
       ["macro_us_ust_3m", dates.map((d, i) => ({ date: d, value: i < 10 ? 4.9 : 3.9 }))],
       ["macro_us_ust_2y", dates.map((d, i) => ({ date: d, value: i < 10 ? 4.7 : 4.0 }))],
@@ -416,7 +407,6 @@ describe("macro multi-signal monitor engine & yield curve inversion", () => {
     assert.equal(resExpired.yieldCurveAnalysis?.justUninverted, false);
     assert.equal(selectNotableMacroSignals(resExpired.signals).length, 0);
 
-    // Day 2 of un-inversion (previous snapshot was already bull_steepening_uninvert) -> transition must be 'persisting', not 'uninverted'
     const datesDay2 = makeDates(15);
     const ptsDay2 = new Map<string, ProviderPoint[]>([
       ["macro_us_ust_3m", datesDay2.map((d, i) => ({ date: d, value: i < 13 ? 4.85 : 4.05 }))],
@@ -494,7 +484,6 @@ describe("macro multi-signal monitor engine & yield curve inversion", () => {
     assert.equal(resDay2.yieldCurveAnalysis?.justUninverted, false);
     const ycDay2 = resDay2.signals.find((s) => s.category === "yield_curve");
     assert.equal(ycDay2?.transition, "persisting");
-    // Should NOT re-trigger proactive alert on day 2
     assert.equal(selectNotableMacroSignals(resDay2.signals).length, 0);
   });
 
@@ -518,7 +507,6 @@ describe("macro multi-signal monitor engine & yield curve inversion", () => {
       rows,
       harness,
     });
-    // Strip new fields to simulate pre-upgrade D1 snapshot
     const legacyPack = {
       ...pack,
       discountAnchors: { ...pack.discountAnchors, yieldCurveAnalysis: undefined },
@@ -539,7 +527,6 @@ describe("macro multi-signal monitor engine & yield curve inversion", () => {
 
   it("detects fresh partial yield curve inversion and curve-inversion flips", async () => {
     const dates = makeDates(10);
-    // Partial inversion: 10Y-2Y = -10bps, 10Y-3M = +20bps (only 1 pillar triggered: rates)
     const pts = new Map<string, ProviderPoint[]>([
       ["macro_us_ust_3m", dates.map((d) => ({ date: d, value: 4.1 }))],
       ["macro_us_ust_2y", dates.map((d, i) => ({ date: d, value: i < 9 ? 4.15 : 4.4 }))],
@@ -640,7 +627,6 @@ describe("macro multi-signal monitor engine & yield curve inversion", () => {
       harness,
     });
 
-    // Simulate pre-upgrade D1 snapshot row lacking yieldCurveAnalysis, activeSignals, and inversion stress shock
     const legacyStoredPack = {
       ...pack,
       discountAnchors: { ...pack.discountAnchors, yieldCurveAnalysis: undefined },
@@ -725,7 +711,6 @@ describe("macro multi-signal monitor engine & yield curve inversion", () => {
     assert.ok(hydratedConfig.materialityGate.invalidateClaimIds.includes("macro_yield_curve_signal"));
     assert.ok(hydratedConfig.materialityGate.invalidateClaimIds.includes("macro_rates_curve"));
 
-    // Modern config where admin explicitly turned off curve flip and removed the claim id is preserved
     const modernDb = {
       prepare() {
         return {
@@ -768,8 +753,6 @@ describe("macro multi-signal monitor engine & yield curve inversion", () => {
       harness,
     });
 
-    // Simulate pre-upgrade row where 10Y-2Y is positive (+10bps), curveSlope10y3mBps/30y2y/2y3m are null/missing,
-    // yet yieldCurve tenors contain 3m=5.30% & 10y=4.60% (deep 10Y-3M inversion of -70bps)
     const legacy3mPack = {
       ...pack,
       discountAnchors: {
@@ -832,7 +815,6 @@ describe("macro multi-signal monitor engine & yield curve inversion", () => {
     assert.equal(hydratedPack.discountAnchors.yieldCurveAnalysis?.status, "deeply_inverted");
     assert.ok(hydratedPack.stressShocks.some((s) => s.id === YIELD_CURVE_INVERSION_RECESSION_SHOCK.id));
 
-    // selectNotableMacroSignals prioritizes fresh alerts ahead of persisting criticals so cron top-2 never starves fresh alerts
     const evalRes = evaluateMacroRegimeAndAnomalies(rows, pts, harness, { asOf: "2026-10-08" });
     const baseSig = evalRes.signals[0]!;
     const persistingCrit1 = { ...baseSig, signalId: "sig_a", category: "yield_curve" as const, severity: "critical" as const, transition: "persisting" as const };
@@ -864,12 +846,10 @@ describe("macro multi-signal monitor engine & yield curve inversion", () => {
 
   it("readMacroSeriesPointsBatch auto-widens monthly/quarterly series to 3y on short ranges and excludes future dates", async () => {
     const storedPoints: Array<{ series_id: string; obs_date: string; value: number }> = [
-      // Daily series: inside 3m, older than 3m, and future date
       { series_id: "macro_us_curve_10y_2y", obs_date: "2025-05-01", value: 25 },
       { series_id: "macro_us_curve_10y_2y", obs_date: "2026-09-15", value: -15 },
       { series_id: "macro_us_curve_10y_2y", obs_date: "2026-10-10", value: -35 },
       { series_id: "macro_us_curve_10y_2y", obs_date: "2099-01-01", value: 999 },
-      // Quarterly series: older than 3m (still within 3y)
       { series_id: "macro_us_real_gdp_qoq", obs_date: "2025-04-01", value: 2.1 },
       { series_id: "macro_us_real_gdp_qoq", obs_date: "2026-04-01", value: 1.8 },
     ];

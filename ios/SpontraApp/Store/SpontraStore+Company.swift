@@ -26,7 +26,6 @@ extension SpontraStore {
             return
         }
 
-        // 先请求轻量级 /revision（~200 字节），仅对版本号或配置发生变化的资源发起网络拉取
         let revResp = try? await api.fetchRevisions(ticker: ticker)
         if revResp != nil {
             lastRevisionCheckByTicker[ticker] = Date()
@@ -128,7 +127,6 @@ extension SpontraStore {
             phases[ticker, default: [:]][feed] = .failed
         }
     }
-
 
     func cachedFilingDetail(ticker: String, accession: String) -> FilingDetailAPIResponse? {
         let memKey = "\(ticker):\(accession)"
@@ -232,8 +230,6 @@ extension SpontraStore {
         }
     }
 
-    // MARK: 消费后端已合并的 /filings 与 /events，仅做时间倒序与同日内部人买入折叠（不在客户端做财报合并）
-
     func streamCompanyName(for ticker: String) -> String {
         companies.first(where: { $0.ticker == ticker })?.displayName ?? ticker
     }
@@ -257,8 +253,6 @@ extension SpontraStore {
         let shared = Dictionary(grouping: earningsFilings.filter { $0.sharedReport == true && $0.topicId != nil }) {
             $0.topicId ?? ""
         }
-        // Each filing keeps its own route. Only the first entry repeats all
-        // highlights from a shared historical analysis.
         var displayedTopics = Set<String>()
         for f in earningsFilings {
             guard seenAccessions.insert(f.accessionNumber).inserted else { continue }
@@ -299,12 +293,10 @@ extension SpontraStore {
             ))
         }
 
-        // 2. 非财报事件（重大公告 / 高管变动 / Form 4 内部人交易；业绩 8-K 已在后端吸收）
         for e in events.prefix(120) {
             if let insider = e.insider {
                 let soldShares = insider.sold?.shares ?? 0
                 let boughtShares = insider.bought?.shares ?? 0
-                // 过滤掉无买卖方向的纯授股/行权噪音，聚焦真实卖出或买入
                 guard soldShares > 0 || boughtShares > 0 else { continue }
 
                 let isSell = soldShares >= boughtShares
@@ -391,7 +383,6 @@ extension SpontraStore {
             }
         }
 
-        // 3. 兜底：若 /filings 中有带标题的非财报独立公告未出现在 /events 中，也纳入时间线
         for f in filings where !seenAccessions.contains(f.accessionNumber) {
             guard let headline = f.headline.trimmedNonEmpty else { continue }
             seenAccessions.insert(f.accessionNumber)
@@ -415,7 +406,6 @@ extension SpontraStore {
             ))
         }
 
-        // 4. 按披露日期倒序排列（同日财报研读优先），同日多条内部人买入折叠为一组
         let sorted = entries.sorted { lhs, rhs in
             if lhs.sortDate != rhs.sortDate {
                 return lhs.sortDate > rhs.sortDate

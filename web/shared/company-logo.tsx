@@ -2,7 +2,6 @@ import { useState } from "react";
 
 export function CompanyLogo({ symbol }: { symbol: string }) {
   const [loaded, setLoaded] = useState<string | null>(null);
-  // The image CDN accepts browser requests; Worker-origin requests returned 502 in production.
   const src = `https://images.financialmodelingprep.com/symbol/${encodeURIComponent(symbol.trim().toUpperCase())}.png`;
   const fallback = symbol.replace(/[^A-Z0-9]/gi, "").slice(0, 2).toUpperCase() || "·";
 

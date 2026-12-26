@@ -5,9 +5,6 @@ import { extractCashFlow, quarterCashFlow } from "../runtime/capital-structure.t
 import type { FinancialStatements } from "../runtime/financial-statements.ts";
 import { edgarArchiveCik } from "../../sec-archive/sec-sources.ts";
 
-/** A rolling year and a fiscal YTD can share an end date. Prefer the actual
- * three-month column. For Q4, subtract the issuer's nine-month filing from
- * the full year only when both statements start on exactly the same day. */
 export function reportedCashColumns(statements: FinancialStatements, source: CapitalSource, end: string) {
   const column = (months: 3 | 6 | 9 | 12) => {
     const c = extractCashFlow(statements, source, [], months);
@@ -19,9 +16,6 @@ export function reportedCashColumns(statements: FinancialStatements, source: Cap
   return { direct, ytd };
 }
 
-/** A filing can replace a standard XBRL tag with an issuer extension while
- * printing exactly the same statement. Align one such row only when the
- * whole layout matches. Keep the original concepts and filings intact. */
 function alignExtension<G extends string>(current: CashFlowSection<G>, prior: CashFlowSection<G>): CashFlowSection<G> {
   const a = current.lines, b = prior.lines;
   if (!a || !b || a.length !== b.length || a.length < 2) return current;

@@ -1,14 +1,8 @@
 import type { DailyPriceBar, LiveMarketDaily, MarketSessionState } from "../market-daily-contract.ts";
 
-/**
- * Yahoo Finance, the one market-data source: completed closes from the public chart endpoint (filing reports and
- * valuation), live daily OHLC bars for the valuation chart, and quarterly fundamentals from the timeseries endpoint.
- * Every request sends the same headers.
- */
 const YAHOO_CHART_ENDPOINT = "https://query1.finance.yahoo.com/v8/finance/chart";
 export const YAHOO_HEADERS = { accept: "application/json", "user-agent": "Mozilla/5.0 (compatible; Spontra/1.0)" } as const;
 
-/** Yahoo writes a share class with a dash (BRK-B) where filings use a dot (BRK.B). */
 export function yahooSymbol(ticker: string): string {
   return ticker.replaceAll(".", "-");
 }
@@ -20,17 +14,12 @@ const record = (v: unknown): Record<string, unknown> => v && typeof v === "objec
 const positive = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
 const text = (v: unknown): string | null => typeof v === "string" ? v : null;
 
-/** The chart address for a symbol; `params` is either a `range` or a `period1`/`period2` window, plus the `interval`. */
 export function yahooChartUrl(symbol: string, params: Record<string, string>): URL {
   const url = new URL(`${YAHOO_CHART_ENDPOINT}/${encodeURIComponent(symbol)}`);
   for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
   return url;
 }
 
-/**
- * Completed closes in the exchange's own calendar, oldest first: today's unfinished session, future stamps and repeated
- * dates are dropped. Null when the chart does not answer or carries no closes.
- */
 export async function readYahooChart(url: URL, fetcher: typeof fetch, now: Date): Promise<YahooChart | null> {
   let body: unknown;
   try {
@@ -68,10 +57,6 @@ function sessionStateOf(meta: Record<string, unknown>, nowSec: number): MarketSe
   return "closed";
 }
 
-/**
- * Six months of daily OHLC bars plus the current live trading session price (when regular market trading is active
- * or updated), oldest first and deduplicated by exchange date.
- */
 export async function readYahooDailyBars(ticker: string, fetcher: typeof fetch = fetch, now = new Date()): Promise<LiveMarketDaily | null> {
   const symbol = yahooSymbol(ticker.trim().toUpperCase());
   const url = yahooChartUrl(symbol, { range: "6mo", interval: "1d" });

@@ -8,7 +8,6 @@ function basenameLower(filename: string): string {
   return (normalized.split("/").pop() ?? normalized).trim().toLowerCase();
 }
 
-/** Identifies SEC-generated XBRL viewer derivatives and technical package files that add zero primary disclosure semantics. */
 export function isSecDerivedNoise(
   filename: string,
   type: string,
@@ -46,7 +45,6 @@ export function isSecDerivedNoise(
   return null;
 }
 
-/** Classifies a filing manifest item into primary source extraction, lazy on-demand attachment tier, or noise exclusion. */
 export function classifyFilingEntry(
   filing: Pick<MaterialFiling, "form" | "primaryDocument">,
   entry: { filename: string; type: string; contentType?: string },

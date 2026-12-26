@@ -11,7 +11,6 @@ import { INCOME_STATEMENT_LABELS, isAdminUnauthorized } from './admin-utils';
 type Chart = 'profit' | 'cash' | 'balance';
 const CHARTS: Array<[Chart, string]> = [['profit', '利润表'], ['cash', '现金流量表'], ['balance', '资产负债表']];
 const TOTALS = new Set<FlowMetric>(['revenue', 'gross', 'operating', 'pretax', 'net']);
-/** A statement row: values by period end, in base currency units; null where the quarter has no figure. */
 type Row = { key: string; label: string; values: Map<string, number | null>; kind?: 'head' | 'total'; note?: string; original?: string };
 const amount = (a: FlowAmount | null | undefined, q: BusinessFlowQuarter) => a?.value == null ? null : Number(a.value) * q.scale;
 const million = (v: number | null | undefined) => v == null || !Number.isFinite(v) ? '—' : (v / 1e6).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -69,7 +68,6 @@ function Statement({ periods, rows, currencies, derived = [], label }: {
   </Table></div>;
 }
 
-/** One comparative statement per tab, newest quarter first. */
 export function QuarterlyStatements({ ticker, onUnauthorized }: { ticker: string; onUnauthorized: () => void }) {
   const [data, setData] = useState<BusinessMapCharts | null>(null), [error, setError] = useState(''), [chart, setChart] = useState<Chart>('profit');
   const unauthorized = useRef(onUnauthorized);

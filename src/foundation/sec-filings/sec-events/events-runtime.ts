@@ -2,40 +2,23 @@ import { z } from "zod";
 import type { CompanyEvent, EventClass, EventForm, EventImportance, EventsPublication, OfferingForm, ProxyForm } from "./events-contract.ts";
 import { TICKER_PATTERN } from "../../financials/runtime/policy.ts";
 
-/* ---------- Forms ---------- */
-
 export const OFFERING_FORMS: readonly OfferingForm[] = ["S-3", "S-3/A", "S-3ASR", "F-3", "F-3/A", "F-3ASR", "424B1", "424B2", "424B3", "424B4", "424B5", "424B7", "FWP"];
 export const PROXY_FORMS: readonly ProxyForm[] = ["DEF 14A", "DEFM14A"];
-/** Every form the rail lists. */
 export const EVENT_FORMS: readonly EventForm[] = ["8-K", "8-K/A", "6-K", "6-K/A", "4", "4/A", ...OFFERING_FORMS, ...PROXY_FORMS];
 
-/** Form 4 and its amendment. Not a prefix test: "424B5" starts with "4" too. */
 export const isInsiderForm = (form: string) => form === "4" || form === "4/A";
 export const isOfferingForm = (form: string): form is OfferingForm => (OFFERING_FORMS as readonly string[]).includes(form);
 export const isProxyForm = (form: string): form is ProxyForm => (PROXY_FORMS as readonly string[]).includes(form);
-/** A prospectus supplement: the filing that states one offering's size and securities, unlike the shelf it draws on. */
 export const isProspectusSupplement = (form: string) => /^424B\d$/.test(form);
-/**
- * More offering filings than this within PROGRAM_ISSUER_WINDOW_DAYS of the newest one marks a program issuer (a bank's
- * structured notes): its prospectus supplements are routine, not news. A company that raises often over the years (an
- * at-the-market program, a bond deal every few months) stays below it.
- */
 export const PROGRAM_ISSUER_OFFERINGS = 12;
 export const PROGRAM_ISSUER_WINDOW_DAYS = 30;
 
-/** Whether the rail's offering filings come at a program issuer's pace. */
 export function isProgramIssuer(events: readonly CompanyEvent[]): boolean {
   const dates = events.filter(e => isOfferingForm(e.form)).map(e => Date.parse(e.filedAt)).sort((a, b) => b - a);
   if (dates.length <= PROGRAM_ISSUER_OFFERINGS) return false;
   return dates[0]! - dates[PROGRAM_ISSUER_OFFERINGS]! <= PROGRAM_ISSUER_WINDOW_DAYS * 86_400_000;
 }
 
-/* ---------- Classification ---------- */
-
-/**
- * The 8-K item codes that decide an event's class, most specific first: a results release that also
- * attaches a press release (9.01) is earnings, an appointment filed with an exhibit is executive.
- */
 const ITEM_CLASS: Array<[RegExp, EventClass]> = [
   [/^2\.02$/, "earnings"],
   [/^5\.02$/, "executive"],
@@ -46,22 +29,15 @@ const ITEM_CLASS: Array<[RegExp, EventClass]> = [
   [/^(7\.01|1\.02|1\.03|3\.01|4\.01|4\.02|5\.01|5\.03|5\.04|5\.05|5\.06|5\.08|6\.0\d|9\.01)$/, "other"],
 ];
 
-/** Splits EDGAR's item string ("2.02,9.01") into codes. */
 export function parseItems(items: string): string[] {
   return [...new Set(items.split(/[,\s;]+/).map(s => s.trim()).filter(s => /^\d\.\d\d$/.test(s)))];
 }
 
-/**
- * 8.01 ("Other events") is where buyback authorisations, dividends and litigation land alike, so its
- * class is read from the primary document's description when EDGAR gives one; without it, 8.01 is
- * legal only when the description says so and "other" otherwise.
- */
 export function classifyEvent(form: string, items: string[], description = ""): EventClass {
   if (isInsiderForm(form)) return "insider";
   if (isOfferingForm(form)) return "financing";
   if (isProxyForm(form)) return "vote";
   const text = description.toLowerCase();
-  // English and Chinese terms: descriptions come from EDGAR or, when absent, from a stored summary headline in either language.
   const buyback = /buyback|repurchase|dividend|回购|分红|股息/.test(text);
   const legal = /litigation|lawsuit|settlement|investigation|subpoena|cybersecurity|诉讼|和解|调查/.test(text);
   for (const [pattern, cls] of ITEM_CLASS) {
@@ -76,24 +52,15 @@ export function classifyEvent(form: string, items: string[], description = ""): 
   return "other";
 }
 
-/* ---------- Noise rank and document titles ---------- */
-
-/** Descriptions that only name the form, so they are not a title a reader can use. */
 const FORM_ONLY = /^(?:form\s+)?(?:8-k|6-k|4|[sf]-3(?:asr)?|424b\d|fwp|def\s?14a|defm14a)(?:\/a)?$/i;
-/** EDGAR's generic primary-document labels. They describe the form, not the filing. */
 const GENERIC_DESCRIPTION = /^(?:primary document|ownership document|current report|statement of changes in beneficial ownership(?: of securities)?)$/i;
 
-/** A stored or indexed description that says more than the form name; null when it does not. */
 export function filingDocumentTitle(event: { description?: string | null; title?: string | null }): string | null {
   const raw = (event.title ?? "").trim() || (event.description ?? "").trim();
   if (!raw || FORM_ONLY.test(raw) || GENERIC_DESCRIPTION.test(raw) || /^(?:8-K|6-K|FORM)\b/i.test(raw)) return null;
   return raw.slice(0, 300);
 }
 
-/**
- * The primary document's Description cell on an EDGAR filing index page.
- * The cell is the form name itself for a routine 6-K ("6-K"); that reads as no title.
- */
 export function indexPrimaryDescription(html: string): string | null {
   const row = /<tr[^>]*>([\s\S]*?)<\/tr>/gi;
   let match: RegExpExecArray | null;
@@ -128,13 +95,11 @@ export function isEsppTransaction(event: CompanyEvent): boolean {
     .some(text => /employee\s+stock\s+purchase\s+plan|\bespp\b/i.test(text ?? ""));
 }
 
-/** A sale to fund vesting taxes, distinct from issuer-withheld shares on a separate F line. */
 export function isTaxWithholdingSale(event: CompanyEvent): boolean {
   if (event.class !== "insider" || isOpenMarketInsiderTrade(event) !== "sell") return false;
   if (event.insider?.taxWithholding === true) return true;
   const texts = insiderTexts(event);
   const taxSale = /(?:sale\s+of\s+shares|shares\s+sold|sold)\b[^.]*\b(?:solely\s+|purely\s+)?to\s+(?:pay|satisfy|cover|fund)\s+(?:the\s+)?(?:reporting\s+person['’]s\s+)?tax\s+(?:liability|withholding|obligations?)|\bsolely\s+to\s+(?:pay|satisfy|cover|fund)\s+(?:the\s+)?tax\s+(?:liability|withholding|obligations?)|\bto\s+(?:satisfy|cover)\s+(?:the\s+reporting\s+person['’]s\s+)?tax\s+withholding\s+obligations?\b/i;
-  // Separate cash-sale explanations take precedence over a tax explanation elsewhere in the filing.
   const cashSale = /\bsell\s+shares\s+for\s+cash\b|\brepresents\s+the\s+sale\s+of\s+shares\s+in\s+(?:the\s+)?open\s+market\b/i;
   if (texts.some(text => /\bsell\s+shares\s+for\s+cash\b/i.test(text) || (cashSale.test(text) && !taxSale.test(text)))) return false;
   return texts.some(text => !/shares\s+withheld|withheld\s+by\s+the\s+issuer/i.test(text) && taxSale.test(text));
@@ -155,7 +120,6 @@ export function isOpenMarketInsiderTrade(event: CompanyEvent): "buy" | "sell" | 
   return sold && sold.shares > 0 ? "sell" : bought && bought.shares > 0 ? "buy" : null;
 }
 
-/** Gross trade value; null when any reported sale or purchase has unknown total money. */
 function insiderTradeValueUsd(event: CompanyEvent): number | null {
   if (!isOpenMarketInsiderTrade(event)) return 0;
   const { sold, bought } = event.insider!;
@@ -169,7 +133,6 @@ function isKeyInsiderRole(title: string | null | undefined): boolean {
   return !/\bvice[\s-]+president\b|\b(?:vp|svp|evp)\b/i.test(title) && /^\s*(?:co-)?president(?:\s*(?:and|&|\/)\s*(?:chief\s+\w+\s+officer|c[eo]o|director|officer|chairman|chairwoman|chairperson))?\s*$/i.test(title.replace(/\./g, ""));
 }
 
-/** Maximum gross trade value in a window containing this event; null if a contributing trade is unpriced. */
 function insiderWindowValueUsd(event: CompanyEvent, events?: readonly CompanyEvent[], windowDays = INSIDER_VALUE_WINDOW_DAYS): number | null {
   if (isEsppTransaction(event) || isTaxWithholdingSale(event) || !isOpenMarketInsiderTrade(event)) return 0;
   if (!events?.length) return insiderTradeValueUsd(event);
@@ -185,7 +148,6 @@ function insiderWindowValueUsd(event: CompanyEvent, events?: readonly CompanyEve
       && Math.abs(time - center) <= windowMs ? [{ time, value: insiderTradeValueUsd(other) }] : [];
   }).sort((a, b) => a.time - b.time);
   if (trades.some(trade => trade.value == null)) return null;
-  // Every maximal window can start at its earliest trade, or at the focal event.
   let maximum = 0, total = 0, right = 0;
   for (let left = 0; left < trades.length && trades[left].time <= center; left++) {
     const start = trades[left].time;
@@ -196,7 +158,6 @@ function insiderWindowValueUsd(event: CompanyEvent, events?: readonly CompanyEve
   return maximum;
 }
 
-/** Deterministic importance; insider materiality uses the owner's full 30-day window. */
 export function eventImportance(event: CompanyEvent, events?: readonly CompanyEvent[]): EventImportance {
   if (event.class === "insider") {
     const value = insiderWindowValueUsd(event, events);
@@ -214,14 +175,11 @@ export function eventImportance(event: CompanyEvent, events?: readonly CompanyEv
   return "normal";
 }
 
-/** Fills `title` and `importance` from the filing's own fields. Idempotent, and it calls no model. */
 export function annotateEvent(event: Omit<CompanyEvent, "title" | "importance"> & { title?: string | null }): CompanyEvent {
   const title = filingDocumentTitle(event);
   const next: CompanyEvent = { ...event, title, importance: "normal" };
   return { ...next, importance: eventImportance(next) };
 }
-
-/* ---------- Validation ---------- */
 
 const text = (max: number) => z.string().max(max);
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -242,7 +200,6 @@ const insider = z.object({
   exercised: finite.nonnegative(), heldAfter: finite.nullable(), footnotes: z.array(text(2000)).max(40),
   espp: z.boolean().optional(), taxWithholding: z.boolean().optional(),
 });
-/** The model's text is kept as it wrote it: its length is no reason to refuse a company's whole list of filings. */
 const summary = z.object({
   headline: z.string(), bullets: z.array(z.object({ label: z.string(), detail: z.string(), importance: z.enum(["high", "medium", "low"]) })).max(12),
   analystView: z.string(), eventCategory: z.enum(["earnings_update", "guidance", "m&a", "executive", "legal", "other"]).nullable(), generatedAt: z.string().max(40),
@@ -261,7 +218,6 @@ export const eventsPublicationSchema = z.object({
   events: z.array(event).max(400), pendingInsider: z.number().int().nonnegative(),
 });
 
-/** Parses a stored or fetched publication for one ticker, stripping unknown fields; a mismatched ticker or an invalid document reads as none. */
 export function readEventsPublication(value: unknown, ticker: string): EventsPublication | null {
   const parsed = eventsPublicationSchema.safeParse(value);
   if (!parsed.success || parsed.data.ticker !== ticker) return null;
@@ -271,11 +227,6 @@ export function readEventsPublication(value: unknown, ticker: string): EventsPub
   return { ...parsed.data, events: events.map(event => ({ ...event, importance: eventImportance(event, events) })) };
 }
 
-/**
- * Rail list projection: strips verbose per-line Form 4 tables and raw footnotes while retaining
- * all precomputed classification flags (`rule10b51`, `espp`, `taxWithholding`, `importance`).
- * Individual transaction lines load on demand from `/insiders/:personKey/transactions`.
- */
 export function trimEventsForRail(publication: EventsPublication): EventsPublication {
   return {
     ...publication,

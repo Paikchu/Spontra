@@ -111,17 +111,14 @@ function pickDefaultEffort(supported: readonly AiEffort[], preferred?: AiEffort 
   return clampEffortToSupported("high", supported) ?? supported[0] ?? null;
 }
 
-/** Returns the bundled Pi SDK thinking-level map for a model id (exact or closest family match). */
 export function catalogThinkingMap(modelId: string): ThinkingLevelMap | undefined {
   return findCatalogEntry(modelId, false)?.map;
 }
 
-/** Returns the bundled Pi SDK context window size for an exact model id when known. */
 export function catalogContextWindow(modelId: string): number | undefined {
   return findCatalogEntry(modelId, true)?.contextWindow;
 }
 
-/** Returns whether a model supports image/vision inputs based on bundled Pi catalogs and provider rules. */
 export function catalogSupportsVision(modelId: string, protocol?: ProviderProtocol): boolean {
   const normalized = modelId.trim().toLowerCase();
   if (!normalized) return false;
@@ -138,7 +135,6 @@ export function catalogSupportsVision(modelId: string, protocol?: ProviderProtoc
   return true;
 }
 
-/** Looks up a model's reasoning efforts in the bundled Pi catalogs, falling back safely if unknown. */
 export function catalogReasoningProfile(modelId: string, protocol: ProviderProtocol = "openai"): ModelReasoningCapabilities {
   const entry = findCatalogEntry(modelId);
   if (entry) {
@@ -176,7 +172,6 @@ export function catalogReasoningProfile(modelId: string, protocol: ProviderProto
   };
 }
 
-/** Builds a Pi `ThinkingLevelMap` strictly restricted to the model's supported efforts. */
 export function thinkingLevelMapFromEfforts(supportedEfforts: readonly AiEffort[]): ThinkingLevelMap {
   const supported = new Set(supportedEfforts);
   return {
@@ -256,7 +251,6 @@ function formatEffortsSummary(caps: ModelReasoningCapabilities): string {
   return `推理等级：${caps.supportedEfforts.join(" / ")}`;
 }
 
-/** Verifies API credentials against the target endpoint and fetches supported reasoning levels for `modelName`. */
 export async function discoverModelCapabilities(
   input: { baseUrl: string; apiKey: string; modelName: string; providerId?: string },
   fetcher: typeof fetch = fetch,

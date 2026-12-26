@@ -128,8 +128,6 @@ function parsePageSelection(spec: string | undefined, totalPages: number): numbe
   return [...pages].sort((a, b) => a - b);
 }
 
-/** Read only the indexed range in this filing's archived submission. A model
- * cannot choose a network URL, object key or arbitrary offset. */
 export async function embeddedBytes(
   env: Pick<AnalysisEnv, "SEC_FILINGS">,
   snapshot: MaterialSnapshot,
@@ -306,7 +304,6 @@ async function renderPdfPagesWithVision(
   });
 }
 
-/** Reads a cached attachment chunk or table by sourceId so semantic audit & citations remain 100% verifiable. */
 export async function readCachedAttachmentSource(
   env: Pick<AnalysisEnv, "SEC_FILINGS">,
   cacheKey: string,
@@ -318,10 +315,6 @@ export async function readCachedAttachmentSource(
   return parsed.sourcesById?.[sourceId] ?? null;
 }
 
-/**
- * Lazily downloads (or slices from archived submission), extracts, caches, and paginates one SEC attachment on demand.
- * PDF text layers are extracted with zero LLM tokens via unpdf; Vision OCR runs only when needed and requested.
- */
 export async function readFilingAttachment(
   env: AnalysisEnv,
   snapshot: MaterialSnapshot,

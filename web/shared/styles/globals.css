@@ -9,9 +9,6 @@
   html body { padding-inline: 10%; }
 }
 
-/* Spontra "Ink & Highlighter" tokens. :root = paper (light), .dark = ink.
-   The shadcn names map onto the brand tokens; --accent stays shadcn's neutral hover
-   fill, the highlighter lives in --sp-accent. */
 :root {
   color-scheme: light;
   --canvas: #f6f7f4;
@@ -176,8 +173,6 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   *::before,
   *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
 }
-
-/* Tailwind theme tokens live in src/foundation/publishing/artifact-theme.css, imported at the top of this file. */
 
 .dark {
   color-scheme: dark;

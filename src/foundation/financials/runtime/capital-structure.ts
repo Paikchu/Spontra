@@ -7,16 +7,9 @@ import type {
 } from "../capital-structure-contract.ts";
 import { daysBetween as days } from "../../../lib/dates.ts";
 
-/**
- * Balance sheet and cash flow statement lines, read from the filing's own statement tables.
- * Rows, labels and order are the issuer's presentation; amounts come only from the XBRL facts tagged in
- * those cells, signed as the statement shows them. A statement is published only when its lines add up
- * to the totals the issuer reports; anything else is dropped, never estimated.
- */
 export const CAPITAL_VERSION = "sec-capital-structure.v6";
 
 type Fact = StatementCell["facts"][number];
-/** `dimensional`: the amount is a member-tagged fact, as a segment subtotal printed on the face statement is. */
 type Row = { label: string; concept: string; value: number | null; dimensional?: boolean };
 type Line<G extends string> = Row & { value: number; group: G };
 type Kind = "balance" | "cashflow";
@@ -29,7 +22,6 @@ const currencyOf = (fact: Fact) => fact.unit?.match(/^iso4217:([A-Z]{3})$/)?.[1]
 const amountFact = (fact: Fact) => fact.status === "parsed" && fact.value !== null && /^-?\d+(?:\.\d+)?$/.test(fact.value) && currencyOf(fact) !== null;
 const monetary = (fact: Fact) => amountFact(fact) && !fact.dimensions.length;
 const decoration = /^(?:[$€£¥()%]|US\$|\)|—|–|-)?$/;
-/** Statement cells often pad with zero-width and no-break spaces; they are not text. */
 const clean = (text: string) => text.replace(/[\u200b-\u200d\ufeff\u00a0]/g, " ").replace(/\s+/g, " ").trim();
 
 function statementKind(table: StatementTable): Kind | null {
@@ -39,11 +31,9 @@ function statementKind(table: StatementTable): Kind | null {
   const heading = table.section.trim();
   if (/^(?:notes?\b|\d{1,2}[.\s:–—-]+\D)/i.test(heading)) return null;
   if (/\bstatements? of (?:income|operations|earnings|comprehensive|stockholders|shareholders|changes)/i.test(heading)) return null;
-  // A table under the chapter heading is identified by the statement title printed right above it.
   return kind(heading) ?? kind(table.precedingText.slice(-300));
 }
 
-/** The first statement of this kind; a statement split across pages continues under the same heading. */
 function statementTables(statements: FinancialStatements, kind: Kind): StatementTable[] {
   const start = statements.tables.findIndex(t => statementKind(t) === kind);
   if (start < 0) return [];
@@ -58,16 +48,13 @@ function statementTables(statements: FinancialStatements, kind: Kind): Statement
 const labelCell = (row: StatementTable["rows"][number]) => row.cells.find(c => clean(c.text) && !decoration.test(clean(c.text)) && !/^\(?[\d,.\s]+\)?$/.test(clean(c.text)));
 const cleanLabel = (text: string) => clean(text).replace(/\*+$/, "").replace(/\s*\((?:\d{1,2}|[a-z])\)\s*$/i, "").replace(/[:：]\s*$/, "").trim();
 
-/** Amounts carry the statement's sign: a payment tagged as a positive fact but printed in parentheses is an outflow. */
 function rows(tables: StatementTable[], period: (fact: Fact) => boolean): { rows: Row[]; currencies: Set<string> } {
   const result: Row[] = [], currencies = new Set<string>();
   for (const table of tables) for (const row of table.rows) {
     const caption = labelCell(row), label = cleanLabel(caption?.text ?? "");
     let value: number | null = null, concept = "", dimensional = false;
-    // Amounts quoted inside the caption (an allowance, a par value) describe the row; they are not its amount.
     for (const cell of row.cells) {
       if (cell === caption) continue;
-      // The printed amount is the cell's fact; some issuers tag a face-statement line with a member, so a dimensional fact is used when it is the only one.
       const candidates = cell.facts.filter(f => amountFact(f) && period(f)), fact = candidates.find(monetary) ?? candidates[0];
       if (!fact) continue;
       const next = row.cells.find(c => c.column === cell.column + cell.colSpan);
@@ -89,12 +76,6 @@ const DURATION: Record<string, number> = { three: 3, six: 6, nine: 9, twelve: 12
 type Column = { start: number; end: number; date: string; months: number | null };
 const isAmount = (text: string) => /^\(?[-−]?\$?\s*[\d,]+(?:\.\d+)?\)?$|^[—–-]$/.test(clean(text).replace(/^\$\s*/, ""));
 
-/**
- * Statements filed without XBRL (foreign issuers' 6-K exhibits): the period of each amount column comes from
- * the header dates above it, as printed. A column is used only when its date and, for flows, its duration are
- * both stated; note-reference columns carry no date and are never read as amounts.
- */
-/** The first data row has a caption and an amount; a row of bare years is still the header. */
 const firstDataRow = (table: StatementTable) => Math.max(0, table.rows.findIndex(row => cleanLabel(labelCell(row)?.text ?? "") && row.cells.some(c => c !== labelCell(row) && isAmount(c.text) && /\d/.test(c.text) && !/^(?:19|20)\d{2}$/.test(clean(c.text)))));
 
 function headerColumns(table: StatementTable): Column[] {
@@ -124,7 +105,6 @@ function untaggedRows(tables: StatementTable[], pick: (columns: Column[]) => Col
   if (!column) { issues.push(`${name}_UNTAGGED_PERIOD_NOT_STATED`); return null; }
   const result: Row[] = [];
   for (const table of tables) for (const [index, row] of table.rows.entries()) {
-    // Header rows keep their text (section headings) but never contribute amounts such as printed years.
     const caption = labelCell(row), label = cleanLabel(caption?.text ?? ""), header = index < firstDataRow(table);
     const cell = !header && row.cells.find(c => c !== caption && c.column < column.end && column.start < c.column + c.colSpan && isAmount(c.text));
     let value: number | null = null;
@@ -138,11 +118,6 @@ function untaggedRows(tables: StatementTable[], pick: (columns: Column[]) => Col
   return { rows: result, column, currency: "USD" };
 }
 
-/**
- * The rows must add up to the reported total. A row equal to the sum of the rows directly above it
- * (since the previous such row) is an unlabelled subtotal, such as net property after accumulated
- * depreciation; it is dropped only when that is what makes the section reconcile.
- */
 function reconcile<T extends { value: number }>(items: T[], total: number): T[] | null {
   if (near(sum(items), total)) return items;
   const kept: T[] = [];
@@ -156,7 +131,6 @@ function reconcile<T extends { value: number }>(items: T[], total: number): T[] 
   return near(sum(kept), total) ? kept : null;
 }
 
-/** Rules test the concept and the issuer's label separately, so anchors apply to each. */
 function classify<G extends string>(row: Row, rules: Array<[G, RegExp]>, fallback: G): G {
   return rules.find(([, pattern]) => pattern.test(local(row.concept)) || pattern.test(row.label))?.[0] ?? fallback;
 }
@@ -179,7 +153,6 @@ const LIABILITY_RULES: Array<[LiabilityGroup, RegExp]> = [
   ["payables", /AccountsPayable|Accrued|InterestPayable|TaxesPayable|EmployeeRelated|payable|accrued/i],
 ];
 const EQUITY_RULES: Array<[EquityGroup, RegExp]> = [
-  // "ConvertiblePreferredStockNonredeemableOrRedeemableIssuerOptionValue" is permanent equity (preferred the holder cannot put back); only equity redeemable at the holder's option is temporary.
   ["redeemable", /TemporaryEquity|RedeemableNoncontrolling|^(?!.*NonredeemableOrRedeemable).*redeemable/i],
   ["noncontrolling", /MinorityInterest|noncontrolling|non-controlling/i],
   ["retained", /RetainedEarnings|AccumulatedDeficit|retained earnings|accumulated deficit/i],
@@ -199,7 +172,6 @@ const FINANCING_RULES: Array<[FinancingGroup, RegExp]> = [
   ["buybacks", /PaymentsForRepurchaseOf(?:Common|Equity)|repurchases? of (?:common |class [a-z] )?(?:stock|shares)|share repurchase|treasury stock/i],
   ["dividends", /PaymentsOfDividends|dividends? paid|payments? of dividends/i],
 ];
-/** Borrowings are often presented net ("proceeds from (repayments of) commercial paper"); the amount's sign says which way cash moved. */
 const debtBySign = (group: FinancingGroup, value: number): FinancingGroup => group === "debtIssued" || group === "debtRepaid" ? value >= 0 ? "debtIssued" : "debtRepaid" : group;
 const SUPPLEMENTAL_RULES: Array<[SupplementalGroup, RegExp]> = [
   ["interestPaid", /InterestPaid|paid for interest/i],
@@ -213,7 +185,6 @@ const sideTotals: Record<string, "assets" | "currentAssets" | "liabilities" | "c
   LiabilitiesNoncurrent: "subtotal", LiabilitiesAndStockholdersEquity: "balancing", StockholdersEquity: "parentEquity",
   StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest: "equity", TemporaryEquityCarryingAmountIncludingPortionAttributableToNoncontrollingInterests: "subtotal",
 };
-/** Totals printed without a tagged concept are recognised by their label. */
 function labelTotal(label: string): (typeof sideTotals)[string] | undefined {
   if (/^total assets$/i.test(label)) return "assets";
   if (/^total current assets$/i.test(label)) return "currentAssets";
@@ -228,14 +199,12 @@ function labelTotal(label: string): (typeof sideTotals)[string] | undefined {
 const equityStarts = (row: Row) => /^(?:TemporaryEquity|CommonStock|PreferredStockValue|AdditionalPaidInCapital|RetainedEarnings|TreasuryStock|AccumulatedOtherComprehensive|StockholdersEquity|MinorityInterest|RedeemableNoncontrolling)/.test(local(row.concept))
   || /^(?:commitments and contingencies|(?:total )?(?:stockholders|shareholders|members|partners)['’]? (?:equity|deficit)|equity\b|redeemable )/i.test(row.label);
 
-/** Captions that describe share classes and par values run to hundreds of characters; the line keeps their head. */
 function shortLabel(label: string) {
   if (label.length <= 120) return label;
   const head = label.split(/[:;,(]/)[0].trim();
   return head.length >= 4 ? head : label.slice(0, 117) + "…";
 }
 
-/** Reconciled rows become published lines; rows printed as a dash or zero carry no amount and are left out. */
 function ids<G extends string>(lines: Array<Line<G>>): CapitalLine<G>[] {
   const seen = new Map<string, number>();
   return lines.filter(line => line.value !== 0).map(line => {
@@ -265,7 +234,6 @@ export function extractBalanceSheet(statements: FinancialStatements, source: Cap
   let side: "asset" | "liability" | "equity" | "done" = "asset";
   for (const row of read.rows) {
     if (side === "done") break;
-    // A member-tagged total (one segment's assets) and an unlabelled amount are subtotals of the lines above them.
     const known = sideTotals[local(row.concept)] ?? labelTotal(row.label);
     const total = row.value !== null && (row.dimensional || !row.label) ? known ? "subtotal" : row.label ? undefined : "subtotal" : known;
     if (total === "assets") { totals.assets = row.value!; side = "liability"; continue; }
@@ -281,7 +249,6 @@ export function extractBalanceSheet(statements: FinancialStatements, source: Cap
   const assets = reconcile(leaves.asset.map(r => ({ ...r, value: r.value!, group: classify(r, ASSET_RULES, "other") })), totals.assets);
   const equityRows = leaves.equity.map(r => ({ ...r, value: r.value!, group: classify(r, EQUITY_RULES, "paidIn") }));
   const liabilityRows = leaves.liability.map(r => ({ ...r, value: r.value!, group: classify(r, LIABILITY_RULES, "other") }));
-  // The liability/equity boundary is verified by a reported total on at least one side of it.
   let liabilities: Array<Line<LiabilityGroup>> | null = null, equity: Array<Line<EquityGroup>> | null = null;
   if (totals.liabilities !== undefined) {
     liabilities = reconcile(liabilityRows, totals.liabilities);
@@ -315,7 +282,6 @@ export function extractCashFlow(statements: FinancialStatements, source: Capital
   if (!tables.length) { issues.push("CASH_FLOW_NOT_LOCATED"); return null; }
   const durations = tables.flatMap(t => t.rows.flatMap(r => r.cells.flatMap(c => c.facts))).filter(f => monetary(f) && f.period?.kind === "duration" && f.period.start && f.period.end);
   const end = durations.map(f => f.period!.end!).sort().at(-1);
-  // An issuer can report a quarter, fiscal YTD and rolling year on the same date.
   const start = durations.filter(f => {
     const period = f.period!;
     if (period.end !== end) return false;
@@ -380,13 +346,10 @@ export function extractCashFlow(statements: FinancialStatements, source: Capital
   };
 }
 
-/* ---------- Remaining performance obligations ---------- */
-
 const RPO = "RevenueRemainingPerformanceObligation", RPO_SHARE = RPO + "Percentage", RPO_PERIOD = RPO + "ExpectedTimingOfSatisfactionPeriod1";
 const RPO_AXIS = RPO + "ExpectedTimingOfSatisfactionStartDateAxis";
 const WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, eighteen: 18, "twenty-four": 24, "thirty-six": 36, "forty-eight": 48, sixty: 60 };
 
-/** ISO/word durations, or whole months tagged with the SEC's durmonth transform. */
 function timingMonths(text: string | null, format: DisclosureFact["format"] = null): number | null {
   if (!text) return null;
   const value = text.trim().toLowerCase();
@@ -402,14 +365,7 @@ function timingMonths(text: string | null, format: DisclosureFact["format"] = nu
 const usGaap = (f: DisclosureFact, name: string) => f.concept.name.replace(/^.*:/, "") === name && (f.taxonomy === "standard" || /fasb\.org\/us-gaap/.test(f.concept.namespaceUri ?? ""));
 const factCurrency = (f: DisclosureFact) => f.unit?.numerator[0]?.name.replace(/^.*:/, "").toUpperCase() ?? null;
 
-/**
- * The RPO total and its expected-timing buckets from the revenue note. The total is the undimensioned
- * instant at the latest period end the filing reports; buckets are the facts on typed start-date
- * contexts at that same instant, with the bucket length read from the timing text tagged beside them.
- * Nothing is derived: a filing that states only shares has no amounts, and vice versa.
- */
 function extractRpo(disclosures: FilingDisclosures, source: CapitalSource): RpoDisclosure | null {
-  // The timing words carry an SEC transform the extractor does not implement; their source text is still exact.
   const facts = disclosures.facts.filter(f => (f.status === "parsed" || (usGaap(f, RPO_PERIOD) && f.rawValue)) && f.context?.period.kind === "instant" && f.context.period.end);
   const totals = facts.filter(f => f.kind === "numeric" && f.numericValue != null && usGaap(f, RPO) && !f.context!.dimensions.length && /^[A-Z]{3}$/.test(factCurrency(f) ?? ""));
   const asOf = totals.map(f => f.context!.period.end!).sort().at(-1);
@@ -430,7 +386,6 @@ function extractRpo(disclosures: FilingDisclosures, source: CapitalSource): RpoD
   const monthIndex = (date: string) => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)) - 1;
   const ranges = [...disclosures.documentText.matchAll(/(\d+(?:\.\d+)?)\s*%\s+(?:[a-z]+\s+){0,12}between\s+months?\s+(\d+)\s+and\s+(\d+)/gi)]
     .map(match => ({ share: Number(match[1]) / 100, from: Number(match[2]) - 1, to: Number(match[3]) }));
-  // Visible ranges resolve a conflicting tag only when both the percentage and typed start identify the same bucket.
   for (const bucket of buckets) {
     if (!bucket.start || bucket.share == null) continue;
     const from = Math.max(0, monthIndex(bucket.start) - monthIndex(asOf) - 1);
@@ -440,9 +395,6 @@ function extractRpo(disclosures: FilingDisclosures, source: CapitalSource): RpoD
   return { asOf, currency: factCurrency(total)!, total: total.numericValue!, buckets, source };
 }
 
-/* ---------- Payment schedules by year ---------- */
-
-/** Year buckets as the taxonomy tags them: six concepts per series, from the next twelve months to "thereafter". */
 const YEARS = 6;
 type Series = { buckets: string[]; totals: string[] };
 const series = (buckets: string[], totals: string[]): Series => ({ buckets, totals });
@@ -472,7 +424,6 @@ const unrecordedPurchaseSeries = series(
   ["UnrecordedUnconditionalPurchaseObligation", "UnrecordedUnconditionalPurchaseObligationBalanceSheetAmount"],
 );
 
-/** Exact decimal strings added without floating point: the inventory's values are already scaled and signed. */
 function addDecimals(a: string, b: string): string {
   const parse = (s: string) => { const [int, frac = ""] = s.replace("-", "").split("."); return { negative: s.startsWith("-"), int, frac }; };
   const x = parse(a), y = parse(b), places = Math.max(x.frac.length, y.frac.length);
@@ -482,19 +433,13 @@ function addDecimals(a: string, b: string): string {
   return negative ? `-${out}` : out;
 }
 
-/** Undimensioned, parsed, currency-denominated instants: the only facts a schedule is read from. */
 function scheduleFacts(disclosures: FilingDisclosures): DisclosureFact[] {
   return disclosures.facts.filter(f => f.status === "parsed" && f.kind === "numeric" && f.numericValue != null
     && f.context?.period.kind === "instant" && f.context.period.end && !f.context.dimensions.length && /^[A-Z]{3}$/.test(factCurrency(f) ?? ""));
 }
 
-/** The first fact tagging `concept` at `asOf`; a value tagged twice (in the table and the text) is the same amount. */
 const factAt = (facts: DisclosureFact[], concept: string, asOf: string) => facts.find(f => usGaap(f, concept) && f.context!.period.end === asOf);
 
-/**
- * One series at one instant: the year buckets tagged there (0–12, 12–24, … months, then "thereafter") and its total.
- * Only buckets the issuer tags appear; a missing year stays missing rather than being read as zero.
- */
 function readSeries(facts: DisclosureFact[], s: Series, asOf: string): { buckets: Map<number, string>; total: string | null; currency: string | null } {
   const buckets = new Map<number, string>();
   let currency: string | null = null;
@@ -503,10 +448,6 @@ function readSeries(facts: DisclosureFact[], s: Series, asOf: string): { buckets
   return { buckets, total, currency };
 }
 
-/**
- * The instant a series is tagged at: the filing's period end is the instant carrying the most buckets, and when
- * two instants tie (a 10-K that restates last year's ladder in full) the later one is the current period's.
- */
 function seriesInstant(facts: DisclosureFact[], candidates: Series[]): string | null {
   const count = new Map<string, number>();
   for (const f of facts) if (candidates.some(s => s.buckets.some(concept => usGaap(f, concept)))) count.set(f.context!.period.end!, (count.get(f.context!.period.end!) ?? 0) + 1);
@@ -516,12 +457,6 @@ function seriesInstant(facts: DisclosureFact[], candidates: Series[]): string | 
 const bucketList = (buckets: Map<number, string>): ScheduleBucket[] => [...buckets.entries()].sort((a, b) => a[0] - b[0])
   .map(([year, amount]) => ({ from: year * 12, to: year === YEARS - 1 ? null : (year + 1) * 12, amount }));
 
-/**
- * Payment schedules from the notes, read from the year-bucket concepts the taxonomy defines: long-term debt principal
- * by maturity year, lease payments due, and purchase obligations. Every amount is an undimensioned fact at the one
- * instant the series shares (the filing's period end); a schedule stating fewer than two buckets is not a ladder and
- * is left out. Nothing is derived: the total is published only when the issuer tags it at that same instant.
- */
 function extractSchedules(disclosures: FilingDisclosures, source: CapitalSource): CapitalSchedule[] {
   const facts = scheduleFacts(disclosures);
   const schedules: CapitalSchedule[] = [];
@@ -531,10 +466,6 @@ function extractSchedules(disclosures: FilingDisclosures, source: CapitalSource)
   const debtAsOf = seriesInstant(facts, [debtSeries]);
   if (debtAsOf) publish("debtMaturities", debtAsOf, readSeries(facts, debtSeries, debtAsOf));
 
-  // One lease schedule: operating and finance lease payments are the same cash commitment by year, so a filing
-  // that tags both series at the instant is published as their per-bucket sum. The total follows the same rule:
-  // both totals added when finance buckets were included, the operating total alone when there were none, and
-  // null when finance buckets were summed in but their total is not tagged (a partial total would not foot).
   const leaseAsOf = seriesInstant(facts, [operatingLeaseSeries, financeLeaseSeries]);
   if (leaseAsOf) {
     const operating = readSeries(facts, operatingLeaseSeries, leaseAsOf), finance = readSeries(facts, financeLeaseSeries, leaseAsOf);
@@ -545,8 +476,6 @@ function extractSchedules(disclosures: FilingDisclosures, source: CapitalSource)
     publish("leasePaymentsDue", leaseAsOf, { buckets, total, currency: finance.currency && currency !== finance.currency ? null : currency });
   }
 
-  // Purchase obligations are tagged under one of two series; the recorded-obligation series wins when it is a
-  // ladder, the unrecorded (off-balance-sheet) series otherwise. They are never added: both describe the same commitments.
   const purchaseAsOf = seriesInstant(facts, [purchaseSeries]), recorded = purchaseAsOf && readSeries(facts, purchaseSeries, purchaseAsOf);
   if (recorded && recorded.buckets.size >= 2) publish("purchaseObligations", purchaseAsOf, recorded);
   else {
@@ -564,12 +493,6 @@ export function extractCapitalFiling(statements: FinancialStatements, source: Ca
   return { version: CAPITAL_VERSION, source, rpo, schedules, balanceSheet, cashFlow, issues };
 }
 
-/**
- * A three-month cash flow. A cumulative statement is differenced with the adjacent filing's cumulative
- * statement from the same fiscal-year start. A row first presented in the later filing had no activity
- * earlier in the year and counts as zero there. A row that disappears, or changes group, means the
- * presentation changed; then only the section totals are derived.
- */
 export function quarterCashFlow(current: CashFlowStatement, prior: CashFlowStatement | null): CashFlowStatement | null {
   const span = days(current.periodStart, current.periodEnd);
   if (span >= 70 && span <= 110) return current;
@@ -605,7 +528,6 @@ export function quarterCashFlow(current: CashFlowStatement, prior: CashFlowState
 
 const periodEndOf = (filing: CapitalFiling) => filing.cashFlow?.periodEnd ?? filing.balanceSheet?.asOf ?? filing.rpo?.asOf ?? filing.schedules?.map(s => s.asOf).sort().at(-1) ?? null;
 
-/** Newest quarters first. Per period, the latest filing with a reconciled statement wins (amendments supersede). */
 export function buildCapitalQuarters(filings: CapitalFiling[], limit = 8): CapitalQuarter[] {
   const byEnd = new Map<string, CapitalFiling>();
   for (const filing of filings) {
@@ -616,7 +538,6 @@ export function buildCapitalQuarters(filings: CapitalFiling[], limit = 8): Capit
   return [...byEnd.keys()].sort().reverse().slice(0, limit).map(periodEnd => {
     const filing = byEnd.get(periodEnd)!, yearToDate = filing.cashFlow;
     const prior = yearToDate && cumulative.find(c => c.periodStart === yearToDate.periodStart && c.periodEnd < yearToDate.periodEnd && days(c.periodEnd, yearToDate.periodEnd) >= 70 && days(c.periodEnd, yearToDate.periodEnd) <= 110);
-    // A schedule belongs to the quarter it is stated at; a ladder restated for an earlier instant is not this quarter's.
     const schedules = (filing.schedules ?? []).filter(s => s.asOf === periodEnd);
     return { periodEnd, rpo: filing.rpo?.asOf === periodEnd ? filing.rpo : null, schedules, balanceSheet: filing.balanceSheet, cashFlow: yearToDate && quarterCashFlow(yearToDate, prior ?? null), yearToDate };
   });

@@ -26,7 +26,6 @@ export async function listFinancialCompanies(env: AnalysisEnv): Promise<Financia
 }
 async function financialCompanyRows(env: AnalysisEnv, selectedTicker?: string): Promise<FinancialMaintenanceCompany[]> {
   const dataEnabled = dataTickersFor(env), tracked = trackedTickersFor(env);
-  // D1 allows at most five SELECT terms per compound; keep each UNION group bounded.
   const rows = await env.DB!.prepare(`WITH statement_sources AS (
     SELECT cache_key,CASE WHEN json_valid(payload) THEN payload END payload FROM sec_cache
       WHERE cache_key >= 'sec:disclosure-audit:v1:' AND cache_key < 'sec:disclosure-audit:v1;'
@@ -124,7 +123,6 @@ export async function handleFinancialAdminRequest(request: Request, env: Analysi
       if (!row) return json({ error: "任务不存在。" }, 404);
       if (["analysis_dispatch","analysis_wait"].includes(row.stage) && ["running","queued"].includes(row.status)) return json({ error: "分析工作流正在提交或已提交，当前只能停止等待，不能取消已提交的分析。", task: taskView(row) }, 409);
       const cancelled = (await store.cancel(row.task_id, new Date(now)))!;
-      // The maintenance task applies a cancellation at its next step; wake it now.
       await emit(env, [{ type: "maintenance.requested", ticker: row.ticker }]);
       return json({ task: taskView(cancelled) });
     }

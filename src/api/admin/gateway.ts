@@ -33,7 +33,6 @@ export async function serveAdminSpa(request: Request, env: Pick<AnalysisEnv, "AS
   return applyAdminSecurityHeaders(response);
 }
 
-/** Browser `/api/admin/*` gateway: verifies Cloudflare Access when configured (`ACCESS_TEAM_DOMAIN` + `ACCESS_AUD`), and otherwise dispatches directly in-process with a fresh admin session. */
 export async function handleAdminGatewayRequest(
   request: Request,
   env: AnalysisEnv,
@@ -107,7 +106,6 @@ async function dispatchAdminApi(
     if (!read && !write) return json({ error: "Not found" }, 404);
   }
   if (request.method !== "GET") {
-    // Browsers must prove same-origin; no cross-site write proxy.
     if (request.headers.get("origin") !== new URL(request.url).origin) return json({ error: "请求来源无效" }, 403);
   }
   const macroHarness = path[0] === "macro" && path[1] === "harness-config";

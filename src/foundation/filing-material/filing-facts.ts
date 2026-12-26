@@ -4,7 +4,6 @@ const MONTHS = ["january", "february", "march", "april", "may", "june", "july", 
 const DATE = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(\d{1,2}),?\s+((?:19|20)\d{2})\b/i;
 const pad = (n: number) => String(n).padStart(2, "0");
 
-/** The period a column heading names: its end date, and the months it covers when the heading says (0 for a date alone is not assumed). */
 export function headingPeriod(heading: string): { end: string | null; months: number | null } {
   const date = DATE.exec(heading);
   const month = date ? MONTHS.findIndex(m => m.startsWith(date[1]!.toLowerCase().slice(0, 3))) : -1;
@@ -18,7 +17,6 @@ export function headingPeriod(heading: string): { end: string | null; months: nu
 }
 
 const SCALES: Array<[number, string]> = [[1e9, "bn"], [1e6, "m"], [1e3, "k"]];
-/** A fact's value as a reader would write it, for a table or a tool result. */
 export function factText(row: Pick<FilingFactRow, "value" | "unit">): string {
   if (row.unit === "percent") return `${row.value}%`;
   if (row.unit === "ratio") return String(row.value);

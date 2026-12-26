@@ -3,7 +3,6 @@ import type { BusinessMapDirectory, IssuerSuggestion } from "@/src/api/admin/typ
 import type { FlowMetric } from "@/src/foundation/financials/business-flow-contract";
 import { adminApi, AdminApiError } from "./admin-api";
 
-/** Unified income-statement line labels across admin statements, charts, and directory diagnostics. */
 export const INCOME_STATEMENT_LABELS: Record<FlowMetric, string> = {
   revenue: "营业收入",
   cost: "营业成本",
@@ -19,12 +18,10 @@ export const INCOME_STATEMENT_LABELS: Record<FlowMetric, string> = {
   net: "净利润",
 };
 
-/** True when an admin API error requires re-authentication (401 Unauthorized or 403 Forbidden). */
 export function isAdminUnauthorized(err: unknown): boolean {
   return err instanceof AdminApiError && (err.status === 401 || err.status === 403);
 }
 
-/** Safe accessor for window.sessionStorage (returns undefined in restricted contexts). */
 export function getSessionStorage(): Storage | undefined {
   try {
     return window.sessionStorage;
@@ -33,12 +30,10 @@ export function getSessionStorage(): Storage | undefined {
   }
 }
 
-/** Allow only explicit https:// URLs in outbound links. */
 export function safeHttps(url: string | null | undefined): string | undefined {
   return url && url.startsWith("https://") ? url : undefined;
 }
 
-/** Format an ISO calendar date string (YYYY-MM-DD) or return "—". */
 export function fmtDate(value: string | null | undefined): string {
   return value ? value.slice(0, 10) : "—";
 }
@@ -56,7 +51,6 @@ const SHANGHAI_PARTS_FMT = new Intl.DateTimeFormat("zh-CN", {
   hour12: false,
 });
 
-/** Format a timestamp consistently in Asia/Shanghai (24h). */
 export function fmtDateTime(
   value: string | null | undefined,
   options?: { format?: DateTimeFormatStyle; fallback?: string },
@@ -135,7 +129,6 @@ export function fmtDurationSeconds(seconds: number | null | undefined, options?:
   return `${(s / 3600).toFixed(1)} 小时`;
 }
 
-/** Visibility-aware polling loop: ticks only when tab is visible and `enabled` is true. */
 export function usePolling(callback: () => void, intervalMs: number, enabled = true): void {
   const cbRef = useRef(callback);
   useEffect(() => {
@@ -151,7 +144,6 @@ export function usePolling(callback: () => void, intervalMs: number, enabled = t
   }, [intervalMs, enabled]);
 }
 
-/** Update query parameters in the browser URL without reloading, pushing or replacing history only on change. */
 export function syncUrlSearchParams(
   updates: Record<string, string | null | undefined>,
   push = false,
@@ -169,11 +161,10 @@ export function syncUrlSearchParams(
       else window.history.replaceState(null, "", next);
     }
   } catch {
-    /* ignore history errors in restricted contexts */
+    return;
   }
 }
 
-/** Subscribe to browser back/forward `popstate` events using a stable ref. */
 export function usePopState(listener: () => void): void {
   const ref = useRef(listener);
   useEffect(() => {
@@ -186,7 +177,6 @@ export function usePopState(listener: () => void): void {
   }, []);
 }
 
-/** Debounced company search against business-map issuers/directory endpoints. */
 export function useCompanySearch(
   query: string,
   options?: {

@@ -29,7 +29,6 @@ import { json } from "./http.ts";
 
 type FeatureWork = { state: 'running' | 'queued'; at: string; progress: FeatureRunProgress[]; retries?: BusinessMapCompany['features'][Feature]['retries'] };
 
-/** Active work in flight per company (`feature:ticker`) backed strictly by v2 `research_runs`. */
 export async function featureRuns(db: D1Database, now = Date.now()): Promise<Map<string, FeatureWork>> {
   const found = new Map<string, FeatureWork>();
   const rows = await db
@@ -65,7 +64,6 @@ export async function featureRuns(db: D1Database, now = Date.now()): Promise<Map
   return found;
 }
 
-/** Newest v2 publication per company & feature (`valuation` is paused). */
 const PUBLISHED: Record<Feature, string | null> = {
   filings: "SELECT ticker, max(published_at) at FROM research_current_publications WHERE skill_id = 'earnings' GROUP BY ticker",
   tree: "SELECT ticker, max(published_at) at FROM research_current_publications WHERE skill_id = 'business' GROUP BY ticker",
@@ -119,7 +117,7 @@ export async function handleBusinessMapAdminRequest(request: Request, env: Analy
       const data = new Set(dataTickersFor(env));
       const lists = Object.fromEntries(FEATURES.map(f => [f, new Set(featureCompaniesFor(env, f))])) as Record<Feature, Set<string>>;
       const layers = (ticker: string) => Object.fromEntries(LAYERS.map(l => [l, l === 'map' ? data.has(ticker) : lists[l].has(ticker)])) as Record<Layer, boolean>;
-      return json(directoryPage(entries, t => security(t)?.etf ?? false, layers, t => pauses ? pauses.at(t) === null : true, params.get('q') ?? '', filter, Number(params.get('page')) || 1) satisfies BusinessMapDirectory);
+      return json(directoryPage(entries, t => security(t)?.etf ?? false, layers, t => pauses ? pauses.pausedAt(t) === null : true, params.get('q') ?? '', filter, Number(params.get('page')) || 1) satisfies BusinessMapDirectory);
     }
 
     if (path === '/admin/business-map/companies' && request.method === 'GET') {
@@ -185,7 +183,7 @@ export async function handleBusinessMapAdminRequest(request: Request, env: Analy
           }];
         })) as BusinessMapCompany['features'];
         const current: Omit<BusinessMapCompany, 'layerStatuses'> = {
-          ...company, scheduledAnalysis: pauses.at(company.ticker) === null, presentation, features,
+          ...company, scheduledAnalysis: pauses.pausedAt(company.ticker) === null, presentation, features,
           task: row.task_id ? taskView(row) : null,
           history: row.historyTotal !== null ? { completed: row.historyCompleted ?? 0, total: row.historyTotal } : null,
           collection: row.collectionStatus ? { status: row.collectionStatus, reasons, updatedAt: row.collectionUpdatedAt!, completed: row.collectionCompleted ?? 0, total: row.collectionTotal ?? 0 }

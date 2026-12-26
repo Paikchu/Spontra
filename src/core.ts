@@ -1,63 +1,21 @@
-import { featureTickersFor } from "./foundation/financials/data/company-policy.ts";
-import type { Feature } from "./foundation/policy/features-contract.ts";
-import { aiIsEnabled, dataTickers, normalizeTicker, tickerList } from "./foundation/financials/runtime/policy.ts";
-
-export type SecWorkflowParams = {
-  ticker: string;
-  requestedBy: "scheduled" | "manual";
-  backfill?: boolean;
-  accessionNumber?: string;
-  regenerateReport?: boolean;
-  /** Resolves a persisted authenticated one-off request; not a general policy override. */
-  maintenanceTaskId?: string;
-};
+import { aiIsEnabled, dataTickers, tickerList } from "./foundation/financials/runtime/policy.ts";
 
 export type SecCronEnv = {
-  /** This Worker's own copy of the whitelist — nothing here asks another Worker for it. */
   SEC_DATA_TICKERS?: string;
   SEC_DATA_COLLECTION_ENABLED?: string;
   SEC_AI_TICKERS?: string;
   SEC_AI_ENABLED?: string;
-  /** Dedicated dashboard login and session-signing secret. */
   REPORT_ADMIN_PASSWORD?: string;
-  /** The same D1 database the Web Worker binds. Optional only so tests can build a partial env. */
   DB?: D1Database;
 };
 
-/**
- * Reads this Worker's own copy of the whitelist. There is deliberately no other Worker to ask: a
- * second copy living on the Web Worker is exactly what let the two sides disagree silently — one
- * side would start analysis the other side then refused, and the jobs just failed on repeat. The
- * whitelist now has exactly one home, this one, and this Worker is also the one deciding whether to
- * start a run — so the two can no longer drift apart.
- */
 export function trackedTickersFor(env: Pick<SecCronEnv, "SEC_AI_TICKERS" | "SEC_AI_ENABLED">): string[] {
   return aiIsEnabled(env) ? tickerList(env.SEC_AI_TICKERS) : [];
 }
 
-const tracked = (ticker: string, list: string[]) => { const normalized = normalizeTicker(ticker); return !!normalized && list.includes(normalized); };
-
-/** The error a run raises when its company's feature is no longer switched on. */
-export const NOT_TRACKED = "Ticker is not tracked";
-export function assertTrackedTicker(env: Pick<SecCronEnv, "SEC_AI_TICKERS" | "SEC_AI_ENABLED">, ticker: string): void {
-  if (!tracked(ticker, trackedTickersFor(env))) throw new Error(NOT_TRACKED);
+export function dataTickersFor(env: Pick<SecCronEnv, "SEC_DATA_TICKERS">): string[] {
+  return [...dataTickers(env)].sort();
 }
-
-/** Refuse runs outside their own feature scope. */
-export function assertFeatureTicker(env: Parameters<typeof featureTickersFor>[0], feature: Feature, ticker: string): void {
-  if (!tracked(ticker, featureTickersFor(env, feature))) throw new Error(NOT_TRACKED);
-}
-
-/**
- * A scheduled report runs only while this company is still on the reports list. A manual run is not decided here:
- * an admin analysis carries its own grant, and a manual request for a company that has left the list still fails as before.
- */
-export function scheduledAnalysisAllowed(env: Pick<SecCronEnv, "SEC_AI_TICKERS" | "SEC_AI_ENABLED">, params: { ticker: string; requestedBy: string }): boolean {
-  if (params.requestedBy === "manual") return true;
-  return tracked(params.ticker, trackedTickersFor(env));
-}
-
-export function dataTickersFor(env:Pick<SecCronEnv,"SEC_DATA_TICKERS">):string[]{return [...dataTickers(env)].sort();}
 
 export function requireDb(env: Pick<SecCronEnv, "DB">): D1Database {
   if (!env.DB) throw new Error("SEC pipeline D1 binding is not configured");

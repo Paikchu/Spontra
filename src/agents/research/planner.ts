@@ -90,7 +90,6 @@ export async function generateInitialPlan(
       })),
     };
   } catch {
-    // Deterministic fallback plan so a transient planner formatting hiccup never blocks research.
     return buildFallbackPlan(skill.skillId, input.ticker, input.objective);
   }
 }

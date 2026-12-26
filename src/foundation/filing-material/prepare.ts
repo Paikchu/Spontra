@@ -58,7 +58,6 @@ const completeExtraction = (document: ParsedMaterialDocument) => {
   return !c.issues.length && c.retainedTextChars >= c.sourceTextChars && c.retainedTables >= c.sourceTables
     && c.retainedImages >= c.sourceImages && c.retainedPages >= c.pages;
 };
-/** Reuse successful receipts; an explicit recovery gets one immutable attempt per failed source. */
 async function extractionReceipt(
   env: AnalysisEnv,
   filing: MaterialFiling,
@@ -95,7 +94,6 @@ async function extractOnce(env: AnalysisEnv, filing: MaterialFiling, source: Mat
   return { key: receipt.key, document };
 }
 
-/** Zero-LLM deterministic source layout: primary document first, business exhibits next, code/technical originals last. */
 function organizeDeterministic(
   filing: MaterialFiling,
   sources: MaterialSource[],
@@ -280,7 +278,6 @@ async function prepareOwnedMaterial(env: AnalysisEnv, filing: MaterialFiling, ow
       }
       sources.push(source); parsed.push(document);
     }
-    // Release submission buffer before assembly to keep peak Worker memory low.
     cachedSubmissionBytes = null;
     await progress("所有文件已提取，正在校验 SEC 全文和数据表…", "extracting");
     const blocks = parsed.flatMap(document => document.blocks), tables = parsed.flatMap(document => document.tables), facts = parsed.flatMap(document => document.facts);
@@ -311,7 +308,6 @@ async function prepareOwnedMaterial(env: AnalysisEnv, filing: MaterialFiling, ow
     if (issues.length) { const state: MaterialState = { status: "blocked", filing, issues, ...(files.length ? { files: withAssemble("failed") } : {}) }; await writeMaterialState(env, state); return state; }
     if (!await ownsMaterialLease(env, filing, owner)) return progress("awaiting active material preparation", "extracting");
 
-    // The immutable snapshot already embeds the checked CSVs and coverage.
     await progress("正在建立 SEC 全文和来源索引…", "extracting");
     const organized = organizeDeterministic(filing, sources, blocks, tables);
     const coverage: MaterialCoverage = { expectedDocuments: sources.length, archivedDocuments: sources.length, documents: docCoverages,

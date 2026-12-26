@@ -2,7 +2,7 @@ export const RESEARCH_SKILL_IDS = ["earnings", "business"] as const;
 export type ResearchSkillId = (typeof RESEARCH_SKILL_IDS)[number];
 
 export function isResearchSkillId(value: unknown): value is ResearchSkillId {
-  return value === "earnings" || value === "business";
+  return RESEARCH_SKILL_IDS.some((id) => id === value);
 }
 
 export const RESEARCH_RUN_STATUSES = [

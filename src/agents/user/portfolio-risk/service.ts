@@ -236,7 +236,6 @@ async function syncPortfolioCache(
           lastSyncError: errorMsg,
         };
       }
-      // Do not persist a cold catastrophic failure; return live partial failure to caller.
       return {
         preservedExisting: false,
         payload,
@@ -565,7 +564,6 @@ export async function readPortfolioDashboard(
     }, cachedRecord.payloadHash);
   }
 
-  // Cold miss: populate D1 synchronously on first read.
   const outcome = await syncPortfolioCache(env, config, {
     existing: null,
     now,

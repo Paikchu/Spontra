@@ -21,7 +21,6 @@ const valueOf = (facts: readonly Fact[], id: string) => facts.find(f => f.id ===
 export const NET_DEBT_LABEL = ["Net debt excluding operating leases", "净债务（不含经营租赁）"] satisfies [string, string];
 export const NET_DEBT_FORMULA = "debt + finance leases + preferred stock + minority interests + other senior claims − cash − investments; operating leases excluded";
 
-/** Financing inputs from one reconciled balance sheet, shared by findings and valuation. */
 export function balanceSheetFinancingFacts(sheet: BalanceSheet | null): FinancingFact[] {
   if (!sheet) return [];
   const fact = (id: string, label: string, value: number, lines: CapitalLine<string>[], basis: FinancingFact["basis"] = "derived", rationale: string | null = null): FinancingFact => ({ id, label, value, unit: sheet.currency, currency: sheet.currency, periodType: "instant", periodStart: null, periodEnd: sheet.asOf, basis, formula: `sum(${lines.map(l => l.concept).join(", ")})`, sourceRefs: [...lines.map(l => l.concept), sheet.source.accession], rationale });
@@ -60,17 +59,14 @@ export function balanceSheetFinancingFacts(sheet: BalanceSheet | null): Financin
   return out;
 }
 
-/** Zero requires a disclosed zero total; absent classification is not zero finance leases. */
 export function financeLeaseAmount(facts: readonly Fact[]): number | null {
   return valueOf(facts, "finance_leases") ?? (valueOf(facts, "leases") === 0 ? 0 : null);
 }
 
-/** Exact missing or unreconciled inputs for an operating-expense financing bridge. */
 export function missingFinancingFactIds(facts: readonly Fact[]): string[] {
   return [...["debt", "cash"].filter(id => valueOf(facts, id) == null), ...(financeLeaseAmount(facts) == null ? ["finance_leases"] : []), ...(valueOf(facts, "finance_lease_debt_overlap") === 1 ? ["finance_lease_debt_overlap"] : [])];
 }
 
-/** Operating rent stays in operating earnings; only financing leases join debt and other senior claims. */
 export function operatingExpenseNetDebt(facts: readonly Fact[]): number | null {
   const debt = valueOf(facts, "debt"), cash = valueOf(facts, "cash"), finance = financeLeaseAmount(facts);
   if (debt == null || cash == null || finance == null || valueOf(facts, "finance_lease_debt_overlap") === 1) return null;

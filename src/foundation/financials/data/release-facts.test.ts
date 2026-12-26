@@ -2,8 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { extractReleaseFacts } from "./release-facts.ts";
 
-// Reduced from a quarterly EX-99.1. The fiscal year changes in June, and the dollar sign and
-// closing parenthesis occupy separate cells. The first year and the TOTAL columns are decoys.
 const periodEnd = "2026-11-30";
 const prior = { periodStart: "2026-06-01", periodEnd: "2026-08-31", currency: "USD", operating_cash_flow: 23103e6, capex: 28499e6 };
 const income = `

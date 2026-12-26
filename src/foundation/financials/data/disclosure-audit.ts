@@ -18,17 +18,14 @@ type ArchiveBucket = {
   put(key: string, value: string, options?: { httpMetadata?: { contentType?: string } }): Promise<unknown>;
 };
 export interface DisclosureArchiveEnv { DB: D1Database; SEC_FILINGS: ArchiveBucket }
-/** `capital` is the reconciled balance sheet and cash flow projection of the archived statements. */
 export type StoredAudit = DisclosureAuditSummary & { rawKey: string; inventoryKey: string; statementsKey?: string; capital?: CapitalFiling };
 export const disclosureAuditPrefix = (ticker: string) => `sec:disclosure-audit:v1:${ticker}:`;
 export const ARCHIVE_PREFIX = "financial-disclosures/";
 const summary = (value: StoredAudit): DisclosureAuditSummary => omit(value, "rawKey", "inventoryKey", "statementsKey", "capital");
 
-/** Source-addressed archives survive reruns; the D1 pointer advances only after all source, inventory and statement objects exist. */
 export async function archiveFilingDisclosures(env: DisclosureArchiveEnv, ticker: string, source: DocumentSource, served: string,
   metadata: { form?: string; reportDate?: string } = {}, causeId: string | null = null, options: {announce?: boolean} = {}): Promise<DisclosureAuditSummary> {
   if (!TICKER_PATTERN.test(ticker) || !/^\d{10}-\d{2}-\d{6}$/.test(source.accession)) throw new Error("INVALID_DISCLOSURE_SOURCE");
-  // Hash and store what was filed, not what sec.gov wrapped around it, so the same document keeps one address.
   const html = canonicalSecHtml(served);
   if (edgarArchiveCik(source.url) === null) throw new Error("INVALID_DISCLOSURE_SOURCE");
   const sourceBytes = new TextEncoder().encode(html).byteLength;
@@ -56,15 +53,12 @@ export async function archiveFilingDisclosures(env: DisclosureArchiveEnv, ticker
     coverage: { ...inventory.coverage, issues: inventory.coverage.issues.slice(0, 100) },
     issueDetailsTruncated: inventory.coverage.issues.length > 100, rawKey, inventoryKey, statementsKey, capital,
     statements: {version: STATEMENTS_VERSION, status: statements.status, tables: statements.coverage.tables, rows: statements.coverage.rows, cells: statements.coverage.cells} };
-  // The pointer, its events and the copies it replaces commit together: a new or changed filing can change the
-  // company's older quarters and capital on the map, and a replaced copy is deleted a day later if nothing uses it.
   const superseded = existing ? [existing.payload.rawKey, existing.payload.inventoryKey, existing.payload.statementsKey]
     .filter((key): key is string => !!key?.startsWith(ARCHIVE_PREFIX) && ![rawKey, inventoryKey, statementsKey].includes(key)) : [];
   const detail = { form: inventory.source.form, accession: source.accession };
   await env.DB.batch([
     env.DB.prepare("INSERT INTO sec_cache (cache_key, payload, fetched_at) VALUES (?, ?, ?) ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at")
       .bind(cacheKey, JSON.stringify(record), archivedAt),
-    // Deterministic maintenance keeps its audit without dispatching downstream model consumers.
     ...(options.announce === false ? [] : [outboxStatement(env.DB, { type: "filing.archived", ticker, cik: source.cik || null, detail, causeId }, archivedAt)]),
     ...superseded.map(key => env.DB.prepare("INSERT INTO pipeline_superseded (key, ticker, superseded_at) VALUES (?, ?, ?) ON CONFLICT(key) DO NOTHING").bind(key, ticker, archivedAt)),
     ...(superseded.length && options.announce !== false ? [outboxStatement(env.DB, { type: "archive.superseded", ticker, cik: source.cik || null, detail, causeId }, archivedAt)] : []),
@@ -72,13 +66,7 @@ export async function archiveFilingDisclosures(env: DisclosureArchiveEnv, ticker
   return summary(record);
 }
 
-/**
- * Re-archives a few filings whose stored projection predates the current capital version, from the source
- * already in the archive: no SEC fetch. Newest first, so the quarters findings rest on are refreshed before
- * older history; the read API projects whatever is still stale on demand until this catches up.
- */
 export async function refreshStaleProjections(env: DisclosureArchiveEnv, limit = 3, causeId: string | null = null): Promise<Array<{ ticker: string; accession: string }>> {
-  // Stale is decided in SQL, so a refreshed filing leaves the result and no row cap can hide one still waiting.
   const rows = await env.DB.prepare(`SELECT json_remove(payload, '$.coverage') AS payload FROM sec_cache
     WHERE cache_key >= 'sec:disclosure-audit:v1:' AND cache_key < 'sec:disclosure-audit:v1;'
       AND ifnull(json_extract(payload, '$.capital.version'), '') <> ?
@@ -90,7 +78,9 @@ export async function refreshStaleProjections(env: DisclosureArchiveEnv, limit =
       const record = JSON.parse(row.payload) as StoredAudit;
       const periodic = /^(?:10-[QK]|20-F|40-F|6-K)(?:\/A)?$/.test(record.source.form);
       if (periodic && record.capital?.version !== CAPITAL_VERSION && record.rawKey?.startsWith("financial-disclosures/")) stale.push(record);
-    } catch { /* A malformed record is not this step's to repair. */ }
+    } catch {
+      continue;
+    }
   }
   stale.sort((a, b) => b.source.filedAt.localeCompare(a.source.filedAt));
   const done: Array<{ ticker: string; accession: string }> = [];
@@ -104,10 +94,8 @@ export async function refreshStaleProjections(env: DisclosureArchiveEnv, limit =
   return done;
 }
 
-/** Objects younger than this may belong to an archive write whose D1 pointer is not committed yet. */
 export const PRUNE_GRACE_MS = 24 * 60 * 60_000;
 
-/** The archived copy of a document this company already stored, or null when it must still be downloaded. */
 export async function readArchivedDocument(env: DisclosureArchiveEnv, ticker: string, url: string): Promise<string | null> {
   const stored = await new D1CacheStore(env.DB).getCache<StoredAudit>(disclosureAuditPrefix(ticker) + await sha256(url));
   const record = stored?.payload;
@@ -116,23 +104,23 @@ export async function readArchivedDocument(env: DisclosureArchiveEnv, ticker: st
   return object ? canonicalSecHtml(await object.text()) : null;
 }
 
-/**
- * Every archived document of one company filed on or after `since`, newest filing first; malformed rows are skipped.
- * The window is set by filing date and has no row cap: archive time says nothing about recency (a history backfill
- * archives years-old filings after the newest ones), and a fixed count is exhausted by a foreign issuer's notices.
- * The coverage inventory is left out, since no reader of the map needs it.
- */
 export async function readStoredAudits(db: D1Database, ticker: string, since: string): Promise<StoredAudit[]> {
   const [prefixStart, prefixEnd] = cacheKeyPrefixRange(disclosureAuditPrefix(ticker));
   const rows = await db.prepare(`SELECT json_remove(payload, '$.coverage') AS payload FROM sec_cache
     WHERE cache_key >= ? AND cache_key < ? AND json_extract(payload, '$.source.filedAt') >= ? ORDER BY json_extract(payload, '$.source.filedAt') DESC, fetched_at DESC`)
     .bind(prefixStart, prefixEnd, since).all<{ payload: string }>();
   const audits: StoredAudit[] = [];
-  for (const row of rows.results) { try { const r = JSON.parse(row.payload) as StoredAudit; if (r.ticker === ticker && r.source?.ticker === ticker) audits.push(r); } catch { /* skipped */ } }
+  for (const row of rows.results) {
+    try {
+      const audit = JSON.parse(row.payload) as StoredAudit;
+      if (audit.ticker === ticker && audit.source?.ticker === ticker) audits.push(audit);
+    } catch {
+      continue;
+    }
+  }
   return audits;
 }
 
-/** The company's 200 newest archived documents by filing date, for the admin and the maintenance audit. */
 export async function listFilingDisclosureAudits(db: D1Database, ticker: string): Promise<DisclosureAuditSummary[]> {
   const [prefixStart, prefixEnd] = cacheKeyPrefixRange(disclosureAuditPrefix(ticker));
   const rows = await db.prepare("SELECT payload FROM sec_cache WHERE cache_key >= ? AND cache_key < ? ORDER BY json_extract(payload, '$.source.filedAt') DESC, fetched_at DESC LIMIT 200")
@@ -140,9 +128,6 @@ export async function listFilingDisclosureAudits(db: D1Database, ticker: string)
   return rows.results.map(row => JSON.parse(row.payload) as StoredAudit).filter(row => row.ticker === ticker).map(summary);
 }
 
-/** Read-only fallback makes already archived financial statements immediately inspectable.
- * The next collection persists the same deterministic output; GET never mutates archives.
- */
 export async function getFinancialStatements(env: DisclosureArchiveEnv,ticker:string,documentId:string):Promise<FinancialStatements|null>{
  if(!/^[a-f0-9]{64}$/.test(documentId))return null;
  const stored=await new D1CacheStore(env.DB).getCache<StoredAudit>(disclosureAuditPrefix(ticker)+documentId);

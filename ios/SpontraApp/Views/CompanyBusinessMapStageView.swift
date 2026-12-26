@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// 公司业务分析舞台：统一展示 ResearchAgent `business` Skill 发布的中文 Markdown 报告。
 struct CompanyBusinessMapStageView: View {
     @Environment(SpontraStore.self) private var store
 

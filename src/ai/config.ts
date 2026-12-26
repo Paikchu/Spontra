@@ -15,31 +15,18 @@ import {
 } from "./providers/index.ts";
 export type ReasoningEffort = AiEffort;
 
-/**
- * Every AI tool, how hard it thinks by default, and which deployment role it defaults to: `analysis`
- * for extraction, `reasoning` for planning/research/writing, `review` for independent OpenAI judge
- * workflows. The admin's model settings (`ai_tool_settings`) override provider/model/effort per tool.
- */
 export const AI_TOOLS = {
-  /** SEC source image & PDF page OCR + structured table extraction (filing-material/formats.ts). */
   "filing-material-vision": { label: "原始文件图表视觉解析", reasoning: "low", model: "vision" },
-  /** Which statement line is pretax income and which come after taxes; the harness checks the arithmetic. */
   presentation: { label: "报表结构", reasoning: "low", model: "reasoning" },
-  /** Where each published line sits in a new filing's tables and which period it reports; the harness reads and reconciles the amounts. */
   "read-note": { label: "读表说明", reasoning: "low", model: "reasoning" },
-  /** Per-user brokerage portfolio risk diagnosis (user/portfolio-risk). */
   "portfolio-risk": { label: "仓位风控诊断", reasoning: "high", model: "reasoning" },
-  /** Per-user homepage Dots conversation agent (user/chat). */
   "user-chat": { label: "主页对话 Agent", reasoning: "medium", model: "reasoning" },
-  /** Pre-flight financial-domain guard for user-chat. */
   "user-chat-guard": { label: "主页金融领域 Guard", reasoning: "minimal", model: "analysis" },
-  /** Event-driven proactive portfolio & research briefing generator. */
   "user-briefing": { label: "主动仓位与研报简报", reasoning: "medium", model: "reasoning" },
 } as const satisfies Record<string, { label: string; reasoning: ReasoningEffort; model: "analysis" | "reasoning" | "vision" }>;
 export type AiTool = keyof typeof AI_TOOLS;
 export const AI_TOOL_NAMES = Object.keys(AI_TOOLS) as AiTool[];
 
-/** Whether a tool requires multimodal image/vision capabilities. */
 export const toolRequiresVision = (tool: AiTool): boolean => AI_TOOLS[tool].model === "vision";
 
 type ModelEnv = ProviderEnv;
@@ -55,7 +42,6 @@ const knownModel = (env: SettingsEnv, value: unknown): value is string =>
     (value.includes("/") && isValidModelId(value))
   );
 
-/** The admin's stored choices, carried in the environment as `AI_TOOL_SETTINGS` (JSON) by `aiToolEnvironment`. */
 export function aiToolSetting(env: SettingsEnv, tool: AiTool): AiToolSetting {
   if (!env.AI_TOOL_SETTINGS) return {};
   try {
@@ -68,7 +54,6 @@ export function aiToolSetting(env: SettingsEnv, tool: AiTool): AiToolSetting {
   } catch { return {}; }
 }
 
-/** Selects the default external vision-capable provider and model for `vision` tools. */
 function defaultVisionTarget(env: ModelEnv): { provider: ResolvedProviderConfig; model: string } {
   const { providers } = resolveProviders(env);
   const active = activeProvider(env);
@@ -90,8 +75,6 @@ function defaultVisionTarget(env: ModelEnv): { provider: ResolvedProviderConfig;
   };
 }
 
-/** The default provider for a tool (`vision` picks a vision-capable provider;
- * `user-chat`/`user-chat-guard`/`user-briefing` prefer a configured OpenRouter Muse provider, else DeepSeek official). */
 export function defaultProviderFor(env: ModelEnv, tool: AiTool): ResolvedProviderConfig {
   if (AI_TOOLS[tool].model === "vision") return defaultVisionTarget(env).provider;
   if (tool === "user-chat" || tool === "user-briefing" || tool === "user-chat-guard") {
@@ -114,24 +97,20 @@ export function defaultProviderFor(env: ModelEnv, tool: AiTool): ResolvedProvide
   return activeProvider(env);
 }
 
-/** The deployment's or default provider's model for a tool, before the admin's per-tool choice. */
 export function defaultModelFor(env: ModelEnv, tool: AiTool): string {
   if (AI_TOOLS[tool].model === "vision") return defaultVisionTarget(env).model;
   const defProvider = defaultProviderFor(env, tool);
   return AI_TOOLS[tool].model === "reasoning" ? defProvider.defaultReasoningModel : defProvider.defaultAnalysisModel;
 }
 
-/** The explicit provider id chosen for a tool, if any. */
 function toolProviderFor(env: SettingsEnv, tool: AiTool): string | undefined {
   return aiToolSetting(env, tool).providerId;
 }
 
-/** The effective provider id a tool runs on: admin's explicit choice, else the tool's default provider. */
 export function effectiveProviderFor(env: SettingsEnv, tool: AiTool): string {
   return toolProviderFor(env, tool) ?? defaultProviderFor(env, tool).id;
 }
 
-/** The model a tool runs on: the admin's choice, else the tool's default provider model. */
 export function modelFor(env: ModelEnv & SettingsEnv, tool: AiTool): string {
   const setting = aiToolSetting(env, tool);
   if (setting.providerId) {
@@ -141,18 +120,17 @@ export function modelFor(env: ModelEnv & SettingsEnv, tool: AiTool): string {
   return setting.model ?? defaultModelFor(env, tool);
 }
 
-/** The deployment's effort for a tool: `AI_REASONING` (JSON such as {"business-classification":"high"}) over the built-in level. */
 export function defaultReasoningFor(env: SettingsEnv, tool: AiTool): ReasoningEffort {
-  if (env.AI_REASONING) {
-    try {
-      const value = (JSON.parse(env.AI_REASONING) as Record<string, unknown>)[tool];
-      if (isEffort(value)) return value;
-    } catch { /* A malformed override leaves the configured level in place. */ }
+  const fallback = AI_TOOLS[tool].reasoning;
+  if (!env.AI_REASONING) return fallback;
+  try {
+    const override = (JSON.parse(env.AI_REASONING) as Record<string, unknown>)[tool];
+    return isEffort(override) ? override : fallback;
+  } catch {
+    return fallback;
   }
-  return AI_TOOLS[tool].reasoning;
 }
 
-/** A tool's effort: the admin's choice (if supported), else clamped built-in default for its target model. */
 export function reasoningFor(env: SettingsEnv, tool: AiTool): ReasoningEffort {
   const setting = aiToolSetting(env, tool);
   const model = modelFor(env, tool);
@@ -164,10 +142,6 @@ export function reasoningFor(env: SettingsEnv, tool: AiTool): ReasoningEffort {
 
 type Row = { tool: string; provider_id?: string | null; model: string | null; effort: string | null };
 
-/**
- * Resolves the admin's model settings into `AI_TOOL_SETTINGS`, once per entry point beside the feature switches. A
- * table not yet migrated, or a value no longer offered, leaves the deployment default in force.
- */
 export async function aiToolEnvironment<T extends SettingsEnv & { DB?: D1Database }>(env: T): Promise<T> {
   if (!env.DB) return env;
   const [providers, rows] = await Promise.all([

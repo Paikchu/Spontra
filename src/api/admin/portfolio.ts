@@ -5,7 +5,6 @@ import { json } from "./http.ts";
 
 const privateJson = (value: unknown, status = 200) => json(value, status, { "x-content-type-options": "nosniff" });
 
-/** Read-only SnapTrade Personal portfolio dashboard + AI diagnosis endpoint for Web Admin. */
 export async function handlePortfolioAdminRequest(
   request: Request,
   env: AnalysisEnv,

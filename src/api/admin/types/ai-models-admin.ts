@@ -1,7 +1,3 @@
-/**
- * The admin's model settings: unlimited user-defined custom LLM providers (name, baseUrl, key, modelName,
- * pre-fetched supported reasoning efforts), active default provider, and per-tool model + effort overrides.
- */
 import { AI_EFFORTS, type AiEffort } from "../../../ai/models.ts";
 import type {
   EffortSource,

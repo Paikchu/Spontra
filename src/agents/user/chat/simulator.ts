@@ -143,10 +143,6 @@ function scalePosition(pos: PortfolioPosition, factor: number): number {
   return round2(pos.estimatedBaseMarketValue - prevValue);
 }
 
-/**
- * Deterministically simulates one or more proposed position adjustments against a live
- * `PortfolioRiskSnapshot`, recalculating exposure, concentration, margin buffer, and all 4 stress scenarios.
- */
 export function simulatePortfolioRebalance(
   snapshot: PortfolioRiskSnapshot,
   actions: readonly RebalanceActionInput[],
@@ -354,7 +350,6 @@ export function simulatePortfolioRebalance(
       );
     }
 
-    // Buying reduces cash (or increases margin debt if cash goes negative); selling pays down margin debt first then adds cash.
     if (totalDeltaBase < 0) {
       let proceeds = Math.abs(totalDeltaBase);
       if (marginDebt > 0) {
@@ -490,10 +485,6 @@ export type GuardrailEvaluationResult = {
   detail: string;
 };
 
-/**
- * Deterministically evaluates all enabled user risk guardrails against the current portfolio snapshot.
- * Zero LLM cost — runs on every portfolio sync and guardrail update.
- */
 export function evaluateRiskGuardrails(
   snapshot: PortfolioRiskSnapshot | null,
   guardrails: readonly UserRiskGuardrail[],
@@ -603,10 +594,6 @@ export function evaluateRiskGuardrails(
   return results;
 }
 
-/**
- * Deterministically evaluates enabled macro risk guardrails (Treasury curve inversion, HY OAS, real yields)
- * against the latest frozen MacroValuationPack. Zero LLM cost.
- */
 export function evaluateMacroGuardrails(
   macroPack: MacroValuationPack | null,
   guardrails: readonly UserRiskGuardrail[],

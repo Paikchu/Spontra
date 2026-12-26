@@ -10,15 +10,12 @@ export class SecModelOutputError extends Error {
 }
 export type StreamOptions = {
   signal?: AbortSignal;
-  /** When the connection last carried bytes, pings included; a stream silent for `idleMs` has stalled. */
   liveAt?: () => number;
-  /** Closes the underlying connection once the reader gives up on it. */
   cancel?: () => void;
 };
 const meaningful = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
 const encoder = new TextEncoder();
 const REASONING_FIELDS = ["reasoning_content", "reasoning", "reasoning_text"] as const;
-/** Reads Chat Completions chunks into their visible text. */
 export async function readModelContent(events: AsyncIterable<ChatCompletionChunk>, stage: string, progress: () => void = () => {}, metrics: Record<string, unknown> = {}, idleMs = SEC_MODEL_STALL_MS, options: StreamOptions = {}): Promise<string> {
   const liveAt = options.liveAt ?? (() => Date.now());
   let content = "", contentBytes = 0;
@@ -75,7 +72,6 @@ export async function readModelContent(events: AsyncIterable<ChatCompletionChunk
   }
 }
 
-/** The next event, or a stall once the connection has carried no bytes for `idleMs`. */
 async function nextBeforeStall<T>(iterator: AsyncIterator<T>, idleMs: number, liveAt: () => number, options: StreamOptions): Promise<IteratorResult<T>> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let onAbort: (() => void) | undefined;

@@ -1,26 +1,10 @@
 import { D1CacheStore } from '../../storage/sec-cache.ts';
 
-/**
- * A filing's own arithmetic for its income statement, as its calculation linkbase declares it: each line's parent
- * total and the weight it enters that total with. EDGAR renders every XBRL filing's linkbases into one
- * `MetaLinks.json` beside the documents (member-labels.ts reads the labels from the same file), so the structure
- * comes from the issuer, never from a list of concept names kept here.
- */
 export const CALCULATION_VERSION = 'calculation.v2';
 export const calculationCacheKey = (accession: string) => `sec:calculation:v2:${accession}`;
 
-/** One summation arc: `child` enters `parent` with `weight` (+1 or −1), at `order` among its siblings. */
 export type CalculationArc = { parent: string; child: string; weight: 1 | -1; order: number };
-/** The income statement's calculation tree: its root total and every arc under it, concepts as `prefix:Local`. */
 export type IncomeCalculation = { role: string; title: string; root: string; arcs: CalculationArc[]; labels: Record<string, string> };
-/**
- * How a filing reconciles its revenue disclosures, from the same file. `arcs`: every summation under a revenue total,
- * in any role; a segment note declaring Revenues = RevenueFromContractWithCustomer + RevenueNotFromContractWithCustomer
- * says the segment split, reported in the first, reaches consolidated revenue only with the second (Alphabet's hedging
- * gains). `members`: the tables (presentation roles showing a revenue total) each dimension member is shown in; the
- * members one table shows are one split of revenue, and one axis shown in two tables is two splits (Autodesk shows
- * subscription and other on its statement, product families in its revenue note).
- */
 export type RevenueStructure = { arcs: Array<{ role: string; parent: string; child: string; weight: 1 | -1 }>; labels: Record<string, string>; members: Record<string, string[]> };
 export type StoredCalculation = { version: string; accession: string; calculation: IncomeCalculation | null; revenue: RevenueStructure | null };
 
@@ -29,26 +13,16 @@ type MetaTag = { calculation?: Record<string, MetaRole>; presentation?: unknown;
 type MetaReport = { role?: unknown; shortName?: unknown; longName?: unknown; groupType?: unknown; order?: unknown };
 type MetaLinks = { instance?: Record<string, { tag?: Record<string, MetaTag>; report?: Record<string, MetaReport> }> };
 
-/** `prefix_Local` → `prefix:Local`, the form an instance document names a concept in. */
 const qname = (key: string) => { const i = key.indexOf('_'); return i > 0 ? `${key.slice(0, i)}:${key.slice(i + 1)}` : key; };
 const local = (concept: string) => concept.split(':').at(-1)!;
-/** The totals an income statement ends on; a role rooted elsewhere is a cash-flow, comprehensive-income or segment table. */
 export const NET_ROOTS = ['NetIncomeLoss', 'ProfitLoss', 'IncomeLossFromContinuingOperations', 'NetIncomeLossAvailableToCommonStockholdersBasic'];
 const STATEMENT_TITLE = /\b(?:operations|income|earnings|loss)\b/i;
 const NOT_INCOME = /\b(?:cash flows?|balance sheets?|stockholders|shareholders|equity|parenthetical|segment)\b/i;
 const clean = (value: unknown) => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, 160) : '';
-/** The concepts revenue is totalled in, consolidated or by segment; everything between them comes from the filing. */
 export const REVENUE_TOTALS = ['Revenues', 'RevenueFromContractWithCustomerExcludingAssessedTax', 'RevenueFromContractWithCustomerIncludingAssessedTax', 'SalesRevenueNet', 'RevenuesNetOfInterestExpense'];
 const labelOf = (tag: MetaTag) => { const roles = tag.lang?.['en-us']?.role ?? tag.lang?.['en']?.role; return clean(roles?.terseLabel) || clean(roles?.label); };
-/** A table's name: the last segment of its role URI, unique within a filing. */
 export const tableName = (role: string) => role.split('/').at(-1)!;
 
-/**
- * The income statement's calculation tree from a filing's `MetaLinks.json`: in the first statement role (as EDGAR
- * orders them) titled for operations, income or earnings, the topmost net-income total that sums other lines. A
- * statement that combines operations and comprehensive income roots its tree at comprehensive income; the net income
- * total inside it is the root taken. Null when the filing declares none; the caller then reads the statement rows.
- */
 export function parseIncomeCalculation(json: unknown): IncomeCalculation | null {
   for (const instance of Object.values((json as MetaLinks | null)?.instance ?? {})) {
     const reports = Object.values(instance?.report ?? {})
@@ -80,7 +54,6 @@ export function parseIncomeCalculation(json: unknown): IncomeCalculation | null 
   return null;
 }
 
-/** The revenue reconciliations and tables a filing's `MetaLinks.json` declares (see RevenueStructure); null when it has none. */
 export function parseRevenueStructure(json: unknown): RevenueStructure | null {
   const arcs: RevenueStructure['arcs'] = [], labels: Record<string, string> = {}, members: Record<string, string[]> = {};
   for (const instance of Object.values((json as MetaLinks | null)?.instance ?? {})) {
@@ -91,7 +64,6 @@ export function parseRevenueStructure(json: unknown): RevenueStructure | null {
       if (typeof entry?.parentTag !== 'string' || (weight !== 1 && weight !== -1)) continue;
       byRole.set(role, [...(byRole.get(role) ?? []), { parent: qname(entry.parentTag), child: qname(key), weight: weight as 1 | -1 }]);
     }
-    // Each role's subtree under a revenue total: the lines the filing adds up to that total.
     for (const [role, roleArcs] of byRole) {
       const open = roleArcs.map(a => a.parent).filter(p => REVENUE_TOTALS.includes(local(p))), seen = new Set<string>();
       while (open.length) {

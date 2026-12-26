@@ -8,7 +8,6 @@ import { securities, type Security } from "../../../lib/catalog/issuer-directory
 import { DISCOVERY_STATE_PREFIX, type DiscoveryState } from "../../sec-archive/discovery-state.ts";
 import { fiscalPeriodsInSequence } from "./fiscal-sequence.ts";
 
-/** `focus`: ticker|periodEnd → DEI focus after the fiscal-year sequence correction. `issuers`: ticker → fiscal calendar. */
 export type FiscalFocusMap = { focus: Map<string, XbrlFocus>; issuers: Map<string, IssuerCalendar> };
 
 function parsePeriod(payload: string): SecFiscalPeriod | null {
@@ -21,7 +20,6 @@ function parsePeriod(payload: string): SecFiscalPeriod | null {
   }
 }
 
-/** Cached rows under a `…:` key prefix (a failed read rejects; callers map it to STORAGE_UNAVAILABLE): one issuer's (its key, or its keys continuing with `:`) or every issuer's. */
 async function cachedRows(db: D1Database, prefix: string, ticker: string | undefined, nested: boolean) {
   const from = ticker ? `${prefix}${ticker}${nested ? ":" : ""}` : prefix, to = ticker ? `${prefix}${ticker}${nested ? ";" : "\u0000"}` : `${prefix.slice(0, -1)};`;
   const rows = await db.prepare(`SELECT cache_key, payload FROM sec_cache WHERE cache_key >= ? AND cache_key < ?`).bind(from, to)
@@ -38,11 +36,6 @@ function parseState(payload: string): DiscoveryState | null {
   }
 }
 
-/**
- * DEI fiscal focus already stored on `sec:fiscal-period:v1:*`, and each issuer's fiscal calendar: the year end its
- * submissions state (stored by discovery), else the period end of its latest annual report's focus. Read-only: no
- * filing fetch and no model call. Pass a ticker to read one issuer; omit it to read every cached one (the homepage digest).
- */
 export async function readFiscalFocus(db: D1Database, ticker?: string, options: { includeNames?: boolean } = {}): Promise<FiscalFocusMap> {
   const canonical = ticker?.trim().toUpperCase();
   const [periods, states, named] = await Promise.all([
@@ -80,7 +73,6 @@ export async function readFiscalFocus(db: D1Database, ticker?: string, options: 
   return { focus, issuers };
 }
 
-/** The name readers know the issuer by: its listing's name without legal form, else the name its filings carry. */
 function shortName(security: Security | null, filed: string | null | undefined): string | null {
   const listed = security?.name ?? filed?.trim();
   return listed ? issuerNames(listed).at(-1) ?? listed : null;

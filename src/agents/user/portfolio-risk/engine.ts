@@ -285,7 +285,6 @@ export function normalizePersonalPortfolio(input: NormalizePersonalPortfolioInpu
     }
   }
 
-  // First pass: collect underlying spot prices in base currency for option notional calculations
   const underlyingPriceBaseMap = new Map<string, number>();
   for (const bundle of input.fetched.accounts) {
     for (const pos of bundle.positions) {
@@ -883,7 +882,6 @@ function simulatePortfolioScenario(
 function optionShockPnl(pos: PortfolioPosition, shockPct: number, deltaCall: number, deltaPut: number): number {
   const details = pos.optionDetails!;
   const deltaMagnitude = details.optionType === "call" ? deltaCall : deltaPut;
-  // details.notionalValue already encodes option sign (positive for long call / short put, negative for long put / short call)
   const rawPnl = details.notionalValue * deltaMagnitude * shockPct;
   return pos.quantity > 0 ? Math.max(-Math.abs(pos.estimatedBaseMarketValue), rawPnl) : rawPnl;
 }

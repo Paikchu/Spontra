@@ -144,15 +144,10 @@ function buildSourceProvenanceWithIndexes(
   return { sourceProvenance: out, factMeta };
 }
 
-/**
- * Builds deterministic `DataProvenanceSourceEntry` records for every extracted SEC fact
- * in a `MaterialSnapshot`, anchored back to its SEC EDGAR document/section URL.
- */
 export function buildSourceProvenance(snapshot: MaterialSnapshot): Record<string, DataProvenanceSourceEntry> {
   return buildSourceProvenanceWithIndexes(snapshot, buildIndexes(snapshot)).sourceProvenance;
 }
 
-/** Mount the complete disclosure and independently addressable numeric indexes. */
 export function exportMaterialWorkspaceFiles(
   snapshot: MaterialSnapshot,
   options?: { prefix?: string },
@@ -210,7 +205,6 @@ export function exportMaterialWorkspaceFiles(
     readOnly: true,
   });
 
-  // Retain structured tables for arithmetic and trace each one to the physical grid.
   const tableIndex: Array<{ tableId: string; title: string; csvPath: string; metaPath: string; textPath: string; sourceUrl: string }> = [];
   snapshot.tables.forEach((table, idx) => {
     if (!textPaths.has(table.tableId)) throw new Error("MISSING_TABLE_TEXT:" + table.tableId);
@@ -252,7 +246,6 @@ export function exportMaterialWorkspaceFiles(
     });
   });
 
-  // The manifest only describes files mounted in this version of the workspace.
   files.unshift({
     path: `${prefix}/manifest.json`,
     content: JSON.stringify(

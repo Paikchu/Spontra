@@ -98,15 +98,12 @@ function inventoryOf(root: Element, textOffsets: WeakMap<Element, number[]>): So
     const own = TEXT_BLOCKS.has(node.local) ? node : owner;
     if (node.local === "table") inventory.tables.push(node);
     if (node.local === "img" || node.local === "image") inventory.images.push(node);
-    // A repeated word or page number can also occur inside an omitted HTML comment.
-    // Use the original tokenizer offsets so coverage checks point to visible text.
     const positions = textOffsets.get(node);
     let index = 0;
     for (const child of node.children) {
       if (typeof child !== "string") { visit(child, own, raised); continue; }
       const start = positions![index++]!;
       const decoded = decodeEntities(child), text = normalize(decoded);
-      // Keep a raised footnote number separate from the preceding year or amount.
       const original = raised && /^\d+$/.test(text) ? "[" + text + "]" : decoded;
       if (text) inventory.text.push({ text, original, start, end: start + child.length, owner: own });
     }
@@ -115,8 +112,6 @@ function inventoryOf(root: Element, textOffsets: WeakMap<Element, number[]>): So
   return inventory;
 }
 
-// Inline XBRL or style changes can split a word or a currency amount.
-// Preserve actual whitespace (including separators between adjacent tags).
 function paragraphText(html: string, leaves: TextLeaf[]) {
   return normalize(leaves.map((leaf, index) => {
     const previous = leaves[index - 1];
@@ -154,8 +149,6 @@ function tableFromGrid(grid: TableGrid, context: string): { table: FilingTable; 
   grid.rows.forEach((row, r) => row.cells.forEach(cell => {
     for (let rr = r; rr < Math.min(grid.rows.length, r + cell.rowSpan); rr++) for (let c = cell.column; c < Math.min(grid.columns, cell.column + cell.colSpan); c++) { expanded[rr]![c] = cell.text; owners[rr]![c] = cell.node.start; }
   }));
-  // A zero balance printed as "$ —" is a data row. Including it in the header
-  // would split the currency symbol and the amount into two logical columns.
   const firstNumeric = grid.rows.findIndex(row => row.cells.some(cell => cell.column > 0 && isNumericCell(cell.text))
     || row.cells.some(cell => cell.column > 0 && /^[$€£¥]$/.test(cell.text))
       && row.cells.some(cell => cell.column > 0 && /^[—–-]$/.test(cell.text)));
@@ -379,8 +372,6 @@ export function parseMaterialHtml(filing: MaterialFiling, source: MaterialSource
       sourceLocator: { start: at, end: fact.source.locator.end } });
   }
   for (const asset of tables) {
-    // A spanning value under different logical headings has no unique inferred
-    // period. Keep the original cell visible and only trust explicit XBRL tags.
     const layout = tableLocations.get(asset.tableId)!;
     const ambiguous = new Set<string>();
     layout.grid.rows.forEach((row, ri) => {

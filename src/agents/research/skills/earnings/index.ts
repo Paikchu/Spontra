@@ -1,5 +1,3 @@
-import { readCompletePublicationForTicker } from "../../../../foundation/financials/data/publication.ts";
-import { readMapDerived } from "../../../../foundation/financials/data/derived.ts";
 import { readFilingMaterialState, readMaterialSnapshot } from "../../../../foundation/filing-material/store.ts";
 import { exportMaterialWorkspaceFiles } from "../../../../foundation/filing-material/export.ts";
 import { filingFullText } from "../../../../foundation/filing-material/fulltext.ts";
@@ -8,51 +6,9 @@ import type { WorkspaceFile } from "../../../../ai/computer/index.ts";
 import { createReadingPass } from "../../../../ai/pi/reading.ts";
 import { D1SecRepository, readFiscalFocus } from "../../../../foundation/sec-filings/index.ts";
 import type { AnalysisEnv } from "../../../../operations.ts";
-import type { ResearchReferenceInput, ResearchSourceRead } from "../../contract.ts";
+import type { ResearchSourceRead } from "../../contract.ts";
+import { formatReferencesMarkdown, readResearchFinancials } from "../workspace-inputs.ts";
 import type { ResearchSkillDefinition } from "../../tools/host.ts";
-
-function formatReferencesMarkdown(refs: ResearchReferenceInput[]): string {
-  if (!refs.length) return "# 补充参考资料\n\n（无额外指定参考资料）\n";
-  return [
-    "# 补充参考资料",
-    "",
-    ...refs.map((r, i) => `## ${i + 1}. ${r.label || (r.kind === "url" ? "参考链接" : "补充说明")}\n\n${r.content}`),
-  ].join("\n");
-}
-
-function buildCompactHistoryCsv(
-  quarters: Array<{
-    periodEnd: string;
-    income?: {
-      revenue?: { value?: string | number | null };
-      grossProfit?: { value?: string | number | null };
-      operatingIncome?: { value?: string | number | null };
-      netIncome?: { value?: string | number | null };
-    } | null;
-  }>,
-  capital?: Array<{
-    periodEnd: string;
-    cashFlow?: { operatingCashFlow?: { value?: string | number | null }; capex?: { value?: string | number | null } };
-  }>,
-): string {
-  const capByPeriod = new Map((capital ?? []).map((c) => [c.periodEnd, c]));
-  const rows = ["periodEnd,revenue,grossProfit,operatingIncome,netIncome,operatingCashFlow,capex"];
-  for (const q of quarters.slice(0, 12)) {
-    const cap = capByPeriod.get(q.periodEnd);
-    rows.push(
-      [
-        q.periodEnd,
-        q.income?.revenue?.value ?? "",
-        q.income?.grossProfit?.value ?? "",
-        q.income?.operatingIncome?.value ?? "",
-        q.income?.netIncome?.value ?? "",
-        cap?.cashFlow?.operatingCashFlow?.value ?? "",
-        cap?.cashFlow?.capex?.value ?? "",
-      ].join(","),
-    );
-  }
-  return rows.join("\n");
-}
 
 async function loadLatestTranscript(
   env: AnalysisEnv,
@@ -105,23 +61,13 @@ export const earningsSkill: ResearchSkillDefinition = {
 
     const accession = filing?.accessionNumber ?? input.accessionNumber ?? "";
     const materialState = accession ? await readFilingMaterialState(env, ticker, accession).catch(() => null) : null;
-    const [material, publication, fiscalFocus, transcript, recentFilings] = await Promise.all([
+    const [material, financials, fiscalFocus, transcript, recentFilings] = await Promise.all([
       materialState?.status === "ready" ? readMaterialSnapshot(env, materialState.ref).catch(() => null) : null,
-      db ? readCompletePublicationForTicker(db, ticker).catch(() => null) : null,
+      readResearchFinancials(db, ticker, "earnings"),
       db ? readFiscalFocus(db, ticker).catch(() => null) : null,
       accession ? loadLatestTranscript(env, ticker, accession, filing?.reportDate ?? null) : null,
       repo ? repo.listPublicFilings(ticker, null, 12).catch(() => ({ filings: [], nextCursor: null })) : { filings: [], nextCursor: null },
     ]);
-
-    const flow = publication?.status === "ready" ? publication.flow : null;
-    const derived = db && flow ? await readMapDerived(db, flow).catch(() => null) : null;
-    const mergedQuarters = flow
-      ? [
-          ...new Map(
-            [...(derived?.reports?.quarters ?? []), ...flow.quarters].map((q) => [q.periodEnd, q]),
-          ).values(),
-        ].sort((a, b) => b.periodEnd.localeCompare(a.periodEnd))
-      : [];
 
     const companyName = fiscalFocus?.issuers.get(ticker)?.name || filing?.companyName || ticker;
     const dataAsOf = filing?.filingDate || filing?.reportDate || nowIso.slice(0, 10);
@@ -146,7 +92,7 @@ export const earningsSkill: ResearchSkillDefinition = {
       },
       {
         path: "/workspace/in/financials-history.csv",
-        content: buildCompactHistoryCsv(mergedQuarters as never, (derived?.capital?.quarters ?? []) as never),
+        content: financials.csv,
       },
       { path: "/workspace/in/references.md", content: formatReferencesMarkdown(input.referenceInputs) },
     ];
@@ -161,9 +107,9 @@ export const earningsSkill: ResearchSkillDefinition = {
         readAt: nowIso,
       });
     }
-    if (mergedQuarters.length > 0) {
+    if (financials.quarterCount > 0) {
       initialSources.push({
-        title: `${ticker} 历史季度财务数据（${Math.min(mergedQuarters.length, 12)} 期）`,
+        title: `${ticker} 历史季度财务数据（${financials.quarterCount} 期）`,
         sourceType: "financials",
         readAt: nowIso,
       });
@@ -181,7 +127,6 @@ export const earningsSkill: ResearchSkillDefinition = {
       });
     }
 
-    // Build transient Chinese ReadingPass for the primary filing text when available.
     const readingSources = [];
     if (material) {
       const fulltext = filingFullText(material).content;
@@ -202,7 +147,7 @@ export const earningsSkill: ResearchSkillDefinition = {
       `目标申报：${filing ? `${filing.form} / 报告期 ${filing.reportDate} / 披露日 ${filing.filingDate} / ${accession}` : "未指定"}`,
       `申报全文材料：${material ? "已就绪" : "暂未准备"}`,
       `财报电话会：${transcript ? transcript.title : "暂未收录"}`,
-      `历史财务数据：${mergedQuarters.length} 期`,
+      `历史财务数据：${financials.quarterCount} 期`,
       `往期申报：${priorFilings.slice(0, 5).map((f) => `${f.form}(${f.filingDate})`).join("、") || "暂无"}`,
     ].join("\n");
 

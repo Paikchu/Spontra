@@ -1,6 +1,4 @@
-/** Keeps the paragraphs that mention the terms, in document order, within a character budget. */
 export function excerpt(text: string, terms: string[], budget: number): string {
-  // Tables carry amounts, not descriptions, and would spend the budget on separators.
   const paragraphs = text.split(/\n{2,}/).map(p => p.trim()).filter(p => p.length >= 40 && (p.match(/\|/g)?.length ?? 0) < 12);
   if (!terms.length) return paragraphs.join("\n\n").slice(0, budget);
   const scored = paragraphs.map((p, index) => ({ p, index, score: terms.reduce((sum, t) => sum + (p.toLowerCase().split(t).length - 1), 0) }))

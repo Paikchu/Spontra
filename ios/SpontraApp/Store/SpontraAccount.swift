@@ -25,7 +25,6 @@ final class SpontraAccount {
 
     init() {
         #if DEBUG
-        // 模拟器对话流调试：`-agentPreview` 以本地假会话进入已登录态，对话与流式回复由 Store 本地模拟
         if Self.isAgentPreview {
             self.session = ProfileSession(
                 clientId: "debug-agent-preview",

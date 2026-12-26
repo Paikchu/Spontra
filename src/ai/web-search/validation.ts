@@ -1,16 +1,13 @@
 import { SEC_DOMAIN } from "../../foundation/sec-archive/sec-sources.ts";
 import { WebSearchError, type ContentRequest, type SearchRequest } from "./types.ts";
 const invalid = () => { throw new WebSearchError("invalid_request"); };
-/** True for any page on EDGAR's hosts: a filing's text reaches an agent only from the SEC archive, never from the web. */
 export function isEdgarUrl(url: string): boolean {
-  // A terminal DNS dot (`www.sec.gov.`) names the same host; it is dropped before the comparison.
   try { const host = new URL(url).hostname.toLowerCase().replace(/\.+$/, ""); return host === SEC_DOMAIN || host.endsWith(`.${SEC_DOMAIN}`); } catch { return false; }
 }
 
 export function publicUrl(value: string): string {
   let url: URL;
   try { url = new URL(value); } catch { return invalid(); }
-  // No arbitrary direct fetch: this URL is only submitted to the provider's fixed HTTPS API.
   if (url.protocol !== "https:" || url.username || url.password || url.port ||
       !url.hostname.includes(".") || /[:\[\]]/.test(url.hostname) ||
       /^\d+\.\d+\.\d+\.\d+$/.test(url.hostname) ||
@@ -30,7 +27,7 @@ function domains(values: string[] = []): string[] {
 }
 export function normalizeSearch(input: SearchRequest): SearchRequest {
   if (!input || typeof input.query !== "string") return invalid();
-  const query = input.query.trim(); // Preserve internal whitespace/case: search operators can be sensitive.
+  const query = input.query.trim();
   const maxResults = input.maxResults ?? 5;
   if (!query || query.length > 400 || !Number.isInteger(maxResults) || maxResults < 1 || maxResults > 20) return invalid();
   for (const date of [input.startDate, input.endDate]) {

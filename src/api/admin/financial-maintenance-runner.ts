@@ -23,19 +23,12 @@ interface MaintenanceDependencies {
 const dependencies: MaintenanceDependencies = {
   reader: (env, ticker, options) => archivingReader({ DB: env.DB!, SEC_FILINGS: env.SEC_FILINGS, SEC_USER_AGENT: env.SEC_USER_AGENT }, ticker, null, { announce: !options?.silentArchive }),
   discover: discoverDataIssuer,
-  // The earnings release is read as the collect task reads it, so an admin collection never publishes an older pair
-  // than the one the release already put on the map.
   collect: (env, job, reader) => collectComplete(job, new Set([job.ticker]),
     new D1CompleteStore(env.DB!), j => readSecDocumentBatch(j, reader, 1), (j, previous) => readReleaseQuarter(j, previous, reader)),
   history: runHistoryStep,
   reread: rereadHistoryFiling,
 };
 
-/**
- * Notes a scan records without leaving the task partial or retryable: a filing that does not print a quarter,
- * a restatement still to review, or source facts whose format the statements do not use.
- * `ANALYSIS_INCOMPLETE` and an unverified revenue breakdown are not notes.
- */
 function maintenanceIssueBlocksTask(issue: string): boolean {
   return !/^(?:\d{10}-\d{2}-\d{6}:)?(?:NO_DIRECT_COMPARABLE_QUARTER|NO_QUARTERLY_PERIOD|RESTATEMENT_REVIEW_REQUIRED)$/.test(issue)
     && !issue.startsWith("UNSUPPORTED_SOURCE_FACTS:");
@@ -44,12 +37,9 @@ function maintenanceIssueBlocksTask(issue: string): boolean {
 const taskStatus = (issues: string[], failed = false): { status: "partial" | "succeeded" | "failed"; errorCode?: "NO_QUARTER_READ" } =>
   failed ? { status: "failed", errorCode: "NO_QUARTER_READ" } : { status: issues.some(maintenanceIssueBlocksTask) ? "partial" : "succeeded" };
 
-/** One bounded step per Cron invocation; state is D1-backed, so browser refreshes cannot interrupt it. */
 export async function runFinancialMaintenanceTick(env: AnalysisEnv, deps = dependencies, now = new Date()): Promise<{ processed: boolean; taskId?: string; stage?: string; blocksDataSweep?: boolean }> {
   if (!env.DB) return { processed: false };
   const store = new FinancialMaintenanceStore(env.DB), row = await store.claim(now);
-  // Another Cron invocation may own a lease, or a retry may be backing off. Neither is permission
-  // for the normal sweep to advance the same issuer's history cursor concurrently.
   if (!row) {
     const active = await store.hasActiveTasks();
     return { processed: active, ...(active && !await store.hasActiveDataTasks() ? { blocksDataSweep: false } : {}) };
@@ -67,8 +57,6 @@ export async function runFinancialMaintenanceTick(env: AnalysisEnv, deps = depen
       const collecting = await env.DB.prepare("SELECT job_id FROM financial_collection_jobs WHERE cik=? AND status='running' AND lease_until>? LIMIT 1")
         .bind(issuer.cik,new Date().toISOString()).first();
       if (collecting || !await store.claimIssuer(row, issuer.cik, new Date())) {
-        // The queued waiter owns no issuer cursor and performs no data mutation. Persist that
-        // distinction so a share class waiting on a long-lived model run cannot pause all data.
         state.waitingCik = issuer.cik;
         await finish("waiting_issuer", { delayMs: 120_000 });
         return outcome();
@@ -80,9 +68,7 @@ export async function runFinancialMaintenanceTick(env: AnalysisEnv, deps = depen
       state.backupKey = `financial-maintenance-backups/${row.task_id}.json`;
       await backupMaintenanceTarget(env, row, state);
       await new D1SecRepository(env.DB).setCache(`admin:financial-issuer:${row.ticker}`, issuer, new Date().toISOString());
-      // A single-filing re-read touches only that filing's quarters; the scan cursor stays as it is.
       if (row.action === "reread") { await finish("reread", { completedSteps: 1 }); return outcome(); }
-      // Force an explicit historical rescan, retaining the last good public history itself.
       await env.DB.prepare("DELETE FROM sec_cache WHERE cache_key=?").bind(`sec:revenue-history-cursor:v1:${state.cik}`).run();
       await finish("collect", { completedSteps: 1 });
     } else if (row.stage === "reread") {
@@ -94,7 +80,6 @@ export async function runFinancialMaintenanceTick(env: AnalysisEnv, deps = depen
         if (result.pending) { await finish("reread"); return outcome(); }
         state.reread = { form: result.form, filedAt: result.filedAt, replaced: result.replaced, quarters: result.quarters };
         issues.push(...result.issues);
-        // No quarter, and the filing never printed one: nothing was replaced, and retrying reads the same pages.
         const updated = result.historyUpdated ?? result.quarters.length > 0;
         const noQuarter = !updated && !(result.issues.length > 0 && result.issues.every(issue => /:NO_QUARTERLY_PERIOD$/.test(issue)));
         await finish(!updated ? "complete" : "republish", {
@@ -124,8 +109,6 @@ export async function runFinancialMaintenanceTick(env: AnalysisEnv, deps = depen
       if(publication.flow?.quarters.some(q=>q.segmentDisclosure!=='single_reportable_segment'&&q.segments.some(s=>s.id==='reported-company-total')))issues.push('REVENUE_BREAKDOWN_NOT_VERIFIED');
       const audits = await listFilingDisclosureAudits(env.DB, row.ticker);
       if (!audits.length) issues.push("NO_ARCHIVED_DISCLOSURES");
-      // Text transforms (dates, durations, country names) stay in the archive and are not a failed extraction.
-      // Archives written before the numeric split contribute nothing until they are read again.
       const unsupported = audits.reduce((count, audit) => count + (audit.coverage.unsupportedNumeric ?? 0), 0);
       if (unsupported) issues.push(`UNSUPPORTED_SOURCE_FACTS:${unsupported}`);
       if (audits.some(audit => audit.coverage.unknownTaxonomy > 0)) issues.push("UNRESOLVED_TAXONOMY_NAMESPACE");
@@ -157,11 +140,9 @@ export async function runFinancialMaintenanceTick(env: AnalysisEnv, deps = depen
       }
     } else await finish(row.stage, { status: "failed", errorCode: "UNKNOWN_STAGE" });
   } catch (error) {
-    // Provider messages can contain query strings, credentials or raw document text; never persist them.
     if (error instanceof Error && ["SEC_ISSUER_NOT_FOUND", "ISSUER_IDENTITY_MISMATCH"].includes(error.message)) {
       await finish(row.stage, { status: "failed", errorCode: error.message });
     } else if (error instanceof Error && error.message.startsWith("REPUBLICATION_")) {
-      // A history-only issuer may have no complete pair to rebuild. Never claim publication succeeded.
       await finish(row.stage, {status:"partial",errorCode:error.message});
     } else await store.failStep(row, new Date());
   }
@@ -178,16 +159,12 @@ async function collectStep(env: AnalysisEnv, deps: MaintenanceDependencies, row:
   if (job) await deps.collect(env, { id: state.collectionJobId!, cik: state.cik!, ticker: row.ticker, generation: state.generation!, lease: token, cursor: job.cursor_json, attempt: job.attempt }, reader);
 }
 
-/** Save the exact pre-mutation state once; previous complete versions themselves are immutable. */
 async function backupMaintenanceTarget(env: AnalysisEnv, row: MaintenanceRow, state: MaintenanceState) {
   if (await env.SEC_FILINGS.get(state.backupKey!)) return;
   const caches = await env.DB!.prepare(`SELECT * FROM sec_cache WHERE cache_key LIKE ? OR cache_key LIKE ? OR cache_key=? OR cache_key=?`)
     .bind(`%:${row.ticker}`, `%:${row.ticker}:%`, `sec:revenue-history:v1:${state.cik}`, `sec:revenue-history-cursor:v1:${state.cik}`).all();
   const current = await env.DB!.prepare("SELECT * FROM financial_complete_current WHERE cik=?").bind(state.cik).all();
-  // The newest versions only: every version is immutable and stays in D1, and a long-tracked issuer has one per collection.
   const versions = await env.DB!.prepare("SELECT * FROM financial_complete_versions WHERE cik=? ORDER BY generation DESC LIMIT 10").bind(state.cik).all();
   await env.SEC_FILINGS.put(state.backupKey!, JSON.stringify({ schemaVersion: "financial-maintenance-backup.v1", taskId: row.task_id, ticker: row.ticker,
     cik: state.cik, createdAt: new Date().toISOString(), caches: caches.results, current: current.results, versions: versions.results }), { httpMetadata: { contentType: "application/json" } });
 }
-
-/** Only a persisted authenticated task grants a one-off ticker scope; global AI-off still wins. */

@@ -258,7 +258,7 @@ enum PortfolioPreviewFixtures {
                 ),
             ],
             optionAndMarginReview: "当前杠杆率约 0.90x，维持保证金缓冲充足，短中期无强平风险。",
-            valuationAlignmentNotes: "NVDA 现价处于 Spontra 站内估值区间内，距中性估值仍有空间。",
+            valuationAlignmentNotes: "",
             suggestedActions: [
                 PortfolioDiagnosisActionDTO(
                     priority: "p1",

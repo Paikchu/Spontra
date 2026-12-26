@@ -70,7 +70,6 @@ const HEADER_ANCHOR = /^#{1,4}\s*(?:DATE|CALL PARTICIPANTS|PARTICIPANTS|TAKEAWAY
 const SPEAKER_OPEN_ANCHOR = /^(?:\*\*|#{1,4}\s*)?(?:Operator|Prepared Remarks|Call Participants|Presentation)\s*(?:\*\*)?\s*:/im;
 const NAV_CHROME_SIGNALS = /Accessibility|Skip to|Arrow up|Arrow down|Free Article|Explore Premium|Image source:|Sign in|Log in|Create a free account/i;
 
-/** Strip leading media ticker/nav chrome and trailing related-articles / JSON-LD blocks from fetched web transcripts. */
 export function cleanWebTranscriptText(rawText: string): string {
   let text = rawText.replace(/\r\n/g, "\n").trim();
   let frontmatterTitle = "";
@@ -83,17 +82,14 @@ export function cleanWebTranscriptText(rawText: string): string {
     text = text.slice(fmMatch[0].length).trimStart();
   }
 
-  // Drop trailing schema.org JSON-LD blocks emitted by financial media pages.
   text = text.replace(/\n*```json\s*\{[\s\S]*?"@context"[\s\S]*?```\s*$/i, "").trimEnd();
 
-  // Drop trailing article recommendation / promo blocks in the lower half of the document.
   const halfAt = Math.floor(text.length * 0.5);
   const footerMatch = /\n#{1,3}\s*(?:Read Next|Related Articles|Stocks Mentioned|Recommended Articles|Premium Investing Services|More from|Should you invest)\b/i.exec(text.slice(halfAt));
   if (footerMatch) {
     text = text.slice(0, halfAt + footerMatch.index).trimEnd();
   }
 
-  // Trim leading navigation / quote-strip boilerplate when a genuine transcript anchor appears near the top.
   const headSlice = text.slice(0, 6000);
   const headerHit = HEADER_ANCHOR.exec(headSlice);
   const speakerHit = SPEAKER_OPEN_ANCHOR.exec(headSlice);
@@ -181,7 +177,7 @@ export class WebTranscriptProvider {
           if (!candidates.has(hit.url)) candidates.set(hit.url, hit);
         }
       } catch {
-        // Try remaining query or return null gracefully.
+        continue;
       }
     }
 
@@ -201,7 +197,7 @@ export class WebTranscriptProvider {
           text: validated,
         };
       } catch {
-        // Continue to the next candidate URL.
+        continue;
       }
     }
 

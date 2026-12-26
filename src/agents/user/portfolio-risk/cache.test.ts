@@ -348,7 +348,6 @@ test("cold miss populates D1 cache and subsequent reads within TTL hit cache wit
   assert.equal(first.dashboard.cache?.stale, false);
   assert.equal(first.dashboard.snapshot?.positions[0]?.price, 150);
 
-  // Add a diagnosis into D1 after cache was written; cache hit should dynamically merge it
   await savePortfolioDiagnosis(
     db,
     {
@@ -470,7 +469,6 @@ test("stale cache triggers SWR background refresh once with single-flight lease 
   assert.equal(staleRead1.dashboard.snapshot?.positions[0]?.price, 150);
   assert.equal(backgroundTasks.length, 1);
 
-  // Concurrent stale read while lease is active must NOT spawn a second SnapTrade sync
   const staleRead2 = await readPortfolioDashboard(env, {
     sdk,
     fetcher: fakeFetcher,
@@ -483,7 +481,6 @@ test("stale cache triggers SWR background refresh once with single-flight lease 
   await Promise.all(backgroundTasks);
   assert.equal(sdkCalls, 2);
 
-  // Next read sees fresh updated price from D1 cache
   const afterSwr = await readPortfolioDashboard(env, {
     sdk,
     fetcher: fakeFetcher,

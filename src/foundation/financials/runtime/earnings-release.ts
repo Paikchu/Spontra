@@ -3,22 +3,9 @@ import type { BusinessFlowQuarter, BusinessSegment, FlowAmount, FlowMetric } fro
 import { checkCompleteFlow } from "./completeness.ts";
 import { omit } from "../../../lib/omit.ts";
 
-/**
- * The quarter an earnings release (Form 8-K, Exhibit 99) reports, read before the quarterly report is filed.
- *
- * Nothing is inferred. The release's quarter takes the structure of the newest quarter already verified from a 10-Q
- * or 10-K: each of its figures is read from the release's income statement by the issuer's own printed label, in the
- * column dated one quarter later; its expense lines are the statement's own lines; its segments and revenue
- * adjustments are found together in one release table by the names the filings use, and must add up to revenue. The
- * pair is then held to the same completeness gate as any publication: every subtotal reconciles and every figure's
- * definition matches the previous quarter's. Where the release also shows the previous quarter, each line must repeat
- * its verified amount. A segment row whose name changed is bound by that same prior-quarter amount. A release that
- * cannot be read this way yields no quarter, and the quarter waits for the 10-Q.
- */
 export type ReleaseDocument = { url: string; html: string };
 export type ReleaseSource = { accession: string; filedAt: string; parserVersion: string };
 type Cell = { text: string; column: number; span: number };
-/** A value column: a dated period, or a quarter code ("3Q26", "Q2 FY27") placed relative to the newest code. */
 type Column = { months: number; end?: string; code?: number };
 type Table = { title: string; index: number; url: string; rows: Cell[][]; scale: number; columns: Map<number, Column>; headerEnd: number };
 type Bound = { value: number; table: Table; row: number; column: number };
@@ -28,10 +15,8 @@ const MONTHS: Record<string, number> = { january: 1, february: 2, march: 3, apri
 const clean = (value: string) => value.replace(/<[^>]*>/g, " ").replace(/&#(?:x([\da-f]+)|(\d+));/gi, (_, hex, dec) => String.fromCodePoint(parseInt(hex ?? dec, hex ? 16 : 10)))
   .replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/&rsquo;|&lsquo;/gi, "'").replace(/&ldquo;|&rdquo;|&quot;/gi, '"')
   .replace(/[​-‍﻿]/g, "").replace(/\s+/g, " ").trim();
-/** A printed label as compared: case, footnote markers, quotes, punctuation and "&" against "and" do not matter. */
 export const labelKey = (label: string) => label.normalize("NFKC").toLowerCase().replace(/[“”"’']/g, "")
   .replace(/(?:\s*\((?:\d{1,2}|[a-z]{1,2})\))+\s*$/g, "").replace(/&/g, " and ").replace(/[^a-z0-9()/]+/g, " ").replace(/\s*\/\s*/g, "/").replace(/\s+/g, " ").trim();
-/** A business name without the words that only classify it ("segment", "family", "total"). */
 const loose = (label: string) => labelKey(label).replace(/\b(?:and|the|total|segments?|family|families|group|business|net revenues?|revenues?)\b/g, "").replace(/[^a-z0-9]+/g, "");
 const numeric = (text: string): number | null => {
   const raw = text.replace(/[$€£¥,\s]/g, "");
@@ -54,7 +39,6 @@ function grid(table: string): Cell[][] {
   });
 }
 
-/** A quarter code ("3Q26", "Q2 FY27") as a running quarter number, fiscal year × 4 + quarter; consecutive quarters differ by one. */
 export function quarterCode(text: string): number | null {
   const code = text.match(/\b([1-4])Q\s?(\d{2})\b/i) ?? text.match(/\bQ([1-4])\s*(?:FY\s?)?['’]?(\d{4}|\d{2})\b/i);
   if (!code) {
@@ -64,7 +48,6 @@ export function quarterCode(text: string): number | null {
   return code ? Number(code[2]!.length === 2 ? `20${code[2]}` : code[2]) * 4 + Number(code[1]) : null;
 }
 
-/** A column's period from every header cell above it. Change and ratio columns are not periods. */
 function period(text: string): Column | null {
   const lower = text.toLowerCase();
   if (/non-gaap|as adjusted|\bchange\b|%|\bvs\.?\b|\byoy\b|\bq\/q\b|\by\/y\b/.test(lower)) return null;
@@ -77,7 +60,6 @@ function period(text: string): Column | null {
   return day >= 1 && day <= 31 ? { months, end: new Date(Date.UTC(year, month - 1, day)).toISOString().slice(0, 10) } : null;
 }
 
-/** The newest quarter end explicitly dated by a release, within 120 days of filing. */
 export function releasePeriodEnd(html: string, filedAt: string): string | undefined {
   const filed = Date.parse(filedAt);
   return clean(html).match(/\b(?:three\s+months|quarters?|fourth\s+quarter)\s+(?:and\s+(?:fiscal\s+)?(?:year\s+|20\d{2},?\s+which\s+))?ended\s+(?:on\s+)?(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2},?\s+20\d{2}/gi)
@@ -85,7 +67,6 @@ export function releasePeriodEnd(html: string, filedAt: string): string | undefi
     .filter(end => Date.parse(end) <= filed && filed - Date.parse(end) <= 120 * 86400000).sort().at(-1);
 }
 
-/** Every table with period columns and a stated unit, in filing order. */
 function releaseTables(documents: ReleaseDocument[]): Table[] {
   const tables: Table[] = [];
   for (const source of documents) {
@@ -94,7 +75,6 @@ function releaseTables(documents: ReleaseDocument[]): Table[] {
       const rows = grid(match[0]);
       const headerEnd = rows.findIndex(row => row.slice(1).some(c => numeric(c.text) !== null && !/^(?:19|20)\d{2}$/.test(c.text.trim())));
       if (headerEnd < 1) continue;
-      // The unit the statement states nearest to it: "(In millions, except ... in thousands)" is in millions.
       const near = `${clean(source.html.slice(Math.max(0, match.index! - 6000), match.index)).slice(-400)} ${rows.slice(0, headerEnd).flat().map(c => c.text).join(" ")}`;
       const unit = near.match(/\bin (millions|thousands|billions)\b/i)?.[1]?.toLowerCase();
       const scale = unit ? unit === "billions" ? 1e9 : unit === "millions" ? 1e6 : 1e3 : previousScale;
@@ -121,7 +101,6 @@ function releaseTables(documents: ReleaseDocument[]): Table[] {
   return tables;
 }
 
-/** Quarter codes, placed: the newest code in a table is the release quarter, the one before it the previous quarter. */
 function placeCodes(tables: Table[], target: string, previousEnd: string) {
   for (const table of tables) {
     const codes = [...table.columns.values()].filter(c => c.code !== undefined);
@@ -131,7 +110,6 @@ function placeCodes(tables: Table[], target: string, previousEnd: string) {
   }
 }
 
-/** A data row's value in the three-month column ending `end`, by the header leaf its value cell falls under. */
 function valueAt(table: Table, row: Cell[], end: string): { value: number; column: number } | null {
   const leaves = [...table.columns.keys()].sort((a, b) => a - b);
   const starts = [...new Set(table.rows.slice(0, table.headerEnd).flat().filter(c => c.text).map(c => c.column))].sort((a, b) => a - b);
@@ -166,7 +144,6 @@ type Label = keyof typeof FIGURE_LABELS;
 const COST = new Set<string>(FIGURE_LABELS.cost.map(labelKey));
 const labelled = (row: Cell[]) => row.find(c => c.text)?.text ?? "";
 
-/** The first row in a table printed with one of `labels` and a value in the target column. */
 function find(table: Table, labels: readonly string[], end: string, same: (a: string, b: string) => boolean = (a, b) => a === b, from = 0, to = Infinity): Bound | null {
   const wanted = labels.map(labelKey);
   for (const [i, row] of table.rows.entries()) {
@@ -178,11 +155,6 @@ function find(table: Table, labels: readonly string[], end: string, same: (a: st
   }
   return null;
 }
-/**
- * The rows printed between operating income and income before taxes in the release quarter's column, a dash read as
- * zero, each signed so all of them sum to `total` (pretax − operating, in the table's units): as printed when that
- * balances, else the one combination of signs that does. Several combinations, or none, give null. Zero rows are left out.
- */
 function otherLines(statement: Table, operating: Bound | null, pretax: Bound | null, end: string, total: number): Array<{ value: number; row: number; column: number }> | null {
   if (!operating || !pretax || pretax.row <= operating.row) return null;
   const rows: Array<{ value: number; row: number; column: number }> = [];
@@ -206,7 +178,6 @@ function otherLines(statement: Table, operating: Bound | null, pretax: Bound | n
 const group = (label: string): Line["group"] => /research and development/.test(label) ? "research"
   : /^(?:sales and marketing|marketing and sales|selling and marketing|selling|marketing)$/.test(label) ? "sales" : /^general and administrative$/.test(label) ? "administration" : "other";
 
-/** Names the release defines for itself: `Architecture, Engineering, Construction, and Operations ("AECO")`. */
 function abbreviations(documents: ReleaseDocument[]): Map<string, string> {
   const map = new Map<string, string>();
   for (const d of documents) for (const m of clean(d.html).matchAll(/([A-Z][\w&,.' -]{2,90}?)\s*\(\s*"([A-Z][A-Za-z&]{1,9})"\s*\)/g)) {
@@ -223,17 +194,12 @@ function abbreviations(documents: ReleaseDocument[]): Map<string, string> {
   return map;
 }
 
-/**
- * The release quarter after `previous`, or the reasons there is none. `previous` is the newest verified quarter; the
- * pair is checked as a publication would be.
- */
 export function releaseQuarter(documents: ReleaseDocument[], previous: BusinessFlowQuarter, source: ReleaseSource): { quarter: BusinessFlowQuarter | null; issues: string[] } {
   const tables = releaseTables(documents);
   const prevEnd = Date.parse(previous.periodEnd);
   const next = (end: string) => { const gap = (Date.parse(end) - prevEnd) / 86_400_000; return gap >= 70 && gap <= 110; };
   const dated = [...new Set(tables.flatMap(t => [...t.columns.values()].filter(c => c.months === 3 && c.end && next(c.end)).map(c => c.end!)))].sort();
   if (dated.length > 1) return { quarter: null, issues: ["AMBIGUOUS_RELEASE_PERIOD"] };
-  // A release dated only by quarter codes ends where the previous calendar quarter's month-end reaches.
   const coded = tables.some(t => [...t.columns.values()].some(c => c.code !== undefined));
   const end = dated[0] ?? (coded && previous.periodEnd === monthEnd(previous.periodEnd, 0) ? monthEnd(previous.periodEnd, 3) : null);
   if (!end) return { quarter: null, issues: ["NO_RELEASE_QUARTER"] };
@@ -241,7 +207,6 @@ export function releaseQuarter(documents: ReleaseDocument[], previous: BusinessF
   const statements = tables.filter(t => find(t, FIGURE_LABELS.net, end) && (find(t, FIGURE_LABELS.pretax, end) || find(t, FIGURE_LABELS.tax, end)) && find(t, FIGURE_LABELS.revenue, end));
   if (!statements.length) return { quarter: null, issues: ["NO_RELEASE_STATEMENT"] };
   const issues: string[] = [];
-  // The fullest statement first: a summary table has the totals but not the lines.
   for (const statement of statements.sort((a, b) => b.rows.length - a.rows.length)) {
     const built = build(statement, tables, previous, source, end, abbreviations(documents));
     if (built.quarter) return built;
@@ -250,7 +215,6 @@ export function releaseQuarter(documents: ReleaseDocument[], previous: BusinessF
   return { quarter: null, issues: [...new Set(issues)] };
 }
 
-/** Revenue rows bound to a verified member name, either directly or inside that member's block. */
 function segmentBounds(table: Table, names: string[], end: string, named: (a: string, b: string) => boolean): Bound[][] {
   const candidates = names.map(name => table.rows.flatMap((row, i) => {
     if (!named(labelKey(labelled(row)), labelKey(name))) return [];
@@ -260,14 +224,12 @@ function segmentBounds(table: Table, names: string[], end: string, named: (a: st
     const bound = find(table, FIGURE_LABELS.revenue, end, undefined, i + 1, stop < 0 ? Infinity : stop);
     return bound ? [bound] : [];
   }));
-  // Repeated names in revenue and operating-income sections are separate blocks, never mixed.
   const count = Math.min(...candidates.map(c => c.length));
   return Array.from({ length: count }, (_, i) => candidates.map(c => c[i]!));
 }
 
 const reconcilingLabel = (label: string) => /\b(?:hedging|eliminations?|reconciling)\b/i.test(label);
 
-/** Enrich an independently verified revenue total. Only periodic-report names can authorize a release split. */
 export function enrichReleaseHistory(documents: ReleaseDocument[], quarter: RevenueHistoryQuarter, verified: RevenueHistoryQuarter[]): RevenueHistoryQuarter {
   const tables = releaseTables(documents), end = quarter.periodEnd;
   const datedEnds = tables.flatMap(t => [...t.columns.values()].flatMap(c => c.months === 3 && c.end ? [c.end] : [])).sort();
@@ -337,21 +299,17 @@ function build(statement: Table, tables: Table[], previous: BusinessFlowQuarter,
   });
   const num = (a: FlowAmount | undefined) => (a?.value == null ? null : Number(a.value));
   const rows = Object.fromEntries((Object.keys(FIGURE_LABELS) as Label[]).map(k => [k, find(statement, FIGURE_LABELS[k], end)])) as Record<Label, Bound | null>;
-  // Some statements show a direct cost line and a total that also includes
-  // acquired intangibles and restructuring. Only the total reconciles to gross profit.
   const totalCost = find(statement, FIGURE_LABELS.cost.filter(label => label.startsWith("total ")), end);
   if (totalCost && rows.revenue && rows.gross && rows.revenue.value - totalCost.value === rows.gross.value) rows.cost = totalCost;
   const figures: BusinessFlowQuarter["figures"] = {};
   const take = (key: FlowMetric, bound: Bound | null) => { if (bound && previous.figures[key]) figures[key] = amountOf(bound, previous.figures[key]!, key); };
   for (const key of ["revenue", "cost", "gross", "operating", "pretax", "net"] as const) take(key, rows[key]);
-  // Lines the statement places after income taxes (equity-method results, noncontrolling interests), by their labels.
   const afterTaxComponents: NonNullable<BusinessFlowQuarter["afterTaxComponents"]> = [];
   for (const c of previous.afterTaxComponents ?? []) {
     const bound = find(statement, [c.name], end, undefined, rows.tax?.row ?? rows.pretax?.row ?? 0, rows.net?.row ?? Infinity);
     if (!bound) return { quarter: null, issues: [`RELEASE_LINE_MISSING:${c.name}`] };
     afterTaxComponents.push({ ...c, amount: amountOf(bound, c.amount, `after-tax:${c.id}`) });
   }
-  // A tax line printed as a negative charge is the same expense: the sign that closes pretax − tax + after-tax lines = net is the one.
   if (rows.tax && figures.pretax && figures.net && previous.figures.tax) {
     const tax = amountOf(rows.tax, previous.figures.tax, "tax"), value = Number(tax.value), net = num(figures.net)!;
     const pretax = num(figures.pretax)! + afterTaxComponents.reduce((n, c) => n + Number(c.amount.value), 0);
@@ -360,7 +318,6 @@ function build(statement: Table, tables: Table[], previous: BusinessFlowQuarter,
   if (previous.figures.gross && !figures.gross && num(figures.revenue) != null && num(figures.cost) != null)
     figures.gross = derived(num(figures.revenue)! - num(figures.cost)!, previous.figures.gross, [figures.revenue!, figures.cost!], "Release revenue − release cost of revenue");
 
-  // Expense lines.
   const expenseComponents: Line[] = [];
   if (previous.incomeModel === "financial") {
     for (const c of previous.expenseComponents ?? []) {
@@ -369,8 +326,6 @@ function build(statement: Table, tables: Table[], previous: BusinessFlowQuarter,
       expenseComponents.push({ ...c, amount: amountOf(bound, c.amount, `expense:${c.id}`) });
     }
   } else if (previous.incomeModel === "standard") {
-    // The statement's own operating expense lines: after gross profit (or revenue), before the total or operating income;
-    // cost of revenue lines listed among them belong to cost, not to operating expenses.
     const from = (rows.gross ?? rows.revenue)?.row ?? statement.headerEnd, to = Math.min(...[rows.operatingTotal?.row, rows.operating?.row].filter((r): r is number => r !== undefined && r > from));
     const known = new Map((previous.expenseComponents ?? []).map(c => [labelKey(c.name), c]));
     const seen = new Map<string, number>();
@@ -403,8 +358,6 @@ function build(statement: Table, tables: Table[], previous: BusinessFlowQuarter,
   }
   if (previous.figures.other && num(figures.pretax) != null && num(figures.operating) != null)
     figures.other = derived(num(figures.pretax)! - num(figures.operating)!, previous.figures.other, [figures.pretax!, figures.operating!], "Release income before income taxes − release operating income (signed other income, net)");
-  // Lines between operating income and income before taxes: the statement's own rows, signed so they close
-  // pretax = operating + Σ line, the way the filings' arithmetic signs them; else one derived total.
   let otherComponents: NonNullable<BusinessFlowQuarter["otherComponents"]> = [];
   if (previous.otherComponents && figures.other) {
     const lines = previous.incomeModel === "standard" || previous.incomeModel === "direct_operating" ? otherLines(statement, rows.operating, rows.pretax, end, Number(figures.other.value) * scale / statement.scale) : null;
@@ -429,7 +382,6 @@ function build(statement: Table, tables: Table[], previous: BusinessFlowQuarter,
   }
   for (const key of Object.keys(previous.figures) as FlowMetric[]) if (!figures[key]) return { quarter: null, issues: [`RELEASE_FIGURE_MISSING:${key}`] };
 
-  // Where the release also shows the previous quarter, every bound line repeats its verified amount.
   for (const key of Object.keys(previous.figures) as FlowMetric[]) {
     const lineage = figures[key]!.lineage?.[0], known = num(previous.figures[key]);
     if (figures[key]!.basis !== "reported" || !lineage || known == null) continue;
@@ -457,20 +409,10 @@ function build(statement: Table, tables: Table[], previous: BusinessFlowQuarter,
   return check.complete ? { quarter, issues: split.issue ? [split.issue] : [] } : { quarter: null, issues: check.reasons.map(r => `RELEASE_${r}`) };
 }
 
-/**
- * The previous quarter's segments and adjustments, found together in one release table and summing to the release's
- * revenue. Rows are bound by the names the filings use (or the abbreviations the release defines). When a name is
- * gone, the prior-quarter column of one contiguous block binds each row back to the verified segment it still equals,
- * within half a printed unit. That block must have one row per segment, the pairing must be the only one, and its
- * current amounts must add up to revenue. An ambiguous pairing, a split or a merge, or a block that does not add up
- * is left unbound and named. A managed-basis reconciling line the release does not print is the difference to reported
- * revenue, stated as such. Segments that cannot be found leave the quarter at whole-company level.
- */
 function releaseSegments(tables: Table[], previous: BusinessFlowQuarter, revenue: FlowAmount, end: string, source: ReleaseSource,
   amountOf: (b: Bound, like: FlowAmount, concept: string) => FlowAmount, derived: (v: number, like: FlowAmount, terms: FlowAmount[], f: string) => FlowAmount, defined: Map<string, string>):
   { segments: BusinessSegment[]; adjustments: NonNullable<BusinessFlowQuarter["revenueAdjustments"]>; issue?: string } {
   const only = previous.segments[0];
-  // One segment that is the whole company carries the release's revenue as it is.
   if (previous.segments.length === 1 && only && (only.id === "reported-company-total" || previous.segmentDisclosure === "single_reportable_segment" || only.revenue?.value === previous.figures.revenue?.value)) {
     return { segments: [{ ...only, revenue: { ...revenue, definition: only.revenue?.definition ?? revenue.definition, comparabilityKey: only.revenue?.comparabilityKey ?? null }, sourceIds: [source.accession] }], adjustments: [] };
   }
@@ -478,8 +420,6 @@ function releaseSegments(tables: Table[], previous: BusinessFlowQuarter, revenue
   const named = (a: string, b: string) => a === b || loose(a) === loose(b) || (!!defined.get(a) && loose(defined.get(a)!) === loose(b));
   const total = Number(revenue.value);
   const foots = (added: number) => Math.abs(added - total) <= Math.max(1, Math.abs(total) * 1e-9);
-  // Names and prior-quarter amounts share one assembly: parts stay between the bound rows, and a reconciling line
-  // the release omits is still the residual. `sum` means the rows were identified and do not add up to revenue.
   const assemble = (table: Table, found: Bound[]): { segments: BusinessSegment[]; adjustments: NonNullable<BusinessFlowQuarter["revenueAdjustments"]> } | "incomplete" | "sum" => {
     const rows = found.map(f => f.row).sort((a, b) => a - b);
     const parts = (s: BusinessSegment, at: Bound) => {
@@ -524,8 +464,6 @@ function releaseSegments(tables: Table[], previous: BusinessFlowQuarter, revenue
   for (const table of tables) {
     for (const found of segmentBounds(table, previous.segments.map(s => s.name), end, named)) {
       const built = assemble(table, found as Bound[]);
-      // Names that add up to revenue are the filing's own split. Old names reprinted under another section
-      // (operating income below the revenue block) do not add up, so the prior-quarter block is still tried.
       if (typeof built !== "string") return built;
     }
     for (const outcome of priorQuarterBlocks(table, previous, end, named, total)) {
@@ -542,12 +480,6 @@ function releaseSegments(tables: Table[], previous: BusinessFlowQuarter, revenue
   return whole(failure ?? "RELEASE_SEGMENTS_NOT_FOUND");
 }
 
-/**
- * Contiguous blocks in one table whose prior-quarter column still adds up to the verified segments. A block is a
- * bind only when it has one row per segment and exactly one pairing within half a printed unit. A different row
- * count that still adds up, this quarter and last, is a split or a merge. The same count with no single pairing
- * is ambiguous. Consolidated total rows break a block; they are not segments.
- */
 function priorQuarterBlocks(table: Table, previous: BusinessFlowQuarter, end: string, named: (a: string, b: string) => boolean, total: number):
   Array<{ kind: "bind"; bounds: Bound[] } | { kind: "issue"; issue: string }> {
   const priorEnd = previous.periodEnd;
@@ -594,7 +526,6 @@ function priorQuarterBlocks(table: Table, previous: BusinessFlowQuarter, end: st
   return outcomes;
 }
 
-/** The only pairing of verified amounts to printed amounts within `tolerance`, or why there is not exactly one. */
 function uniqueAmountAssignment(known: number[], shown: number[], tolerance: number): number[] | "none" | "many" {
   const edges = known.map(amount => shown.flatMap((value, index) => Math.abs(value - amount) <= tolerance ? [index] : []));
   const used = shown.map(() => false), match: number[] = [], first: number[] = [];

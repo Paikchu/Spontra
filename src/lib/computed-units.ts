@@ -1,4 +1,3 @@
-/** Deterministic arithmetic over explicitly typed source values. No labels or assumptions establish a unit. */
 type Expression = { kind: "number"; value: number } | { kind: "name"; value: string } | { kind: "unary"; op: string; value: Expression } | { kind: "binary"; op: string; left: Expression; right: Expression };
 type Dimension = Record<string, number>;
 export type ArithmeticInput = { value: number; unit: string; kind: "fact" | "computed"; material?: { ticker: string; accession: string; version: string } };
@@ -73,14 +72,12 @@ export function arithmeticValueInUnit(input: { value: number; unit: string }, un
   if (!same(from.dimension, to.dimension)) throw new Error(`Incompatible units: ${input.unit} and ${unit}`);
   return input.value * from.scale / to.scale;
 }
-/** Explicit display units are checked against the calculation, never used as evidence for its source units. */
 export function computedDisplayIssue(computed: { value: number; unit: string }, binding: { value: string | null; unit: string | null; text: string }): string | null {
   try {
     const source = arithmeticUnit(computed.unit), expected = computed.value * source.scale;
     if (binding.value === null || !Number.isFinite(Number(binding.value))) return "A computed figure needs its numeric value attribute";
     const declared = arithmeticValueInUnit({ value: Number(binding.value), unit: binding.unit ?? computed.unit }, computed.unit);
     if (Math.abs(declared - computed.value) > Math.max(1e-9, Math.abs(computed.value) * 1e-9)) return `Figure value ${binding.value} ${binding.unit ?? computed.unit} differs from computed ${computed.value} ${computed.unit}`;
-    // In financial tables the scale may sit outside the accounting parentheses, e.g. $(303)m.
     const display = binding.text.replace(/^(\s*[$€£¥]?)\(\s*(\d[\d,]*(?:\.\d+)?)\s*\)(?=\s*(?:[a-z%]|$))/i, "$1-$2").replace(/−/g, "-");
     const match = /(-?\d[\d,]*(?:\.\d+)?)\s*(trillions?|billions?|millions?|thousands?|bn|mn|mm|[mbk])?(?:\b|(?=%))/i.exec(display);
     if (!match) return null;
@@ -104,7 +101,6 @@ export function arithmeticNames(formula: string): string[] {
   const walk = (node: Expression) => { if (node.kind === "name") names.add(node.value); else if (node.kind === "unary") walk(node.value); else if (node.kind === "binary") { walk(node.left); walk(node.right); } };
   walk(parse(formula)); return [...names];
 }
-/** Retained for legacy published-report checks which predate the typed producer contract. */
 export function evaluateArithmetic(formula: string, inputs: Record<string, number>): number {
   const walk = (node: Expression): number => {
     if (node.kind === "number") return node.value;

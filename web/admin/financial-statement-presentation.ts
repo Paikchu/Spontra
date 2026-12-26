@@ -5,7 +5,6 @@ export const STATEMENT_CATEGORY_LABELS: Record<StatementCategory, string> = {
   balance: "资产负债表", income: "利润表", cashflow: "现金流量表", other: "其他报表", notes: "附注",
 };
 
-/** Navigation follows the source's explicit headings, not the concepts or numbers in a table. */
 export function classifyStatementCategory(section: string): StatementCategory {
   const heading = section.trim().replace(/\s+/g, " ");
   if (/^(?:notes?\b|\d{1,2}[.\s:–—-]+\D)/i.test(heading)) return "notes";
@@ -152,7 +151,6 @@ const LABELS: Record<string, string> = {
   "repurchases of common stock": "普通股回购",
 };
 
-/** A display alias only: unknown labels, dates, numeric text and original footnotes remain intact. */
 export function translateStatementLabel(text: string): string {
   const trimmed = text.trim();
   const suffix = trimmed.match(/(\s*\(\d+(?:\s*,\s*\d+)*\))?\s*[:：]?$/)?.[0] ?? "";
@@ -171,8 +169,6 @@ const decoration = (text: string) => /^(?:[$€£¥₹%()]|US\$|C\$|A\$)$/.test(
 const numericText = (text: string) => /^[+\-−]?(?:\(?\s*[$€£¥]?\s*)?\d[\d,.\s]*(?:%|\))?$/.test(text.trim());
 const numericFact = (cell: StatementCell) => cell.facts.some(fact => fact.value !== null && /^[+\-]?\d+(?:\.\d+)?$/.test(fact.value));
 
-/** Width hints for a colgroup, never a rewrite. Currency/sign/spacer cells and every span stay
- * in the rendered table. A dash is data; it must never be mistaken for an empty spacer. */
 export function statementColumnLayout(table: StatementTable): StatementColumnLayout[] {
   const count = Math.max(table.columns, ...table.rows.flatMap(row => row.cells.map(cell => cell.column + cell.colSpan)), 0);
   const evidence = Array.from({ length: count }, () => ({ data: false, decoration: false, text: false, label: false }));
@@ -184,7 +180,6 @@ export function statementColumnLayout(table: StatementTable): StatementColumnLay
       const label = cell === firstContent && !!text && !number && !decoration(text);
       if (label) evidence[cell.column].label = true;
       if (cell.colSpan > 1) {
-        // A merged amount can occupy any of these columns. Keep full width for all of them.
         if (number) for (let column = cell.column; column < cell.column + cell.colSpan; column++) evidence[column].data = true;
         continue;
       }
@@ -205,20 +200,15 @@ function translatedUnitCaption(caption: string): string {
   const magnitude = magnitudes[parsed[2].toLowerCase()];
   const statedCurrency = parsed[3] || (parsed[1]?.toLowerCase() === "amounts" ? "" : parsed[1]) || "";
   if (/^dollars$/i.test(statedCurrency)) return caption;
-  // A currency symbol stays a symbol: $ and ¥ alone do not identify one currency.
   const currency = /^(?:USD|U\.?S\.?\s+dollars)$/i.test(statedCurrency) ? "美元"
     : statedCurrency ? ` ${statedCurrency}` : "";
   const exception = parsed[4] ? /^shares?\s+and/i.test(parsed[4]) ? "，股份数量及每股数据除外" : "，每股数据除外" : "";
   return `单位：${magnitude}${currency}${exception}`;
 }
 
-/** Translate only units explicitly stated in the heading. Original wording remains in the
- * table's precedingText; XBRL facts and untagged original amounts are never converted here. */
 export function statementUnitCaption(table: StatementTable): string | null {
   const candidates = [table.precedingText, ...table.rows.slice(0, 8).map(statementRowText)];
   for (const text of candidates) {
-    // Retain a qualified currency phrase even when we cannot translate it. Matching only the
-    // suffix "dollars in millions" would lose "Canadian" (or another issuer-stated currency).
     const match = text.match(/(?:[$€£¥]\s*|\b(?:(?:amounts|USD|(?:[A-Za-z][A-Za-z.]*\s+){0,3}dollars)\s+)?)in\s+(?:thousands|millions|billions)(?:\s+of\s+(?:[A-Za-z][A-Za-z.]*\s+){0,3}dollars)?(?:\s*,?\s*except\s+[^.;)\n]{1,100})?/i);
     if (match) return translatedUnitCaption(match[0].trim());
   }

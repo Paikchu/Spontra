@@ -14,10 +14,6 @@ export type GuardrailRow = {
   updated_at: string;
 };
 
-/**
- * SQLite persistence adapter for `UserAgent` guardrails and event cooldowns.
- * Reads existing `user_risk_guardrails` and `user_event_cooldowns` tables directly on cold boot.
- */
 export class UserAgentStore {
   constructor(private readonly db: () => SqlStorage) {}
 

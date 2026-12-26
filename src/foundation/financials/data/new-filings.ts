@@ -10,7 +10,6 @@ import { SEC_DOCUMENT_MAX_BYTES } from '../runtime/limits.ts';
 import type { MaterialSnapshot } from '../../filing-material/contract.ts';
 import { materialTables, noteLabels, READ_NOTE_VERSION, readWithNote, recheckPositions, type RejectedNote, type NoteModel, type NoteOutcome, type ReadNote } from './read-note.ts';
 
-/** A filing collection has not read yet, from discovery's listing and the filing index. */
 export type NewFiling = { accession: string; form: string; filedAt: string; reportDate: string | null; url: string };
 const DAY = 86_400_000;
 const periodic = (form: string) => /^(?:10-[QK]|20-F|40-F)(?:\/A)?$/.test(form);
@@ -24,15 +23,7 @@ const replacesRelease = (filing: NewFiling, quarter: BusinessFlowQuarter) => {
     && filing.reportDate === quarter.periodEnd && filing.filedAt >= published.slice(0, 10);
 };
 
-/**
- * The filings that may report a quarter after the newest published one, oldest first, or null before discovery has listed them.
- * Only unresolved releases and 10-Qs get a one-time deterministic check on a future collection.
- * Before the newest quarter has ended 70 days, only a quarterly report
- * replacing an earnings release can add to it. A 10-Q or 10-K for the announced period can arrive the same day.
- */
 export async function newFilings(db: D1Database, ticker: string, cik: string, newest: BusinessFlowQuarter): Promise<NewFiling[] | null> {
-  // Discovery's own listing, not the reports index (sec_filings): a data-only issuer has no reports index, and the
-  // index is written after collection starts. Null while discovery has not recorded the listing's details.
   const listed = await db.prepare("SELECT json_extract(payload, '$.collected') collected FROM sec_cache WHERE cache_key = ?").bind(discoveryStateKey(ticker)).first<{ collected: string | null }>();
   if (!listed?.collected) return null;
   let filings: CollectableFiling[] = [];
@@ -56,19 +47,11 @@ export async function issuerHistory(db: D1Database, cik: string, ticker: string)
   try { return row ? historyForIssuer(JSON.parse(row.payload), cik, ticker)?.quarters ?? [] : []; } catch { return []; }
 }
 
-/**
- * Reads one new filing with its read note and keeps the note, so an unresolved result cannot spend model budget again, with
- * the problems of every note turned down on the way. A note the model could not make reconcile is kept as unresolved; a spent daily budget keeps
- * nothing, so the filing is read when budget is back. The previous note of the same kind of filing (an earnings release
- * or a periodic report) is offered for reuse.
- */
 export async function readNewFiling(db: D1Database, reader: SecReader, model: NoteModel, filing: NewFiling,
   issuer: { cik: string; ticker: string; published: BusinessFlowQuarter[]; history: RevenueHistoryQuarter[] }, reserve: () => Promise<boolean>): Promise<NoteOutcome> {
   if (!reader.material) throw new Error('FILING_MATERIAL_READER_REQUIRED');
   const material = await reader.material({ ...filing, cik: issuer.cik });
   const text = material.blocks.flatMap(block => block.kind !== 'code' && block.range ? [block.readingText ?? block.text ?? ''] : []).join('\n\n');
-  // The note reader searches for a quarter after its baseline. For a formal filing use the preceding quarter,
-  // so the announcement cannot hide the report date or serve as its own historical comparison.
   const newest = issuer.published[0];
   const replacing = newest && replacesRelease(filing, newest);
   const context = { tables: materialTables(material), text,
@@ -78,8 +61,6 @@ export async function readNewFiling(db: D1Database, reader: SecReader, model: No
   const priorFailure = await db.prepare(`SELECT rejected_json, issues_json FROM filing_read_notes
     WHERE cik=? AND accession=? AND version=? AND status='unresolved'`)
     .bind(issuer.cik, filing.accession, READ_NOTE_VERSION).first<{ rejected_json: string; issues_json: string }>();
-  // This path is reached only on normal collection. A failed filing never spends
-  // another model call just because our deterministic checks have improved.
   let outcome = await readFormalQuarter(reader, material, filing, issuer, !!replacing);
   if (priorFailure) {
     const rejected = savedArray(priorFailure.rejected_json).filter((r): r is RejectedNote =>
@@ -109,7 +90,6 @@ export async function readNewFiling(db: D1Database, reader: SecReader, model: No
       outcome.quarter = null;
     } else outcome.replaces = true;
   }
-  // A filing that prints no published amount anywhere (a 6-K notice) or whose note dates no newer quarter reports none.
   const status = outcome.quarter ? 'read' : outcome.nothing || (outcome.note && !outcome.note.period) ? 'no-quarter' : 'unresolved';
   const issues = outcome.nothing ? ['no table of the filing prints an already published amount'] : outcome.issues;
   await db.prepare(`INSERT INTO filing_read_notes (accession,cik,ticker,form,version,status,period_end,route,attempts,note_json,labels_json,quarter_json,issues_json,rejected_json,updated_at)
@@ -129,8 +109,6 @@ function savedArray(json: string): unknown[] {
   } catch { return []; }
 }
 
-/** A verified quarterly instance takes precedence over an inferred table layout.
- * The adjacent period and the existing publication checks remain mandatory. */
 async function readFormalQuarter(reader: SecReader, material: MaterialSnapshot, filing: NewFiling,
   issuer: { cik: string; ticker: string; published: BusinessFlowQuarter[] }, replacing: boolean): Promise<NoteOutcome | null> {
   if (filing.form !== '10-Q' || !filing.reportDate || !reader.archived) return null;

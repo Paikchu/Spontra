@@ -26,7 +26,6 @@ export type PublicSecFiling = {
   summary: SecFilingSummary | null;
   analysisStatus: PublicAnalysisStatus;
   reportVersion: string | null;
-  /** New v2 ResearchAgent Markdown publication ID when analyzed. */
   publicationId?: string | null;
   publicationTitle?: string | null;
   publicationSummary?: string | null;

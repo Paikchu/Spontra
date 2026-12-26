@@ -1,4 +1,3 @@
-/** A stable 112-bit content hash. The shared runtime has no platform crypto, and ids only need to be unique within a document. */
 export function contentHash(text: string): string {
   const round = (seed: number) => {
     let h1 = 0xdeadbeef ^ seed, h2 = 0x41c6ce57 ^ seed;

@@ -1,22 +1,16 @@
 import type { EventMessage } from "./messages.ts";
 import type { PipelineEvent } from "./registry.ts";
 
-/** Who caused the event; null where the write was not itself a task run. */
 export type OutboxEvent = PipelineEvent & { causeId?: string | null };
 type OutboxRow = { id: string; type: string; ticker: string; cik: string | null; task: string | null; detail: string | null; cause_id: string | null; created_at: string };
 
 const COLUMNS = "id, type, ticker, cik, task, detail, cause_id, created_at";
 
-/**
- * The event as one statement, for the same `db.batch` as the write it reports: both commit or neither does. A
- * `guard` makes the insert conditional on the batch's own write having taken effect (an SQL boolean expression).
- */
 export function outboxStatement(db: D1Database, event: OutboxEvent, at = new Date().toISOString(), guard?: { sql: string; binds: unknown[] }): D1PreparedStatement {
   const { sql, values } = outboxInsert(event, at, guard);
   return db.prepare(sql).bind(...values);
 }
 
-/** The same insert as SQL and values, for repositories that build statements through their own D1 wrapper. */
 export function outboxInsert(event: OutboxEvent, at = new Date().toISOString(), guard?: { sql: string; binds: unknown[] }): { sql: string; values: unknown[] } {
   const values = [crypto.randomUUID(), event.type, event.ticker, event.cik ?? null, event.task ?? null,
     event.detail ? JSON.stringify(event.detail) : null, event.causeId ?? null, at];
@@ -25,7 +19,6 @@ export function outboxInsert(event: OutboxEvent, at = new Date().toISOString(), 
     : { sql: `INSERT INTO pipeline_outbox (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, values };
 }
 
-/** One insert keeps a publication's companion events under the same write guard, including SQLite changes(). */
 export function outboxInsertMany(events: readonly [OutboxEvent, ...OutboxEvent[]], at: string, guard?: { sql: string; binds: unknown[] }): { sql: string; values: unknown[] } {
   const values: unknown[] = [];
   const rows = events.map(event => {
@@ -41,11 +34,6 @@ const message = (row: OutboxRow): EventMessage => ({
   cik: row.cik, task: row.task as EventMessage["task"], detail: row.detail ? JSON.parse(row.detail) as EventMessage["detail"] : null, at: row.created_at,
 });
 
-/**
- * Sends what the outbox holds to the events queue, oldest first, and deletes it once the queue has it. Called right
- * after a write, and at the start of every Cron and queue invocation, so an event left by a run that died between
- * its commit and this send goes out on the next invocation. A row sent twice is harmless: subscribers are idempotent.
- */
 export async function flushOutbox(env: { DB?: D1Database; PIPELINE_EVENTS?: Queue<EventMessage> }): Promise<number> {
   if (!env.DB || !env.PIPELINE_EVENTS) return 0;
   let sent = 0;
@@ -60,7 +48,6 @@ export async function flushOutbox(env: { DB?: D1Database; PIPELINE_EVENTS?: Queu
   return sent;
 }
 
-/** Writes events on their own, for producers whose data write is not a D1 batch they control (admin requests). */
 export async function emit(env: { DB?: D1Database; PIPELINE_EVENTS?: Queue<EventMessage> }, events: OutboxEvent[]): Promise<void> {
   if (!env.DB || !events.length) return;
   const at = new Date().toISOString();

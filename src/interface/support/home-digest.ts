@@ -82,15 +82,10 @@ function pointsOf(flow: PublicBusinessFlow | null, history: RevenueHistory | nul
   return [...byEnd.values()].sort((a, b) => a.periodEnd.localeCompare(b.periodEnd));
 }
 
-/** The whitelist as the admin keeps it: the companies switched on, and nothing a deployment lists. */
 function dataTickers(rows: Array<{ ticker: string; enabled: number }>): Set<string> {
   return new Set(rows.filter(row => row.enabled).map(row => canonicalTicker(row.ticker)).filter(ticker => TICKER_PATTERN.test(ticker)));
 }
 
-/**
- * Covered companies for the public homepage, from publications already stored.
- * Read-only: no model call, no SEC fetch, no write.
- */
 export async function readHomeDigest(db: D1Database, now = new Date()): Promise<HomeDigest> {
   const [publications, histories, issuers, settings, focus, named] = await Promise.all([
     db.prepare(`SELECT v.ticker ticker, v.cik cik, v.payload_json payload, v.published_at publishedAt

@@ -1,5 +1,3 @@
-/* Horizontal-strip vertical list for AI model suppliers and built-in platform models. */
-
 .am-providers-wrap {
   container: am-providers / inline-size;
   min-inline-size: 0;
@@ -169,7 +167,6 @@
   min-inline-size: 0;
 }
 
-/* Medium containers (42rem - 64rem): crisp compact two-tier horizontal strip. */
 @container am-providers (inline-size >= 42rem) and (inline-size < 64rem) {
   .am-provider-row {
     grid-template-columns: minmax(0, 1.55fr) minmax(0, 1.15fr) minmax(0, 0.7fr);
@@ -213,7 +210,6 @@
   }
 }
 
-/* Wide containers (>= 64rem): single horizontal bar per supplier with subgrid column alignment. */
 @container am-providers (inline-size >= 64rem) {
   .am-providers-grid {
     grid-template-columns:
@@ -228,7 +224,6 @@
   .am-provider-head {
     grid-column: 1 / -1;
     display: grid;
-    /* Same-cascade fallback before subgrid. */
     grid-template-columns:
       minmax(13rem, 1.28fr)
       minmax(14.5rem, 1.46fr)
@@ -303,7 +298,6 @@
   }
 }
 
-/* Platform built-in models: matching horizontal strip rows. */
 .am-platform-wrap {
   container: am-platform / inline-size;
   min-inline-size: 0;

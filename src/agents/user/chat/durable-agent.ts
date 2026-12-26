@@ -144,6 +144,9 @@ type PiAssistantLike = {
   usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
 };
 
+type ProactiveEvent<Kind extends UserProactiveEventInput["kind"]> = Extract<UserProactiveEventInput, { kind: Kind }>;
+type BriefingDelivery = { accepted: boolean; briefingId?: string; threadItemId?: string };
+
 const GUARDRAIL_COOLDOWN_MS = 6 * 60 * 60_000;
 const PROACTIVE_REPORT_COOLDOWN_MS = 12 * 60 * 60_000;
 const MACRO_SIGNAL_PERSIST_COOLDOWN_MS = 72 * 60 * 60_000;
@@ -194,10 +197,6 @@ function encodeSse(event: UserAgentSseEvent): string {
   return `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
 }
 
-/**
- * Per-user persistent financial companion Durable Object (`1 user sub = 1 UserAgent DO = 1 PiHarness thread`).
- * Shares the exact same `Agent` + `PiHarness` + `AI_TOOLS` architecture as backend research agents.
- */
 export class UserAgent extends Agent<Env> {
   private readonly registry = createRegistry();
   private piRegistry: ReturnType<typeof piModels> | null = null;
@@ -314,6 +313,7 @@ export class UserAgent extends Agent<Env> {
         category TEXT NOT NULL,
         last_fired_at TEXT NOT NULL
       )`);
+      initializeRequestMeter(sql);
       this.tablesReady = true;
     }
     return sql;
@@ -383,11 +383,7 @@ export class UserAgent extends Agent<Env> {
       cutoff30d,
       cutoff90d,
     );
-    try {
-      this.db().exec("DELETE FROM pi_request_meter WHERE at < ?", cutoff90dMs);
-    } catch {
-      // pi_request_meter is initialized lazily on first model mount.
-    }
+    this.db().exec("DELETE FROM pi_request_meter WHERE at < ?", cutoff90dMs);
     this.db().exec(
       `DELETE FROM user_thread_items WHERE created_at < ? AND seq < COALESCE((SELECT seq FROM user_thread_items ORDER BY seq DESC LIMIT 1 OFFSET 300), 0)`,
       cutoff180d,
@@ -606,7 +602,6 @@ export class UserAgent extends Agent<Env> {
     }
     if (!this.gatedModels.has(this.piRegistry)) {
       this.gatedModels.add(this.piRegistry);
-      initializeRequestMeter(this.db());
       installProviderRequestGate(this.piRegistry, async () => {
         const opId = this.currentTurnOpId ?? this.readMeta()?.active_operation_id ?? `ua_${Date.now()}`;
         const attempt = `${opId}:${Date.now()}:${crypto.randomUUID().slice(0, 6)}`;
@@ -807,11 +802,11 @@ ${macroContextBlock}${proactiveBlock}
           afterResponse: async (message: PiAssistantLike) => {
             const run = this.currentTurnOpId ? this.activeRuns.get(this.currentTurnOpId) : undefined;
             if (!run) return;
-            const u = message?.usage ?? {};
-            const input = u.input ?? 0;
-            const cached = u.cacheRead ?? 0;
-            const cacheWrite = u.cacheWrite ?? 0;
-            const output = u.output ?? 0;
+            const usage = message?.usage ?? {};
+            const input = usage.input ?? 0;
+            const cached = usage.cacheRead ?? 0;
+            const cacheWrite = usage.cacheWrite ?? 0;
+            const output = usage.output ?? 0;
             const durationMs = Math.max(0, Date.now() - Date.parse(run.startedAt));
             await recordAiUsage(
               this.analysisEnv,
@@ -922,21 +917,21 @@ ${macroContextBlock}${proactiveBlock}
       ? [
           {
             bubbleId: "welcome_1",
-            text: "你好，我是 **Spontra**。你的持仓只读通道和全站投研库已经连好，我会在这条唯一对话流里持续跟踪你的组合风险与关注标的。",
+            text: "你好，我是 **Spontra**。你可以在这里查看已发布的研究报告，也可以用只读持仓快照检查组合风险。",
           },
           {
             bubbleId: "welcome_2",
-            text: "你可以直接问我任何**公司财报、估值、宏观行业或实时行情**，也可以让我做**调仓前后压测推演**、帮你设定**个人风控红线**。",
+            text: "你可以问我某份财报对持仓的影响，也可以让我**模拟调仓**或帮你设定**个人风控红线**。",
           },
         ]
       : [
           {
             bubbleId: "welcome_1",
-            text: "你好，我是 **Spontra**，你的专属金融投研助手。你可以随时在这里聊任何**美股公司财报、估值区间、宏观利率、行业格局或实时财经动态**。",
+            text: "你好，我是 **Spontra**。你可以问我上市公司如何赚钱、最新财报有哪些变化，或利率变动会怎样影响行业。",
           },
           {
             bubbleId: "welcome_2",
-            text: "你关注的自选股一旦发布新的深度财报或估值更新，我也会把简报放到页面最上方，避免你离线错过。",
+            text: "自选股有新的财报分析或公司业务报告时，你可以在主页简报里查看。",
           },
         ];
 
@@ -953,7 +948,6 @@ ${macroContextBlock}${proactiveBlock}
       createdAt: nowIso,
     });
 
-    // If user has portfolio access and a cached portfolio exists, seed an initial concise top briefing immediately.
     if (caller.hasPortfolioAccess) {
       const { readPortfolioDashboard } = await import("../portfolio-risk/index.ts");
       const dashboard = await readPortfolioDashboard(this.analysisEnv, {
@@ -1018,6 +1012,56 @@ ${macroContextBlock}${proactiveBlock}
     return run;
   }
 
+  private async tryStreamDraftBubbles(
+    session: ReturnType<PiHarness["session"]>,
+    operationId: string,
+    emit: (event: UserAgentSseEvent) => void,
+  ) {
+    let lastDraft = "";
+    let emittedBubbleCount = 0;
+    const watch = await session.watch({ min: 4, max: 10 }, BACKGROUND_CONTEXT).catch(() => null);
+    if (!watch) return null;
+    try {
+      watch.start(async (call) => {
+        if (call.kind !== "value") return;
+        if (this.currentTurnOpId !== operationId) return;
+        const liveDoc = call.value.docs?.["pi.live"] as
+          | { generation?: { operationId?: string; message?: unknown } }
+          | undefined;
+        if (liveDoc?.generation?.operationId && liveDoc.generation.operationId !== operationId) {
+          return;
+        }
+        const liveText = extractAssistantText(liveDoc?.generation?.message);
+        if (liveText && liveText !== lastDraft) {
+          lastDraft = liveText;
+          const cleanedLive = stripTrailingPartialBubbleMarker(liveText);
+          const partialBubbles = splitIntoDotsBubbles(cleanedLive, `live_${operationId.slice(0, 6)}`);
+          if (!partialBubbles.length) return;
+          const startIdx =
+            partialBubbles.length > emittedBubbleCount
+              ? Math.max(0, emittedBubbleCount - 1)
+              : partialBubbles.length - 1;
+          emittedBubbleCount = partialBubbles.length;
+          for (let i = startIdx; i < partialBubbles.length; i++) {
+            const bubble = partialBubbles[i];
+            if (!bubble) continue;
+            emit({
+              type: "bubble_delta",
+              operationId,
+              bubbleIndex: i,
+              bubbleId: bubble.bubbleId,
+              text: bubble.text,
+            });
+          }
+        }
+      });
+      return watch;
+    } catch {
+      await watch.stop().catch(() => undefined);
+      return null;
+    }
+  }
+
   private async runPiTurn(input: {
     caller?: UserAgentCallerContext;
     operationId: string;
@@ -1073,51 +1117,9 @@ ${macroContextBlock}${proactiveBlock}
     this.db().exec("UPDATE user_thread_meta SET active_operation_id = ? WHERE k = 1", input.operationId);
 
     const session = this.piHarness.session(ROOT_SESSION);
-    let activeWatch: { stop(): Promise<unknown> } | null = null;
-
-    if (input.emit) {
-      let lastDraft = "";
-      let emittedBubbleCount = 0;
-      try {
-        const watch = await session.watch({ min: 4, max: 10 }, BACKGROUND_CONTEXT);
-        activeWatch = watch;
-        watch.start(async (call) => {
-          if (call.kind !== "value") return;
-          if (this.currentTurnOpId !== input.operationId) return;
-          const liveDoc = call.value.docs?.["pi.live"] as
-            | { generation?: { operationId?: string; message?: unknown } }
-            | undefined;
-          if (liveDoc?.generation?.operationId && liveDoc.generation.operationId !== input.operationId) {
-            return;
-          }
-          const liveText = extractAssistantText(liveDoc?.generation?.message);
-          if (liveText && liveText !== lastDraft) {
-            lastDraft = liveText;
-            const cleanedLive = stripTrailingPartialBubbleMarker(liveText);
-            const partialBubbles = splitIntoDotsBubbles(cleanedLive, `live_${input.operationId.slice(0, 6)}`);
-            if (!partialBubbles.length) return;
-            const startIdx =
-              partialBubbles.length > emittedBubbleCount
-                ? Math.max(0, emittedBubbleCount - 1)
-                : partialBubbles.length - 1;
-            emittedBubbleCount = partialBubbles.length;
-            for (let i = startIdx; i < partialBubbles.length; i++) {
-              const bubble = partialBubbles[i];
-              if (!bubble) continue;
-              input.emit?.({
-                type: "bubble_delta",
-                operationId: input.operationId,
-                bubbleIndex: i,
-                bubbleId: bubble.bubbleId,
-                text: bubble.text,
-              });
-            }
-          }
-        });
-      } catch {
-        // Live watch is best-effort streaming UX; authoritative completion comes from session.wait().
-      }
-    }
+    const activeWatch = input.emit
+      ? await this.tryStreamDraftBubbles(session, input.operationId, input.emit)
+      : null;
 
     const timeoutCtrl = new AbortController();
     const timer = setTimeout(() => {
@@ -1192,7 +1194,7 @@ ${macroContextBlock}${proactiveBlock}
         case "portfolio_snapshot":
           return "[用户附加动作：请先读取最新持仓快照并结合仓位分析]";
         case "ticker":
-          return `[用户附加标的：${a.ticker ?? a.label}，请查阅该标的最新站内估值与财报数据]`;
+          return `[用户附加标的：${a.ticker ?? a.label}，请查阅该标的已发布的公司业务报告和财报分析]`;
         case "rebalance_request":
           return `[用户附加动作：请调用 simulate_position_change 进行调仓前后风控推演${a.ticker ? `（涉及 ${a.ticker}）` : ""}]`;
         case "guardrail_review":
@@ -1282,8 +1284,6 @@ ${macroContextBlock}${proactiveBlock}
       }).catch(() => undefined);
     }
   }
-
-  // MARK: - Typed RPC Methods (called by Worker / profile-router / events)
 
   async readState(
     caller: UserAgentCallerContext,
@@ -1451,256 +1451,278 @@ ${macroContextBlock}${proactiveBlock}
   async ingestProactiveEvent(
     caller: UserAgentCallerContext,
     event: UserProactiveEventInput,
-  ): Promise<{ accepted: boolean; briefingId?: string; threadItemId?: string }> {
+  ): Promise<BriefingDelivery> {
     this.syncMeta(caller);
     await this.userHashFor(caller.userId);
     const nowIso = new Date().toISOString();
+    switch (event.kind) {
+      case "portfolio_sync":
+        return this.handlePortfolioSync(caller, event, nowIso);
+      case "macro_sync":
+        return this.handleMacroSync(event, nowIso);
+      case "macro_signal":
+        return this.handleMacroSignal(caller, event, nowIso);
+      case "research_published":
+      case "filing_published":
+        return this.handlePublishedReport(caller, event, nowIso);
+    }
+  }
 
-    if (event.kind === "portfolio_sync") {
-      if (!caller.hasPortfolioAccess) return { accepted: false };
-      const meta = this.readMeta();
-      if (meta?.last_portfolio_hash === event.payloadHash) {
-        return { accepted: false };
-      }
-      this.db().exec(
-        "UPDATE user_thread_meta SET last_portfolio_hash = ?, updated_at = ? WHERE k = 1",
-        event.payloadHash,
-        nowIso,
-      );
-      const { readPortfolioDashboard } = await import("../portfolio-risk/index.ts");
-      const dashboard = await readPortfolioDashboard(this.analysisEnv, {
-        waitUntil: (p) => this.ctx.waitUntil(p),
-      })
-        .then((r) => r.dashboard)
-        .catch(() => null);
-      if (!dashboard) return { accepted: false };
+  private async handlePortfolioSync(
+    caller: UserAgentCallerContext,
+    event: ProactiveEvent<"portfolio_sync">,
+    nowIso: string,
+  ): Promise<BriefingDelivery> {
+    if (!caller.hasPortfolioAccess) return { accepted: false };
+    const meta = this.readMeta();
+    if (meta?.last_portfolio_hash === event.payloadHash) {
+      return { accepted: false };
+    }
+    this.db().exec(
+      "UPDATE user_thread_meta SET last_portfolio_hash = ?, updated_at = ? WHERE k = 1",
+      event.payloadHash,
+      nowIso,
+    );
+    const { readPortfolioDashboard } = await import("../portfolio-risk/index.ts");
+    const dashboard = await readPortfolioDashboard(this.analysisEnv, {
+      waitUntil: (p) => this.ctx.waitUntil(p),
+    })
+      .then((r) => r.dashboard)
+      .catch(() => null);
+    if (!dashboard) return { accepted: false };
 
-      const guardrails = this.listGuardrails();
-      const newlyBreached = evaluateAndPersistGuardrails(
-        this.store,
-        guardrails,
-        evaluateRiskGuardrails(dashboard.snapshot, guardrails),
-        GUARDRAIL_COOLDOWN_MS,
-        nowIso,
-      );
+    const guardrails = this.listGuardrails();
+    const newlyBreached = evaluateAndPersistGuardrails(
+      this.store,
+      guardrails,
+      evaluateRiskGuardrails(dashboard.snapshot, guardrails),
+      GUARDRAIL_COOLDOWN_MS,
+      nowIso,
+    );
 
-      const brokenBroker = dashboard.connections.find((c) => c.disabled);
-      const brokerAlertKey = brokenBroker ? `broker-disabled:${brokenBroker.connectionId}` : null;
-      const shouldAlertBroker =
-        Boolean(brokerAlertKey) && !this.isOnCooldown(brokerAlertKey!, GUARDRAIL_COOLDOWN_MS);
+    const brokenBroker = dashboard.connections.find((c) => c.disabled);
+    const brokerAlertKey = brokenBroker ? `broker-disabled:${brokenBroker.connectionId}` : null;
+    const shouldAlertBroker =
+      Boolean(brokerAlertKey) && !this.isOnCooldown(brokerAlertKey!, GUARDRAIL_COOLDOWN_MS);
 
-      if (!newlyBreached.length && !shouldAlertBroker) {
-        return { accepted: false };
-      }
+    if (!newlyBreached.length && !shouldAlertBroker) {
+      return { accepted: false };
+    }
 
-      if (shouldAlertBroker && brokenBroker && brokerAlertKey) {
-        this.markCooldown(brokerAlertKey, "portfolio_risk", nowIso);
-        const item = this.insertItem({
-          itemId: `msg_${crypto.randomUUID().slice(0, 12)}`,
-          clientMessageId: null,
-          role: "assistant",
-          origin: "proactive_event",
-          status: "completed",
-          bubbles: [
-            {
-              bubbleId: `b_${crypto.randomUUID().slice(0, 8)}`,
-              text: `监测到你的 **${brokenBroker.brokerageName}** 只读连接已停用，我暂时无法同步该账户最新仓位。`,
-            },
-          ],
-          cards: [
-            {
-              kind: "brokerage_status",
-              cardId: `broker_${crypto.randomUUID().slice(0, 8)}`,
-              brokerageName: brokenBroker.brokerageName,
-              status: "disconnected",
-              title: brokenBroker.brokerageName,
-              subtitle: "重新登录授权以恢复实时仓位监控与风控红线检测。",
-              actionLabel: "前往持仓页查看",
-              actionKind: "open_portfolio",
-            },
-          ],
-          toolSteps: [],
-          attachments: [],
-          createdAt: nowIso,
-        });
-        const briefing = this.insertBriefingIfNew({
-          eventKey: `${brokerAlertKey}:${nowIso.slice(0, 13)}`,
-          category: "portfolio_risk",
-          severity: "high",
-          title: `${brokenBroker.brokerageName} 连接已停用`,
-          summary: "券商只读授权已失效，请重新连接以恢复仓位风控同步。",
-          ticker: null,
-          target: { kind: "thread_item", threadItemId: item.itemId },
-          threadItemId: item.itemId,
-          createdAt: nowIso,
-        });
-        return { accepted: true, briefingId: briefing?.briefingId, threadItemId: item.itemId };
-      }
-
-      // Guardrail breach -> run proactive user-briefing via PiHarness to push Dots bubbles + rebalance simulation card.
-      const breachSummary = newlyBreached.map((b) => `- ${b.rule.label}：${b.detail}`).join("\n");
-      const opId = `proactive_gr_${crypto.randomUUID().slice(0, 12)}`;
-      const prompt = `[系统事件：持仓风控红线首次触发]
-以下个人风控红线刚刚触发：
-${breachSummary}
-
-请立即调用 \`get_portfolio_snapshot\` 核对实盘持仓，并针对触发项调用 \`simulate_position_change\` 给出一套具体可执行（只读建议）的降风险调仓推演方案，最后用 2–3 条 Dots 短气泡简明告知用户风险与可选操作。`;
-
-      const run = await this.runPiTurn({
-        operationId: opId,
-        kind: "user-briefing",
-        prompt,
-        entryKind: "spontra.guardrail_breach",
-        entryData: { eventKey: event.eventKey, breachedRuleIds: newlyBreached.map((b) => b.rule.ruleId) },
-      });
-
-      const bubbles = run.text
-        ? splitIntoDotsBubbles(run.text, `pr_${opId.slice(-6)}`)
-        : [
-            {
-              bubbleId: `pr_${opId.slice(-6)}_1`,
-              text: `**风控红线触发提醒**\n${breachSummary}`,
-            },
-          ];
-
+    if (shouldAlertBroker && brokenBroker && brokerAlertKey) {
+      this.markCooldown(brokerAlertKey, "portfolio_risk", nowIso);
       const item = this.insertItem({
         itemId: `msg_${crypto.randomUUID().slice(0, 12)}`,
         clientMessageId: null,
         role: "assistant",
         origin: "proactive_event",
-        status: run.status,
-        bubbles,
-        cards: run.cards,
-        toolSteps: run.toolSteps,
-        attachments: [],
-        createdAt: new Date().toISOString(),
-      });
-
-      const firstBreach = newlyBreached[0]!;
-      const briefing = this.insertBriefingIfNew({
-        eventKey: `${event.eventKey}:${firstBreach.rule.ruleId}`,
-        category: "guardrail_breach",
-        severity: "high",
-        title: `红线预警 · ${firstBreach.rule.label}`,
-        summary: newlyBreached.map((b) => b.detail).join("；").slice(0, 220),
-        ticker: firstBreach.rule.ticker,
-        target: { kind: "thread_item", threadItemId: item.itemId },
-        threadItemId: item.itemId,
-        createdAt: item.createdAt,
-      });
-
-      return { accepted: true, briefingId: briefing?.briefingId, threadItemId: item.itemId };
-    }
-
-    if (event.kind === "macro_sync") {
-      if (this.hasCooldownRecord(event.eventKey)) {
-        return { accepted: false };
-      }
-      this.markCooldown(event.eventKey, "macro_sync", nowIso);
-      const gr = this.evaluateAndNotifyMacroGuardrails(event.valuationPack, nowIso);
-      return {
-        accepted: gr.triggered,
-        ...(gr.briefingId ? { briefingId: gr.briefingId } : {}),
-        ...(gr.threadItemId ? { threadItemId: gr.threadItemId } : {}),
-      };
-    }
-
-    if (event.kind === "macro_signal") {
-      const { signal } = event;
-      const {
-        hydrateMacroValuationPack,
-        readLatestMacroSnapshotRecord,
-      } = await import("../../../foundation/macro/index.ts");
-      const { buildMacroSignalDedupKeys, buildPersonalizedMacroSignalDelivery } = await import("./macro-impact.ts");
-      const dedup = buildMacroSignalDedupKeys(signal, event.asOf);
-      let resolvedPack = event.valuationPack
-        ? hydrateMacroValuationPack({ pack: event.valuationPack, asOf: event.asOf })
-        : null;
-      if (!resolvedPack && this.analysisEnv.DB) {
-        const latestSnap = await readLatestMacroSnapshotRecord(this.analysisEnv.DB).catch(() => null);
-        if (latestSnap) {
-          resolvedPack = hydrateMacroValuationPack({
-            pack: latestSnap.valuationPack,
-            summary: latestSnap.summary,
-            asOf: latestSnap.asOf,
-          });
-        }
-      }
-
-      // Always evaluate user's personal macro guardrails even if the global signal card is deduplicated or on cooldown.
-      const grResult = this.evaluateAndNotifyMacroGuardrails(resolvedPack, nowIso);
-
-      if (
-        this.hasCooldownRecord(dedup.asOfDeliveryKey)
-        || this.hasCooldownRecord(event.eventKey)
-        || this.isOnCooldown(dedup.eventKey, PROACTIVE_REPORT_COOLDOWN_MS)
-      ) {
-        return {
-          accepted: grResult.triggered,
-          ...(grResult.briefingId ? { briefingId: grResult.briefingId } : {}),
-          ...(grResult.threadItemId ? { threadItemId: grResult.threadItemId } : {}),
-        };
-      }
-      if (!dedup.isFreshTransition && this.isOnCooldown(dedup.cooldownKey, MACRO_SIGNAL_PERSIST_COOLDOWN_MS)) {
-        return {
-          accepted: grResult.triggered,
-          ...(grResult.briefingId ? { briefingId: grResult.briefingId } : {}),
-          ...(grResult.threadItemId ? { threadItemId: grResult.threadItemId } : {}),
-        };
-      }
-
-      this.markCooldown(dedup.asOfDeliveryKey, "macro_signal", nowIso);
-      this.markCooldown(dedup.eventKey, "macro_signal", nowIso);
-      if (event.eventKey !== dedup.eventKey) {
-        this.markCooldown(event.eventKey, "macro_signal", nowIso);
-      }
-      this.markCooldown(dedup.cooldownKey, "macro_signal", nowIso);
-
-      const { readPortfolioDashboard } = await import("../portfolio-risk/index.ts");
-      const dashboard = caller.hasPortfolioAccess
-        ? await readPortfolioDashboard(this.analysisEnv, {
-            waitUntil: (p) => this.ctx.waitUntil(p),
-          })
-            .then((r) => r.dashboard)
-            .catch(() => null)
-        : null;
-
-      const delivery = buildPersonalizedMacroSignalDelivery({
-        signal,
-        yieldCurveAnalysis: event.yieldCurveAnalysis ?? resolvedPack?.discountAnchors.yieldCurveAnalysis ?? null,
-        portfolioDashboard: dashboard,
-        watchlist: caller.watchlist,
-      });
-
-      const threadItem = this.insertItem({
-        itemId: `msg_${crypto.randomUUID().slice(0, 12)}`,
-        clientMessageId: null,
-        role: "assistant",
-        origin: "proactive_event",
         status: "completed",
-        bubbles: delivery.bubbles,
-        cards: [delivery.card],
+        bubbles: [
+          {
+            bubbleId: `b_${crypto.randomUUID().slice(0, 8)}`,
+            text: `监测到你的 **${brokenBroker.brokerageName}** 只读连接已停用，我暂时无法同步该账户最新仓位。`,
+          },
+        ],
+        cards: [
+          {
+            kind: "brokerage_status",
+            cardId: `broker_${crypto.randomUUID().slice(0, 8)}`,
+            brokerageName: brokenBroker.brokerageName,
+            status: "disconnected",
+            title: brokenBroker.brokerageName,
+            subtitle: "重新登录授权以恢复实时仓位监控与风控红线检测。",
+            actionLabel: "前往持仓页查看",
+            actionKind: "open_portfolio",
+          },
+        ],
         toolSteps: [],
         attachments: [],
         createdAt: nowIso,
       });
-
       const briefing = this.insertBriefingIfNew({
-        eventKey: dedup.eventKey,
-        category: "macro_signal",
-        severity: delivery.severity,
-        title: delivery.briefingTitle,
-        summary: delivery.briefingSummary,
+        eventKey: `${brokerAlertKey}:${nowIso.slice(0, 13)}`,
+        category: "portfolio_risk",
+        severity: "high",
+        title: `${brokenBroker.brokerageName} 连接已停用`,
+        summary: "券商只读授权已失效，请重新连接以恢复仓位风控同步。",
         ticker: null,
-        target: delivery.card.target,
-        threadItemId: threadItem.itemId,
+        target: { kind: "thread_item", threadItemId: item.itemId },
+        threadItemId: item.itemId,
         createdAt: nowIso,
       });
-
-      return { accepted: true, briefingId: briefing?.briefingId, threadItemId: threadItem.itemId };
+      return { accepted: true, briefingId: briefing?.briefingId, threadItemId: item.itemId };
     }
 
-    // Research publication events (filing / valuation / market_report)
+    const breachSummary = newlyBreached.map((b) => `- ${b.rule.label}：${b.detail}`).join("\n");
+    const opId = `proactive_gr_${crypto.randomUUID().slice(0, 12)}`;
+    const prompt = `[系统事件：持仓风控红线首次触发]
+以下个人风控红线刚刚触发：
+${breachSummary}
+
+请立即调用 \`get_portfolio_snapshot\` 核对实盘持仓，并针对触发项调用 \`simulate_position_change\` 给出一套具体可执行（只读建议）的降风险调仓推演方案，最后用 2–3 条 Dots 短气泡简明告知用户风险与可选操作。`;
+
+    const run = await this.runPiTurn({
+      operationId: opId,
+      kind: "user-briefing",
+      prompt,
+      entryKind: "spontra.guardrail_breach",
+      entryData: { eventKey: event.eventKey, breachedRuleIds: newlyBreached.map((b) => b.rule.ruleId) },
+    });
+
+    const bubbles = run.text
+      ? splitIntoDotsBubbles(run.text, `pr_${opId.slice(-6)}`)
+      : [
+          {
+            bubbleId: `pr_${opId.slice(-6)}_1`,
+            text: `**风控红线触发提醒**\n${breachSummary}`,
+          },
+        ];
+
+    const item = this.insertItem({
+      itemId: `msg_${crypto.randomUUID().slice(0, 12)}`,
+      clientMessageId: null,
+      role: "assistant",
+      origin: "proactive_event",
+      status: run.status,
+      bubbles,
+      cards: run.cards,
+      toolSteps: run.toolSteps,
+      attachments: [],
+      createdAt: new Date().toISOString(),
+    });
+
+    const firstBreach = newlyBreached[0]!;
+    const briefing = this.insertBriefingIfNew({
+      eventKey: `${event.eventKey}:${firstBreach.rule.ruleId}`,
+      category: "guardrail_breach",
+      severity: "high",
+      title: `红线预警 · ${firstBreach.rule.label}`,
+      summary: newlyBreached.map((b) => b.detail).join("；").slice(0, 220),
+      ticker: firstBreach.rule.ticker,
+      target: { kind: "thread_item", threadItemId: item.itemId },
+      threadItemId: item.itemId,
+      createdAt: item.createdAt,
+    });
+
+    return { accepted: true, briefingId: briefing?.briefingId, threadItemId: item.itemId };
+  }
+
+  private handleMacroSync(event: ProactiveEvent<"macro_sync">, nowIso: string): BriefingDelivery {
+    if (this.hasCooldownRecord(event.eventKey)) {
+      return { accepted: false };
+    }
+    this.markCooldown(event.eventKey, "macro_sync", nowIso);
+    const notifications = this.evaluateAndNotifyMacroGuardrails(event.valuationPack, nowIso);
+    return {
+      accepted: notifications.triggered,
+      ...(notifications.briefingId ? { briefingId: notifications.briefingId } : {}),
+      ...(notifications.threadItemId ? { threadItemId: notifications.threadItemId } : {}),
+    };
+  }
+
+  private async handleMacroSignal(
+    caller: UserAgentCallerContext,
+    event: ProactiveEvent<"macro_signal">,
+    nowIso: string,
+  ): Promise<BriefingDelivery> {
+    const { signal } = event;
+    const {
+      hydrateMacroValuationPack,
+      readLatestMacroSnapshotRecord,
+    } = await import("../../../foundation/macro/index.ts");
+    const { buildMacroSignalDedupKeys, buildPersonalizedMacroSignalDelivery } = await import("./macro-impact.ts");
+    const dedup = buildMacroSignalDedupKeys(signal, event.asOf);
+    let resolvedPack = event.valuationPack
+      ? hydrateMacroValuationPack({ pack: event.valuationPack, asOf: event.asOf })
+      : null;
+    if (!resolvedPack && this.analysisEnv.DB) {
+      const latestSnap = await readLatestMacroSnapshotRecord(this.analysisEnv.DB).catch(() => null);
+      if (latestSnap) {
+        resolvedPack = hydrateMacroValuationPack({
+          pack: latestSnap.valuationPack,
+          summary: latestSnap.summary,
+          asOf: latestSnap.asOf,
+        });
+      }
+    }
+
+    const grResult = this.evaluateAndNotifyMacroGuardrails(resolvedPack, nowIso);
+
+    if (
+      this.hasCooldownRecord(dedup.asOfDeliveryKey)
+      || this.hasCooldownRecord(event.eventKey)
+      || this.isOnCooldown(dedup.eventKey, PROACTIVE_REPORT_COOLDOWN_MS)
+    ) {
+      return {
+        accepted: grResult.triggered,
+        ...(grResult.briefingId ? { briefingId: grResult.briefingId } : {}),
+        ...(grResult.threadItemId ? { threadItemId: grResult.threadItemId } : {}),
+      };
+    }
+    if (!dedup.isFreshTransition && this.isOnCooldown(dedup.cooldownKey, MACRO_SIGNAL_PERSIST_COOLDOWN_MS)) {
+      return {
+        accepted: grResult.triggered,
+        ...(grResult.briefingId ? { briefingId: grResult.briefingId } : {}),
+        ...(grResult.threadItemId ? { threadItemId: grResult.threadItemId } : {}),
+      };
+    }
+
+    this.markCooldown(dedup.asOfDeliveryKey, "macro_signal", nowIso);
+    this.markCooldown(dedup.eventKey, "macro_signal", nowIso);
+    if (event.eventKey !== dedup.eventKey) {
+      this.markCooldown(event.eventKey, "macro_signal", nowIso);
+    }
+    this.markCooldown(dedup.cooldownKey, "macro_signal", nowIso);
+
+    const { readPortfolioDashboard } = await import("../portfolio-risk/index.ts");
+    const dashboard = caller.hasPortfolioAccess
+      ? await readPortfolioDashboard(this.analysisEnv, {
+          waitUntil: (p) => this.ctx.waitUntil(p),
+        })
+          .then((r) => r.dashboard)
+          .catch(() => null)
+      : null;
+
+    const delivery = buildPersonalizedMacroSignalDelivery({
+      signal,
+      yieldCurveAnalysis: event.yieldCurveAnalysis ?? resolvedPack?.discountAnchors.yieldCurveAnalysis ?? null,
+      portfolioDashboard: dashboard,
+      watchlist: caller.watchlist,
+    });
+
+    const threadItem = this.insertItem({
+      itemId: `msg_${crypto.randomUUID().slice(0, 12)}`,
+      clientMessageId: null,
+      role: "assistant",
+      origin: "proactive_event",
+      status: "completed",
+      bubbles: delivery.bubbles,
+      cards: [delivery.card],
+      toolSteps: [],
+      attachments: [],
+      createdAt: nowIso,
+    });
+
+    const briefing = this.insertBriefingIfNew({
+      eventKey: dedup.eventKey,
+      category: "macro_signal",
+      severity: delivery.severity,
+      title: delivery.briefingTitle,
+      summary: delivery.briefingSummary,
+      ticker: null,
+      target: delivery.card.target,
+      threadItemId: threadItem.itemId,
+      createdAt: nowIso,
+    });
+
+    return { accepted: true, briefingId: briefing?.briefingId, threadItemId: threadItem.itemId };
+  }
+
+  private async handlePublishedReport(
+    caller: UserAgentCallerContext,
+    event: ProactiveEvent<"research_published" | "filing_published">,
+    nowIso: string,
+  ): Promise<BriefingDelivery> {
     if (this.isOnCooldown(event.eventKey, PROACTIVE_REPORT_COOLDOWN_MS)) {
       return { accepted: false };
     }
@@ -1811,8 +1833,6 @@ ${breachSummary}
     return { accepted: true, briefingId: briefing?.briefingId, threadItemId: threadItem.itemId };
   }
 
-  // MARK: - HTTP SSE Endpoint (`POST /messages`)
-
   override async onRequest(request: Request): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/messages" && request.method === "POST") {
@@ -1853,7 +1873,6 @@ ${breachSummary}
     const userHash = await this.userHashFor(caller.userId);
     await this.seedInitialStateIfNeeded(caller);
 
-    // Idempotency check: if already completed or already running in-flight, replay or attach without duplicating a turn.
     const existingUser = this.db()
       .exec<ThreadItemRow>(
         "SELECT * FROM user_thread_items WHERE client_message_id = ? AND role = 'user' LIMIT 1",
@@ -1945,8 +1964,6 @@ ${breachSummary}
       try {
         sendEvent({ type: "ack", userItem, operationId: clientMessageId });
 
-        // Layer 1: Pre-flight OpenRouter/Muse Financial-Domain Hard Guard.
-        // Rejected off-topic inputs short-circuit immediately without touching PiHarness or tools.
         sendEvent({
           type: "tool_status",
           operationId: clientMessageId,
@@ -2016,7 +2033,6 @@ ${breachSummary}
           return;
         }
 
-        // Layer 2: Financial prompt enters durable PiHarness ROOT_SESSION (serialized across overlapping messages).
         const prompt = this.formatUserPromptWithAttachments(text, attachments);
         const run = await this.enqueueTurn(() =>
           this.runPiTurn({
@@ -2078,7 +2094,6 @@ ${breachSummary}
       }
     })();
 
-    // Keep the DO alive until persistence finishes even if the iOS network connection drops mid-stream.
     this.ctx.waitUntil(work);
 
     return new Response(readable, { status: 200, headers: SSE_HEADERS });

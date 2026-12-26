@@ -151,7 +151,6 @@ export type RebalanceActionInput = {
   ticker: string;
   positionId?: string | null;
   action: RebalanceActionType;
-  /** Percentage (0-100 for trim/add/target weight) or base USD amount for delta_amount. */
   value: number;
   note?: string | null;
 };

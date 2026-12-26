@@ -9,7 +9,6 @@ type DefiLlamaPoint = {
   totalCirculating?: { peggedUSD?: number };
 };
 
-/** Fetches aggregate USD-pegged stablecoin circulating supply via DefiLlama in USD billions. */
 export async function fetchDefiLlamaMacroSeries(
   definitions: MacroSeriesDefinition[],
   now: Date,

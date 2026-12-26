@@ -2,7 +2,6 @@ import type { MacroSeriesDefinition } from "./contract.ts";
 import { yahooChartUrl } from "../financials/market/yahoo.ts";
 
 export const MACRO_SERIES_CATALOG: MacroSeriesDefinition[] = [
-  // Pillar 1: Growth
   {
     seriesId: "macro_us_real_gdp_qoq",
     pillar: "growth",
@@ -233,7 +232,6 @@ export const MACRO_SERIES_CATALOG: MacroSeriesDefinition[] = [
     displayScale: 0.001,
   },
 
-  // Pillar 2: Inflation
   {
     seriesId: "macro_us_core_pce_yoy",
     pillar: "inflation",
@@ -333,7 +331,6 @@ export const MACRO_SERIES_CATALOG: MacroSeriesDefinition[] = [
     providerRef: "ECIWAG_YOY",
   },
 
-  // Pillar 3: Rates & Yield Curve
   {
     seriesId: "macro_us_ust_3m",
     pillar: "rates",
@@ -635,7 +632,6 @@ export const MACRO_SERIES_CATALOG: MacroSeriesDefinition[] = [
     providerRef: "us_de_10y_spread",
   },
 
-  // Pillar 4: Credit & Risk Premium
   {
     seriesId: "macro_us_ig_oas",
     pillar: "credit",
@@ -797,7 +793,6 @@ export const MACRO_SERIES_CATALOG: MacroSeriesDefinition[] = [
     providerRef: "DRCCLACBS",
   },
 
-  // Pillar 5: FX & Commodities
   {
     seriesId: "macro_fx_broad_usd",
     pillar: "fx_commodities",
@@ -912,7 +907,6 @@ export const MACRO_SERIES_CATALOG: MacroSeriesDefinition[] = [
     providerRef: "DHHNGSP",
   },
 
-  // Pillar 6: Monetary & Fiscal Policy
   {
     seriesId: "macro_policy_effr",
     pillar: "policy",
@@ -985,7 +979,6 @@ export const MACRO_SERIES_CATALOG: MacroSeriesDefinition[] = [
     providerRef: "bgcr",
   },
 
-  // Pillar 7: USD Liquidity Plumbing
   {
     seriesId: "macro_liq_tga_balance",
     pillar: "liquidity",
@@ -1177,7 +1170,6 @@ export const MACRO_SERIES_CATALOG: MacroSeriesDefinition[] = [
     providerRef: "g3_cb_assets_usd",
   },
 
-  // Pillar 8: Institutional Leverage, Positioning & Capital Flows
   {
     seriesId: "macro_pos_ofr_sponsored_repo",
     pillar: "positioning",

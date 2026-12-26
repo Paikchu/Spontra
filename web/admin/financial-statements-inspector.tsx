@@ -27,7 +27,6 @@ function HighlightedText({ text, query }: { text: string; query: string }) {
   return <>{result}</>;
 }
 
-/** Never split a merged heading from the rows that belong to it. */
 function headingRowCount(table: StatementTable) {
   const firstValue = table.rows.findIndex(row => row.cells.some(hasNumericFact));
   let explicit = 0;
@@ -133,8 +132,6 @@ export function FinancialStatementsInspector({ ticker, documents, onUnauthorized
       const total = /^(?:total\b|net (?:income|loss|cash)|operating (?:income|loss)|income before)/i.test(label.trim());
       const foldedSigns = new Set<number>(), parenthesized = new Set<number>();
       const openingSign = new Set<number>(), closingSign = new Set<number>();
-      // The filing sometimes puts each parenthesis in its own cell. Keep those cells and
-      // spans, but place the visible glyphs next to their amount so columns cannot split them.
       for (let index = 0; index < row.cells.length - 2; index++) {
         const [open, amount, close] = row.cells.slice(index, index + 3);
         if (open.text.trim() === "(" && close.text.trim() === ")" && /^[+−-]?(?:\d[\d,]*(?:\.\d+)?|\.\d+)$/.test(amount.text.trim())

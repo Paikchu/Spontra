@@ -4,8 +4,6 @@ import type { CompleteFlowCheck, CompleteFlowReason } from '../complete-business
 import { isSecUrl } from "../../sec-archive/sec-sources.ts";
 const number=(amount:FlowAmount|undefined|null):number|null=>typeof amount?.value==='string'&&amount.value.trim()!==''&&Number.isFinite(Number(amount.value))?Number(amount.value):null;
 const balanced=(a:number,b:number)=>Math.abs(a-b)<=Math.max(1e-6,Math.max(Math.abs(a),Math.abs(b))*1e-9);
-/** A same-filing 6M minus Q2 bridge uses a later operand period, whether the filing prints a statement table or tags
- * inline XBRL. Both sides must have identical concepts/dimensions and end dates, and bracket exactly the derived quarter. */
 function samePresentationBridge(amount:FlowAmount,q:BusinessFlowQuarter,line:NonNullable<FlowAmount['lineage']>[number]):boolean {
  if(amount.basis!=='derived'||!q.periodStart)return false;
  const following=new Date(Date.parse(q.periodEnd)+86400000).toISOString().slice(0,10);
@@ -15,9 +13,7 @@ function samePresentationBridge(amount:FlowAmount,q:BusinessFlowQuarter,line:Non
   &&JSON.stringify(other.dimensions)===JSON.stringify(line.dimensions)&&other.periodEnd===line.periodEnd
   &&other.periodStart===(line.periodStart===q.periodStart?following:q.periodStart));
 }
-/** The gate is independent of AI, browser code and storage. Unknown never means zero. */
 export function checkCompleteFlow(flow:PublicBusinessFlow):CompleteFlowCheck{try{const parsed=publicFlowSchema.safeParse(flow);return parsed.success?validateCompleteFlow(parsed.data):{complete:false,reasons:['INVALID_PAYLOAD']};}catch{return {complete:false,reasons:["INVALID_PAYLOAD"]};}}
-/** Historical reports are audited independently; lack of an adjacent comparable quarter does not hide a valid report. */
 export function checkCompleteQuarter(quarter:BusinessFlowQuarter):CompleteFlowCheck{
  const parsed=publicFlowSchema.safeParse({schemaVersion:'business-flow.v1',ticker:'REPORT',fetchedAt:null,quarters:[quarter]});
  return parsed.success?validateCompleteFlow(parsed.data,false):{complete:false,reasons:['INVALID_PAYLOAD']};
@@ -40,7 +36,6 @@ function validateCompleteFlow(flow:PublicBusinessFlow,requirePair=true):Complete
    if(!amount!.sourceIds.length||!amount!.sourceIds.every(id=>q.sources.some(s=>s.id===id&&isSecUrl(s.url)))||!amount!.lineage?.length||!amount!.lineage.every(l=>isSecUrl(l.url)&&l.accession&&l.concept&&l.contextId&&amount!.sourceIds.includes(l.accession)&&((l.periodStart===q.periodStart&&l.periodEnd===q.periodEnd)||samePresentationBridge(amount!,q,l)||(amount!.basis==='derived'&&l.periodStart<q.periodStart!&&(l.periodEnd===q.periodEnd||Date.parse(l.periodEnd)+86400000===Date.parse(q.periodStart!))))))reasons.add('INVALID_SOURCE');
    if(amount!.basis==='derived'&&!amount!.formula)reasons.add('INVALID_SOURCE');
   };
-  // A line a later filing restated stays uncompared; it does not hold back the lines that still compare.
   const restated=new Set(current.basisChanges??[]);
   keys.forEach(key=>{validAmount(q.figures[key]);if(requirePair&&!restated.has(key)&&(!q.figures[key]?.comparabilityKey||q.figures[key]?.comparabilityKey!==previous.figures[key]?.comparabilityKey))reasons.add('INCOMPARABLE_QUARTERS');});
   const v=(key:FlowMetric)=>number(q.figures[key]);
@@ -49,7 +44,6 @@ function validateCompleteFlow(flow:PublicBusinessFlow,requirePair=true):Complete
   if(q.incomeModel==='standard'){check(sub(v('revenue'),v('cost')),v('gross'));check(sub(v('gross'),v('operatingExpenses')),v('operating'));}
   else if(q.incomeModel==='insurance'){const subtotal=sub(v('revenue'),v('operatingExpenses'));check(subtotal==null||v('other')==null?null:subtotal+v('other')!,v('pretax'));}else check(sub(v('revenue'),v('operatingExpenses')),v(financial?'pretax':'operating'));
   if(!financial)check(v('operating')==null||v('other')==null?null:v('operating')!+v('other')!,v('pretax'));
-  // Lines after income taxes (equity-method results, noncontrolling interests) close the bridge to net income.
   const after=q.afterTaxComponents??[];after.forEach(c=>validAmount(c.amount));if(new Set(after.map(c=>c.id)).size!==after.length)reasons.add('INVALID_PAYLOAD');
   const afterTotal=after.reduce((sum,c)=>sum+(number(c.amount)??NaN),0);check(sub(v('pretax'),v('tax'))==null?null:sub(v('pretax'),v('tax'))!+afterTotal,v('net'));
   if(!q.segmentsComplete||!q.segments.length||new Set(q.segments.map(s=>s.id)).size!==q.segments.length)reasons.add('MISSING_DISCLOSURE');
@@ -64,12 +58,8 @@ function validateCompleteFlow(flow:PublicBusinessFlow,requirePair=true):Complete
   others.forEach(c=>validAmount(c.amount));if((!financial||q.incomeModel==='insurance')&&others.length)check(others.reduce((sum,c)=>sum+(number(c.amount)??NaN),0),v('other'));
   if(new Set(expenses.map(c=>c.id)).size!==expenses.length||new Set(others.map(c=>c.id)).size!==others.length)reasons.add('INVALID_PAYLOAD');
   if(!keys.every(key=>number(q.figures[key])!=null))reasons.add('MISSING_DISCLOSURE');
-  // Signed profit, tax benefit and expense reversals use the complete accounting bridge.
-  // Revenue proportions still require strictly positive disclosed business amounts.
   if((v('revenue')??0)<=0||leaves.some(n=>(n??0)<0))reasons.add('SIGNED_LAYOUT_UNSUPPORTED');
  }
- // Department reorganizations affect per-department comparisons, not publication.
- // Each quarter still requires sourced departments that reconcile to its own revenue.
  return {complete:reasons.size===0,reasons:[...reasons]};
 }
 export function newestPair(flow:PublicBusinessFlow):PublicBusinessFlow{return {...flow,quarters:[...flow.quarters].sort((a,b)=>b.periodEnd.localeCompare(a.periodEnd)).slice(0,2)};}

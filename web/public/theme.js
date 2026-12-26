@@ -1,8 +1,12 @@
-try {
-  if (localStorage.getItem("business-map-theme") === "light") {
-    document.documentElement.classList.replace("dark", "light");
-    document.querySelector('meta[name="color-scheme"]')?.setAttribute("content", "light");
+function prefersLightTheme() {
+  try {
+    return localStorage.getItem("business-map-theme") === "light";
+  } catch {
+    return false;
   }
-} catch {
-  /* Storage may be disabled. */
+}
+
+if (prefersLightTheme()) {
+  document.documentElement.classList.replace("dark", "light");
+  document.querySelector('meta[name="color-scheme"]')?.setAttribute("content", "light");
 }

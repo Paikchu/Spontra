@@ -4,10 +4,6 @@ import { installPiTracer, type PiTracer } from "./ai/pi/tracing.ts";
 import type { AnalysisEnv } from "./operations.ts";
 import worker from "./worker.ts";
 
-/**
- * The request, queue and Cron handler lives in `./worker.ts` so it can be imported without
- * `cloudflare:workers`. The Durable Object entrypoints live here (`ResearchAgent` + `UserAgent`).
- */
 export { ResearchAgent } from "./agents/research/agent.ts";
 export { UserAgent } from "./agents/user/chat/durable-agent.ts";
 

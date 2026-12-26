@@ -1,4 +1,3 @@
-/* Company directory: a flat table with inline controls. */
 .bm-admin { display: flex; flex-direction: column; gap: 0; min-width: 0; min-height: 0; height: var(--page-height); }
 .bm-admin-pages { display: flex; justify-content: center; align-items: center; gap: var(--space-3); padding: var(--space-3) 0; color: var(--ink-muted); font-size: 13px; }
 .bm-admin-warning { margin: 0; padding: 10px 14px; border-radius: var(--sp-radius-sm); background: var(--caution-soft); color: var(--caution); font-size: 13px; }
@@ -6,16 +5,13 @@
 .bm-admin-loading { display: grid; gap: 1px; color: var(--ink-muted); font-size: 13px; }
 .bm-admin-loading > span { padding-block: 16px; }
 .bm-admin-loading > div { height: 58px; border-top: 1px solid var(--line); background: linear-gradient(90deg, var(--fill) 0 22%, transparent 22% 35%, var(--fill) 35% 100%) center / 100% 12px no-repeat; opacity: .6; }
-/* Four blocks, each set off by a rule: the flow, what runs now, the periods, the rows. */
 .bm-detail { display: grid; gap: 22px; }
 .bm-detail-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-6); }
 .bm-detail-head > div { display: flex; align-items: center; gap: var(--space-2); }
 .bm-detail-head span { color: var(--ink-muted); font-size: 12px; font-weight: 600; }
 .bm-detail-head em { color: var(--ink-soft); font-size: 13px; font-style: normal; }
 .bm-periods { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; margin: 0; padding: 0; list-style: none; color: var(--ink-soft); font-size: 13px; font-variant-numeric: tabular-nums; }
-/* What is running now, one line each, above everything else. */
 .bm-progress { display: grid; gap: 14px; }
-/* The eight sections as one column of rows: the name on the left, its content in one line to the right. */
 .bm-rows { display: grid; gap: 8px; }
 .bm-col { display: grid; grid-template-columns: 128px minmax(0, 1fr); align-items: baseline; gap: 24px; min-width: 0; padding: 8px 0; overflow-wrap: anywhere; }
 .bm-col h4 { display: flex; align-items: center; gap: 5px; margin: 0; color: var(--ink); font-size: 13px; font-weight: 650; }
@@ -49,7 +45,6 @@
   .bm-detail-head { align-items: flex-start; }
   .bm-detail-head > div { flex-wrap: wrap; }
 }
-/* Feature columns & inline switches. */
 .report-admin .bm-layer-switch:disabled { opacity: .42; cursor: not-allowed; }
 .bm-layer-switch[data-failed] { box-shadow: 0 0 0 2px color-mix(in oklch, var(--danger) 55%, transparent); }
 .bm-layer-tag { padding: 0 5px; border-radius: 3px; font-size: 10.5px; font-weight: 500; line-height: 1.4; white-space: nowrap; }
@@ -60,7 +55,6 @@
 .bm-company-switch-item { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
 .bm-company-switch-item label { cursor: pointer; }
 
-/* Toolbar global controls badge & popover sections */
 .bm-global-badge { display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--sp-radius-xs); background: var(--caution-soft); color: var(--caution); font-family: var(--mono); font-size: 10px; font-weight: 600; line-height: 1; }
 
 .bm-popover-section { display: grid; gap: 2px; padding: 4px 0; }
@@ -70,8 +64,6 @@
 .bm-popover-row:hover { background: var(--fill); }
 .bm-popover-row > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .bm-popover-row strong { color: var(--ink); font-size: 12.5px; font-weight: 500; }
-/* Detail: what each feature is doing, four even tiles above the cards. */
-/* A run in flight as one line: name, its phases as a chain, the step it is on, steps and time. */
 .bm-run { display: grid; grid-template-columns: 128px minmax(0, auto) minmax(0, 1fr) auto; align-items: center; gap: 24px; min-width: 0; }
 .bm-run > span { color: var(--ink); font-size: 13px; font-weight: 650; }
 .bm-run p { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; margin: 0; color: var(--ink-soft); font-size: 12.5px; }
@@ -86,14 +78,12 @@
 
 @media (prefers-reduced-motion: reduce) { .bm-chain li[data-state=current] { animation: none; } }
 
-/* Messages float at the bottom of the window and leave on their own: nothing in the page moves when one appears. */
 .bm-toasts { position: fixed; left: 50%; bottom: var(--space-5); z-index: 50; display: grid; gap: var(--space-2); justify-items: center; transform: translateX(-50%); pointer-events: none; }
 .bm-toast { margin: 0; padding: 8px 14px; border-radius: var(--sp-radius-sm); background: var(--ink); color: var(--canvas); font-size: 13px; font-weight: 550; box-shadow: 0 8px 24px rgb(0 0 0 / .18); animation: bm-toast-in 180ms var(--sp-ease); }
 .bm-toast[data-tone=error] { background: var(--danger-soft); color: var(--danger); }
 @keyframes bm-toast-in { from { opacity: 0; transform: translateY(6px); } }
 @media (prefers-reduced-motion: reduce) { .bm-toast { animation: none; } }
 
-/* Valuation inputs: the comparable set on one line, management's targets as JSON, saved together. */
 .bm-valuation { display: grid; gap: 8px; max-width: 760px; padding-top: 8px; }
 .bm-valuation h4 { margin: 0 0 4px; color: var(--ink); font-size: 13px; font-weight: 600; }
 .bm-valuation label { color: var(--ink-muted); font-size: 12px; font-weight: 600; }
@@ -107,7 +97,6 @@
 .bm-valuation-actions { display: flex; align-items: center; gap: var(--space-3); }
 .bm-valuation-actions span { color: var(--ink-muted); font-size: 12px; }
 
-/* Recorded token totals use one row per feature, in the same order as the switches. */
 .bm-usage { min-width: 0; }
 .bm-usage > header { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
 .bm-usage h4 { margin: 0; color: var(--ink); font-size: 13px; font-weight: 600; }

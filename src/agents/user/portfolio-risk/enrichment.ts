@@ -65,18 +65,13 @@ export async function resolveFxRatesToBase(
   await Promise.all(
     pending.map(async (cur) => {
       const pair = `${cur}${base}=X`;
-      try {
-        const chart = await readYahooChart(yahooChartUrl(pair, { range: "5d", interval: "1d" }), fetcher, new Date());
-        const last = chart?.points.at(-1)?.close;
-        if (typeof last === "number" && Number.isFinite(last) && last > 0) {
-          out[cur] = last;
-          if (useIsolateCache) {
-            setFxIsolateCache(`${cur}:${base}`, last, nowMs);
-          }
-          return;
-        }
-      } catch {
-        // Fall through to static table
+      const chart = await readYahooChart(yahooChartUrl(pair, { range: "5d", interval: "1d" }), fetcher, new Date())
+        .catch(() => null);
+      const latestRate = asPositiveNumber(chart?.points.at(-1)?.close);
+      if (latestRate !== null) {
+        out[cur] = latestRate;
+        if (useIsolateCache) setFxIsolateCache(`${cur}:${base}`, latestRate, nowMs);
+        return;
       }
       const curUsd = FALLBACK_RATES_TO_USD[cur] ?? 1;
       out[cur] = Math.round((curUsd / baseUsdRate) * 10000) / 10000;
@@ -212,7 +207,7 @@ export async function resolvePortfolioDailyQuotes(
           setDailyQuoteIsolateCache(ticker, quote, nowMs);
         }
       } catch {
-        // Never block portfolio load if an individual daily quote fails
+        return;
       }
     }),
   );

@@ -21,7 +21,6 @@ export type UserAgentEventEnv = {
   SEC_FILINGS?: AnalysisEnv["SEC_FILINGS"];
 };
 
-/** Records an authenticated user as an active `UserAgent` subscriber for event-driven briefings. */
 export async function registerUserAgentSubscriber(
   db: D1Database | undefined,
   caller: UserAgentCallerContext,
@@ -79,10 +78,6 @@ async function listSubscribers(
   return res.results;
 }
 
-/**
- * Fans out a fresh portfolio cache sync to portfolio-enabled subscribers so each `UserAgent`
- * runs zero-LLM guardrail evaluation and emits proactive alerts only on real breaches or broker issues.
- */
 export async function dispatchPortfolioSyncEvent(
   env: UserAgentEventEnv,
   input: { payloadHash: string; syncedAt: string },
@@ -135,13 +130,6 @@ async function runInBatches<T>(
   }
 }
 
-/**
- * Fans out macro telemetry updates & high-priority macro risk signals (e.g., US Treasury yield curve
- * inversion, credit stress, Sahm Rule inflection, liquidity drain) to active `UserAgent` subscribers
- * in bounded concurrent batches. When notable signals exist, each user receives personalized portfolio
- * & valuation impact analysis plus macro guardrail checks; when no global alert fired, a lightweight
- * `macro_sync` event still evaluates each user's custom macro guardrails (zero LLM cost).
- */
 export async function dispatchMacroSignalEvents(
   env: UserAgentEventEnv,
   input: {
@@ -212,10 +200,6 @@ export async function dispatchMacroSignalEvents(
   return { dispatched, triggered };
 }
 
-/**
- * Fans out newly published v2 `research.published` reports (`earnings` & `business`)
- * to active `UserAgent` subscribers who watch or hold the affected ticker, deduped by `research:${publicationId}`.
- */
 export async function dispatchPipelineEventsToUserAgents(
   env: AnalysisEnv,
   events: ReadonlyArray<{

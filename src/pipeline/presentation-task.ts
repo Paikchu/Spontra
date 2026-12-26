@@ -11,24 +11,13 @@ import { knownCik } from "./identity.ts";
 import { flushOutbox, outboxStatement } from "./outbox.ts";
 import { reserveDailyBudget, type TaskImplementation, type TaskOutcome } from "./tasks.ts";
 
-/** Changing the judge's prompt or checks judges every degraded issuer once more. */
 export const PRESENTATION_VERSION = "presentation.v1";
-/** Model calls per UTC day across all issuers; a cap, not a target. */
 const DEFAULT_DAILY_CALLS = 60;
 const MODEL_BUDGET_MS = 3 * 60_000;
 
 const reserveCall = (env: AnalysisEnv, now: Date) =>
   reserveDailyBudget(env.DB!, "presentation-calls", Number(env.PRESENTATION_DAILY_CALLS) || DEFAULT_DAILY_CALLS, now);
 
-/**
- * Judges the income statement of an issuer whose newest published quarter shows the lines after operating income as one
- * derived total (presentation.ts). An accepted structure is kept and the issuer is collected again through an admin
- * maintenance task, so the corrected publication follows without anyone acting; the maintenance task never asks for a
- * judgement itself, which keeps the event graph free of loops. A filing judged once is not judged again under the same
- * judge version. A company new to the pipeline (`company.added`) is checked once its first publication is out: its
- * first collection runs through a maintenance task, which does not ask. A provider outage is not a judgement: the run
- * comes back in an hour and records nothing.
- */
 export const PRESENTATION_TASKS = {
   presentation: {
     version: PRESENTATION_VERSION,
@@ -37,7 +26,6 @@ export const PRESENTATION_TASKS = {
       if (!aiIsEnabled(env)) return { status: "done", detail: { skipped: "AI disabled" } };
       const publication = await readCompletePublicationForTicker(db, ticker).catch(() => null);
       if (!publication?.flow) {
-        // Nothing published yet: while a collection or maintenance task is still preparing the first one, look again later.
         const preparing = await db.prepare(`SELECT 1 FROM financial_collection_jobs WHERE ticker = ? AND status IN ('queued','retry','running')
           UNION ALL SELECT 1 FROM financial_maintenance_tasks WHERE ticker = ? AND status IN ('queued','running') LIMIT 1`).bind(ticker, ticker).first();
         return preparing ? { status: "later", afterMs: 30 * 60_000, detail: { waiting: "first publication" } } : { status: "done", detail: { skipped: "nothing published" } };
@@ -49,7 +37,6 @@ export const PRESENTATION_TASKS = {
       if (!line || !cik) return { status: "done", detail: { skipped: "no source filing" } };
       const profile = await presentationProfile(db, cik);
       if (profile?.accession === line.accession && profile.judge_version === PRESENTATION_VERSION) return { status: "done", detail: { skipped: "this filing was judged", status: profile.status } };
-      // The lineage filing is in the archive (the collector stored it); the reader downloads only when it is not.
       const source = newest!.sources.find(s => s.id === line.accession);
       const form = /\b(?:10-Q|10-K|20-F|40-F|8-K|6-K)\b/.exec(source?.title ?? "")?.[0];
       const [document] = await readFilingDocuments(line.url, archivingReader({ DB: db, SEC_FILINGS: env.SEC_FILINGS, SEC_USER_AGENT: env.SEC_USER_AGENT }, ticker), line.accession, form,
@@ -67,7 +54,6 @@ export const PRESENTATION_TASKS = {
         const tomorrow = new Date(now); tomorrow.setUTCHours(24, 5, 0, 0);
         return { status: "later", afterMs: tomorrow.getTime() - now.getTime(), detail: { waiting: "daily model budget" } };
       }
-      // The judgement, the re-collection it asks for and that request's event commit together.
       const requestId = `presentation-${cik}-${line.accession}`, stamp = now.toISOString();
       await db.batch([
         judgementStatement(db, { cik, ticker, accession: line.accession }, judgement, now, PRESENTATION_VERSION),

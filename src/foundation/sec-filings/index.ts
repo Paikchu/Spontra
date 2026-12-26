@@ -5,7 +5,6 @@ export { cleanSecAccession, cleanSecTicker, type SecFilingFeed } from "./sec/sec
 export { fiscalFields, readFiscalFocus, stampFlow, stampHistory } from "./sec/fiscal-focus.ts";
 export { fiscalPeriodKey, fiscalPeriodsFromCompanyFacts, readFiscalPeriod } from "./sec/fiscal-period.ts";
 export { fiscalPeriodsInSequence, inFiscalSequence } from "./sec/fiscal-sequence.ts";
-export { discoverSecTicker } from "./sec/pipeline.ts";
 export { compactName, issuerNames } from "./sec/disclosures.ts";
 export { readEventsResponse, eventsCacheKey } from "./sec-events/read.ts";
 export { isOfferingForm, isProspectusSupplement, isProxyForm, readEventsPublication } from "./sec-events/events-runtime.ts";

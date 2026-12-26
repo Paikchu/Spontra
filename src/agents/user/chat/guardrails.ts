@@ -10,10 +10,6 @@ export type GuardrailEvalResult = {
   detail: string;
 };
 
-/**
- * Evaluates a batch of guardrail results, persists updated states, and returns only rules
- * that newly breached outside their cooldown window. Shared by both macro and portfolio paths.
- */
 export function evaluateAndPersistGuardrails(
   store: UserAgentStore,
   guardrails: UserRiskGuardrail[],
@@ -41,7 +37,6 @@ export function evaluateAndPersistGuardrails(
   return newlyBreached;
 }
 
-/** Loads the latest macro snapshot and hydrates its valuation pack & signals for personalized responses. */
 export async function loadPersonalizedMacroContext(
   db: D1Database | undefined,
 ): Promise<{

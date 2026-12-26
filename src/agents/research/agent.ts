@@ -51,7 +51,7 @@ import { getResearchSkill } from "./skills/registry.ts";
 import { publishMarkdownReport } from "./store/publications.ts";
 import { appendResearchStep, syncResearchRunProjection } from "./store/runs.ts";
 import { getResearchSkillVersion } from "./store/skills.ts";
-import { buildResearchHostModules, emptyWorkspaceWebState, writeWorkspaceFile, type PreparedSkillContext } from "./tools/host.ts";
+import { buildResearchHostModules, describeResearchAccess, emptyWorkspaceWebState, writeWorkspaceFile, type PreparedSkillContext } from "./tools/host.ts";
 import { createResearchPiTools, createResearchWorkspace, type ResearchHostModules } from "./tools/index.ts";
 
 type StateRow = {
@@ -81,6 +81,7 @@ type StateRow = {
 };
 
 const POLL_WAIT_MS = 20_000;
+const MAX_RESEARCH_TURNS = 80;
 const REPORT_PATH = `${WORKSPACE_OUT}/report.md`;
 
 function parseJson<T>(raw: string | null | undefined, fallback: T): T {
@@ -88,13 +89,6 @@ function parseJson<T>(raw: string | null | undefined, fallback: T): T {
   try { return JSON.parse(raw) as T; } catch { return fallback; }
 }
 
-/**
- * Unified Deep Research Durable Object (`ResearchAgent`).
- * - Single engine for all Skills (`business`, `earnings`, future skills).
- * - Explicit lifecycle: `planning → (awaiting_plan_approval) → running → writing → completed|failed|cancelled`.
- * - Wall-clock budget starts ONLY when execution enters `running` (never during plan approval wait).
- * - D1 `research_runs` / `research_steps` mirror execution state for lightweight Admin polling.
- */
 export class ResearchAgent extends Agent<Env> {
   readonly registry = createRegistry();
   readonly harness: PiHarness;
@@ -144,7 +138,7 @@ export class ResearchAgent extends Agent<Env> {
             onWake: (wake) => {
               wiredWake?.(wake);
               if (!wake.active) {
-                void this.schedule(1, "recoverSession").catch(() => undefined);
+                void this.schedule(1, "recoverSession", undefined, { idempotent: true }).catch(() => undefined);
               }
             },
           },
@@ -153,7 +147,7 @@ export class ResearchAgent extends Agent<Env> {
       },
       defaults: {
         model: { provider: PI_PROVIDER, id: piModelIds(this.analysisEnv)[0] ?? "deepseek-flash" },
-        maxTurns: 80,
+        maxTurns: MAX_RESEARCH_TURNS,
       },
     });
 
@@ -261,18 +255,18 @@ export class ResearchAgent extends Agent<Env> {
             if (call.parent) return undefined;
             const row = this.readState();
             if (!row || row.stopped === 1) return { block: "任务已取消，停止工具调用。" };
-            const gs = parseGuardrailState(row.guardrail_json);
-            const verdict = evaluateBeforeTool(gs, call);
-            this.db().exec("UPDATE research_state SET guardrail_json = ? WHERE k = 1", JSON.stringify(gs));
+            const guardrails = parseGuardrailState(row.guardrail_json);
+            const verdict = evaluateBeforeTool(guardrails, call);
+            this.db().exec("UPDATE research_state SET guardrail_json = ? WHERE k = 1", JSON.stringify(guardrails));
             return verdict.block ? { block: verdict.block } : undefined;
           },
           afterTool: async (call: ToolHookCall, result: ToolExecutionResult) => {
             if (call.parent) return undefined;
             const row = this.readState();
             if (!row) return undefined;
-            const gs = parseGuardrailState(row.guardrail_json);
-            const verdict = evaluateAfterTool(gs, call, result, DEFAULT_GUARDRAIL_CONFIG);
-            this.db().exec("UPDATE research_state SET guardrail_json = ?, updated_at = ? WHERE k = 1", JSON.stringify(gs), Date.now());
+            const guardrails = parseGuardrailState(row.guardrail_json);
+            const verdict = evaluateAfterTool(guardrails, call, result, DEFAULT_GUARDRAIL_CONFIG);
+            this.db().exec("UPDATE research_state SET guardrail_json = ?, updated_at = ? WHERE k = 1", JSON.stringify(guardrails), Date.now());
             if (verdict.tripCircuit && row.session_id && row.operation_id) {
               await this.harness.sessions.get(row.session_id).abort(row.operation_id).catch(() => undefined);
             }
@@ -295,13 +289,13 @@ export class ResearchAgent extends Agent<Env> {
 
             await this.rehydrateExecution();
             const outDigest = await computeWorkspaceOutDigest(this.workspace.fs);
-            const gs = parseGuardrailState(row.guardrail_json);
-            const turn = recordModelRequest(gs);
+            const guardrails = parseGuardrailState(row.guardrail_json);
+            const turn = recordModelRequest(guardrails);
             if (this.cachedReading && this.cachedReading.completed < this.cachedReading.pages.length) {
-              gs.newInfoSinceCheck = true;
+              guardrails.newInfoSinceCheck = true;
             }
-            const progress = evaluateTurnProgress(gs, outDigest, turn, DEFAULT_GUARDRAIL_CONFIG);
-            this.db().exec("UPDATE research_state SET guardrail_json = ?, model_calls = model_calls + 1, updated_at = ? WHERE k = 1", JSON.stringify(gs), Date.now());
+            const progress = evaluateTurnProgress(guardrails, outDigest, turn, DEFAULT_GUARDRAIL_CONFIG);
+            this.db().exec("UPDATE research_state SET guardrail_json = ?, model_calls = model_calls + 1, updated_at = ? WHERE k = 1", JSON.stringify(guardrails), Date.now());
 
             if (progress.earlyExit && row.session_id && row.operation_id) {
               await this.harness.sessions.get(row.session_id).abort(row.operation_id).catch(() => undefined);
@@ -317,8 +311,7 @@ export class ResearchAgent extends Agent<Env> {
               steer = "【强制收束】剩余研究时间不足 2 分钟，请立即停止检索并基于现有证据将完整中文 Markdown 报告写入 /workspace/out/report.md。";
             }
             if (!steer && turn >= 26) {
-              const hasReport = await this.workspace.fs.readFile(REPORT_PATH, "utf8").then((t: string) => t.trim().length > 0).catch(() => false);
-              if (!hasReport) {
+              if (!(await this.hasDraftReport())) {
                 steer = "已完成较多研究轮次，尚未检测到 /workspace/out/report.md。请在接下来 3–5 轮内更新研究计划状态、汇总已有证据并立即写入完整中文 Markdown 报告。";
               }
             }
@@ -346,11 +339,11 @@ export class ResearchAgent extends Agent<Env> {
               finishReadingRequest(this.cachedReading, message.stopReason);
               this.persistReading();
             }
-            const u = message.usage;
-            const inputTokens = (u?.input ?? 0) + (u?.cacheRead ?? 0) + (u?.cacheWrite ?? 0);
-            const outputTokens = u?.output ?? 0;
-            const addedTokens = (u?.input ?? 0) + (u?.cacheWrite ?? 0) + outputTokens;
-            const totalTokens = row.tokens_used + addedTokens;
+            const usage = message.usage;
+            const inputTokens = (usage?.input ?? 0) + (usage?.cacheRead ?? 0) + (usage?.cacheWrite ?? 0);
+            const outputTokens = usage?.output ?? 0;
+            const tokensExcludingCacheReads = (usage?.input ?? 0) + (usage?.cacheWrite ?? 0) + outputTokens;
+            const totalTokens = row.tokens_used + tokensExcludingCacheReads;
             const spec = parseJson<ResearchRunLaunchSpec>(row.spec_json, {} as ResearchRunLaunchSpec);
             const skill = parseJson<ResearchSkillConfig>(row.skill_json, {} as ResearchSkillConfig);
             const execMs = row.execution_started_at ? Math.max(0, Date.now() - row.execution_started_at) : 0;
@@ -381,7 +374,7 @@ export class ResearchAgent extends Agent<Env> {
                   usage: {
                     prompt_tokens: inputTokens,
                     completion_tokens: outputTokens,
-                    prompt_tokens_details: { cached_tokens: u?.cacheRead ?? 0 },
+                    prompt_tokens_details: { cached_tokens: usage?.cacheRead ?? 0 },
                   },
                 },
                 {
@@ -405,10 +398,9 @@ export class ResearchAgent extends Agent<Env> {
             if (this.cachedReading && this.cachedReading.completed < this.cachedReading.pages.length) {
               return { kind: "continue" as const, continue: "请继续阅读下一部分必读原文并记录简洁中文笔记。" };
             }
-            const hasReport = await this.workspace.fs.readFile(REPORT_PATH, "utf8").then((t: string) => t.trim().length > 0).catch(() => false);
-            if (!hasReport) {
-              const gs = parseGuardrailState(row.guardrail_json);
-              if ((gs.totalRequests ?? 0) < 60) {
+            if (!(await this.hasDraftReport())) {
+              const guardrails = parseGuardrailState(row.guardrail_json);
+              if ((guardrails.totalRequests ?? 0) < 60) {
                 return { kind: "continue" as const, continue: "尚未检测到 /workspace/out/report.md，请立即将完整中文 Markdown 报告写入 /workspace/out/report.md。" };
               }
             }
@@ -421,6 +413,11 @@ export class ResearchAgent extends Agent<Env> {
         }),
       ],
     });
+  }
+
+  private async hasDraftReport(): Promise<boolean> {
+    const markdown = await this.workspace.fs.readFile(REPORT_PATH, "utf8").catch(() => "");
+    return markdown.trim().length > 0;
   }
 
   private persistReading(): void {
@@ -461,8 +458,8 @@ export class ResearchAgent extends Agent<Env> {
       getFollowupRound: () => this.readState()?.followup_round ?? 0,
       workspaceWrite: (path, content) => writeWorkspaceFile(this.workspace.fs, path, content),
       onUpdatePlan: async (plan, summary) => {
-        const cur = this.readState();
-        const rev = (cur?.plan_revision ?? 0) + 1;
+        const current = this.readState();
+        const rev = (current?.plan_revision ?? 0) + 1;
         this.db().exec(
           "UPDATE research_state SET plan_json = ?, plan_revision = ?, progress_summary = ?, updated_at = ? WHERE k = 1",
           JSON.stringify(plan), rev, summary, Date.now(),
@@ -473,8 +470,8 @@ export class ResearchAgent extends Agent<Env> {
         }
       },
       onStartFollowup: async (round, reason, newQuestions) => {
-        const cur = this.readState();
-        const plan = parseJson<ResearchPlan>(cur?.plan_json, { summary: "", items: [] });
+        const current = this.readState();
+        const plan = parseJson<ResearchPlan>(current?.plan_json, { summary: "", items: [] });
         const appended = newQuestions.map((goal, idx) => ({
           id: `f${round}_${idx + 1}`,
           goal,
@@ -485,7 +482,7 @@ export class ResearchAgent extends Agent<Env> {
           addedInRound: round,
         }));
         const nextPlan: ResearchPlan = { ...plan, items: [...plan.items, ...appended] };
-        const rev = (cur?.plan_revision ?? 0) + 1;
+        const rev = (current?.plan_revision ?? 0) + 1;
         const summary = `启动第 ${round} 轮补充研究：${reason}`;
         this.db().exec(
           "UPDATE research_state SET followup_round = ?, plan_json = ?, plan_revision = ?, progress_summary = ?, updated_at = ? WHERE k = 1",
@@ -498,8 +495,8 @@ export class ResearchAgent extends Agent<Env> {
         }
       },
       onRecordSource: async (source: ResearchSourceRead) => {
-        const cur = this.readState();
-        const existing = parseJson<ResearchSourceRead[]>(cur?.sources_json, []);
+        const current = this.readState();
+        const existing = parseJson<ResearchSourceRead[]>(current?.sources_json, []);
         const key = source.url || source.title;
         if (existing.some((s) => (s.url || s.title) === key)) return;
         const next = [...existing, source].slice(-100);
@@ -530,7 +527,6 @@ export class ResearchAgent extends Agent<Env> {
     });
   }
 
-  /** Step 1: Load skill config & base materials, generate initial research plan, and either pause for approval or start immediately. */
   async startRun(spec: ResearchRunLaunchSpec): Promise<{ ok: boolean; status: string }> {
     const existing = this.readState();
     if (existing) return { ok: true, status: existing.status };
@@ -668,7 +664,7 @@ export class ResearchAgent extends Agent<Env> {
       agent: {
         model: { provider: target.piProviderId, modelId: skill.modelId },
         thinkingLevel: piThinkingLevel(skill.modelId, effort),
-        maxTurns: 80,
+        maxTurns: MAX_RESEARCH_TURNS,
         instructions,
       },
     });
@@ -710,7 +706,9 @@ export class ResearchAgent extends Agent<Env> {
       `## 已挂载工作区文件`,
       ...files.map((f) => `- \`${f.path}\``),
       "",
-      "请先检查 `/workspace/in/` 中的基础资料（如有必读分页原文请先逐页做简短笔记），使用 `exec` 调用 `codemode:utils` 做精确计算，通过 `codemode:web` 补充外部权威信息，并实时通过 `codemode:research` 更新研究计划进度与已读资料。最终将完整中文 Markdown 报告写入 `/workspace/out/report.md`。",
+      describeResearchAccess(this.cachedHostModules ?? {}),
+      "请先检查 /workspace/in/ 中的资料。如有必读分页原文，请逐页做简短笔记。用 exec 调用 codemode:utils 计算，通过 codemode:research 更新研究进度与已读资料。",
+      `将完整中文 Markdown 报告写入 ${REPORT_PATH}。`,
     ].join("\n");
 
     await session.submit(opening, { operationId });
@@ -727,6 +725,15 @@ export class ResearchAgent extends Agent<Env> {
       cursor = page.next;
     } while (cursor);
     return entries;
+  }
+
+  private async readDraftOrLastReply(sessionId: string | null): Promise<string> {
+    const markdown = await this.workspace.fs.readFile(REPORT_PATH, "utf8").catch(() => "");
+    if (markdown.trim() || !sessionId) return markdown;
+    const entries = await this.readAllEntries(sessionId).catch(() => [] as EntryRecord[]);
+    const reply = entries.findLast((entry) => AssistantEntry.is(entry));
+    const message = reply?.model?.[0] as AssistantMessage | undefined;
+    return (message?.content ?? []).flatMap((part) => part.type === "text" ? [part.text] : []).join("\n").trim();
   }
 
   private async finalizeExecution(reason?: string): Promise<void> {
@@ -756,14 +763,7 @@ export class ResearchAgent extends Agent<Env> {
         });
       }
 
-      let rawMarkdown = await this.workspace.fs.readFile(REPORT_PATH, "utf8").catch(() => "");
-      if (!rawMarkdown.trim() && row.session_id) {
-        const entries = await this.readAllEntries(row.session_id).catch(() => [] as EntryRecord[]);
-        const lastAssistant = [...entries].reverse().find((e) => AssistantEntry.is(e));
-        const msg = lastAssistant?.model?.[0] as AssistantMessage | undefined;
-        rawMarkdown = (msg?.content ?? []).flatMap((c) => (c.type === "text" ? [c.text] : [])).join("\n").trim();
-      }
-
+      const rawMarkdown = await this.readDraftOrLastReply(row.session_id);
       const published = await publishMarkdownReport(env, {
         subjectKey: spec.subjectKey,
         skillId: spec.skillId,
@@ -817,9 +817,10 @@ export class ResearchAgent extends Agent<Env> {
     if (!row || row.stopped === 1 || row.status !== "running" || !row.session_id || !row.operation_id) return;
     const pending = await this.harness.pending({ session: row.session_id }).catch(() => null);
     if (!pending || pending.some((p) => p.operationId === row.operation_id)) return;
-    const res = await within(POLL_WAIT_MS, (sig) => this.harness.sessions.get(row.session_id!).wait(row.operation_id!, sig)).catch(() => null);
-    if (!res) return;
-    await this.finalizeExecution(res.reason);
+    const session = this.harness.sessions.get(row.session_id);
+    const operationId = row.operation_id;
+    const result = await within(POLL_WAIT_MS, signal => session.wait(operationId, signal)).catch(() => null);
+    if (result) await this.finalizeExecution(result.reason);
   }
 
   async cancel(): Promise<{ ok: boolean }> {
@@ -829,8 +830,8 @@ export class ResearchAgent extends Agent<Env> {
     if (row.session_id && row.operation_id) {
       await this.harness.sessions.get(row.session_id).abort(row.operation_id).catch(() => undefined);
     }
-    for (const s of this.getSchedules()) {
-      await this.cancelSchedule(s.id).catch(() => undefined);
+    for (const schedule of this.getSchedules()) {
+      await this.cancelSchedule(schedule.id).catch(() => undefined);
     }
     if (this.analysisEnv.DB) {
       await syncResearchRunProjection(this.analysisEnv.DB, row.run_id, {

@@ -1,10 +1,5 @@
 import { boundedModelIO } from "../model-io.ts";
 
-/**
- * The cost ledger for model calls (migration 0023): one row per
- * provider request, successful or not, carrying the usage the provider reported. The row is written beside the
- * call, best-effort: a missing database, a missing table or a slow write never fails the call.
- */
 export type AiUsageOutcome = "ok" | "error" | "timeout";
 export type AiUsageRow = {
   at: string;
@@ -22,20 +17,16 @@ export type AiUsageRow = {
   durationMs: number;
   outcome: AiUsageOutcome;
   searchCalls: number;
-  /** sha256 of the reader a stage call served, and its conversation; null for the pipeline's own calls. */
   userHash?: string | null;
   conversationId?: string | null;
 };
 
-/** What a call knows about itself beyond the request metrics. */
 export type AiUsageCall = { at: string; durationMs: number; provider: string; ticker?: string; runId?: string; kind?: string; searchCalls?: number; userHash?: string; conversationId?: string };
 
-/** Preserve usage attribution on runs without an explicit ledger kind. */
 function aiUsageKind(stage: string): string {
   return stage.split(/[-:]/, 1)[0] || stage;
 }
 
-/** OpenAI usage includes cached input in prompt_tokens. Pi and Anthropic report it separately. */
 type TokenUsage = {
   prompt_tokens?: unknown; completion_tokens?: unknown; prompt_cache_hit_tokens?: unknown;
   prompt_tokens_details?: { cached_tokens?: unknown };
@@ -51,7 +42,6 @@ const tokens = (usage: TokenUsage) => ({
   reasoning: count(usage.completion_tokens_details?.reasoning_tokens),
 });
 
-/** Shapes the ledger row from the metrics `requestWorkerSecModelContent` collects: stage, model, reasoning, usage, error. */
 export function aiUsageFromMetrics(metrics: Readonly<Record<string, unknown>>, call: AiUsageCall): AiUsageRow {
   const stage = typeof metrics.stage === "string" ? metrics.stage : "unknown";
   const usage = (metrics.usage && typeof metrics.usage === "object" ? metrics.usage : {}) as ProviderUsage;
@@ -85,7 +75,6 @@ export function aiUsageFromMetrics(metrics: Readonly<Record<string, unknown>>, c
 const INSERT = `INSERT INTO ai_usage (at, ticker, kind, run_id, stage, provider, model, reasoning, input_tokens, cached_tokens, output_tokens, reasoning_tokens, duration_ms, outcome, search_calls, user_hash, conversation_id)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
-/** Writes one ledger row. Never throws; without a database it does nothing. */
 export async function recordAiUsage(env: { DB?: D1Database }, row: AiUsageRow): Promise<void> {
   if (!env.DB) return;
   try {

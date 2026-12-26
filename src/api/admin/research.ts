@@ -56,7 +56,6 @@ async function readJsonBody(request: Request): Promise<Record<string, unknown>> 
   return parsed as Record<string, unknown>;
 }
 
-/** Unified Admin handler for `/admin/research/*` (Skills, Runs, Publications). */
 export async function handleResearchAdminRequest(request: Request, env: AnalysisEnv): Promise<Response> {
   if (!await authenticateAdmin(request, env.REPORT_ADMIN_PASSWORD, Date.now())) {
     return json({ error: "请登录管理后台。" }, 401);
@@ -68,7 +67,6 @@ export async function handleResearchAdminRequest(request: Request, env: Analysis
   const path = url.pathname.replace(/\/$/, "");
 
   try {
-    // 1. Skills configuration.
     if (path === "/admin/research/skills" && request.method === "GET") {
       const skills = await listResearchSkills(db, aiEnv);
       return json({ skills });
@@ -95,7 +93,6 @@ export async function handleResearchAdminRequest(request: Request, env: Analysis
       return json({ ok: true, skill });
     }
 
-    // 2. Research runs list & create.
     if (path === "/admin/research/runs" && request.method === "GET") {
       const skillRaw = url.searchParams.get("skill");
       const skillId = skillRaw && isResearchSkillId(skillRaw) ? skillRaw : undefined;
@@ -131,7 +128,6 @@ export async function handleResearchAdminRequest(request: Request, env: Analysis
       return json({ ok: true, run: result.run, reused: Boolean(result.reused) }, result.reused ? 200 : 202);
     }
 
-    // 3. Single run detail + incremental steps polling.
     const runMatch = /^\/admin\/research\/runs\/([A-Za-z0-9._:-]{1,128})$/.exec(path);
     if (runMatch && request.method === "GET") {
       const runId = runMatch[1]!;
@@ -139,14 +135,12 @@ export async function handleResearchAdminRequest(request: Request, env: Analysis
       const detail = await getResearchRunDetail(db, runId, afterSeq);
       if (!detail) return json({ error: "研究任务不存在。" }, 404);
       if (detail.run.status === "running") {
-        // Trigger DO health/alarm self-heal lazily on poll.
         const stub = await getResearchAgentStub(env, runId).catch(() => null);
         await stub?.reportState().catch(() => undefined);
       }
       return json(detail);
     }
 
-    // 4. Plan edit (only valid while awaiting_plan_approval).
     const planMatch = /^\/admin\/research\/runs\/([A-Za-z0-9._:-]{1,128})\/plan$/.exec(path);
     if (planMatch && request.method === "PATCH") {
       const runId = planMatch[1]!;
@@ -158,7 +152,6 @@ export async function handleResearchAdminRequest(request: Request, env: Analysis
       return json({ ok: true, plan: res.plan });
     }
 
-    // 5. Run actions: start / cancel / retry.
     const actionMatch = /^\/admin\/research\/runs\/([A-Za-z0-9._:-]{1,128})\/(start|cancel|retry)$/.exec(path);
     if (actionMatch && request.method === "POST") {
       const runId = actionMatch[1]!;
@@ -197,7 +190,6 @@ export async function handleResearchAdminRequest(request: Request, env: Analysis
       }
     }
 
-    // 6. Publications (shared read service).
     if (path === "/admin/research/publications" && request.method === "GET") {
       const skillRaw = url.searchParams.get("skill");
       const skillId = skillRaw && isResearchSkillId(skillRaw) ? skillRaw : undefined;

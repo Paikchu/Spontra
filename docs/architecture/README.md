@@ -1,0 +1,89 @@
+# 从架构图查到代码
+
+[返回项目总览](../../README.md) · [打开系统图](overview.excalidraw.svg) · [研究助手](#researchagent) · [个人助手](#useragent) · [更新图和代码](#更新图和代码)
+
+## 一份报告从哪里来
+
+1. [Worker](../../src/worker.ts) 的定时入口依次处理队列准备、SEC 发现、宏观更新、持仓预热和待发事件。10 分钟是调度间隔，各数据源仍有自己的更新条件。后台也可以通过 [研究管理接口](../../src/api/admin/research.ts) 手动发起研究。
+2. [SEC 归档层](../../src/foundation/sec-archive/index.ts) 统一接入 EDGAR。[事件写入器](../../src/pipeline/outbox.ts) 从 D1 的 `pipeline_outbox` 发送到 `PIPELINE_EVENTS`。[路由器](../../src/pipeline/router.ts) 按公司、任务和开关筛选并合并请求，再交给 `PIPELINE_TASKS` 执行。超过重试上限的消息进入 `spontra-pipeline-dlq`，消费者记录错误并确认消息。
+3. [任务订阅](../../src/pipeline/registry.ts) 决定哪些变化值得检查。[自动研究](../../src/pipeline/research-tasks.ts) 再检查资料、正在进行的任务和已完成的输入指纹。仅部署任务新版本不会让所有公司重新生成报告。
+4. 研究通过校验后，公开接口 `GET /api/business/v2/research` 返回报告列表，`GET /api/business/v2/research/{id}` 返回详情。公司动态、行情和宏观仍走 [v1 的对应路径](../../src/interface/http/public-gateway.ts)。旧的 `/api/business/v1/research` 返回暂停状态。
+5. 发布事件还经 [队列消费者](../../src/pipeline/consumer.ts) 送到[订阅筛选](../../src/agents/user/chat/events.ts)。简报分发失败会记录错误，不会撤回报告。读者可以直接通过报告接口查看新版本。
+
+| 资源 | 主要内容 | 实现 |
+| --- | --- | --- |
+| D1 · `DB` | 申报索引、报表、宏观序列、研究进度与版本、订阅、持仓缓存和模型用量 | [数据库迁移](../../migrations) · [用量记录](../../src/ai/runs/usage.ts) |
+| R2 · `SEC_FILINGS` | 申报原件与材料快照、网页证据、已发布 Markdown | [材料存储](../../src/foundation/filing-material/store.ts) · [报告存储](../../src/agents/research/store/publications.ts) |
+| 实例内的 SQLite | 研究的运行状态、工作区和用量预留，或用户的消息、简报、规则和提醒冷却时间 | [研究实例](../../src/agents/research/agent.ts) · [用户实例](../../src/agents/user/chat/durable-agent.ts) |
+| `LOADER`、`BROWSER`、`AI` | 分别运行隔离代码、渲染申报 PDF、转换网页。模型经单独的服务商配置调用 | [工作区](../../src/agents/research/tools/index.ts) · [PDF](../../src/foundation/filing-material/pdf-render.ts) · [网页](../../src/ai/web-search/research-search.ts) · [模型](../../src/ai/providers/index.ts) |
+
+[服务商配置](../../src/ai/providers/types.ts) 支持 DeepSeek、OpenRouter 和 OpenAI 协议。研究使用已选技能的模型，个人助手分别读取 `user-chat-guard`、`user-chat` 和 `user-briefing` 的[配置](../../src/ai/config.ts)。这些是模型用途。它们和可以调用的业务工具分开注册。
+
+[电话会采集](../../src/foundation/sec-filings/transcripts/library.ts) 可以使用 Alpha Vantage 和网页来源。[宏观采集](../../src/foundation/macro/collect.ts) 接入 FRED、美国财政部、纽约联储、OFR、CFTC、DefiLlama 和 Yahoo 等来源。Agent 读的是系统准备好的记录，数据时点以记录为准。
+
+## ResearchAgent
+
+[![从计划到发布，按技能查看可用的工具和资料](research-agent.excalidraw.svg)](research-agent.excalidraw.svg)
+
+[每个实例](../../src/agents/research/binding.ts) 名为 `RESEARCH:{runId}`。启动时记录技能版本，准备资料，生成计划。生成计划失败时使用[预设问题](../../src/agents/research/planner.ts)。管理员可以先编辑并确认计划，等待确认的时间不计入执行预算。
+
+| 技能 | 自动检查时机 | 工作区资料 | 可调用的 `codemode:sec` 方法 |
+| --- | --- | --- | --- |
+| [公司业务 business](../../src/agents/research/skills/business/index.ts) | 财务数据发布、年报材料就绪或 `tree` 设置变化。需要已有可用财务报表 | 公司信息、财务 CSV、申报索引与补充资料 | `readFiling` 按申报编号取已准备的正文和关键词附近的片段 |
+| [财报 earnings](../../src/agents/research/skills/earnings/index.ts) | 符合表单条件的材料就绪、电话会入库或 `filings` 设置变化。自动任务重新选取最近符合条件的申报 | 申报信息、最多 12 期财务 CSV 和补充资料。材料就绪时加入原文和表格，电话会有记录时加入 | `readOriginal` 核对原始出处，`readTranscript` 分段读电话会，`readPriorFiling` 查往期材料 |
+
+业务主题键为 `business:{ticker}`。财报主题键为 `earnings:{ticker}:{accessionNumber}`，没有指定编号时使用 `latest`。存在申报索引不代表已经取得正文。财报的自动分页最多取原文开头 320,000 个 UTF-16 代码单元，完整材料可从挂载文件另行读取。[分页进度](../../src/ai/pi/reading.ts) 只表示已送入模型的部分。
+
+两种技能共用[财务 CSV 转换](../../src/agents/research/skills/workspace-inputs.ts)。利润表取 `figures` 的营收、毛利、营业利润和净利润，按季度的 `scale` 还原为原币金额。现金流取同季度同币种的 `cashFlow`，不代入年初至今累计值。资本开支取投资现金流的 `capex` 分组并反转现金流符号，让支出为正。业务表中的 `cash` 和 `debt` 分别汇总资产与负债的对应分组，现金组可能包含短期投资。没有可用金额时留空，币种记录在 `currency` 列。
+
+### 工具怎样拿到数据
+
+[工作区工具](../../src/agents/research/tools/registry.ts) 中，`read`、`ls`、`find`、`grep` 允许并行读取。`write`、`edit`、`delete` 和 `exec` 串行执行。前三者只改工作区文件，发布由宿主执行。`exec` 依赖 `LOADER`，沙箱配置 `globalOutbound: null`，外部访问由[宿主模块](../../src/agents/research/tools/host.ts) 处理。
+
+| 模块 | 方法 | 资源和条件 |
+| --- | --- | --- |
+| `codemode:research` | `getPlan`、`updatePlan`、`startFollowupRound`、`recordSource`、`reportProgress` | 计划、补查、来源、进度。实例状态同步到 D1 的 `research_runs` 与 `research_steps` |
+| `codemode:utils` | `parseCsvRows`、`parseCsv`、`round`、`safeDiv`、`pctChange`、`bpsDiff`、`cagr` | [本地 CSV 解析和财务计算](../../src/ai/computer/utils.ts)，不访问网络 |
+| `codemode:web` | `search`、`read` | 技能启用联网且搜索上限大于零时开放。DeepSeek 提供搜索。[网页读取](../../src/ai/web-search/page.ts) 优先直读，必要时回退到提供商。结果可缓存在 D1 和 R2。SEC 原文走归档层 |
+| `codemode:sec` | 见上表中的两套方法 | 仅转发到当前技能提供的方法。缺少授权的方法会拒绝执行，缺材料则按各方法返回状态 |
+
+[默认配置](../../src/agents/research/store/skills.ts) 允许业务研究执行 20 分钟、800 万 Token、20 次搜索，财报研究执行 25 分钟、1,000 万 Token、12 次搜索。两者默认都允许补查 2 轮。实际任务采用 D1 中的技能版本和模型选择，可由后台调整。这些数值不代表线上实时设置或费用上限。
+
+[用量控制](../../src/ai/pi/request-budget.ts) 在模型 HTTP 请求发出前预留额度。执行预算包含缓存读取、缓存写入、普通输入和输出，未取得用量时保留预留额。运行列表里的 `tokensUsed` 不计缓存读取，不能直接用它判断还剩多少预算。
+
+### 报告何时可见
+
+[执行器](../../src/agents/research/agent.ts) 首先取 `/workspace/out/report.md`。文件为空或读取失败时尝试最后一条模型回复。两种来源都经过[同一校验](../../src/agents/research/reports/validate.ts)，包括最少 300 个字符、一级标题、代码围栏和危险标签或链接检查。这一步检查文档结构，不核实财务事实。
+
+[发布器](../../src/agents/research/store/publications.ts) 先写入 R2 并确认对象可读，再用一个 D1 批次登记版本、更新当前版本指针并写入 `research.published`。校验失败或 R2 回读为空时，旧的当前版本保持可读。取消与失败分别记作 `cancelled` 和 `failed`。
+
+## UserAgent
+
+[![用户消息、主动事件、九个工具及其权限](user-agent.excalidraw.svg)](user-agent.excalidraw.svg)
+
+[账户接口](../../src/interface/http/profile-router.ts) 在 `account.businessview.info` 校验 Cloudflare Access 身份，加载自选股并检查持仓权限。[实例名](../../src/agents/user/chat/binding.ts) 使用用户标识摘要的前 32 位。同一用户的聊天复用 `ROOT_SESSION`。
+
+`POST /api/profile/v1/agent/messages` 发送消息。[金融范围检查](../../src/agents/user/chat/guard.ts) 先处理自由文本。只有已清洗的结构化附件且没有文字时可直接通过。越界请求会被拦截，检查服务故障时提示重试。通过的聊天请求排队执行，SSE 返回接收确认、工具进度、气泡、卡片和最终结果。客户端可用 `GET /api/profile/v1/agent/state` 补读历史。
+
+| [工具](../../src/agents/user/chat/tools.ts) | 它能做什么 | 读取或修改什么 |
+| --- | --- | --- |
+| `read_company_research` | 查公司有哪些已发布研究和最新动态 | D1 中的财报与业务报告摘要、目录和 SEC 事件 |
+| `read_research_report` | 按编号读短报告、长报告目录或某个章节 | 通过[报告服务](../../src/interface/services/research.ts) 读 D1 和 R2，不能改稿或发起新研究 |
+| `attach_report_card` | 在对话中附带跳转入口 | 报告、申报、公司动态、宏观或持仓的卡片 |
+| `read_macro_monitor` | 读收益率曲线、风险信号、估值参数及历史序列 | [宏观数据快照](../../src/foundation/macro/reader.ts)，可附提醒卡片 |
+| `get_portfolio_snapshot` | 查看持仓、敞口、压力测试和风险诊断 | 限持仓账户所有者，默认读取快照，可要求只读刷新 |
+| `simulate_position_change` | 比较调仓前后的敞口和压力测试 | [模拟器](../../src/agents/user/chat/simulator.ts) 需要已授权且非空的快照，不提交订单 |
+| `manage_risk_guardrails` | 列出、提议、应用或删除个人规则 | `propose` 只生成确认卡片，`apply` 和 `delete` 会写入个人实例的规则表 |
+| `web_search` | 检索公开财经信息 | DeepSeek Search，需要服务密钥，查询排除 SEC 域名 |
+| `web_fetch` | 获取公开网页正文节选 | DeepSeek Fetch，需要服务密钥。网页内容按不可信资料处理 |
+
+[主动简报](../../src/agents/user/chat/events.ts) 有三种来源。报告发布按自选或授权持仓筛选。宏观同步检查个人规则，有显著信号时还可以展示影响卡片。持仓预热成功后检查券商连接和风控红线，触发新风险时可通过 `user-briefing` 生成解读。并非每个事件都调用模型。分发会限制订阅者数量，个人实例还会去重并限制提醒频率。
+
+## 更新图和代码
+
+三张 `.excalidraw.svg` 可以直接浏览，也可以用 Excalidraw 作为场景打开。编辑后导出 SVG 时保留场景数据，覆盖同名文件。
+
+- 修改工具、技能或 Worker 绑定后，运行 `npm run check:architecture`，再检查图中的箭头、权限说明和数据来源。检查会比对绑定、工具名、技能中的导入示例与打包后的提示词。图中的箭头和说明仍需人工核对。
+- 修改[系统提示](../../src/agents/research/prompts/system.md)、两份技能说明或计算函数后，运行 `npm run prepare:assets`。它会生成 `prompts-source.ts` 和 `utils-source.ts`。已有的 D1 自定义技能版本仍由后台管理。
+- 修改 [Worker 配置](../../wrangler.jsonc) 后，运行 `npx wrangler types --config=wrangler.jsonc` 更新 [Worker 类型](../../worker-configuration.d.ts)。D1 和 Durable Object 的历史迁移只能追加。
+- 运行 `npm run check` 和 `npm run lint` 验证代码。项目将研究、个人助手和数据层的依赖方向写入了[边界检查](../../scripts/checks/check-analysis-boundary.ts)。

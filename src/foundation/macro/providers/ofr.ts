@@ -41,7 +41,6 @@ const DIRECT_OFR_SPECS: Record<string, { baseUrl: string; mnemonic: string; wind
   scoos_tightening: { baseUrl: OFR_HF_BASE, mnemonic: "SCOOS-NET_HF_CREDITTERMS", windowed: false, scale: 1 },
 };
 
-/** Fetches Office of Financial Research (OFR) Short-Term Funding & Hedge Fund Monitor series. */
 export async function fetchOfrMacroSeries(
   definitions: MacroSeriesDefinition[],
   now: Date,

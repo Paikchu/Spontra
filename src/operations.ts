@@ -7,28 +7,14 @@ import { aiUsageFromMetrics, recordAiUsage } from "./ai/runs/usage.ts";
 import { readModelContent, parseModelJson, SecModelOutputError } from "./ai/model-stream.ts";
 import { SecModelHttpError } from "./ai/model-recovery.ts";
 export { SecModelHttpError } from "./ai/model-recovery.ts";
-import { fiscalPeriodKey, fiscalPeriodsFromCompanyFacts } from "./foundation/sec-filings/sec/fiscal-period.ts";
-import { fiscalPeriodsInSequence } from "./foundation/sec-filings/sec/fiscal-sequence.ts";
-import {
-  discoverSecTicker,
-} from "./foundation/sec-filings/sec/pipeline.ts";
-import { D1SecRepository } from "./foundation/sec-filings/sec/d1.ts";
-import { cleanSecTicker, type SecFiling, type SecFilingFeed } from "./foundation/sec-filings/sec/sec.ts";
-import { normalizeCompanyFacts } from "./foundation/financials/fundamentals/sec-history.ts";
-import { edgarListings, type EdgarListings } from "./foundation/sec-archive/index.ts";
-import { publishSecFundamentals } from "./foundation/financials/fundamentals/refresh.ts";
-import { assertTrackedTicker, requireDb, type SecCronEnv } from "./core.ts";
+import type { SecCronEnv } from "./core.ts";
 import type { FeatureDefaultsEnv } from "./foundation/policy/feature-settings.ts";
-export type AnalysisReadEnv = FeatureDefaultsEnv & {
-  /** The analysis database. Absent in a partially configured environment, which answers 503. */
-  DB?: D1Database;
-};
 import type { EventMessage, TaskMessage } from "./pipeline/messages.ts";
-import { outboxStatement } from "./pipeline/outbox.ts";
 import { reasoningEffort } from "./ai/pi/reasoning.ts";
 import { SEC_MODEL_EXECUTION_BUDGET_MS, SEC_MODEL_FIRST_RESPONSE_MS, SEC_MODEL_OUTPUT_TOKENS } from "./lib/retry-policy.ts";
-import type { AnalysisOperations } from "./lib/workflow-core.ts";
 import type { MarkdownConverter } from "./ai/web-search/page.ts";
+
+export type AnalysisReadEnv = FeatureDefaultsEnv & Pick<SecCronEnv, "DB">;
 
 type R2ObjectLike = { etag?: string; body?: ReadableStream<Uint8Array>; text(): Promise<string>; arrayBuffer(): Promise<ArrayBuffer> };
 type R2BucketLike = {
@@ -39,168 +25,46 @@ type R2BucketLike = {
   delete(keys: string[]): Promise<unknown>;
 };
 
-/** `get` reads an instance's engine status; the admin view uses it to settle runs that ended without a record. */
-export type AiWorkflowBinding<P> = {
-  create(options: { id: string; params: P }): Promise<unknown>;
-  get?(id: string): Promise<{ status(): Promise<{ status: string; error?: unknown }> }>;
-};
-
-/** The slice of the Workers AI binding the tags use. */
-export type TagEmbedder = { run(model: string, input: { text: string[] }): Promise<unknown> };
-/** The slice of a Vectorize index the tags use. */
-export type TagIndex = {
-  upsert(vectors: Array<{ id: string; values: number[]; namespace?: string; metadata?: Record<string, string> }>): Promise<unknown>;
-  deleteByIds(ids: string[]): Promise<unknown>;
-  query(vector: number[], options: { topK: number; namespace?: string; returnValues?: boolean; returnMetadata?: "none" | "indexed" | "all" }): Promise<{ matches: Array<{ id: string; score: number; namespace?: string }> }>;
-};
-
 export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & {
-  /** Static web assets (admin SPA and iOS support pages). */
   ASSETS?: { fetch(request: Request): Promise<Response> };
-  /** Public read-API rate limiter. */
   PUBLIC_READ_LIMIT?: { limit(options: { key: string }): Promise<{ success: boolean }> };
-  /** Cloudflare Access configuration guarding browser admin API requests. */
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
   PROFILE_ACCESS_AUD?: string;
-  /** Model calls per UTC day for judging income statements no calculation or statement row balances (default 60). */
   PRESENTATION_DAILY_CALLS?: string;
-  /** Read-note model calls per UTC day (pipeline/financial-tasks.ts); default 120. */
   READ_NOTE_DAILY_CALLS?: string;
-  /** Browser Rendering: used strictly for SEC original PDF page rendering & OCR. */
   BROWSER?: import("@cloudflare/puppeteer").BrowserWorker;
-  /** "false" pauses the daily storage sweep; unset or anything else runs it. */
   STORAGE_SWEEP_ENABLED?: string;
-  /** Workers AI, used for converting fetched web pages into Markdown (`env.AI.toMarkdown`). */
   AI?: Partial<MarkdownConverter>;
-  /** JSON overriding an AI tool's reasoning level; see `ai/config.ts`. */
   AI_REASONING?: string;
-  /** The admin's model and effort per AI tool (JSON), set only by `aiToolEnvironment`. */
   AI_TOOL_SETTINGS?: string;
-  /** Underlying LLM providers configured by the admin (JSON), set only by `aiToolEnvironment`. */
   AI_PROVIDERS?: string;
-  BUSINESS_TREE_ENABLED?: string;
-  /** The four feature lists and global switches after the admin's switches (JSON), set only by `companyPolicyEnvironment`. */
   FEATURE_RESOLVED?: string;
-  /** "false" pauses the deterministic events sweep (8-K and Form 4); unset or anything else runs it. */
   EVENTS_ENABLED?: string;
-  /** Alpha Vantage key for earnings-call transcripts; optional. */
   ALPHA_VANTAGE_API_KEY?: string;
-  /** Optional external macro & liquidity telemetry provider keys (absent keys fall back cleanly to public endpoints). */
   FRED_API_KEY?: string;
   CFTC_APP_TOKEN?: string;
-  /** SnapTrade Personal brokerage credentials (Worker Secrets). */
   SNAPTRADE_CLIENT_ID?: string;
   SNAPTRADE_CONSUMER_KEY?: string;
   PORTFOLIO_OWNER_EMAIL?: string;
   TRANSCRIPTS_ENABLED?: string;
-  /** Shared daily transcript request budget; defaults to the free tier's 25 requests. */
   TRANSCRIPT_DAILY_CALLS?: string;
   SEC_FILINGS: R2BucketLike;
   SEC_USER_AGENT: string;
-  /** DeepSeek model calls and the independent Search/Fetch APIs use this key. */
   DEEPSEEK_API_KEY?: string;
-  /** Optional OpenRouter key (can also be configured in D1 via Admin). */
   OPENROUTER_API_KEY?: string;
-  /** Optional OpenAI key (can also be configured in D1 via Admin). */
   OPENAI_API_KEY?: string;
-  /** Public HTTPS origin for absolute research references. */
   SPONTRA_PUBLIC_ORIGIN?: string;
-  /** Admin password secret used to sign backend Bearer sessions. */
-  REPORT_ADMIN_PASSWORD?: string;
   SEC_ANALYSIS_MODEL?: string;
-  /** Optional stronger model for planning and reasoning. Unset means one model everywhere. */
   SEC_REASONING_MODEL?: string;
-  /** Event routing and task runs. Optional so a partial environment simply emits nothing. */
   PIPELINE_EVENTS?: Queue<EventMessage>;
   PIPELINE_TASKS?: Queue<TaskMessage>;
-  /** Per-user persistent financial companion Durable Object namespace (`UserAgent`). */
   USER_AGENTS?: import("./agents/user/chat/index.ts").UserAgentNamespace;
-  /** Unified deep-research Durable Object namespace (`ResearchAgent`). */
   RESEARCH_AGENTS?: import("./agents/research/binding.ts").ResearchAgentNamespace;
-  /** Runtime active model name set during Pi execution for downstream provider resolution. */
   PI_ACTIVE_MODEL?: string;
-  /** Worker Loader binding for @cloudflare/computer CodemodeBackend Dynamic Workers. */
   LOADER?: import("@cloudflare/computer").WorkspaceRuntimeLoader;
-  /** Which deployment is running; task versions only ever move forward to a newer one. */
   CF_VERSION_METADATA?: { id: string; tag: string; timestamp: string };
 };
-
-export function createAnalysisOperations(env: AnalysisEnv, fetcher: typeof fetch = fetch): AnalysisOperations {
-  const repository = () => new D1SecRepository(requireDb(env));
-  // EDGAR is read for listings only; every filing's text comes from the archive.
-  const listings = (): EdgarListings => edgarListings(env, { fetcher });
-  return {
-    loadFiling: async (ticker, accession) => {
-      assertTrackedTicker(env, ticker);
-      const saved = await repository().getPublicFiling(ticker, accession);
-      if (!saved) return null;
-      // Publication snapshots must carry source identity, never nest the old analysis recursively.
-      return { ticker: saved.ticker, cik: saved.cik, cikNumber: saved.cikNumber, companyName: saved.companyName,
-        form: saved.form, acceptedAt: saved.acceptedAt, filingDate: saved.filingDate, reportDate: saved.reportDate, accessionNumber: saved.accessionNumber,
-        primaryDocument: saved.primaryDocument, description: saved.description, items: saved.items,
-        documentUrl: saved.documentUrl, indexUrl: saved.indexUrl };
-    },
-    discover: (ticker) => discoverSecTicker(ticker, { listings: listings() }),
-    publishFeed: async (feed) => {
-      const typedFeed = feed as SecFilingFeed;
-      const ticker = cleanSecTicker(typedFeed.ticker);
-      if (!ticker) throw new Error("Invalid SEC filing index data.");
-      assertTrackedTicker(env, ticker);
-      const normalizedFeed = { ...typedFeed, ticker, filings: typedFeed.filings.map(toStoredFiling) };
-      const store = repository();
-      const db = requireDb(env), indexedAt = typedFeed.fetchedAt ?? new Date().toISOString();
-      // One Company Facts read gives each periodic filing's fiscal focus and the fundamentals. Retried on every
-      // discovery sweep: Company Facts can arrive after the filing index.
-      const cik = normalizedFeed.company?.cik ?? normalizedFeed.filings[0]?.cik;
-      const facts = cik ? await listings().companyFacts(cik).catch((error) => {
-        console.warn("SEC Company Facts read failed", { ticker, error: error instanceof Error ? error.message : String(error) });
-        return null;
-      }) : null;
-      // An issuer's DEI can repeat last year's fiscal year (Oracle's 2026-08-31 10-Q says FY2026 Q1); the stored label is the one in sequence.
-      const periods = facts ? fiscalPeriodsInSequence(fiscalPeriodsFromCompanyFacts(facts, normalizedFeed.filings)) : [];
-      // The indexed list, the fiscal periods and their event commit together.
-      await db.batch([
-        db.prepare("INSERT INTO sec_cache (cache_key, payload, fetched_at) VALUES (?, ?, ?) ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at")
-          .bind(`sec:filings:${ticker}`, JSON.stringify(normalizedFeed), indexedAt),
-        ...periods.map((period) => db.prepare("INSERT INTO sec_cache (cache_key, payload, fetched_at) VALUES (?, ?, ?) ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at WHERE sec_cache.payload IS NOT excluded.payload")
-          .bind(fiscalPeriodKey({ ticker, accessionNumber: period.sourceAccession }), JSON.stringify(period), indexedAt)),
-        outboxStatement(db, { type: "filings.indexed", ticker, cik: normalizedFeed.company?.cik ?? null, causeId: null }, indexedAt),
-      ]);
-      await Promise.all(normalizedFeed.filings.map((filing) => store.upsertFilingIndex(filing)));
-      // Publish one complete snapshot atomically; failures leave the last good snapshot intact.
-      if (cik && facts) {
-        try {
-          const history = normalizeCompanyFacts(ticker, facts);
-          if (history.series.some((series) => series.seriesId === "revenue" && series.quarters.length)) {
-            await publishSecFundamentals(db, ticker, cik, history, indexedAt);
-          }
-        } catch (error) {
-          console.warn("SEC fundamentals refresh failed", { ticker, error: error instanceof Error ? error.message : String(error) });
-        }
-      }
-    },
-  };
-}
-
-function toStoredFiling(filing: SecFilingFeed["filings"][number]): SecFiling {
-  return {
-    ticker: filing.ticker,
-    cik: filing.cik,
-    cikNumber: filing.cikNumber,
-    companyName: filing.companyName,
-    form: filing.form,
-    filingDate: filing.filingDate,
-    acceptedAt: filing.acceptedAt,
-    reportDate: filing.reportDate,
-    accessionNumber: filing.accessionNumber,
-    primaryDocument: filing.primaryDocument,
-    description: filing.description,
-    items: filing.items,
-    documentUrl: filing.documentUrl,
-    indexUrl: filing.indexUrl,
-  };
-}
 
 export async function callWorkerSecModel(
   env: AnalysisEnv, fetcher: typeof fetch, stage: string, system: string, payload: unknown,
@@ -210,17 +74,15 @@ export async function callWorkerSecModel(
   return parseModelJson(await requestWorkerSecModelContent(env, fetcher, stage, system, payload, modelOverride, executionBudgetMs, tuning));
 }
 
-/**
- * Per-call limits for narrow extraction stages, the AI tool's reasoning level, and the provider-reported usage when the
- * call ends. `ticker`, `runId` and `kind` only label the row in the `ai_usage` ledger; the kind is read from the stage
- * name when a caller leaves it out.
- */
 export type ModelCallTuning = {
   providerId?: string;
-  maxTokens?: number; reasoning?: ReasoningEffort | "off"; onMetrics?: (metrics: Readonly<Record<string, unknown>>) => void;
-  ticker?: string; runId?: string; kind?: string;
-  /** The reader and conversation a stage call served, for the ledger. */
-  userHash?: string; conversationId?: string;
+  maxTokens?: number;
+  reasoning?: ReasoningEffort | "off";
+  ticker?: string;
+  runId?: string;
+  kind?: string;
+  userHash?: string;
+  conversationId?: string;
 };
 
 async function requestWorkerSecModelContent(
@@ -243,7 +105,6 @@ async function requestWorkerSecModelContent(
   const apiKey = target.apiKey;
   if (!apiKey) throw new Error(`SEC pipeline provider ${target.providerId} API key is not configured`);
   const metrics: Record<string, unknown> = { stage, model, provider: target.providerId, inputCharacters: JSON.stringify(payload).length };
-  // Keepalive bytes count as liveness while the model is reasoning.
   let liveAt = Date.now();
   const client = modelClient(apiKey, target.baseUrl, executionBudgetMs, fetcher, metrics, () => { liveAt = Date.now(); }, target.headers);
   try {
@@ -294,7 +155,6 @@ async function requestWorkerSecModelContent(
   }
 }
 
-/** The client every model call uses: provider endpoint, no SDK retries, and a body watcher for liveness. */
 function modelClient(apiKey: string, baseURL: string, timeout: number, fetcher: typeof fetch, metrics: Record<string, unknown>, onBytes: () => void, defaultHeaders?: Record<string, string>): OpenAI {
   return new OpenAI({
     apiKey, baseURL, maxRetries: 0, timeout,
@@ -310,17 +170,15 @@ function modelClient(apiKey: string, baseURL: string, timeout: number, fetcher: 
   });
 }
 
-/** An HTTP failure with its status and provider code; the key never reaches the message. */
 function httpFailure(error: InstanceType<typeof OpenAI.APIError>, model: string, stage: string, apiKey: string): SecModelHttpError {
   const code = error.code ?? error.type;
   const providerCode = typeof code === "string" && /^[a-zA-Z0-9_.-]{1,100}$/.test(code) ? code : undefined;
   return new SecModelHttpError(error.status!, `Model ${model} ${stage} HTTP ${error.status}: ${error.message.replaceAll(apiKey, "[redacted]").slice(0, 1000)}`, providerCode);
 }
 
-async function recordModelCall(env: AnalysisEnv, metrics: Record<string, unknown>, started: number, tuning: Pick<ModelCallTuning, "onMetrics" | "ticker" | "runId" | "kind" | "userHash" | "conversationId">): Promise<void> {
+async function recordModelCall(env: AnalysisEnv, metrics: Record<string, unknown>, started: number, tuning: ModelCallTuning): Promise<void> {
   const elapsedMs = Date.now() - started;
   console.log(JSON.stringify({ event: "sec-model-request", ...metrics, elapsedMs }));
-  try { tuning.onMetrics?.({ ...metrics, elapsedMs }); } catch { /* Usage accounting never fails a model call. */ }
   await recordAiUsage(env, aiUsageFromMetrics(metrics, {
     at: new Date(started).toISOString(), durationMs: Date.now() - started, provider: typeof metrics.provider === "string" ? metrics.provider : "deepseek",
     ticker: tuning.ticker, kind: tuning.kind, runId: tuning.runId, userHash: tuning.userHash, conversationId: tuning.conversationId,

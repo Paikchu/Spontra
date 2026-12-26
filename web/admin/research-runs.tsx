@@ -52,7 +52,6 @@ export function ResearchRunsAdmin({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  // Create dialog state (optional Admin debug/override mode)
   const [createOpen, setCreateOpen] = useState(false);
   const [newSkill, setNewSkill] = useState<ResearchSkillId>("business");
   const [newTicker, setNewTicker] = useState("");
@@ -62,7 +61,6 @@ export function ResearchRunsAdmin({
   const [pauseForApproval, setPauseForApproval] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  // Editable plan draft when awaiting_plan_approval
   const [planDraft, setPlanDraft] = useState<ResearchPlanItem[]>([]);
   const [newGoalText, setNewGoalText] = useState("");
 
@@ -114,7 +112,6 @@ export function ResearchRunsAdmin({
     void loadDetail(selectedId, true);
   }, [selectedId, loadDetail]);
 
-  // Incremental polling while active
   useEffect(() => {
     if (!detail || !["planning", "awaiting_plan_approval", "running", "writing"].includes(detail.status)) return;
     const id = window.setInterval(() => {
@@ -224,7 +221,6 @@ export function ResearchRunsAdmin({
       {notice && <p className="ra-notice" role="status">{notice}</p>}
 
       <div className="grid min-w-0 gap-5 xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
-        {/* Runs list */}
         <section className="min-w-0 overflow-x-auto rounded-lg border border-border">
           <Table>
             <TableHeader>
@@ -262,7 +258,6 @@ export function ResearchRunsAdmin({
           </Table>
         </section>
 
-        {/* Run detail */}
         {detail ? (
           <section className="flex min-w-0 flex-col gap-5 rounded-lg border border-border bg-card p-5">
             <header className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-3">
@@ -328,7 +323,6 @@ export function ResearchRunsAdmin({
               </div>
             )}
 
-            {/* Plan checklist or editable plan approval */}
             <div className="flex flex-col gap-2">
               <h3 className="text-sm font-semibold">研究计划</h3>
               {detail.status === "awaiting_plan_approval" ? (
@@ -401,7 +395,6 @@ export function ResearchRunsAdmin({
               )}
             </div>
 
-            {/* Sources read */}
             {detail.sourcesRead.length > 0 && (
               <div className="flex flex-col gap-2">
                 <h3 className="text-sm font-semibold">已读取资料（{detail.sourcesRead.length}）</h3>
@@ -421,7 +414,6 @@ export function ResearchRunsAdmin({
               </div>
             )}
 
-            {/* Incremental step activity (no raw reasoning) */}
             <div className="flex flex-col gap-2">
               <h3 className="text-sm font-semibold">执行活动日志</h3>
               <ul className="max-h-72 space-y-1.5 overflow-y-auto rounded-md border border-border bg-muted/15 p-3 text-xs">
@@ -443,7 +435,6 @@ export function ResearchRunsAdmin({
         )}
       </div>
 
-      {/* Optional debug/override create dialog */}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent className="max-w-lg">
           <DialogHeader>

@@ -11,8 +11,6 @@ export type ReadingPass = {
   pending?: number;
 };
 
-// Bound each transient model input by UTF-8 size, including an uninterrupted
-// TXT row. The transport must reassemble to the exact original string.
 export function readingPages(text: string, limit = 80_000): string[] {
   if (!Number.isSafeInteger(limit) || limit < 4) throw Error("Invalid reading page size");
   const bytes = new TextEncoder().encode(text);
@@ -56,7 +54,6 @@ export function restoreReading(pass: ReadingPass, receipt: { digest: string; com
   if (receipt.pending === pass.completed && pass.completed < pass.pages.length) pass.pending = receipt.pending;
 }
 
-/** 宿主按页瞬态注入原文，模型仅将简要笔记写入 /workspace/notes/ 保留在上下文外。 */
 export function nextReading(pass: ReadingPass) {
   const page = pass.pages[pass.completed];
   if (!page) return;

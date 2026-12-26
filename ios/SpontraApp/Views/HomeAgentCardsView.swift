@@ -20,8 +20,6 @@ struct HomeAgentCardView: View {
     }
 }
 
-// MARK: - 1. 调仓前后推演卡片（支持交互微调比例重算）
-
 private struct RebalanceSimCardView: View {
     @Environment(SpontraStore.self) private var store
     let card: RebalanceSimCardDTO
@@ -71,7 +69,6 @@ private struct RebalanceSimCardView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            // 调仓前后核心指标网格
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                 metricDeltaCell(
                     title: "最大单票权重",
@@ -99,7 +96,6 @@ private struct RebalanceSimCardView: View {
                 )
             }
 
-            // 压力测试回撤变化（展示前 2 条代表性情景）
             if !simulation.stressComparison.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("压力测试回撤对比")
@@ -127,7 +123,6 @@ private struct RebalanceSimCardView: View {
                 .background(DesignTokens.Colors.elevated.opacity(0.65), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
 
-            // 卡片内一键微调减/加仓比例并重算
             if card.editable, let firstAction = primaryTrimAction {
                 let currentPct = adjustedTrimPct ?? firstAction.value
                 VStack(alignment: .leading, spacing: 6) {
@@ -163,7 +158,6 @@ private struct RebalanceSimCardView: View {
                 }
             }
 
-            // 底部行动按钮（呼应 ChatGPT Dots 宽按钮风格）
             Button {
                 let detail = simulation.appliedSummary.joined(separator: "、")
                 onPromptFollowUp("基于「\(detail)」的推演结果，帮我细化分批执行的价格区间与触发条件。")
@@ -232,8 +226,6 @@ private struct RebalanceSimCardView: View {
         .background(DesignTokens.Colors.elevated.opacity(0.55), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
-
-// MARK: - 2. 个人风控红线确认卡片
 
 private struct GuardrailProposalCardView: View {
     @Environment(SpontraStore.self) private var store
@@ -329,8 +321,6 @@ private struct GuardrailProposalCardView: View {
     }
 }
 
-// MARK: - 3. 站内研报 / 财报直达卡片
-
 private struct ReportLinkCardView: View {
     @Environment(SpontraStore.self) private var store
     let card: ReportLinkCardDTO
@@ -397,8 +387,6 @@ private struct ReportLinkCardView: View {
     }
 }
 
-// MARK: - 4. 券商连接状态卡片（复刻 Dots IBKR 连接卡风格）
-
 private struct BrokerageStatusCardView: View {
     @Environment(SpontraStore.self) private var store
     let card: BrokerageStatusCardDTO
@@ -452,8 +440,6 @@ private struct BrokerageStatusCardView: View {
         .cardSurface(lineWidth: 0.75)
     }
 }
-
-// MARK: - 5. 宏观异动与持仓传导卡片
 
 private struct MacroSignalCardView: View {
     @Environment(SpontraStore.self) private var store

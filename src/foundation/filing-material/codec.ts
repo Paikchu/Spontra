@@ -1,4 +1,3 @@
-/** Keep the same string coordinate system for extraction and subsequent original reads. */
 export function decodeSourceText(bytes: Uint8Array): string {
   return new TextDecoder("utf-8", { fatal: true }).decode(bytes)
     .replace(/^\s*<(?:XML|JSON)>\s*([\s\S]*?)\s*<\/(?:XML|JSON)>\s*$/i, "$1");

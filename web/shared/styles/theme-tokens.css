@@ -1,8 +1,3 @@
-/*
- * The site's Tailwind theme: which colours, radii and fonts utilities may name. The business site imports it through
- * globals.css, and Spontra Analysis compiles analysis artifacts with the same file,
- * so a class means the same thing in the site and in an artifact. Values are the site tokens defined in globals.css.
- */
 @theme inline {
   --font-heading: var(--font-sans);
   --font-sans: var(--sans);

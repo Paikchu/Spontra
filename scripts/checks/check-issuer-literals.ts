@@ -2,19 +2,10 @@ import { readFile, readdir } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import ts from "typescript";
 
-/**
- * Product code treats every issuer alike: behaviour, data and copy come from filings and settings, never from code that
- * names a company. This fails the build on the three shapes such code takes: a CIK, a comparison of a ticker with a
- * literal, and a list or record of three or more tickers. JSON beside the code is held to the same rule (a company it
- * keys or lists by ticker is data that belongs in settings), so a list cannot leave code by moving into a file the code
- * imports. A deployment's variables list no company either: the admin's settings are the company lists, so a
- * Wrangler var naming tickers fails too. Tests, fixtures and scripts are not product code.
- */
 const WRANGLER = ["wrangler.jsonc"];
 const ROOTS = ["src", "web"];
 const TICKER = /^[A-Z]{1,5}(?:\.[A-Z])?$/;
 const CIK = /^0\d{9}$/;
-/** Upper-case words that are not tickers: periods, filing forms, ISO 4217 currencies and the like. */
 const VOCABULARY = new Set([
   "FY", "Q1", "Q2", "Q3", "Q4", "H1", "H2", "M9", "TTM", "YOY", "QOQ", "GAAP", "SEC", "XBRL", "DEI", "EPS", "AI", "API", "URL", "ID", "OK",
   "USD", "EUR", "JPY", "GBP", "CNY", "HKD", "TWD", "KRW", "INR", "CAD", "AUD", "CHF", "SEK", "NOK", "DKK", "BRL", "MXN", "SGD", "ILS", "ZAR", "RUB", "NZD", "PLN", "TRY", "IDR", "THB", "MYR", "PHP", "SAR", "AED",
@@ -39,12 +30,10 @@ function collectIssuerLiterals(file: string, ast: ts.SourceFile): string[] {
       const [left, right] = [node.left, node.right];
       if ((tickerName(left) && tickerLiteral(right)) || (tickerName(right) && tickerLiteral(left))) errors.push(`${at(node)}: ticker compared with a literal (${node.getText()})`);
     }
-    // A list of single letters is a code table (insider transaction codes), not a list of companies.
     const listed = ts.isArrayLiteralExpression(node) ? node.elements.filter(tickerLiteral) : [];
     if (listed.filter(e => e.text.length > 1).length >= 3) errors.push(`${at(node)}: list of tickers`);
     if (ts.isObjectLiteralExpression(node)) {
       const keys = node.properties.flatMap(p => p.name && (ts.isIdentifier(p.name) || ts.isStringLiteralLike(p.name)) ? [p.name.text] : []);
-      // Single-letter keys are a code table (insider transaction codes), as single-letter list entries are.
       if (keys.filter(k => isTickerToken(k, 2)).length >= 3) errors.push(`${at(node)}: record keyed by tickers`);
     }
     ts.forEachChild(node, visit);
@@ -57,12 +46,6 @@ export function checkIssuerLiterals(file: string, source: string): string[] {
   return collectIssuerLiterals(file, parseSource(file, source));
 }
 
-/**
- * Each outside address has one owning module: SEC EDGAR hosts in src/foundation/sec-archive/sec-sources.ts, Yahoo Finance
- * in src/foundation/financials/market/yahoo.ts and the public site in src/lib/site.ts. A string, template or
- * regular expression naming one elsewhere fails, so a second copy of an endpoint, host check or origin cannot drift
- * from the first. XBRL taxonomy namespaces (xbrl.sec.gov) are identifiers, not addresses, and are not matched.
- */
 const ADDRESS_OWNERS: Array<{ pattern: RegExp; owner: string; name: string }> = [
   { pattern: /(?<![\w.\\])(?:(?:www|data|efts)\\?\.)?sec\\?\.gov/i, owner: "src/foundation/sec-archive/sec-sources.ts", name: "SEC address" },
   { pattern: /finance\\?\.yahoo\\?\.com/i, owner: "src/foundation/financials/market/yahoo.ts", name: "Yahoo Finance address" },
@@ -85,7 +68,6 @@ export function checkSourceAddresses(file: string, source: string): string[] {
   return collectSourceAddresses(file, parseSource(file, source));
 }
 
-/** The same shapes in a JSON document: a CIK, a `ticker` or `symbol` field naming one, and a list or record of three or more tickers. */
 export function checkJsonIssuers(file: string, source: string): string[] {
   let value: unknown;
   try { value = JSON.parse(source); } catch { return [`${file}: not valid JSON`]; }
@@ -109,7 +91,6 @@ export function checkJsonIssuers(file: string, source: string): string[] {
   return errors;
 }
 
-/** A Wrangler config's vars (every environment's): a var named for tickers with a value, or a value listing tickers. */
 export function checkWranglerVars(file: string, source: string): string[] {
   let config: { vars?: Record<string, unknown>; env?: Record<string, { vars?: Record<string, unknown> }> };
   try { config = JSON.parse(source.replace(/^\s*\/\/.*$/gm, "")); } catch { return [`${file}: not valid JSONC`]; }
@@ -143,7 +124,6 @@ export async function checkProductCode(): Promise<string[]> {
   return [...code, ...config];
 }
 
-/** The detector against shapes it must and must not flag, so a broken check fails rather than passes everything. */
 export function selfTest(): string[] {
   const flagged = (source: string) => checkIssuerLiterals("shared/example.ts", source).length;
   const must = [`const profiled = (cik: string) => cik === "0000000123";`, `if (ticker !== "ACME") return q;`, `if (row.ticker === "ACME") return q;`,

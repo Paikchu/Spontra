@@ -8,17 +8,10 @@ import { resolveEvidence, resolveRef, shiftPeriod, type FindingData, type Resolv
 import { refView } from "../../lib/highlights.ts";
 import { compactMoney, multiple, perShare, points, type Locale } from "../../lib/locale.ts";
 
-/**
- * The three-statement checkup over the findings data. Pure: the same call gives the same metrics and the same flags. Every figure is resolved through the findings runtime and
- * nothing is assumed zero; a metric the data cannot answer is left out and counted as uncovered.
- */
-
-/** Quarterly points a metric shows; four more are read behind them so every shown point has a year-earlier comparison. */
 const SHOWN = 9, BEHIND = 4;
 const LEVEL_ORDER: Record<FlagLevel, number> = { alert: 0, watch: 1, note: 2 };
 const zh = (locale: Locale) => locale === "zh-CN";
 
-/** The presentation the metrics are chosen for: the report's own, with "unknown" and an absent model read as standard. */
 export function incomeModelAt(data: FindingData, periodEnd: string): IncomeModel {
   const q = [...data.quarters].sort((a, b) => b.periodEnd.localeCompare(a.periodEnd)).find(q => Math.abs(Date.parse(q.periodEnd) - Date.parse(periodEnd)) <= 20 * 86_400_000) ?? data.quarters[0];
   const model = q?.incomeModel;
@@ -26,26 +19,21 @@ export function incomeModelAt(data: FindingData, periodEnd: string): IncomeModel
 }
 const enabledFor = (def: StatementMetricDef, model: IncomeModel) => def.models === "all" || def.models.includes(model);
 
-/** A resolved figure in the metric's display units: a rate in percent, a multiple in turns, an amount as is. */
 function display(form: MetricForm, r: ResolvedValue): number {
   if (form === "percent") return r.unit === "ratio" ? r.value * 100 : r.value;
   return r.value;
 }
-/** A comparison's delta in display units: points for a rate (a ratio's difference ×100), turns for a multiple, percent for an amount. */
 function displayDelta(form: MetricForm, r: { current: ResolvedValue; delta: number | null }): number | null {
   if (r.delta == null) return null;
   return form === "percent" && r.current.unit === "ratio" ? r.delta * 100 : r.delta;
 }
 
-/** The metric's number at one quarter end, or null when the data cannot answer it there. */
 function measureAt(data: FindingData, def: StatementMetricDef, end: string): { value: number; resolved: ResolvedValue } | null {
   if (def.measure === "value") {
-    // A ratio over a loss, a deficit or a negative base reads backwards (cash over a net loss, net debt over negative EBITDA): no value.
     if ("ratio" in def.ref) { const base = resolveRef(data, def.ref.ratio.denominator, end, def.span); if (!base || base.value <= 0) return null; }
     const r = resolveRef(data, def.ref, end, def.span);
     return r ? { value: display(def.form, r), resolved: r } : null;
   }
-  // A growth measure is the comparison's delta: percent for an amount, points for a rate; a spread subtracts two such growths.
   const growth = (ref: FindingRef) => { const r = resolveEvidence(data, { ref, periodEnd: end, span: def.span, compare: def.measure === "qoq" ? "qoq" : "yoy" }); const value = r ? displayDelta(def.form, r) : null; return r && value != null ? { value, resolved: r.current } : null; };
   const own = growth(def.ref);
   if (!own) return null;
@@ -54,14 +42,12 @@ function measureAt(data: FindingData, def: StatementMetricDef, end: string): { v
   return against ? { value: own.value - against.value, resolved: own.resolved } : null;
 }
 
-/** Change of a display series between two of its points: points for a rate, turns for a multiple, percent growth for an amount (positive both times). */
 function seriesChange(form: MetricForm, now: number | undefined, then: number | undefined): number | null {
   if (now == null || then == null) return null;
   if (form === "money" || form === "per_share") return now > 0 && then > 0 ? (now - then) / then * 100 : null;
   return now - then;
 }
 
-/** Flow and capital figures a reference rests on, for the three views to light; a derived figure names its inputs. */
 const DERIVED_INPUTS: Record<DerivedMetric, { metrics?: FlowMetric[]; capital?: CapitalMetric[] }> = {
   ebitda: { metrics: ["operating"], capital: ["depreciation"] }, netDebt: { capital: ["debt", "leases", "cash"] }, investedCapital: { capital: ["debt", "leases", "equity", "cash"] },
   nopat: { metrics: ["operating", "tax", "pretax"] }, accruals: { metrics: ["net"], capital: ["operatingCashFlow", "totalAssets"] },
@@ -77,7 +63,6 @@ function collect(ref: FindingRef, metrics: Set<FlowMetric>, capital: Set<Capital
   else if ("capital" in ref) capital.add(ref.capital);
   else if ("derived" in ref) { DERIVED_INPUTS[ref.derived].metrics?.forEach(m => metrics.add(m)); DERIVED_INPUTS[ref.derived].capital?.forEach(c => capital.add(c)); }
 }
-/** What a metric lights on the stage, in the shape a finding's anchors take; at most six of each, as the findings contract allows. */
 export function metricAnchors(def: StatementMetricDef): FindingAnchors {
   const metrics = new Set<FlowMetric>(), capital = new Set<CapitalMetric>();
   collect(def.ref, metrics, capital);
@@ -94,7 +79,6 @@ function metricEvidence(def: StatementMetricDef, periodEnd: string): FindingEvid
 
 type Series = { def: StatementMetricDef; ends: string[]; values: Array<number | null>; resolved: Array<ResolvedValue | null> };
 
-/** Every enabled metric read at the shown quarters and the four behind them, newest first. */
 function readSeries(data: FindingData, periodEnd: string, model: IncomeModel): Series[] {
   const ends = Array.from({ length: SHOWN + BEHIND }, (_, i) => shiftPeriod(periodEnd, -3 * i));
   return STATEMENT_METRICS.filter(def => enabledFor(def, model)).map(def => {
@@ -103,9 +87,7 @@ function readSeries(data: FindingData, periodEnd: string, model: IncomeModel): S
   });
 }
 
-/** Display units are percents, points and turns, so a difference this small is arithmetic noise, not a move. */
 const EPSILON = 1e-6;
-/** A condition at quarter index `k` (0 = the report) of a metric's newest-first series. */
 function holds(c: RuleCondition, series: Map<string, Series>, k: number): boolean {
   const s = series.get(c.metric);
   if (!s) return false;
@@ -118,7 +100,6 @@ function holds(c: RuleCondition, series: Map<string, Series>, k: number): boolea
 
 export const METRIC_DEFS: ReadonlyMap<string, StatementMetricDef> = new Map(STATEMENT_METRICS.map(d => [d.id, d]));
 
-/** A threshold in the metric's display form: "0.8×" / "0.8倍", "15 pp" / "15个百分点", "18 months" / "18 个月", "$0". */
 function thresholdValue(form: MetricForm, value: number, locale: Locale): string {
   const n = Number(value.toFixed(2)).toString();
   switch (form) {
@@ -130,7 +111,6 @@ function thresholdValue(form: MetricForm, value: number, locale: Locale): string
     case "per_share": return n;
   }
 }
-/** The rule as a formula the reader can check: each condition in the metric's units, then the run it must hold for. */
 function ruleThreshold(rule: StatementRuleDef, locale: Locale = "en", defs: ReadonlyMap<string, StatementMetricDef> = METRIC_DEFS): string {
   return ruleText(rule, locale, defs, op => `${op} `);
 }
@@ -148,7 +128,6 @@ function ruleText(rule: StatementRuleDef, locale: Locale, defs: ReadonlyMap<stri
   return parts.join(zh(locale) ? "，且 " : ", and ") + run;
 }
 
-/** How far past its first threshold the flagged metric sits, for ordering within a level; zero for sign flips and runs. */
 function excess(rule: StatementRuleDef, value: number): number {
   const c = rule.all.find(c => c.metric === rule.metric && "on" in c && c.on === "value");
   return c && "on" in c ? Math.abs(value - c.value) / Math.max(1, Math.abs(c.value)) : 0;
@@ -170,8 +149,6 @@ function evaluateRules(series: Map<string, Series>, periodEnd: string, locale: L
   }
   return flags.sort((a, b) => LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level] || excess(STATEMENT_RULES.find(r => r.id === b.ruleId)!, b.value) - excess(STATEMENT_RULES.find(r => r.id === a.ruleId)!, a.value));
 }
-
-/* ---------- Assessment ---------- */
 
 export function assessStatements(data: FindingData, periodEnd: string, locale: Locale = "en"): StatementAssessment {
   const model = incomeModelAt(data, periodEnd);
@@ -198,9 +175,6 @@ export function assessStatements(data: FindingData, periodEnd: string, locale: L
   };
 }
 
-/* ---------- Reading the metrics ---------- */
-
-/** A metric's value as the page and the ledger write it: "12.3%", "+15.2 pp", "2.60×", "$75.7B", "18 months". */
 export function formatMetric(value: number, form: MetricForm, locale: Locale = "en", currency: string | null = "USD"): string {
   if (!Number.isFinite(value)) return "—";
   const sign = value < 0 ? "−" : "";

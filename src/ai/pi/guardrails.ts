@@ -287,7 +287,6 @@ export function recordModelRequest(state: GuardrailState): number {
   return state.totalRequests;
 }
 
-/** Resets run-local loop/error counters before resuming a checkpoint while preserving cumulative stats. */
 export function resetGuardrailsForResume(state: GuardrailState): void {
   state.recentCalls = [];
   state.lastOutDigest = "";

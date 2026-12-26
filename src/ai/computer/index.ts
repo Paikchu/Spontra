@@ -1,15 +1,11 @@
 export {
   WORKSPACE_IN,
   WORKSPACE_OUT,
-  WORKSPACE_REVIEW,
   WORKSPACE_ROOT,
   type ComputerFsLike,
   type ComputerRuntimeExecResultLike,
   type ComputerRuntimeLike,
   type ComputerWorkspaceLike,
-  type WorkspaceComputationInput,
-  type WorkspaceComputationRecord,
-  type WorkspaceComputationVerification,
   type WorkspaceFile,
   type WorkspaceWebFetchedPage,
   type WorkspaceWebHit,
@@ -18,10 +14,7 @@ export {
 } from "./contract.ts";
 export {
   createInMemoryWorkspace,
-  listWorkspaceJsonFiles,
   mountWorkspaceFiles,
-  pathExists,
-  readWorkspaceTextOptional,
   resetWorkspacePaths,
   writeWorkspaceFile,
 } from "./fs-helpers.ts";

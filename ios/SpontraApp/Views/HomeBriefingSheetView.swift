@@ -95,7 +95,7 @@ struct HomeBriefingSheetView: View {
                 ContentUnavailableView(
                     "暂无离线简报",
                     systemImage: "bell.slash",
-                    description: Text("当你不在线时，持仓红线触发、自选/持仓股发布新财报或估值更新会在此汇总，避免错过。")
+                    description: Text("这里会汇总自选股和持仓公司的财报分析、业务报告，以及宏观和持仓提醒。")
                 )
                 .listRowBackground(Color.clear)
             } else {

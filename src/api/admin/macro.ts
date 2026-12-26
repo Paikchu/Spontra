@@ -25,7 +25,6 @@ async function readJsonBody(request: Request): Promise<unknown> {
   return JSON.parse(text);
 }
 
-/** Pure deterministic macro telemetry & settings API (Macro Research Agent removed). */
 export async function handleMacroAdminRequest(request: Request, env: AnalysisEnv): Promise<Response> {
   if (!await authenticateAdmin(request, env.REPORT_ADMIN_PASSWORD, Date.now())) {
     return json({ error: "请登录管理后台。" }, 401);

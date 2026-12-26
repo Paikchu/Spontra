@@ -158,9 +158,6 @@ function chooseCanonicalConcept(observations: CumulativeObservation[]): Cumulati
   });
 }
 
-/**
- * One currency per series: the one its newest filing reports in.
- */
 export function inReportingCurrency<T extends { seriesId: string; unit: string; sourceFiledAt: string }>(observations: T[]): T[] {
   const money = (observation: T) => /^([A-Z]{3})(?:\/shares)?$/.exec(observation.unit)?.[1];
   const current = new Map<string, { currency: string; filedAt: string }>();

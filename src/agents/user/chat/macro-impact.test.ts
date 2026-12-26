@@ -269,7 +269,6 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
       assert.equal(ev.newlyBreached, true);
     }
 
-    // Null macroPack edge case returns empty array safely
     assert.deepEqual(evaluateMacroGuardrails(null, [rCurve2y]), []);
   });
 
@@ -299,7 +298,6 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
     assert.match(invRecession.label, /当前倒挂/);
     assert.ok(invRecession.estimatedPnl < 0);
 
-    // Bond-only portfolio should gain +6% under yield_curve_inversion_recession flight-to-quality
     const bondOnly = computePortfolioMacroStressTests({
       positions: [snap.positions[2]!],
       exposure: { ...snap.exposure, netEquity: 10_000 },
@@ -356,7 +354,6 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
     assert.equal(delivered.card.affectedHoldings[0]?.ticker, "ALPHA");
     assert.equal(delivered.card.affectedHoldings[0]?.stressDrawdownPct, null);
 
-    // Watchlist-only user without brokerage portfolio
     const watchlistOnly = buildPersonalizedMacroSignalDelivery({
       signal: ycSignal,
       yieldCurveAnalysis: evalRes.yieldCurveAnalysis,
@@ -367,7 +364,6 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
     assert.match(watchlistOnly.card.portfolioImpact, /未绑定实盘持仓/);
     assert.equal(watchlistOnly.card.affectedHoldings.length, 0);
 
-    // Compact system prompt macro digest
     const digest = formatCompactMacroSystemContext(
       {
         snapshotId: "snap_inv_1",
@@ -618,7 +614,6 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
       },
     }) as never;
 
-    // 1. Notable signal fan-out
     const r1 = await dispatchMacroSignalEvents(
       { DB: mockDb, PORTFOLIO_OWNER_EMAIL: "owner@example.com" },
       { snapshotId: "snap_1", asOf: "2026-11-12", signals: [ycSignal], yieldCurveAnalysis: evalRes.yieldCurveAnalysis, valuationPack: pack, resolveStub: mockResolveStub },
@@ -629,7 +624,6 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
     assert.equal(receivedEvents[0]?.event.kind, "macro_signal");
     assert.equal(receivedEvents[0]?.event.eventKey, dedup.eventKey);
 
-    // 2. Normal telemetry sync with NO notable signals still dispatches macro_sync so custom macro guardrails run
     const syncEvents: Array<{ userId: string; event: UserProactiveEventInput }> = [];
     const mockSyncResolveStub = async () => ({
       ingestProactiveEvent: async (caller: { userId: string }, event: UserProactiveEventInput) => {
@@ -645,7 +639,6 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
     assert.equal(syncEvents[0]?.event.kind, "macro_sync");
     assert.equal(syncEvents[0]?.event.eventKey, "macro-sync:snap_2");
 
-    // 3. Legacy iOS compatibility adapter downgrades macro_signal -> report_link and macro_stage -> market_report(macro)
     const delivered = buildPersonalizedMacroSignalDelivery({ signal: ycSignal, yieldCurveAnalysis: evalRes.yieldCurveAnalysis });
     const state: UserAgentStateResponse = {
       schemaVersion: "user-agent-state.v1",
@@ -721,7 +714,6 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
     const creditFresh = { ...creditBase, severity: "alert" as const, transition: "new" as const };
     const realFresh = { ...realBase, severity: "alert" as const, transition: "new" as const };
 
-    // 1. Primary (YC persisting) is on cooldown -> secondary (credit fresh) MUST be selected
     const ycDedup = buildMacroSignalDedupKeys(ycPersisting, asOf);
     const selectedSecondary = selectPendingMacroSignalsForSync({
       signals: [ycPersisting, creditFresh, realFresh],
@@ -732,7 +724,6 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
     assert.equal(selectedSecondary.length, 1);
     assert.equal(selectedSecondary[0]?.signal.signalId, creditFresh.signalId);
 
-    // 2. Both top-2 signals are undelivered fresh transitions -> both delivered, 3rd signal stays capped
     const ycFresh = { ...ycBase, severity: "critical" as const, transition: "new" as const };
     const selectedBothFresh = selectPendingMacroSignalsForSync({
       signals: [ycFresh, creditFresh, realFresh],
@@ -745,7 +736,6 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
       [ycFresh.signalId, creditFresh.signalId],
     );
 
-    // 3. Primary persisting on 72h cooldown, secondary persisting never delivered -> secondary delivered
     const creditPersisting = { ...creditBase, severity: "alert" as const, transition: "persisting" as const };
     const selectedPersistFallback = selectPendingMacroSignalsForSync({
       signals: [ycPersisting, creditPersisting],
@@ -756,7 +746,6 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
     assert.equal(selectedPersistFallback.length, 1);
     assert.equal(selectedPersistFallback[0]?.signal.signalId, creditPersisting.signalId);
 
-    // 4. All top-2 already delivered -> returns empty array
     const creditDedup = buildMacroSignalDedupKeys(creditFresh, asOf);
     const deliveredKeys = new Set([ycDedup.asOfDeliveryKey, creditDedup.asOfDeliveryKey]);
     const selectedNone = selectPendingMacroSignalsForSync({
@@ -767,7 +756,6 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
     });
     assert.deepEqual(selectedNone, []);
 
-    // 5. Same-severity fresh secondary alert ranks ahead of persisting alert so it is not shadowed
     const creditPersistDedup = buildMacroSignalDedupKeys(creditPersisting, asOf);
     const deliveredPersisting = new Set([ycDedup.asOfDeliveryKey, creditPersistDedup.asOfDeliveryKey]);
     const selectedFreshOverPersist = selectPendingMacroSignalsForSync({
@@ -779,7 +767,6 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
     assert.equal(selectedFreshOverPersist.length, 1);
     assert.equal(selectedFreshOverPersist[0]?.signal.signalId, realFresh.signalId);
 
-    // 6. Legacy valuationPack missing curveSlope10y3mBps still trips macro_curve_10y_3m_below guardrail after hydration
     const { pack } = await buildInvertedMacroFixture();
     const legacyPackNo3m = {
       ...pack,
@@ -806,7 +793,6 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
     assert.equal(gr3m[0]?.newlyBreached, true);
     assert.equal(gr3m[0]?.observedValue, -70);
 
-    // 7. Legacy client adaptation rewrites macro_stage report_link cards and standalone briefings
     const adaptedState = adaptUserAgentStateForLegacyClient({
       schemaVersion: "user-agent-state.v1",
       userId: "u1",

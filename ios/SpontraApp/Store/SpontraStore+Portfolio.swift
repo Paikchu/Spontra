@@ -188,7 +188,6 @@ extension SpontraStore {
                 if !self.account.isSignedIn {
                     self.clearPortfolioState()
                 } else {
-                    // 同步失败时保留已有内存与本地磁盘缓存，不清空持仓数据
                     self.portfolioSyncFailed = true
                     self.portfolioError = error.localizedDescription
                 }

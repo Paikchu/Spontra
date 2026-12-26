@@ -258,7 +258,6 @@ export async function executeWebRead(
   };
 }
 
-/** Host module for `CodemodeBackend` (`codemode:web`): `search(query)` and `read(hitOrUrl)`. */
 export function createWebHostModule(
   env: AnalysisEnv,
   policy: WorkspaceWebPolicy,

@@ -15,20 +15,13 @@ export interface FinancialStatements {
 const loc=(n:Element):DisclosureLocator=>({start:n.start,end:n.end,elementId:n.attributes.id??n.attributes.name??null});
 const ancestor=(n:Element,tag:string):Element|null=>{for(let p=n.parent;p;p=p.parent)if(p.local===tag)return p;return null;};
 const itemNumber=(s:string)=>s.match(/\bitem[\s_.-]*(\d+[a-z]?)/i)?.[1]?.toLowerCase();
-/** Extract the document's explicitly linked Financial Statements item, including notes.
- * Original cells are retained (including blank/dash cells); only XBRL facts supply normalized values.
- * This is a source-table representation, not a guessed cross-company accounting taxonomy.
- */
 export function extractFinancialStatements(html:string,inventory:FilingDisclosures):FinancialStatements {
  const {nodes}=parseMarkup(html),anchors=new Map<string,Element>();
  for(const n of nodes){const id=n.attributes.id??n.attributes.name;if(id&&!anchors.has(id))anchors.set(id,n);}
- // Some tables of contents link only "Item 1." or a page number; the row it sits in carries the title.
  const generic=(t:string)=>/^(?:item\s*\d+[a-z]?\.?|\d{1,3})$/i.test(t);
  const rowTitle=(n:Element)=>{const row=ancestor(n,'tr');if(!row)return null;const t=normalizedText(row).replace(/\s+\d{1,3}$/,'').replace(/^[a-z]\)\s+/i,'').trim();return t&&!generic(t)?t:null;};
  const links=nodes.filter(n=>n.local==='a'&&n.attributes.href?.startsWith('#')).map(n=>{const text=normalizedText(n);return {node:n,title:generic(text)?rowTitle(n)??text:text,target:anchors.get(n.attributes.href.slice(1))};}).filter(x=>x.target&&x.target.start>x.node.end);
  const chapter=links.find(x=>/^(?:item\s*\d+[.\s]*)?(?:(?:unaudited|condensed|consolidated)\s+)*financial statements\b/i.test(x.title)&&!/^notes\b/i.test(x.title));
- // Foreign issuers may file a standalone statement exhibit with a table of contents for the individual statements,
- // rather than a parent Financial Statements item; Intel's 10-Q links its statements but not the chapter holding them.
  const statementLinks=links.filter(x=>/^(?:(?:unaudited|condensed|consolidated)\s+)*(?:balance sheets?|statements? of (?:financial position|operations|income|loss|cash flows))\b/i.test(x.title));
  const statementSet=['balance sheets?|financial position','operations|income|loss','cash flows'].every(pattern=>statementLinks.some(x=>new RegExp(pattern,'i').test(x.title)));
  const firstStatement=statementSet?statementLinks.reduce((a,b)=>a.target!.start<b.target!.start?a:b):undefined;
@@ -43,8 +36,6 @@ export function extractFinancialStatements(html:string,inventory:FilingDisclosur
  };
  let start=sectionRoot.start,ends=boundary(start,itemNumber(sectionRoot.attributes.id??root.title)),end=ends.length?Math.min(...ends):html.length;
  const issues:string[]=[];
- // Some 10-Ks explicitly place Item 8 financial statements in Part IV, Item 15.
- // Follow that in-document cross-reference; do not mistake the short Item 8 pointer for a complete chapter.
  const sectionTree=parseMarkup(html.slice(start,end));
  const initialText=nodeText(sectionTree.root,{blocks:true});
  let finalTree=sectionTree;

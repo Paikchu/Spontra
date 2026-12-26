@@ -57,11 +57,6 @@ function rowToSummary(row: PublicationRow): ResearchPublicationSummary {
   };
 }
 
-/**
- * Validates Markdown, writes immutable body to R2 FIRST, verifies existence,
- * then atomically inserts the version row, CAS-switches `research_current_publications`,
- * and appends `research.published` to `pipeline_outbox`. Failures never overwrite prior live reports.
- */
 export async function publishMarkdownReport(
   env: Pick<AnalysisEnv, "DB" | "SEC_FILINGS">,
   input: {
@@ -92,18 +87,15 @@ export async function publishMarkdownReport(
   const publicationId = `pub_${input.skillId}_${input.ticker}_${versionNumber}_${crypto.randomUUID().slice(0, 8)}`;
   const bodyR2Key = `research-v2/publications/${input.subjectKey.replace(/[^a-zA-Z0-9._:-]/g, "_")}/${publicationId}.md`;
 
-  // Step 1: Write immutable Markdown object to R2 first.
   await env.SEC_FILINGS.put(bodyR2Key, validation.markdown, {
     httpMetadata: { contentType: "text/markdown; charset=utf-8" },
   });
 
-  // Confirm R2 persisted before flipping D1 current pointer.
   const written = await env.SEC_FILINGS.get(bodyR2Key);
   if (!written) {
     return { ok: false, reason: "R2 正文写入校验失败，未切换线上发布版本。" };
   }
 
-  // Step 2: Atomic D1 commit + CAS current-pointer switch + outbox notification for UserAgent.
   await db.batch([
     db
       .prepare(
@@ -260,7 +252,6 @@ export async function readPublishedResearch(
       .bind(idOrSubjectKey, idOrSubjectKey, versionNumber)
       .first<PublicationRow>();
     if (!row) {
-      // Allow passing a publicationId + different versionNumber of the same subject.
       const base = await db
         .prepare("SELECT subject_key FROM research_publications WHERE publication_id = ? LIMIT 1")
         .bind(idOrSubjectKey)
@@ -349,7 +340,6 @@ export async function readPublishedResearch(
   };
 }
 
-/** Reads either summary+TOC (or full markdown if short) or one specific section for UserAgent context efficiency. */
 export async function readPublishedResearchSection(
   env: Pick<AnalysisEnv, "DB" | "SEC_FILINGS">,
   idOrSubjectKey: string,

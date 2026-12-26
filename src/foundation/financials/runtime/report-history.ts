@@ -2,7 +2,6 @@ import type { PublicBusinessFlow } from '../business-flow-contract.ts';
 import { publicFlowSchema } from './schema.ts';
 import { checkCompleteQuarter } from './completeness.ts';
 
-/** Eight reported quarters, bounded to two years from the newest report, never fabricated missing periods. */
 export function readReportHistory(raw: unknown, ticker: string): PublicBusinessFlow | null {
  const parsed=publicFlowSchema.safeParse(raw);
  if(!parsed.success || parsed.data.ticker!==ticker)return null;

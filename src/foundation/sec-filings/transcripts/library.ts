@@ -14,24 +14,14 @@ import { WebTranscriptProvider } from './web-transcript.ts';
 const columns = `id,ticker,period_end periodEnd,accession,filing_url filingUrl,filed_at filedAt,
  fiscal_year fiscalYear,fiscal_quarter fiscalQuarter,status,title,source_url sourceUrl,characters,
  error_code errorCode,fetched_at fetchedAt,next_attempt_at nextAttemptAt,updated_at updatedAt`;
-/** After a burst refusal the next request waits this long; Alpha Vantage's free key allows one a second, a few a minute. */
 const THROTTLE_WAIT_MS = 65_000;
-/** Days within which a foreign issuer's 6-K first reports a quarter. */
 const RELEASE_DAYS = 120;
 
-/** Every row key of a prefix as an index range, so the scan never reads the rest of sec_cache. */
 const range = (prefix: string) => [prefix, prefix.slice(0, -1) + String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1)];
 
-/**
- * Discover only actual archived reports, including history, with no external request: periodic reports (a 10-K or
- * 20-F is its fiscal year's fourth-quarter call), and a foreign issuer's quarters, which its 6-K results carry.
- */
 export async function seedTranscripts(env: AnalysisEnv, now = new Date(), tickers?: string[]): Promise<void> {
   tickers ??= dataTickersFor(await companyPolicyEnvironment(env));
   const stamp = now.toISOString(), list = JSON.stringify(tickers);
-  // A 6-K's report date is its filing date; the quarter it reports is the one the revenue history read from it. Only
-  // the release that first reported the quarter counts (a year-later 6-K carries it as a comparative), and it goes in
-  // first, so a fourth quarter released by 6-K is dated by that release rather than the 20-F months later.
   const [historyFrom, historyTo] = range('sec:revenue-history:v1:');
   await env.DB!.prepare(`INSERT INTO company_transcripts(id,ticker,period_end,accession,form,filing_url,filed_at,raw_key,next_attempt_at,updated_at)
     SELECT ticker||'-'||period_end,ticker,period_end,accession,form,filing_url,filed_at,
@@ -64,10 +54,6 @@ export async function seedTranscripts(env: AnalysisEnv, now = new Date(), ticker
 
 type LabelledRow = { id: string; ticker: string; period_end: string; fiscal_year: number; fiscal_quarter: number; status: string };
 
-/**
- * Each company's fiscal labels: the fiscal periods the SEC reports recorded (`sec:fiscal-period:v1:*`) and the labels
- * this library gave its rows, one per period end (the recorded one first), put in sequence (fiscal-sequence.ts).
- */
 async function labelsInSequence(db: D1Database, tickers?: string[]): Promise<{ labels: Map<string, Map<string, FiscalLabel>>; rows: LabelledRow[] }> {
   const [from, to] = range('sec:fiscal-period:v1:');
   const recorded = tickers?.length === 1
@@ -97,10 +83,6 @@ async function labelsInSequence(db: D1Database, tickers?: string[]): Promise<{ l
   return { labels, rows };
 }
 
-/**
- * A row whose label the sequence corrects asked the provider for another quarter's call: it takes the corrected label
- * and is fetched again, its stored text dropped (a call from a year before, under this period's name).
- */
 async function relabelTranscripts(db: D1Database, stamp: string): Promise<number> {
   const { labels, rows } = await labelsInSequence(db);
   const wrong = rows.flatMap(row => {
@@ -116,10 +98,6 @@ async function relabelTranscripts(db: D1Database, stamp: string): Promise<number
   return wrong.length;
 }
 
-/**
- * The library rows ready for one company whose label is still the sequence's, newest first: a row the sequence corrects
- * holds another quarter's call until it is fetched again. Readers use these; they never call the provider themselves.
- */
 export async function readyTranscripts(db: D1Database, ticker: string, sincePeriodEnd: string): Promise<Array<{
   id: string; periodEnd: string; accession: string; form: string; filedAt: string; fetchedAt: string | null; title: string; sourceUrl: string; content: string; fiscalYear: number; fiscalQuarter: 1 | 2 | 3 | 4;
 }>> {
@@ -143,11 +121,6 @@ type QueueRow = {
 };
 class SourceMissing extends Error {}
 
-/**
- * The fiscal quarter a row's call is filed under. A periodic report declares it (the SEC reports' recorded period, else
- * the document's DEI); a 6-K or earnings 8-K counts on from the issuer's newest fiscal year end, read from its archived
- * annual report when no label of the company's gives one. The label is then put in sequence with the company's others.
- */
 async function labelRow(env: AnalysisEnv, row: QueueRow): Promise<FiscalLabel | null> {
   const db = env.DB!;
   let knownCache: Promise<FiscalLabel[]> | null = null;
@@ -161,7 +134,6 @@ async function labelRow(env: AnalysisEnv, row: QueueRow): Promise<FiscalLabel | 
       if (!object) throw new SourceMissing(target.raw_key);
       period = parseFiscalPeriod(await object.text(), { form: target.form, reportDate: target.periodEnd, accessionNumber: target.accession, documentUrl: target.filingUrl });
     }
-    // DEI annual focus maps to the fourth-quarter call. Never guess from calendar months.
     const quarter = period ? quarterNumber(period.fiscalPeriod) : null;
     return period && quarter ? { fiscalYear: period.fiscalYear, quarter, periodEnd: target.periodEnd } : null;
   };
@@ -169,8 +141,6 @@ async function labelRow(env: AnalysisEnv, row: QueueRow): Promise<FiscalLabel | 
   if (/^(?:6-K|8-K)/.test(row.form)) {
     own = quarterAfterYearEnd(await known(), row.periodEnd);
     if (!own) {
-      // The newest annual report archived for the quarter's year end or before it, whether or not the library has a row
-      // for its period: a release for the fourth quarter matches that annual report's year.
       const [from, to] = range(`sec:disclosure-audit:v1:${row.ticker}:`);
       const annual = await db.prepare(`SELECT json_extract(payload,'$.rawKey') raw_key,json_extract(payload,'$.source.form') form,json_extract(payload,'$.source.reportDate') periodEnd,
           json_extract(payload,'$.source.accessionNumber') accession,json_extract(payload,'$.source.documentUrl') filingUrl FROM sec_cache
@@ -224,7 +194,6 @@ export async function syncTranscript(
   const webAvailable = researchSearchConfigured(env);
   if (env.TRANSCRIPTS_ENABLED !== 'true' || !env.DB || (!env.ALPHA_VANTAGE_API_KEY && !webAvailable)) return { status: 'disabled' };
   const policy = await companyPolicyEnvironment(env);
-  // Fetch transcripts for companies with any upper feature (`filings`, `tree`, or `valuation`) enabled.
   const targetTicker = options.ticker?.trim().toUpperCase() || null;
   const targetPeriod = options.periodEnd?.slice(0, 10) || null;
   const enabledTickers = [...new Set(FEATURES.flatMap(f => featureTickersFor(policy, f)))].sort();

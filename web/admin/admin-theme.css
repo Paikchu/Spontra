@@ -1,4 +1,3 @@
-/* Mira / Mist, preset b2fo56fw6q. Scoped to the admin so public-site tokens stay independent. */
 html:has(.report-admin) {
   color-scheme: light;
   --sans: "Geist", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
@@ -36,7 +35,6 @@ html:has(.report-admin) {
   --sidebar-border: oklch(0.86 0.008 214.3);
   --sidebar-ring: var(--ring);
 
-  /* Stronger text and control edges keep the light theme readable at admin text sizes. */
   --canvas: var(--background);
   --surface: var(--card);
   --surface-raised: var(--popover);
@@ -202,7 +200,6 @@ html:has(.report-admin) :is(button, select, input, textarea):disabled { opacity:
   .ra-nav-row[aria-current="page"]::before { background: Highlight; forced-color-adjust: none; }
 }
 
-/* Admin tabs & sidebar toggle */
 .ra-sidebar-toggle[data-slot="button"] {
   background: transparent;
   border-color: transparent;

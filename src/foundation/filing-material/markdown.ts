@@ -16,10 +16,6 @@ import { planMaterialMarkdown, type MaterialKeptBlock, type MarkdownPlan } from 
 type MarkdownStore = Pick<AnalysisEnv["SEC_FILINGS"], "get">;
 type IndexFields = Pick<MaterialSnapshot, "markdown" | "blocks" | "toc">;
 
-/**
- * Reserve stable byte ranges for existing readers without writing a second
- * multi-megabyte copy of the filing. Pi consumes the source projection directly.
- */
 export async function indexMaterialBlocks(
   key: string,
   filing: MaterialFiling,
@@ -49,9 +45,6 @@ export async function indexMaterialBlocks(
   return { markdown: { key, bytes: plan.bytes, chars: plan.chars, sourceReceipts }, blocks, toc: plan.toc };
 }
 
-/** Pre-slice indexes have no receipt pointers. Their compact companion
- * keeps references to existing extracts and only otherwise lost blocks.
- * Never mutate a pinned index, and verify every recovered block below. */
 export const blockIndexKey = (snapshot: MaterialSnapshot) => snapshot.markdown.key + ".blocks.v1.json.gz";
 type BlockIndex = { version: string; receipts: Record<string, string>; blocks: Record<string, string> };
 
@@ -73,7 +66,6 @@ async function archivedBlocks(store: MarkdownStore, snapshot: MaterialSnapshot):
   return index;
 }
 
-/** Replay the exact recorded order, including prior duplicate/omission decisions. */
 export async function restoreMarkdownPlan(
   store: Pick<MarkdownStore, "get">,
   snapshot: MaterialSnapshot,
@@ -121,9 +113,6 @@ export async function restoreMarkdownPlan(
   return plan;
 }
 
-// Consumers such as business research read many small ranges from the same
-// pinned snapshot during one request. Keep only verified immutable pieces,
-// never an R2 body or a second entire Markdown file.
 const rangePlans = new WeakMap<MaterialSnapshot, WeakMap<MarkdownStore, Promise<MarkdownPlan>>>();
 function rangePlan(store: MarkdownStore, snapshot: MaterialSnapshot) {
   let cached = rangePlans.get(snapshot);
@@ -140,15 +129,12 @@ function rangePlan(store: MarkdownStore, snapshot: MaterialSnapshot) {
   return pending;
 }
 
-/** Generate the compatibility download or a bounded range on demand. A
- * read must not recreate a retired multi-megabyte object in the SEC archive. */
 export async function getMaterialMarkdown(
   env: { SEC_FILINGS: MarkdownStore },
   snapshot: MaterialSnapshot,
   range?: { offset: number; length: number },
 ) {
   const store = env.SEC_FILINGS;
-  // Older files remain readable during the migration. The full-text reader uses indexed passages directly.
   if (!snapshot.markdown.sourceReceipts) {
     const old = await store.get(snapshot.markdown.key, range ? { range } : undefined);
     if (old) return old;

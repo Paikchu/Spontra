@@ -1,4 +1,3 @@
-/** One daily OHLC price bar in exchange calendar YYYY-MM-DD, oldest first. */
 export type DailyPriceBar = {
   time: string;
   open: number;
@@ -9,7 +8,6 @@ export type DailyPriceBar = {
 
 export type MarketSessionState = "regular" | "pre" | "post" | "closed";
 
-/** Live / latest daily candlestick series for the valuation chart, locked to the daily interval. */
 export type LiveMarketDaily = {
   schemaVersion: "market-daily.v1";
   ticker: string;

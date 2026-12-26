@@ -216,10 +216,8 @@ describe("user/chat simulator and guardrails", () => {
         cashWeightPct: 80,
       },
     };
-    // Reducing short magnitude via positive delta_amount buys back shares and consumes cash
     const coverSim = simulatePortfolioRebalance(shortSnap, [{ ticker: "BETA", action: "delta_amount", value: 10_000 }]);
     assert.equal(coverSim.after.cashTotal, 70_000);
-    // Setting target weight 0 closes the short position cleanly (deltaAmountBase = +20,000 buyback -> cash drops by 20,000)
     const closeShortSim = simulatePortfolioRebalance(shortSnap, [{ ticker: "BETA", action: "set_target_weight_pct", value: 0 }]);
     assert.equal(closeShortSim.after.cashTotal, 60_000);
 

@@ -8,10 +8,6 @@ import {
 } from "../../agents/research/index.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 
-/**
- * Single shared read service for v2 ResearchAgent Markdown publications.
- * Used uniformly by Admin UI, iOS `/api/business/v2/research*`, and `UserAgent`.
- */
 export async function listResearchPublications(
   db: D1Database,
   filter: {

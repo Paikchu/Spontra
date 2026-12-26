@@ -1,7 +1,3 @@
-/**
- * The fixed Chinese for recurring financial terms. The interface tables use these words,
- * and Spontra Analysis's translator is told to use them, so a term reads the same in a label and in a sentence.
- */
 export const GLOSSARY_ZH: ReadonlyArray<readonly [string, string]> = [
   ["revenue", "营收"], ["cost of revenue", "营业成本"], ["gross profit", "毛利"], ["gross margin", "毛利率"],
   ["operating expenses", "营业费用"], ["research and development", "研发费用"], ["sales and marketing", "销售及市场费用"],

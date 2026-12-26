@@ -3,16 +3,9 @@ import { D1SecRepository } from '../../foundation/sec-filings/sec/d1.ts';
 import type { IssuerSuggestion } from '../../api/admin/types/business-map-admin.ts';
 import { canonicalTicker, TICKER_PATTERN } from '../../foundation/financials/runtime/policy.ts';
 
-/**
- * EDGAR's exchange directory: every listed symbol with its issuer's name, exchange and CIK. It is the one source for
- * which company a ticker names, what the company is called, and which of its share classes the data is kept under,
- * so no company is listed in code. SEC discovery and the admin's issuer search read it from SEC at most once a day;
- * everything else reads the stored copy and never reaches SEC.
- */
 export type IssuerEntry = [ticker: string, name: string, exchange: string, cik: string];
 const CACHE_KEY = 'catalog:issuer-directory:v2';
 const FRESH_MS = 24 * 3600_000;
-/** The directory parsed once per isolate; D1 holds it across isolates. */
 let memory: { fetchedAt: string; entries: IssuerEntry[] } | null = null;
 
 function parseIssuerDirectory(raw: unknown): IssuerEntry[] {
@@ -30,10 +23,6 @@ function parseIssuerDirectory(raw: unknown): IssuerEntry[] {
   return entries;
 }
 
-/**
- * The exchange directory, read from SEC at most once a day and kept in `sec_cache`; when SEC cannot be read, the last
- * copy serves however old it is, and only a first read with no copy at all fails.
- */
 export async function issuerDirectory(db: D1Database, listings: Pick<EdgarListings, 'issuerDirectory'>, now = new Date()): Promise<IssuerEntry[]> {
   const fresh = (fetchedAt: string) => now.getTime() - Date.parse(fetchedAt) < FRESH_MS;
   if (memory && fresh(memory.fetchedAt)) return memory.entries;
@@ -53,8 +42,6 @@ export async function issuerDirectory(db: D1Database, listings: Pick<EdgarListin
   }
 }
 
-/** The stored directory without reaching SEC: this isolate's copy while fresh, else D1's; empty before SEC was first read. */
-/** Where a stored directory is read from: the database, or a repository over it. */
 export type CacheSource = D1Database | Pick<D1SecRepository, 'getCache'>;
 const cacheOf = (source: CacheSource) => 'getCache' in source ? source : new D1SecRepository(source);
 
@@ -67,7 +54,6 @@ export async function storedIssuerDirectory(db: CacheSource, now = new Date()): 
 
 type DirectoryIndex = { byTicker: Map<string, IssuerEntry>; primary: Map<string, string> };
 const indexes = new WeakMap<IssuerEntry[], DirectoryIndex>();
-/** Each symbol's entry, and each issuer's first-listed symbol: EDGAR lists an issuer's primary class first. */
 function indexOf(entries: IssuerEntry[]): DirectoryIndex {
   let index = indexes.get(entries);
   if (index) return index;
@@ -80,25 +66,15 @@ function indexOf(entries: IssuerEntry[]): DirectoryIndex {
   return index;
 }
 
-/** The directory's entry for a ticker, or null when EDGAR lists no issuer under it (or the directory was never read). */
 export function listedIssuer(entries: IssuerEntry[], ticker: string): IssuerEntry | null {
   return indexOf(entries).byTicker.get(canonicalTicker(ticker)) ?? null;
 }
 
-/**
- * The ticker a company's data is kept under: a second share class (GOOG beside GOOGL, BRK.A beside BRK.B) reads as the
- * class EDGAR lists first for the same issuer. A ticker the directory does not know stays as it is.
- */
 export function primaryTicker(entries: IssuerEntry[], ticker: string): string {
   const normalized = canonicalTicker(ticker), entry = indexOf(entries).byTicker.get(normalized);
   return entry?.[3] ? indexOf(entries).primary.get(entry[3]) ?? normalized : normalized;
 }
 
-/**
- * Nasdaq Trader's symbol directory: every US-listed symbol with its listing title as the company writes it
- * ("Microsoft Corporation - Common Stock", where EDGAR keeps "MICROSOFT CORP") and whether it is an ETF. It names
- * companies for readers and prompts; EDGAR's directory stays the source of which issuer a ticker is.
- */
 export type ListingEntry = [symbol: string, title: string, etf: boolean];
 const LISTINGS_KEY = 'catalog:listings:v1';
 const LISTINGS_URL = 'https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqtraded.txt';
@@ -120,7 +96,6 @@ function parseListings(text: string): ListingEntry[] {
   return entries;
 }
 
-/** Reads the listing directory again when the stored copy is a day old; a failed read keeps the stored copy. */
 export async function refreshListings(db: D1Database, fetcher: typeof fetch = fetch, now = new Date()): Promise<void> {
   if (listingMemory && now.getTime() - Date.parse(listingMemory.fetchedAt) < FRESH_MS) return;
   const repository = new D1SecRepository(db);
@@ -149,16 +124,11 @@ function listing(entries: ListingEntry[], ticker: string): ListingEntry | null {
   return index.get(canonicalTicker(ticker)) ?? null;
 }
 
-/** A listing title without its share-class wording: "Alphabet Inc. - Class A Common Stock" reads "Alphabet Inc.". */
 function issuerFromTitle(title: string): string {
   return title.replace(/\s+-\s+.*$/, '').replace(/\s+(?:New\s+)?(?:Class\s+[A-Z]\s+)?(?:Common Stock|Capital Stock|Ordinary Shares|American Depositary Shares?|Depositary Shares?)\b.*$/i, '').trim() || title.trim();
 }
 
 export type Security = { name: string; etf: boolean };
-/**
- * What tickers are listed as, read once for many lookups: the company's name (listing title first, EDGAR's name after)
- * and whether it is an ETF; null when neither directory lists the ticker.
- */
 export async function securities(db: CacheSource): Promise<(ticker: string) => Security | null> {
   const [listings, issuers] = await Promise.all([storedListings(db).catch(() => []), storedIssuerDirectory(db).catch(() => [])]);
   return ticker => {
@@ -168,18 +138,10 @@ export async function securities(db: CacheSource): Promise<(ticker: string) => S
   };
 }
 
-/** The company's name for readers and prompts, or null; callers fall back to the ticker. */
 export async function companyName(db: CacheSource, ticker: string): Promise<string | null> {
   return (await securities(db))(ticker)?.name ?? null;
 }
 
-/**
- * The issuers a typed fragment names, best first: the ticker itself, then tickers and names starting with it, then
- * names with a later word starting with it, then names containing it, then tickers containing it. A name's start
- * ranks with a ticker prefix because the directory holds ten thousand issuers: "app" must still reach Apple past
- * AppLovin and AppFolio. Ties go to the shorter ticker, so a common prefix lists the plain share class before its
- * units and warrants.
- */
 export function searchIssuers(entries: IssuerEntry[], query: string, limit = 10): IssuerSuggestion[] {
   const text = query.trim().toUpperCase().replaceAll('-', '.');
   if (!text) return [];

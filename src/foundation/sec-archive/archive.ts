@@ -6,18 +6,12 @@ import { D1CacheStore } from "../storage/sec-cache.ts";
 import { discoveryStateKey, type DiscoveryState } from "./discovery-state.ts";
 import { edgarDocumentReader, type GatewayOptions } from "./gateway.ts";
 
-/** What the archive needs: the pointers in D1 and the documents in R2. */
 export type ArchiveEnv = { DB: D1Database; SEC_FILINGS: AnalysisEnv["SEC_FILINGS"]; SEC_USER_AGENT: string };
 
 const fileOf = (url: string) => decodeURIComponent(url.slice(url.lastIndexOf("/") + 1));
 
 export { readArchivedDocument };
 
-/**
- * The only reader that downloads filing documents: paced EDGAR requests whose documents are archived for the company
- * under their content hash, and read back from the archive when already there. Every collector step, maintenance step
- * and archive task reads through one of these, so nothing a task reads is left out of the archive.
- */
 export function archivingReader(env: ArchiveEnv, ticker: string, causeId: string | null = null, options: GatewayOptions & { announce?: boolean } = {}): SecReader {
   const { announce, ...gateway } = options;
   const reader = edgarDocumentReader(env.SEC_USER_AGENT, { delayMs: 1000, ...gateway });

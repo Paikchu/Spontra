@@ -40,7 +40,6 @@ export function openrouterHeaders(env: ProviderEnv): Record<string, string> {
   };
 }
 
-/** Pi provider id reserved for legacy in-flight sessions and configured provider models. */
 export const PI_LEGACY_PROVIDER = "spontra";
 
 export function isOfficialOpenAiUrl(url: string): boolean {

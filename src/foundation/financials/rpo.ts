@@ -10,7 +10,6 @@ export type RpoWindow<T extends TimingBucket> = {
 
 const monthIndex = (date: string) => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)) - 1;
 
-/** Recognition windows after the disclosure date; an unbounded final period stays unknown. */
 export function resolveRpoWindows<T extends TimingBucket>({ asOf, buckets }: { asOf: string; buckets: readonly T[] }): RpoWindow<T>[] {
   const base = monthIndex(asOf);
   const ordered = buckets.map(bucket => ({ bucket, from: bucket.start ? Math.max(0, monthIndex(bucket.start) - base - 1) : 0 })).sort((a, b) => a.from - b.from);

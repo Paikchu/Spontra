@@ -1,6 +1,5 @@
 const SESSION_SECONDS = 8 * 60 * 60;
 const encoder = new TextEncoder();
-/** Requests dispatched directly by the in-process `/api/admin/*` gateway after Access/origin checks. */
 const internalAdminRequests = new WeakSet<Request>();
 
 export function markInternalAdminRequest(request: Request): Request {

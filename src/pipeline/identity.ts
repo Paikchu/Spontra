@@ -1,7 +1,3 @@
-/**
- * The company's SEC CIK as this pipeline already knows it, without a request: from the discovery state, the latest
- * collection job, the SEC filing list or the admin's issuer record. Null for a company never seen before.
- */
 export async function knownCik(db: D1Database, ticker: string): Promise<string | null> {
   const row = await db.prepare(`SELECT COALESCE(
     (SELECT json_extract(payload, '$.cik') FROM sec_cache WHERE cache_key = 'sec:discovery:v1:' || ?),

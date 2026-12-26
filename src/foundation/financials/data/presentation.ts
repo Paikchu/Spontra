@@ -6,14 +6,6 @@ import { D1CacheStore } from '../../storage/sec-cache.ts';
 import { bridgePeriods, type BridgePeriod, type Fact } from './parser.ts';
 import type { SecReader } from './provider.ts';
 
-/**
- * The last step of reading an income statement automatically: when a filing's
- * calculation linkbase and its statement rows both fail to balance the lines from operating income to net income, a
- * model proposes which line is income before taxes and which lines come after taxes, and the same arithmetic the parse
- * uses accepts or rejects the proposal. A model never supplies a number; a proposal stands only when the reported facts
- * balance it exactly in every quarter the filing reports. What is accepted is kept per issuer and read by every later
- * collection; a filing that failed is not judged twice.
- */
 export type PresentationProfile = { structure: BridgeStructure; version: string };
 export type ProfileRow = { cik: string; ticker: string; status: 'verified' | 'unresolved'; structure_json: string | null; structure_key: string | null; accession: string; attempts: number; issues_json: string; updated_at: string; judge_version?: string | null };
 
@@ -26,7 +18,6 @@ export const presentationProfile = (db: D1Database, cik: string) => db.prepare('
 
 const META_LINKS_MAX_BYTES = 12_000_000;
 
-/** Every collection reader learns a filing's member labels, its income statement calculation, its revenue structure and the issuer's verified structure from one `MetaLinks.json` fetch. */
 export function withFilingStructure(reader: SecReader, db: D1Database): SecReader {
   const inflight = new Map<string, Promise<{ labels: Record<string, string>; structure: Pick<StoredCalculation, 'calculation' | 'revenue'> }>>();
   const loadMetaLinks = (documentUrl: string, accession: string) => {
@@ -75,10 +66,8 @@ export function withFilingStructure(reader: SecReader, db: D1Database): SecReade
   return reader;
 }
 
-/** The newest quarter of a publication reads its after-tax lines as one derived total: the case this module exists for. */
 export const degraded = (q: BusinessFlowQuarter | undefined) => q?.presentation?.source === 'degraded';
 
-/** One statement line as the model sees it: the filing's concept, label and printed position, with its value in each period. */
 export type StatementLine = { concept: string; label: string; order: number; values: Record<string, number> };
 function statementLines(periods: BridgePeriod[]): StatementLine[] {
   const lines = new Map<string, StatementLine>();
@@ -91,7 +80,6 @@ function statementLines(periods: BridgePeriod[]): StatementLine[] {
   return [...lines.values()].sort((a, b) => a.order - b.order);
 }
 
-/** Why a proposal fails, in the words the model needs to fix it: the concept it named that is not a line, or each period's imbalance. */
 function checkProposal(structure: BridgeStructure, periods: BridgePeriod[], lines: StatementLine[]): string[] {
   const known = new Set(lines.map(l => l.concept));
   const unknown = [structure.pretax, ...structure.afterTax.map(a => a.concept)].filter((c): c is string => !!c && !known.has(c));
@@ -124,7 +112,6 @@ const readProposal = (raw: Record<string, unknown>): BridgeStructure | null => {
   return afterTax ? { pretax, afterTax } : null;
 };
 
-/** At most `turns` proposals; the first that balances in every quarter is the answer. */
 export async function judgeStructure(facts: Fact[], context: { ticker: string; form: string; accession: string; reportDate: string }, model: JudgeModel, turns = 4, reserve: () => Promise<boolean> = async () => true): Promise<Judgement> {
   const periods = bridgePeriods(facts), lines = statementLines(periods);
   const issues: string[] = [];
@@ -137,8 +124,6 @@ export async function judgeStructure(facts: Fact[], context: { ticker: string; f
       anchors: { incomeTaxes: periods[0].anchors.tax.tag, netIncome: periods[0].anchors.net.tag, operatingIncome: periods[0].anchors.operating?.tag ?? null },
       rows: lines, previousAnswers: history,
     };
-    // A reply that is not JSON reaches here as {} (the caller's model wrapper) and counts as a wrong answer; a provider
-    // outage or timeout throws on, so the caller tries again later instead of recording the filing as judged.
     const raw = await model(`presentation-${context.ticker}-${turn}`, JUDGE_SYSTEM, payload);
     const proposal = readProposal(raw as Record<string, unknown>);
     const problems = proposal ? checkProposal(proposal, periods, lines) : ['the answer is not {"pretax", "afterTax", "reason"} JSON'];
@@ -149,11 +134,6 @@ export async function judgeStructure(facts: Fact[], context: { ticker: string; f
   return { structure: null, attempts: turns, issues: [...new Set(issues)].slice(-12) };
 }
 
-/**
- * Keeps a judgement, as one statement for the caller's batch. A verified structure replaces any earlier one for the
- * issuer. A failed judgement records the filing (so it is not judged again under this version) but never withdraws a
- * structure verified on an earlier filing: that one keeps being applied to every later collection.
- */
 export function judgementStatement(db: D1Database, row: { cik: string; ticker: string; accession: string }, judgement: Judgement, now: Date, version: string): D1PreparedStatement {
   const structure = judgement.structure;
   return db.prepare(`INSERT INTO financial_presentation_profiles (cik, ticker, status, structure_json, structure_key, accession, attempts, issues_json, updated_at, judge_version)

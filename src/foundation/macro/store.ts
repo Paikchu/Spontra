@@ -452,10 +452,6 @@ export async function readMacroSeriesDetail(
   };
 }
 
-/**
- * Min-max bucket downsampling that preserves the first/last points and all local spikes/troughs
- * (such as brief yield curve inversions or volatility spikes) within `maxPoints`.
- */
 export function downsampleSeriesPoints(
   points: Array<{ date: string; value: number }>,
   maxPoints = 96,

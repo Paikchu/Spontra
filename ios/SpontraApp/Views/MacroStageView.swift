@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// 纯确定性宏观数据监控页面（已移除宏观分析 Agent 与宏观研报模块）。
 struct MacroStageView: View {
     @Environment(SpontraStore.self) private var store
 
@@ -56,7 +55,6 @@ struct MacroStageView: View {
 
         return ScrollView(showsIndicators: false) {
             LazyVStack(alignment: .leading, spacing: 18) {
-                // Header summary card
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(regimeLabel(snapshot?.regime))
@@ -88,7 +86,6 @@ struct MacroStageView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius, style: .continuous))
 
-                // Active macro signals
                 if !signals.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("活跃监控信号")
@@ -116,7 +113,6 @@ struct MacroStageView: View {
                     }
                 }
 
-                // Series list
                 if !seriesList.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("核心指标（\(seriesList.count)）")

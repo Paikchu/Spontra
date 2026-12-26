@@ -57,26 +57,28 @@ function computeYoYFromLevels(points: ProviderPoint[], frequency: MacroSeriesDef
   return out;
 }
 
-async function fetchFredSingleCode(fredCode: string, startDate: string, apiKey?: string): Promise<{ points: ProviderPoint[]; error?: string }> {
-  if (apiKey?.trim()) {
-    const url = `https://api.stlouisfed.org/fred/series/observations?series_id=${encodeURIComponent(fredCode)}&api_key=${encodeURIComponent(apiKey.trim())}&file_type=json&observation_start=${startDate}`;
-    try {
-      const res = await fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(15000) });
-      if (res.ok) {
-        const json = (await res.json()) as { observations?: Array<{ date?: string; value?: string }> };
-        const pts: ProviderPoint[] = [];
-        for (const obs of json.observations ?? []) {
-          if (!obs.date || !obs.value || obs.value === ".") continue;
-          const num = Number(obs.value);
-          if (Number.isFinite(num)) pts.push({ date: obs.date, value: num });
-        }
-        return { points: sortAndDedupePoints(pts) };
-      }
-    } catch {
-      // Fall through to public CSV graph endpoint
-    }
+async function readFredObservations(fredCode: string, startDate: string, apiKey: string) {
+  const url = `https://api.stlouisfed.org/fred/series/observations?series_id=${encodeURIComponent(fredCode)}&api_key=${encodeURIComponent(apiKey)}&file_type=json&observation_start=${startDate}`;
+  const response = await fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(15_000) });
+  if (!response.ok) return null;
+  const { observations } = await response.json() as { observations?: Array<{ date?: string; value?: string }> };
+  const points: ProviderPoint[] = [];
+  for (const entry of observations ?? []) {
+    if (!entry.date || !entry.value || entry.value === ".") continue;
+    const value = Number(entry.value);
+    if (Number.isFinite(value)) points.push({ date: entry.date, value });
   }
+  return sortAndDedupePoints(points);
+}
 
+async function fetchFredSingleCode(fredCode: string, startDate: string, apiKey?: string): Promise<{ points: ProviderPoint[]; error?: string }> {
+  const key = apiKey?.trim();
+  const points = key ? await readFredObservations(fredCode, startDate, key).catch(() => null) : null;
+  if (points) return { points };
+  return fetchPublicFredCsv(fredCode, startDate);
+}
+
+async function fetchPublicFredCsv(fredCode: string, startDate: string): Promise<{ points: ProviderPoint[]; error?: string }> {
   const csvUrl = `https://fred.stlouisfed.org/graph/fredgraph.csv?id=${encodeURIComponent(fredCode)}&cosd=${startDate}`;
   let lastError = "FRED request failed";
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -126,7 +128,6 @@ export async function fetchFredMacroSeries(
       if (raw.error && !raw.points.length) {
         return { seriesId: def.seriesId, points: [], error: raw.error };
       }
-      // Exclude future projection horizons (e.g. CBO GDPPOT extending +10Y) from historical telemetry
       const observed = raw.points.filter(p => p.date <= todayIso);
       let points = transform === "yoy"
         ? computeYoYFromLevels(observed, def.frequency)

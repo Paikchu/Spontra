@@ -9,7 +9,6 @@ export function analysisErrorBody(code: AnalysisErrorCode, message: string): Ana
   return { apiSchemaVersion: ANALYSIS_API_SCHEMA_VERSION, error: message, code };
 }
 
-/** Thrown by query services; the interface gateway is the only thing that turns one into a response. */
 export class AnalysisRequestError extends Error {
   readonly code: AnalysisErrorCode;
 

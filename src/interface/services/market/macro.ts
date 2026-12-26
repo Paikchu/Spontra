@@ -10,7 +10,6 @@ import {
 export const MACRO_SERIES_RANGES = ["1m", "3m", "1y", "3y"] as const;
 export type MacroSeriesRange = (typeof MACRO_SERIES_RANGES)[number];
 
-/** Pure macro telemetry stage response (no Macro Research Agent report or stageSpec). */
 export async function getPublicMacroStage(env: InterfaceReadEnv) {
   if (!env.DB || !env.SEC_FILINGS) {
     throw new Error("Macro telemetry store is not configured.");

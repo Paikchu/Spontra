@@ -8,9 +8,6 @@ struct DiskCacheMeta: Codable, Sendable {
     var owner: String? = nil
 }
 
-/// Lightweight persistent JSON + ETag/revision cache under Library/Caches/com.spontra.ios.
-/// Stores raw response payloads alongside small metadata files so cold starts render immediately
-/// and subsequent refreshes only download changed resources.
 final class LocalDiskCache: @unchecked Sendable {
     static let shared = LocalDiskCache(subdirectory: "api-cache", fileProtection: false)
     static let privateAccount = LocalDiskCache(subdirectory: "private-cache", fileProtection: true)

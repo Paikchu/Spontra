@@ -80,11 +80,6 @@ export type PersonalizedMacroDelivery = {
   severity: UserBriefingSeverity;
 };
 
-/**
- * Deterministically personalizes a macro risk signal (such as US Treasury yield curve inversion)
- * against the user's real brokerage portfolio and covered company valuations, producing a rich
- * `MacroSignalCard`, concise ChatGPT Dots bubbles, and a briefing summary.
- */
 export function buildPersonalizedMacroSignalDelivery(input: {
   signal: MacroSignal;
   yieldCurveAnalysis?: MacroYieldCurveAnalysis | null;
@@ -96,7 +91,6 @@ export function buildPersonalizedMacroSignalDelivery(input: {
   const baseCurrency = portfolioDashboard?.baseCurrency ?? snapshot?.baseCurrency ?? "USD";
   const hasHoldings = Boolean(snapshot && snapshot.positions.length > 0 && snapshot.exposure.netEquity > 0);
 
-  // 1. Personalize portfolio impact
   let portfolioImpact = signal.portfolioImpactZh;
   if (hasHoldings && snapshot) {
     const exp = snapshot.exposure;
@@ -135,7 +129,6 @@ export function buildPersonalizedMacroSignalDelivery(input: {
     portfolioImpact = `当前账号未绑定实盘持仓（自选股 ${input.watchlist.slice(0, 5).join("、")}）。${signal.portfolioImpactZh}`;
   }
 
-  // 2. Personalize company impact using covered v2 research publications
   const researchLinkByTicker = new Map<string, { pricePosition: "below" | "within" | "above" | null; gapToBasePct: number | null }>();
   if (snapshot) {
     for (const p of snapshot.positions) {
@@ -247,9 +240,6 @@ export function buildPersonalizedMacroSignalDelivery(input: {
   };
 }
 
-/**
- * Formats a compact live macro telemetry & signal digest for injection into UserAgent's system prompt.
- */
 export function formatCompactMacroSystemContext(
   summary: MacroSnapshotSummary | null | undefined,
   pack: MacroValuationPack | null | undefined,
@@ -294,10 +284,6 @@ export function formatCompactMacroSystemContext(
   return lines.join("\n");
 }
 
-/**
- * Canonical macro signal delivery deduplication keys shared across cron fan-out and readState sync
- * so the same signal + trading date is never emitted twice.
- */
 export function buildMacroSignalDedupKeys(signal: Pick<MacroSignal, "signalId" | "severity" | "transition">, asOf: string): {
   isFreshTransition: boolean;
   eventKey: string;
@@ -320,11 +306,6 @@ export type PendingMacroSignalDelivery = {
   dedup: ReturnType<typeof buildMacroSignalDedupKeys>;
 };
 
-/**
- * Inspects up to the top `maxCandidates` (default 2, matching cron fan-out) active `critical`/`alert`
- * signals and selects undelivered eligible items without letting an already-delivered primary signal
- * shadow a newly fired secondary alert.
- */
 export function selectPendingMacroSignalsForSync(input: {
   signals: readonly MacroSignal[];
   asOf: string;
@@ -357,10 +338,6 @@ export function selectPendingMacroSignalsForSync(input: {
   return eligible.slice(0, 1);
 }
 
-/**
- * Downgrades `macro_stage` briefing targets to `market_report(macro)` for legacy iOS binaries
- * whose `UserBriefingTargetDTO` did not yet include `case "macro_stage"` (and would fall through to `.portfolio`).
- */
 export function adaptBriefingTargetForLegacyClient(
   target: UserBriefingTarget,
   fallbackTitle?: string | null,
@@ -374,11 +351,6 @@ export function adaptBriefingTargetForLegacyClient(
   };
 }
 
-/**
- * Downgrades `macro_signal` cards to `report_link` cards for legacy iOS binaries
- * whose `UserAgentCardDTO.init(from:)` throws `DecodingError` on unknown card kinds.
- * The 3 Dots bubbles still carry the full Chinese 3-part analysis natively.
- */
 export function adaptUserAgentCardForLegacyClient(card: UserAgentCard): UserAgentCard {
   if (card.kind === "report_link") {
     const adaptedTarget = adaptBriefingTargetForLegacyClient(card.target, card.title);

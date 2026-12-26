@@ -19,8 +19,20 @@ function readyResponse(env: AnalysisEnv): Response {
   });
 }
 
+function isReadRequest(request: Request): boolean {
+  return request.method === "GET" || request.method === "HEAD";
+}
+
+function withRequestSession(env: AnalysisEnv, request: Request) {
+  return isReadRequest(request) ? withD1ReadSession(env, request) : withD1PrimarySession(env, request);
+}
+
+function matchesRoute(path: string, root: string) {
+  return path === root || path.startsWith(root + "/");
+}
+
 function attachMutationBookmark(response: Response, request: Request, db?: D1Database): Response {
-  if (request.method === "GET" || request.method === "HEAD") return response;
+  if (isReadRequest(request)) return response;
   const bookmark = d1SessionBookmark(db);
   if (!bookmark) return response;
   const next = new Response(response.body, response);
@@ -34,32 +46,29 @@ async function dispatchBackendAdmin(
   ctx?: { waitUntil(promise: Promise<unknown>): void },
 ): Promise<Response> {
   const path = new URL(request.url).pathname;
-  const isRead = request.method === "GET" || request.method === "HEAD";
-  env = isRead ? withD1ReadSession(env, request) : withD1PrimarySession(env, request);
+  env = withRequestSession(env, request);
   const { companyPolicyEnvironment } = await import("./foundation/financials/data/company-policy.ts");
   env = await companyPolicyEnvironment(env);
   let response: Response;
-  if (path === "/admin/research" || path.startsWith("/admin/research/")) {
+  if (matchesRoute(path, "/admin/research")) {
     const { handleResearchAdminRequest } = await import("./api/admin/research.ts");
     response = await handleResearchAdminRequest(request, env);
-  } else if (path === "/admin/macro" || path.startsWith("/admin/macro/")) {
+  } else if (matchesRoute(path, "/admin/macro")) {
     const { handleMacroAdminRequest } = await import("./api/admin/macro.ts");
     response = await handleMacroAdminRequest(request, env);
-  } else if (path === "/admin/portfolio" || path.startsWith("/admin/portfolio/")) {
+  } else if (matchesRoute(path, "/admin/portfolio")) {
     const { handlePortfolioAdminRequest } = await import("./api/admin/portfolio.ts");
     response = await handlePortfolioAdminRequest(request, env, ctx);
   } else if (path.startsWith("/admin/business-map/")) {
     const { handleBusinessMapAdminRequest } = await import("./api/admin/business-map.ts");
     response = await handleBusinessMapAdminRequest(request, env);
   } else if (
-    path === "/admin/ai/models" ||
-    path.startsWith("/admin/ai/models/") ||
-    path === "/admin/ai/providers" ||
-    path.startsWith("/admin/ai/providers/")
+    matchesRoute(path, "/admin/ai/models") ||
+    matchesRoute(path, "/admin/ai/providers")
   ) {
     const { handleAiModelsAdminRequest } = await import("./api/admin/ai-models.ts");
     response = await handleAiModelsAdminRequest(request, env);
-  } else if (path === "/admin/financials" || path.startsWith("/admin/financials/")) {
+  } else if (matchesRoute(path, "/admin/financials")) {
     const { handleFinancialAdminRequest } = await import("./api/admin/financials.ts");
     response = await handleFinancialAdminRequest(request, env);
   } else {
@@ -69,9 +78,49 @@ async function dispatchBackendAdmin(
 }
 
 const isHtmlNavigation = (request: Request) =>
-  (request.method === "GET" || request.method === "HEAD")
+  isReadRequest(request)
   && !request.headers.has("authorization")
   && (request.headers.get("sec-fetch-mode") === "navigate" || (request.headers.get("accept") ?? "").includes("text/html"));
+
+function logScheduledFailure(event: string, error: unknown): void {
+  console.error(JSON.stringify({ event, error: error instanceof Error ? error.message : String(error) }));
+}
+
+async function refreshMacroAndNotifySubscribers(env: AnalysisEnv) {
+  const { refreshMacroTelemetry } = await import("./foundation/macro/index.ts");
+  const snapshot = await refreshMacroTelemetry(env);
+  const { skipped, snapshotId, asOf, notableSignals, yieldCurveAnalysis, valuationPack } = snapshot;
+  console.log(JSON.stringify({
+    event: "macro-telemetry",
+    ...snapshot,
+    valuationPack: undefined,
+    signals: snapshot.signals?.length ?? 0,
+    notableSignals: notableSignals?.length ?? 0,
+  }));
+  if (skipped || !snapshotId || !asOf || (!notableSignals?.length && !valuationPack)) return;
+  const { dispatchMacroSignalEvents } = await import("./agents/user/chat/index.ts");
+  const delivery = await dispatchMacroSignalEvents(env, {
+    snapshotId,
+    asOf,
+    signals: notableSignals ?? [],
+    yieldCurveAnalysis: yieldCurveAnalysis ?? null,
+    valuationPack: valuationPack ?? null,
+  });
+  if (delivery.dispatched) console.log(JSON.stringify({ event: "user-agent-macro-signals", ...delivery }));
+}
+
+async function refreshPortfolioAndNotifyOwner(env: AnalysisEnv) {
+  const { refreshPortfolioCacheIfDue } = await import("./agents/user/portfolio-risk/index.ts");
+  const result = await refreshPortfolioCacheIfDue(env);
+  console.log(JSON.stringify({ event: "portfolio-cache", ...result }));
+  if (result.status !== "refreshed" || !result.payloadHash || !result.syncedAt) return;
+  const { dispatchPortfolioSyncEvent } = await import("./agents/user/chat/index.ts");
+  const delivery = await dispatchPortfolioSyncEvent(env, {
+    payloadHash: result.payloadHash,
+    syncedAt: result.syncedAt,
+  });
+  if (delivery.dispatched) console.log(JSON.stringify({ event: "user-agent-portfolio-sync", ...delivery }));
+}
 
 const worker = {
   async fetch(request: Request, env: AnalysisEnv, ctx?: ExecutionContext) {
@@ -85,37 +134,31 @@ const worker = {
     if (path === "/health") return healthResponse();
     if (path === "/ready") return readyResponse(env);
 
-    // 1. Public headless iOS read API (`/api/business/v1/*`, `/api/business/v2/*`) and static assets.
     if (isPublicSitePath(path)) {
       const { handlePublicGatewayRequest } = await import("./interface/index.ts");
-      const siteEnv = request.method === "GET" || request.method === "HEAD"
-        ? withD1ReadSession(env, request)
-        : withD1PrimarySession(env, request);
+      const siteEnv = withRequestSession(env, request);
       const publicSiteCtx = { waitUntil: (promise: Promise<unknown>) => { ctx?.waitUntil(promise); } };
       const cache = typeof caches === "undefined" ? undefined : (caches as CacheStorage & { default: Cache }).default;
       const response = await handlePublicGatewayRequest(request, siteEnv, publicSiteCtx, cache);
       return attachMutationBookmark(response, request, siteEnv.DB);
     }
 
-    // 2. Browser Admin API (`/api/admin/*`, requires Cloudflare Access in production).
     if (path.startsWith("/api/admin/")) {
       const { handleAdminGatewayRequest } = await import("./api/admin/gateway.ts");
       return handleAdminGatewayRequest(request, env, (req, gatewayEnv) => dispatchBackendAdmin(req, gatewayEnv, siteCtx));
     }
 
-    // 3. Retired or unknown `/api/*` routes must never fall through to control handlers below.
-    if (path === "/api" || path.startsWith("/api/")) {
+    if (matchesRoute(path, "/api")) {
       return new Response("Not found", { status: 404 });
     }
 
-    // 4. Browser Admin SPA pages (`/admin*`, or `/` on dedicated admin hostnames).
-    if (isHtmlNavigation(request) && (path === "/admin" || path.startsWith("/admin/") || (path === "/" && /^(?:admin\.|spontra-admin)/.test(url.hostname)))) {
+    const adminHome = path === "/" && /^(?:admin\.|spontra-admin)/.test(url.hostname);
+    if (isHtmlNavigation(request) && (matchesRoute(path, "/admin") || adminHome)) {
       const { serveAdminSpa } = await import("./api/admin/gateway.ts");
       return serveAdminSpa(request, env);
     }
 
-    // 5. Direct backend `/admin/*` API calls (signed Bearer session).
-    if (path === "/admin" || path.startsWith("/admin/")) {
+    if (matchesRoute(path, "/admin")) {
       return dispatchBackendAdmin(request, env, siteCtx);
     }
 
@@ -127,15 +170,11 @@ const worker = {
       { companyPolicyEnvironment },
       { pipelineEntry },
       { runSecDiscovery },
-      { refreshMacroTelemetry },
-      { refreshPortfolioCacheIfDue },
       { flushOutbox },
     ] = await Promise.all([
       import("./foundation/financials/data/company-policy.ts"),
       import("./pipeline/consumer.ts"),
       import("./pipeline/discovery.ts"),
-      import("./foundation/macro/index.ts"),
-      import("./agents/user/portfolio-risk/index.ts"),
       import("./pipeline/outbox.ts"),
     ]);
     env = await companyPolicyEnvironment(env);
@@ -143,42 +182,9 @@ const worker = {
     try {
       console.log(JSON.stringify({ event: "sec-discovery", ...await runSecDiscovery(env) }));
     } finally {
-      try {
-        const macroResult = await refreshMacroTelemetry(env);
-        console.log(JSON.stringify({ event: "macro-telemetry", ...macroResult, valuationPack: undefined, signals: macroResult.signals?.length ?? 0, notableSignals: macroResult.notableSignals?.length ?? 0 }));
-        if (!macroResult.skipped && macroResult.snapshotId && macroResult.asOf && (macroResult.notableSignals?.length || macroResult.valuationPack)) {
-          const { dispatchMacroSignalEvents } = await import("./agents/user/chat/index.ts");
-          const fanout = await dispatchMacroSignalEvents(env, {
-            snapshotId: macroResult.snapshotId,
-            asOf: macroResult.asOf,
-            signals: macroResult.notableSignals ?? [],
-            yieldCurveAnalysis: macroResult.yieldCurveAnalysis ?? null,
-            valuationPack: macroResult.valuationPack ?? null,
-          });
-          if (fanout.dispatched > 0) {
-            console.log(JSON.stringify({ event: "user-agent-macro-signals", ...fanout }));
-          }
-        }
-      } catch (error) {
-        console.error(JSON.stringify({ event: "macro-telemetry", error: error instanceof Error ? error.message : String(error) }));
-      }
-      try {
-        const portfolioResult = await refreshPortfolioCacheIfDue(env);
-        console.log(JSON.stringify({ event: "portfolio-cache", ...portfolioResult }));
-        if (portfolioResult.status === "refreshed" && portfolioResult.payloadHash && portfolioResult.syncedAt) {
-          const { dispatchPortfolioSyncEvent } = await import("./agents/user/chat/index.ts");
-          const fanout = await dispatchPortfolioSyncEvent(env, {
-            payloadHash: portfolioResult.payloadHash,
-            syncedAt: portfolioResult.syncedAt,
-          });
-          if (fanout.dispatched > 0) {
-            console.log(JSON.stringify({ event: "user-agent-portfolio-sync", ...fanout }));
-          }
-        }
-      } catch (error) {
-        console.error(JSON.stringify({ event: "portfolio-cache", error: error instanceof Error ? error.message : String(error) }));
-      }
-      await flushOutbox(env).catch((error: unknown) => console.error(JSON.stringify({ event: "pipeline-outbox", error: error instanceof Error ? error.message : String(error) })));
+      await refreshMacroAndNotifySubscribers(env).catch(error => logScheduledFailure("macro-telemetry", error));
+      await refreshPortfolioAndNotifyOwner(env).catch(error => logScheduledFailure("portfolio-cache", error));
+      await flushOutbox(env).catch(error => logScheduledFailure("pipeline-outbox", error));
     }
   },
 

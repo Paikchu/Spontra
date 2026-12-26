@@ -27,7 +27,6 @@ const VALID_ATTACHMENT_KINDS = new Set<UserChatAttachment["kind"]>([
 ]);
 const ATTACHMENT_TICKER_RE = /^[A-Z0-9.-]{1,16}$/;
 
-/** Strictly validates and sanitizes user chat attachment hints at both router and DO boundaries. */
 export function sanitizeUserChatAttachments(raw: unknown): UserChatAttachment[] {
   if (!Array.isArray(raw)) return [];
   const out: UserChatAttachment[] = [];
@@ -145,7 +144,6 @@ export async function evaluateFinancialDomainGuard(input: {
   const trimmed = input.text.trim();
   const hasFinancialAttachment = Boolean(input.attachments && input.attachments.length > 0);
 
-  // Pure structured card/attachment action with no free-form text passes immediately.
   if (!trimmed && hasFinancialAttachment) {
     return {
       allowed: true,
@@ -212,8 +210,6 @@ export async function evaluateFinancialDomainGuard(input: {
       {
         providerId: callProviderId,
         reasoning: callReasoning,
-        // Mandatory-reasoning models (e.g. meta/muse-ember-1.1:free) share max_tokens between
-        // reasoning and visible JSON, so reserve >= 2000 tokens for reliable structured output.
         maxTokens: 2048,
         kind: "user-chat-guard",
         runId: `guard-${Date.now()}`,
@@ -234,7 +230,6 @@ export async function evaluateFinancialDomainGuard(input: {
   try {
     return await invokeGuard(targetEnv, providerId, model, reasoning);
   } catch (primaryError) {
-    // Resilience fallback: if OpenRouter Muse fails transiently and DeepSeek official key exists, try DeepSeek once.
     const deepseekProvider = resolved.find((p) => p.protocol === "deepseek" && p.hasKey);
     if (deepseekProvider && deepseekProvider.id !== providerId) {
       try {
@@ -263,7 +258,6 @@ export async function evaluateFinancialDomainGuard(input: {
         }),
       );
     }
-    // Fail closed so non-financial prompts never bypass the guard on parser/upstream errors.
     return {
       allowed: false,
       category: "off_topic",

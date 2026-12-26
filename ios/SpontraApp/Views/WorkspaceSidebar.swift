@@ -269,7 +269,6 @@ struct WorkspaceSidebar: View {
                         }
                     }
 
-                    // 宏观 / 行业已下沉为底层研报板块，以报告形式推送到主页 UserAgent 对话流
                 }
 
                 watchlistTitle
@@ -551,8 +550,6 @@ struct WorkspaceSidebar: View {
     }
 }
 
-// MARK: - 侧边栏滚动边缘效果与弹性/渐隐修饰器
-
 private struct SidebarScrollEdgeEffectHiddenModifier: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
@@ -620,13 +617,10 @@ private struct SidebarCompanyDropDelegate: DropDelegate {
     }
 }
 
-// MARK: - 持仓个股仓位占比提示控件（环形进度 + 百分比，集中度偏高时变为提醒色）
-
 struct PositionWeightIndicator: View {
     let weightPct: Double
     var isCompact = false
 
-    /// 单票仓位超过该阈值视为集中度偏高
     static let concentrationThreshold: Double = 20
 
     static func format(_ value: Double) -> String {
@@ -737,8 +731,6 @@ private struct SidebarRowPressStyle: ButtonStyle {
     }
 }
 
-// MARK: - 侧边栏底部悬浮操作栏
-
 struct MenuBottomFloatingBar: View {
     @Environment(SpontraStore.self) private var store
     var isCompact = false
@@ -785,8 +777,6 @@ struct MenuBottomFloatingBar: View {
         }
     }
 }
-
-// MARK: - 搜索与管理账号自选公司
 
 struct TickerWatchlistManagerSheet: View {
     @Environment(SpontraStore.self) private var store

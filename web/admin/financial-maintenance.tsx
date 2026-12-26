@@ -19,7 +19,6 @@ type Action = "extract" | "analyze" | "reread" | "retry";
 type Operation = { ticker: string; action: Action; retryTaskId?: string; accessionNumber?: string };
 const actionLabels: Record<Action, string> = { extract: "更新财报数据", analyze: "生成财报分析", reread: "重新读取报告", retry: "重试更新" };
 type Filing = { accession: string; form: string; filedAt: string; reportDate: string };
-/** One entry per filing (a filing archives its primary document and exhibits separately), newest filing first. */
 function filingsOf(detail: FinancialMaintenanceCompanyDetail): Filing[] {
   const byAccession = new Map<string, Filing>();
   for (const { source } of detail.documents) if (!byAccession.has(source.accessionNumber)) byAccession.set(source.accessionNumber, { accession: source.accessionNumber, form: source.form, filedAt: source.filedAt, reportDate: source.reportDate });

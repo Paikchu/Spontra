@@ -2,18 +2,8 @@ import type { FiscalLabelSource, FiscalPeriodFields, FiscalQuarterNumber } from 
 import type { Locale } from "./locale.ts";
 import { nominalFiscalMonth } from "./dates.ts";
 
-/**
- * Each issuer's fiscal calendar as the server reports it (SEC submissions `fiscalYearEnd`, else the period end of its
- * latest annual report), remembered when a page loads the issuer. An issuer not remembered has no fiscal quarter unless
- * the caller passes its year-end month.
- */
-/** `annualForm`: the form of the issuer's latest annual report ("10-K", "20-F", "40-F"); absent from an older read. */
 export type IssuerCalendar = { fiscalYearEndMonth: number | null; name: string | null; annualForm?: string | null };
 
-/**
- * The month a fiscal year ends in, from a year-end date (`MMDD`, `YYYY-MM-DD`). A 52/53-week year that closes in the
- * first week of a month closes the year of the month before it (a year "ending January 31" can close on February 1).
- */
 export function yearEndMonth(date: string | null | undefined): number | null {
   const match = /^(?:\d{4}-)?(\d{2})-?(\d{2})$/.exec(date?.trim() ?? "");
   if (!match) return null;
@@ -29,9 +19,7 @@ export type XbrlFocus = { fiscalYear: number; fiscalQuarter: FiscalQuarterNumber
 type ResolvedPeriod = FiscalPeriodFields & { periodEnd: string; periodStart: string | null };
 
 export type PeriodCopy = ResolvedPeriod & {
-  /** "2027 财年 Q2" / "FY27 Q2", or null when the quarter cannot be determined. */
   primary: string | null;
-  /** "截至 2026.06.30 的季度" / "Quarter ended Jun 30, 2026". */
   unknown: string;
 };
 
@@ -47,18 +35,12 @@ function parts(value: string): { y: number; m: number; d: number } | null {
   return { y, m, d };
 }
 
-/** Calendar quarter of a period end (2026-06-30 → "2026 Q2"). Kept for older clients. */
 export function calendarLabel(periodEnd: string): string {
   const date = parts(periodEnd);
   if (!date) return periodEnd;
   return `${date.y} Q${Math.ceil(date.m / 3)}`;
 }
 
-/**
- * Quarter of `periodEnd` on a fiscal year that ends in `fyEndMonth`.
- * First-week closes belong to the previous nominal month. The fiscal year is that month's calendar
- * year when it is on or before `fyEndMonth`, otherwise the next year.
- */
 function deriveFiscalQuarter(periodEnd: string, fyEndMonth: number): { fiscalYear: number; fiscalQuarter: FiscalQuarterNumber } | null {
   const date = parts(periodEnd);
   if (!date || fyEndMonth < 1 || fyEndMonth > 12) return null;
@@ -71,18 +53,12 @@ function deriveFiscalQuarter(periodEnd: string, fyEndMonth: number): { fiscalYea
   return { fiscalYear: month <= fyEndMonth ? year : year + 1, fiscalQuarter };
 }
 
-/** DEI focus as a numbered quarter. FY is the fourth; half-year and nine-month foci are not quarters. */
 export function quarterNumber(fiscalPeriod: string): FiscalQuarterNumber | null {
   if (fiscalPeriod === "FY") return 4;
   const match = /^Q([1-4])$/.exec(fiscalPeriod);
   return match ? Number(match[1]) as FiscalQuarterNumber : null;
 }
 
-/**
- * Issuer quarter for one period end. A DEI focus whose quarter matches the fiscal calendar keeps `xbrl`
- * as the source; a year that is off by one (a DEI focus repeating the prior fiscal year) uses the calendar year.
- * A focus that disagrees on the quarter is ignored. No calendar and no focus is `unknown`.
- */
 export function fiscalIdentity(input: { ticker?: string | null; fiscalYearEndMonth?: number | null; periodEnd: string; xbrl?: XbrlFocus | null }): FiscalPeriodFields {
   const month = validMonth(input.fiscalYearEndMonth);
   const derived = month ? deriveFiscalQuarter(input.periodEnd, month) : null;
@@ -103,10 +79,6 @@ function validQuarter(value: number | null | undefined): FiscalQuarterNumber | n
   return value === 1 || value === 2 || value === 3 || value === 4 ? value : null;
 }
 
-/**
- * Use a stamped identity when the source is explicit. `unknown` stays unknown.
- * Fields left off an older payload are derived from the issuer calendar.
- */
 function resolvePeriod(input: {
   ticker?: string | null;
   periodEnd: string;
@@ -137,7 +109,6 @@ function enLong(periodEnd: string): string {
   return `${MONTHS_SHORT[date.m - 1]} ${date.d}, ${date.y}`;
 }
 
-/** The one label function for the site. Pass a stamped period or just ticker + period end. */
 export function periodLabel(input: {
   ticker?: string | null;
   periodEnd: string;

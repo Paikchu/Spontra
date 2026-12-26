@@ -1,10 +1,5 @@
 import { SEC_INLINE_TRANSFORM_NAMESPACE } from "../../sec-archive/sec-sources.ts";
 
-/**
- * Loss-aware Inline XBRL inventory. This is a fact collector, not a taxonomy
- * validator, presentation-linkbase interpreter, or a claim that every number in
- * an SEC filing has been structured. Persist the source HTML alongside this data.
- */
 export const DISCLOSURE_EXTRACTION_VERSION = "sec-inline-xbrl.v3" as const;
 
 export interface DisclosureSource {
@@ -17,7 +12,6 @@ export interface DisclosureSource {
 }
 
 export interface DisclosureLocator {
-  /** Offsets are JavaScript UTF-16 string offsets into the exact input HTML. */
   start: number;
   end: number;
   elementId: string | null;
@@ -61,7 +55,6 @@ export interface DisclosureFact {
   unit: DisclosureUnit | null;
   rawValue: string;
   rawHtml: string;
-  /** Exact decimal/string; never coerced to IEEE-754 or inferred from a label. */
   normalizedValue: string | null;
   numericValue: string | null;
   fraction: { numerator: string | null; denominator: string | null } | null;
@@ -94,7 +87,6 @@ export interface FilingDisclosures {
     parsed: number;
     nil: number;
     unsupported: number;
-    /** Numeric and fraction facts that could not be normalized. Text transforms are not in this count. */
     unsupportedNumeric?: number;
     numeric: number;
     text: number;
@@ -159,7 +151,6 @@ export function decodeEntities(value: string): string {
   });
 }
 
-/** Quote-aware markup tokenization, no browser DOM or external entities. */
 export function parseMarkup(html: string, textOffsets?: WeakMap<Element, number[]>): { nodes: Element[]; root: Element; issues: DisclosureIssue[] } {
   const root: Element = { name: "", local: "", namespaceUri: null, attributes: {}, rawAttributes: {}, namespaces: {}, children: [], parent: null, start: 0, openingEnd: 0, end: html.length, closed: true };
   const stack = [root];
@@ -213,7 +204,6 @@ export function parseMarkup(html: string, textOffsets?: WeakMap<Element, number[
     const node: Element = { name, local: localName(name).toLowerCase(), namespaceUri: namespaces[prefix] ?? null, attributes, rawAttributes, namespaces, children: [], parent, start: position, openingEnd: previous, end: previous, closed: /\/\s*>$/.test(token) || !prefix && VOID_TAGS.has(name.toLowerCase()) };
     parent.children.push(node);
     nodes.push(node);
-    // Script/style content is never markup, even if it contains apparent facts.
     if (["script", "style"].includes(node.local) && !prefix && !node.closed) {
       const endPattern = new RegExp(`<\\/${name}\\s*>`, "gi");
       endPattern.lastIndex = previous;
@@ -274,7 +264,6 @@ function taxonomy(namespace: string | null): DisclosureFact["taxonomy"] {
   return /^https?:\/\/(?:fasb\.org\/(?:us-gaap|srt)\/|xbrl\.sec\.gov\/(?:dei|ecd|ecd-sub|country|currency|exch|invest|naics|sic|stpr)\/|xbrl\.ifrs\.org\/taxonomy\/)/i.test(namespace) ? "standard" : "custom";
 }
 function validPeriodDate(value: string): boolean {
-  // Date.parse alone normalizes impossible dates, e.g. February 30 to March 2.
   if (!/^\d{4}-\d{2}-\d{2}(?:T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:0\d|1[0-3]):[0-5]\d|[+-]14:00)?)?$/.test(value)) return false;
   const midnight = new Date(`${value.slice(0, 10)}T00:00:00Z`);
   return Number.isFinite(midnight.getTime()) && midnight.toISOString().slice(0, 10) === value.slice(0, 10) && Number.isFinite(Date.parse(value));
@@ -315,7 +304,6 @@ function readUnit(node: Element, html: string): DisclosureUnit {
   return { id: node.attributes.id ?? null, numerator, denominator, rawHtml: raw(html, node), locator: locator(node), issues };
 }
 
-/** Decimal shift on strings retains digits beyond Number.MAX_SAFE_INTEGER. */
 function scaleDecimal(value: string, scale: number, sign: string | null): string | null {
   if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(value)) return null;
   const negative = value.startsWith("-") !== (sign === "-");
@@ -330,8 +318,6 @@ function scaleDecimal(value: string, scale: number, sign: string | null): string
 function transformedValue(value: string, format: DisclosureQName | null, numeric: boolean, issues: DisclosureIssue[]): string | null {
   if (!format) return numeric ? value.trim() : value;
   const name = localName(format.name).toLowerCase();
-  // EDGAR XBRL Guide §11.12. Only handle unambiguous single words here;
-  // preserve unsupported expressions rather than assigning a partial value.
   if (numeric && name === "numwordsen" && format.namespaceUri?.replace(/^https:/, "http:") === SEC_INLINE_TRANSFORM_NAMESPACE) {
     const word = value.trim().toLowerCase();
     if (word === "no" || word === "none") return "0";
@@ -349,8 +335,6 @@ function transformedValue(value: string, format: DisclosureQName | null, numeric
   }
   const compact = value.trim();
   if (["num-dot-decimal", "numdotdecimal", "numcommadot", "num-dot-decimal-apos"].includes(name)) {
-    // Registry 5 permits optional integer separators including a terminal
-    // comma inside the tagged span. Keep the printed value on the fact.
     if (name === "num-dot-decimal" && format.namespaceUri === "http://www.xbrl.org/inlineXBRL/transformation/2022-02-16"
       && /^\d{1,3}(?:,\d{3})+,$/.test(compact)) return compact.replace(/,/g, "");
     const valid = name.endsWith("-apos") ? /^(?:\d+|\d{1,3}(?:[,\s'’]\d{3})+)(?:\.\d*)?$|^\.\d+$/ : /^(?:\d+|\d{1,3}(?:[,\s]\d{3})+)(?:\.\d*)?$|^\.\d+$/;

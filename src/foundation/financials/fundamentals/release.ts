@@ -13,7 +13,6 @@ export function isReleaseQuarter(q: BusinessFlowQuarter): boolean {
     /^SEC [68]-K\b/i.test(q.basisLabel);
 }
 
-/** Pin the exhibit to the same issuer, accession and quarter as the verified income statement. */
 export async function readReleaseSnapshot(env: DisclosureArchiveEnv, ticker: string, q: BusinessFlowQuarter,
   capital: PublicCapitalStructure | null): Promise<ReleaseSnapshot | undefined> {
   if (!isReleaseQuarter(q) || !q.periodStart) return;

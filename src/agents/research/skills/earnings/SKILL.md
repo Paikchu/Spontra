@@ -23,5 +23,6 @@
 ## 资料与写作提醒
 
 - 严格忠实于当前申报编号（`accessionNumber`）对应的报告期数据，不要混淆同季度其他申报文件或未经确认的传闻。
-- 若存在必读原文分页提示（`ReadingPass`），请先按要求逐页记录简洁中文笔记，完成通读后再集中展开计算与报告写作。
+- 核对 `/workspace/in/filing-meta.json` 和 `/workspace/in/financials-history.csv`。收到分页原文时，逐页记录简洁中文笔记。分页可能只覆盖正文开头，有疑问时回到已挂载的 `/workspace/in/filing/fulltext.txt`。
+- 在 `exec` 中用 `import { readOriginal, readTranscript, readPriorFiling } from "codemode:sec";` 导入查询方法。用 `await readOriginal(ref, cursor)` 核对本次原件，首次可省略游标。用 `await readTranscript(offset)` 阅读电话会，用 `await readPriorFiling(accessionNumber, "关键词")` 查阅已准备的往期申报。缺失材料时说明局限。
 - 报告第一行使用 `# 公司名 报告期 财报分析：一句话核心标题` 的格式，正文先给出「核心结论」，后接财务对比表、业务剖析、指引与电话会洞察、风险与后续关注点、参考资料。

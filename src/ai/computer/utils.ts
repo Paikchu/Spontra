@@ -1,8 +1,3 @@
-/**
- * RFC-4180 CSV parser and precision financial math helpers shared between
- * Node unit tests and the generated `codemode:utils` ESM bundle (`utils-source.ts`).
- */
-
 export function parseCsvRows(text: string): string[][] {
   const src = String(text ?? "").replace(/^\uFEFF/, "");
   const rows: string[][] = [];

@@ -19,7 +19,6 @@ function layerForUsage(kind: string): Layer | null {
 const empty = (): CompanyTokenUsage => ({ calls: 0, inputTokens: 0, cachedTokens: 0, outputTokens: 0, callsWithoutTokens: 0 });
 type UsageGroup = CompanyTokenUsage & { kind: string; firstAt: string; lastAt: string };
 
-/** All retained, company-attributed ledger rows, including failed attempts. */
 export async function readCompanyUsage(db: D1Database, ticker: string): Promise<BusinessMapUsage> {
   const { results } = await db.prepare(`SELECT kind, COUNT(*) calls,
     SUM(input_tokens) inputTokens, SUM(cached_tokens) cachedTokens, SUM(output_tokens) outputTokens,

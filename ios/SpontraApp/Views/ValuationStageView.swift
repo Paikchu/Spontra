@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// 估值分析模块暂未开放：保留干净空占位视图，不加载任何旧估值数据。
 struct ValuationStageView: View {
     @Environment(SpontraStore.self) private var store
 
@@ -10,7 +9,7 @@ struct ValuationStageView: View {
         } description: {
             Text(
                 store.selectedTicker.isEmpty
-                    ? "估值板块尚未上线，后续将以独立研究能力重新开放。"
+                    ? "选择一家公司后，可在「动态」和「业务」中查看已发布的研究报告。"
                     : "\(store.selectedTicker) 的估值板块尚未上线，请先查看「动态」与「业务」中的最新中文研究报告。"
             )
         } actions: {

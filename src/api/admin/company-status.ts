@@ -47,7 +47,6 @@ function featureStatus(feature: BusinessMapCompany['features'][keyof BusinessMap
   return status(feature.publishedAt ? 'ready' : 'pending');
 }
 
-/** Live work takes priority over an older publication; valuation module is paused. */
 export function companyLayerStatuses(company: CompanyState, settings: GenerationState, health?: CompanyHealth): Record<Layer, CompanyLayerStatus> {
   let filings = featureStatus(company.features.filings, settings.generation.filings);
   if (health?.failedEarningsRun && (filings.code === 'ready' || filings.code === 'pending')) {

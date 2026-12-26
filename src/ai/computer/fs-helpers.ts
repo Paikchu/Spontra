@@ -32,14 +32,6 @@ export async function mountWorkspaceFiles(
   }
 }
 
-export async function readWorkspaceTextOptional(fs: ComputerFsLike, path: string): Promise<string | null> {
-  try {
-    return await fs.readFile(path, "utf8");
-  } catch {
-    return null;
-  }
-}
-
 export async function writeWorkspaceFile(
   fs: ComputerFsLike,
   path: string,
@@ -49,26 +41,6 @@ export async function writeWorkspaceFile(
   await fs.writeFile(path, content);
 }
 
-export async function pathExists(fs: ComputerFsLike, path: string): Promise<boolean> {
-  if (fs.exists) return fs.exists(path);
-  try {
-    await fs.stat(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export async function listWorkspaceJsonFiles(fs: ComputerFsLike, dir: string): Promise<string[]> {
-  if (!(await pathExists(fs, dir))) return [];
-  const found = await fs.find(dir, "*.json");
-  return found
-    .filter((entry) => entry.type === "file")
-    .map((entry) => (entry.path.startsWith("/") ? entry.path : `${dir}/${entry.path}`))
-    .sort();
-}
-
-/** Lightweight in-memory `ComputerWorkspaceLike` implementation for Node unit tests. */
 export function createInMemoryWorkspace(options?: {
   runModule?: (
     source: string,
@@ -173,6 +145,7 @@ export function createInMemoryWorkspace(options?: {
   };
 
   const runtime: ComputerWorkspaceLike["runtime"] = {
+    backends: () => [{ id: "codemode" }],
     async exec(source, execOpts) {
       return {
         async result() {

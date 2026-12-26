@@ -64,7 +64,6 @@ export function MacroAdmin({
   const [chartRange, setChartRange] = useState<MacroSeriesPointsRange>("1y");
   const [curveCompare, setCurveCompare] = useState<CurveCompareOption>("1m");
 
-  // Top TradingView Hero Overlay State (defaults to 8-tenor US Treasury Yields)
   const [heroMode, setHeroMode] = useState<"group" | "custom">("group");
   const [pinnedGroupId, setPinnedGroupId] = useState<string>("ust_yields");
   const [customSeriesIds, setCustomSeriesIds] = useState<string[]>([
@@ -447,7 +446,6 @@ const scheduleSummary = useMemo(() => {
 
   return (
     <div className="bbg-terminal space-y-4">
-      {/* Terminal Command Bar */}
       <header className="bbg-panel flex flex-col gap-3 p-3.5 lg:flex-row lg:items-center lg:justify-between">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2.5">

@@ -36,7 +36,6 @@ export function slugifyHeading(title: string, index: number): string {
   return cleaned ? `sec-${index}-${cleaned}` : `sec-${index}`;
 }
 
-/** Pure code extraction of report title (#), opening summary prose, and ##/### TOC tree (no LLM calls). */
 export function extractMarkdownMeta(markdown: string): {
   title: string;
   summary: string;
@@ -58,17 +57,17 @@ export function extractMarkdownMeta(markdown: string): {
     }
     if (inFence) continue;
 
-    const h1 = /^#\s+(.+)$/.exec(trimmed);
-    if (h1 && !seenH1) {
-      title = stripInlineMarkdown(h1[1]!);
+    const titleHeading = /^#\s+(.+)$/.exec(trimmed);
+    if (titleHeading && !seenH1) {
+      title = stripInlineMarkdown(titleHeading[1]!);
       seenH1 = true;
       continue;
     }
 
-    const h23 = /^(#{2,3})\s+(.+)$/.exec(trimmed);
-    if (h23) {
-      const level = h23[1]!.length as 2 | 3;
-      const heading = stripInlineMarkdown(h23[2]!);
+    const sectionHeading = /^(#{2,3})\s+(.+)$/.exec(trimmed);
+    if (sectionHeading) {
+      const level = sectionHeading[1]!.length as 2 | 3;
+      const heading = stripInlineMarkdown(sectionHeading[2]!);
       if (heading) {
         sectionIndex += 1;
         toc.push({
@@ -77,10 +76,6 @@ export function extractMarkdownMeta(markdown: string): {
           title: heading,
           anchor: slugifyHeading(heading, sectionIndex),
         });
-      }
-      if (summaryParts.join("").length >= 120) {
-        // Stop collecting summary after first substantive section body.
-        continue;
       }
       continue;
     }
@@ -103,7 +98,6 @@ export function extractMarkdownMeta(markdown: string): {
   return { title, summary, toc };
 }
 
-/** Extracts a specific ##/### section markdown by 1-based `toc.index` for context-budgeted UserAgent reading. */
 export function extractMarkdownSection(
   markdown: string,
   sectionIndex: number,
@@ -155,7 +149,6 @@ export function extractMarkdownSection(
   };
 }
 
-/** Deterministic pre-publish safety & integrity gate (zero extra LLM calls). */
 export function validateMarkdownReport(rawMarkdown: string): ReportValidationResult {
   const normalized = rawMarkdown.replace(/\r\n/g, "\n").trim();
   if (!normalized) {
@@ -165,7 +158,6 @@ export function validateMarkdownReport(rawMarkdown: string): ReportValidationRes
     return { ok: false, reason: `报告内容过短（${normalized.length} 字符，至少需要 ${MIN_CONTENT_CHARS} 字符），未执行发布。` };
   }
 
-  // Reject dangerous raw HTML or scripting URIs.
   if (DANGEROUS_HTML_RE.test(normalized) || DANGEROUS_EVENT_RE.test(normalized)) {
     return { ok: false, reason: "报告中包含禁止的原始 HTML 或脚本标签，已拦截发布。" };
   }
@@ -173,7 +165,6 @@ export function validateMarkdownReport(rawMarkdown: string): ReportValidationRes
     return { ok: false, reason: "报告中包含不安全的链接协议（仅允许 https://），已拦截发布。" };
   }
 
-  // Verify fenced code blocks are balanced.
   const lines = normalized.split("\n");
   let fenceChar: string | null = null;
   for (const line of lines) {

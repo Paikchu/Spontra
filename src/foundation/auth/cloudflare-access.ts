@@ -1,6 +1,3 @@
-/**
- * Cloudflare Access JWT verification (`Cf-Access-Jwt-Assertion`, RS256), shared by Admin and Profile endpoints.
- */
 export type AccessEnv = { ACCESS_TEAM_DOMAIN?: string; ACCESS_AUD?: string };
 export type AccessConfig = { teamDomain: string; aud: string };
 export type AccessVerdict = "ok" | "unauthorized" | "unavailable";
@@ -11,7 +8,6 @@ const KEYS_REFRESH_MS = 60_000;
 const SKEW_S = 60;
 const keyCache = new Map<string, { at: number; keys: Map<string, CryptoKey> }>();
 
-/** Both values are required to configure Access. */
 export function accessConfig(env: AccessEnv): AccessConfig | null {
   const teamDomain = env.ACCESS_TEAM_DOMAIN?.trim();
   const aud = env.ACCESS_AUD?.trim();
@@ -49,7 +45,6 @@ async function keyFor(certsUrl: string, kid: string, fetcher: typeof fetch): Pro
   return keys.get(kid);
 }
 
-/** Never fails open: a missing or invalid token is unauthorized, an unreachable key set is unavailable. */
 type AccessClaimsResult = { status: "ok"; claims: Record<string, unknown> } | { status: "unauthorized" | "unavailable" };
 
 export async function verifyAccessClaims(request: Request, config: AccessConfig, fetcher: typeof fetch): Promise<AccessClaimsResult> {

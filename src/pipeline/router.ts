@@ -8,7 +8,6 @@ import { SUBSCRIPTIONS, TASKS, type TaskName, type TaskScope } from "./registry.
 import { revisionStatements } from "./revisions.ts";
 import { beforePause, scheduledAnalysisPauses } from "./scheduled-analysis.ts";
 
-/** ResearchAgent tasks never fan out automatically when a deployment changes task versions. */
 const VERSION_FANOUT_SKIP = new Set<TaskName>(["research-business", "research-earnings"]);
 
 export async function scopeTickers(env: AnalysisEnv, scope: TaskScope): Promise<string[]> {
@@ -81,7 +80,7 @@ export async function routeEvents(
     const list = await targets(event, scopes);
     for (const target of list) {
       const key = `${target.ticker}\u0000${target.task}`, before = wanted.get(key);
-      const pausedAt = pauses.at(target.ticker, target.task);
+      const pausedAt = pauses.pausedAt(target.ticker);
       const parked = pausedAt !== null && event.type === "task.version_changed";
       if (parked && before && !before.parked) continue;
       wanted.set(
@@ -119,7 +118,7 @@ export async function routeEvents(
         );
         continue;
       }
-      const paused = pauses.at(target.ticker, target.task);
+      const paused = pauses.pausedAt(target.ticker);
       const { dueAt, first } = nextDue(target.task, paused && !target.heldSince ? undefined : existing.get(key), now);
       statements.push(
         db

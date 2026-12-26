@@ -8,6 +8,7 @@ import { AdminPageLoading } from "./admin-loading";
 import { AdminDisclosure, CompanyEmptyPicker } from "./admin-disclosure";
 import { AdminInbox, useInbox } from "./admin-messages";
 import { addressTicker } from "./address-ticker";
+import { readPreference, savePreference, THEME_KEY } from "./preferences";
 
 const ResearchRunsAdmin = lazy(() => import("./research-runs").then((m) => ({ default: m.ResearchRunsAdmin })));
 const ResearchReportsAdmin = lazy(() => import("./research-reports").then((m) => ({ default: m.ResearchReportsAdmin })));
@@ -57,7 +58,6 @@ const PAGES: Record<Section, Page> = {
   messages: { path: "/admin/messages", title: "消息与运维", global: true },
 };
 
-export const THEME_KEY = "businessview-admin-theme";
 const SIDEBAR_KEY = "businessview-admin-sidebar";
 const RECENT_TICKERS_KEY = "businessview-admin-recent-tickers";
 
@@ -77,7 +77,7 @@ const legacy: Record<string, Section> = {
 
 function loadRecentTickers(): string[] {
   try {
-    const raw = localStorage.getItem(RECENT_TICKERS_KEY);
+    const raw = readPreference(RECENT_TICKERS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string" && x.length > 0).slice(0, 8) : [];
@@ -90,7 +90,7 @@ function recordRecentTicker(prev: string[], symbol: string): string[] {
   if (!symbol) return prev;
   const next = [symbol, ...prev.filter((item) => item !== symbol)].slice(0, 8);
   if (next.length === prev.length && next.every((v, i) => v === prev[i])) return prev;
-  try { localStorage.setItem(RECENT_TICKERS_KEY, JSON.stringify(next)); } catch { /* private storage */ }
+  savePreference(RECENT_TICKERS_KEY, JSON.stringify(next));
   return next;
 }
 
@@ -109,9 +109,7 @@ export function BusinessViewAdmin() {
   const [light, setLight] = useState(() => !document.documentElement.classList.contains("dark"));
   const [stageRefresh, setStageRefresh] = useState(0);
   const [recentTickers, setRecentTickers] = useState<string[]>(() => recordRecentTicker(loadRecentTickers(), fromLocation().ticker));
-  const [sidebarOpen, setSidebarOpen] = useState(() => {
-    try { return localStorage.getItem(SIDEBAR_KEY) !== "collapsed"; } catch { return true; }
-  });
+  const [sidebarOpen, setSidebarOpen] = useState(() => readPreference(SIDEBAR_KEY) !== "collapsed");
   const { section, ticker, search } = address;
   const page = PAGES[section];
   const { inbox, read } = useInbox();
@@ -151,7 +149,7 @@ export function BusinessViewAdmin() {
 
   function handleSidebarOpenChange(next: boolean) {
     setSidebarOpen(next);
-    try { localStorage.setItem(SIDEBAR_KEY, next ? "expanded" : "collapsed"); } catch { /* private storage */ }
+    savePreference(SIDEBAR_KEY, next ? "expanded" : "collapsed");
   }
 
   function toggleTheme() {
@@ -159,7 +157,7 @@ export function BusinessViewAdmin() {
     setLight(next);
     document.documentElement.classList.toggle("dark", !next);
     document.documentElement.classList.toggle("light", next);
-    try { localStorage.setItem(THEME_KEY, next ? "light" : "dark"); } catch { /* private storage */ }
+    savePreference(THEME_KEY, next ? "light" : "dark");
   }
 
   const onUnauthorized = useCallback(() => setError("管理接口拒绝访问"), []);

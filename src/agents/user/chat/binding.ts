@@ -50,10 +50,6 @@ export async function userAgentInstanceName(userSub: string): Promise<string> {
   return `user:${digest.slice(0, 32)}`;
 }
 
-/**
- * Resolves the per-user `UserAgent` Durable Object stub using Cloudflare Agents SDK `getAgentByName`.
- * Lazily imports `"agents"` so test suites importing Worker modules outside workerd stay clean.
- */
 export async function getUserAgentStub(
   env: { USER_AGENTS?: UserAgentNamespace },
   userSub: string,

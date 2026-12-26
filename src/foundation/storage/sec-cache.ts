@@ -5,9 +5,6 @@ export type SecCacheRecord<T> = {
   fetchedAt: string;
 };
 
-/**
- * Shared D1 key-value cache (`sec_cache`) used across foundation and agent layers.
- */
 export function cacheKeyPrefixRange(prefix: string): [string, string] {
   return [prefix, `${prefix}\uffff`];
 }
@@ -42,12 +39,13 @@ export class D1CacheStore {
     const out: Array<{ cacheKey: string; payload: T; fetchedAt: string }> = [];
     for (const row of rows.results) {
       try { out.push({ cacheKey: row.cacheKey, payload: JSON.parse(row.payload) as T, fetchedAt: row.fetchedAt }); }
-      catch { /* ignore malformed row */ }
+      catch {
+        continue;
+      }
     }
     return out;
   }
 
-  /** Batch read of cache entries by exact key, avoiding per-row queries on list pages. */
   async getCaches<T>(keys: readonly string[]): Promise<Map<string, SecCacheRecord<T>>> {
     const out = new Map<string, SecCacheRecord<T>>();
     const unique = [...new Set(keys)];
@@ -63,7 +61,7 @@ export class D1CacheStore {
         try {
           out.set(row.cacheKey, { payload: JSON.parse(row.payload) as T, fetchedAt: row.fetchedAt });
         } catch {
-          /* Skip malformed cache entry. */
+          continue;
         }
       }
     }

@@ -232,8 +232,6 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         )
     }
 
-    // MARK: - 主页 UserAgent 对话流 / 离线简报 / 风控红线 / 调仓推演
-
     func fetchAgentState(
         session: ProfileSession,
         afterSeq: Int = 0,
@@ -300,12 +298,13 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
                         throw ProfileLoginError.http(http.statusCode)
                     }
 
-                    // 注意：Swift Foundation 的 `bytes.lines` 会自动跳过空行，导致无法感知 SSE 事件分隔符（\n\n）。
-                    // 这里改为按原始字节逐行解析，严格保留空行以实现逐事件实时流式派发。
+                    let carriageReturn = UInt8(ascii: "\r")
+                    let lineFeed = UInt8(ascii: "\n")
+                    let dataPrefix = "data:"
                     var lineBuffer = Data()
                     var dataLines: [String] = []
 
-                    func flushEvent() {
+                    func emitBufferedEvent() {
                         guard !dataLines.isEmpty else { return }
                         let joined = dataLines.joined(separator: "\n")
                         dataLines.removeAll(keepingCapacity: true)
@@ -315,18 +314,18 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
                         }
                     }
 
-                    func processLineData(_ raw: Data) {
+                    func consumeEventStreamLine(_ raw: Data) {
                         var trimmed = raw
-                        if trimmed.last == 0x0D { // Strip trailing '\r'
+                        if trimmed.last == carriageReturn {
                             trimmed.removeLast()
                         }
                         if trimmed.isEmpty {
-                            flushEvent()
+                            emitBufferedEvent()
                             return
                         }
                         guard let line = String(data: trimmed, encoding: .utf8) else { return }
-                        if line.hasPrefix("data:") {
-                            let payload = String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
+                        if line.hasPrefix(dataPrefix) {
+                            let payload = String(line.dropFirst(dataPrefix.count)).trimmingCharacters(in: .whitespaces)
                             if !payload.isEmpty && payload != "[DONE]" {
                                 dataLines.append(payload)
                             }
@@ -335,17 +334,17 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
 
                     for try await byte in bytes {
                         if Task.isCancelled { break }
-                        if byte == 0x0A { // '\n'
-                            processLineData(lineBuffer)
+                        if byte == lineFeed {
+                            consumeEventStreamLine(lineBuffer)
                             lineBuffer.removeAll(keepingCapacity: true)
                         } else {
                             lineBuffer.append(byte)
                         }
                     }
                     if !lineBuffer.isEmpty {
-                        processLineData(lineBuffer)
+                        consumeEventStreamLine(lineBuffer)
                     }
-                    flushEvent()
+                    emitBufferedEvent()
                     continuation.finish()
                 } catch is CancellationError {
                     continuation.finish()

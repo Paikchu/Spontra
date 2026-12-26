@@ -1,5 +1,4 @@
 import type { DisclosureAuditSummary } from "./disclosure-audit-contract.ts";
-/** Private admin DTOs; amounts always carry an explicit unit and scale. */
 export type FinancialMaintenanceCompany = {
   ticker: string; name: string; cik: string | null; tracked: boolean; dataEnabled: boolean;
   latestPeriodEnd: string | null; lastUpdatedAt: string | null;
@@ -10,7 +9,6 @@ export type FinancialMaintenanceTask = {
   stage: string; createdAt: string; updatedAt: string; completedAt: string | null;
   errorCode: string | null; issues: string[]; progress: { completed: number; total: number };
   canRetry: boolean; canCancel: boolean; accessionNumber: string | null;
-  /** A single-filing re-read: the quarters (period ends) it replaced and the quarters the history now takes from it. */
   reread?: { form: string; filedAt: string; replaced: string[]; quarters: string[] };
 };
 export type FinancialMaintenanceMetric = {

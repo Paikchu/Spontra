@@ -1,7 +1,6 @@
 import type { D1Like } from "../../foundation/storage/d1-support.ts";
 import type { RetrievalData } from "./types.ts";
 export interface StoredResult { data: RetrievalData; fetchedAt: number; expiresAt: number }
-/** Narrow structural port accepts the actual R2 binding and an in-memory test double. */
 export interface SearchBucket {
   get(key: string): Promise<{ json<T>(): Promise<T> } | null>;
   put(key: string, value: string): Promise<unknown>;
@@ -25,7 +24,6 @@ export class D1R2SearchStore {
     return row?.lease_owner === owner;
   }
   async publish(key: string, owner: string, now: () => number, value: StoredResult): Promise<boolean> {
-    // Unique immutable key: a timed-out owner cannot overwrite a newer owner's content.
     const objectKey = `web-search/v1/${key}/${owner}.json`;
     await this.bucket.put(objectKey, JSON.stringify(value));
     const row = await this.db.prepare(`UPDATE web_search_cache SET object_key = ?,

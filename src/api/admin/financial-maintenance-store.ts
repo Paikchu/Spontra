@@ -5,7 +5,6 @@ export type MaintenanceState = {
   cik?: string; name?: string; collectionJobId?: string; generation?: number;
   waitingCik?: string;
   workflowId?: string; backupKey?: string;
-  /** What a single-filing re-read found: the quarters it replaced and the quarters the history now takes from it. */
   reread?: { form: string; filedAt: string; replaced: string[]; quarters: string[] };
 };
 export type MaintenanceRow = {
@@ -25,7 +24,6 @@ export function taskView(row: MaintenanceRow): FinancialMaintenanceTask {
     canRetry: ["failed", "partial", "cancelled"].includes(row.status), canCancel: ["queued", "running"].includes(row.status) && !["analysis_dispatch", "analysis_wait"].includes(row.stage) };
 }
 
-/** Failed status checks in a row (two minutes apart) after which an analysis-stage task gives up: about a day. */
 const ANALYSIS_STATUS_ATTEMPTS = 720;
 
 export class FinancialMaintenanceStore {
@@ -41,7 +39,6 @@ export class FinancialMaintenanceStore {
       WHERE status IN ('queued','running','cancel_requested') AND stage NOT IN ('analysis_dispatch','analysis_wait')
         AND NOT (stage='waiting_issuer' AND status='queued') LIMIT 1`).bind().first());
   }
-  /** Whether a maintenance task owns this issuer's data right now: by its ticker, or by CIK once the task has identified it. */
   async hasActiveDataTasksFor(ticker: string, cik: string | null) {
     return Boolean(await this.db.prepare(`SELECT task_id FROM financial_maintenance_tasks
       WHERE status IN ('queued','running','cancel_requested') AND stage NOT IN ('analysis_dispatch','analysis_wait')
@@ -49,8 +46,6 @@ export class FinancialMaintenanceStore {
   }
   async claimIssuer(row: MaintenanceRow, cik: string, now: Date): Promise<boolean> {
     if (!/^\d{10}$/.test(cik)) throw new Error("ISSUER_IDENTITY_MISMATCH");
-    // OR IGNORE and the partial unique index make this atomic across isolates. Ordinary share
-    // class contention is a wait, not a source failure, and cannot reset the other task's cursor.
     return Boolean(await this.db.prepare(`UPDATE OR IGNORE financial_maintenance_tasks SET cik=?
       WHERE task_id=? AND lease_token=? AND status='running' AND lease_until>? RETURNING task_id`)
       .bind(cik,row.task_id,row.lease_token,now.toISOString()).first());
@@ -63,14 +58,12 @@ export class FinancialMaintenanceStore {
         input.action === "analyze" ? 5 : input.action === "reread" ? 3 : 4, now.toISOString(), now.toISOString(), now.toISOString()).first<MaintenanceRow>();
   }
   async cancel(id: string, now: Date) {
-    // An active call completes at its next checkpoint. A request cannot erase a completed result.
     await this.db.prepare(`UPDATE financial_maintenance_tasks SET status=CASE WHEN lease_until>? THEN 'cancel_requested' ELSE 'cancelled' END,
       completed_at=CASE WHEN lease_until>? THEN NULL ELSE ? END,updated_at=?
       WHERE task_id=? AND status IN ('queued','running') AND stage NOT IN ('analysis_dispatch','analysis_wait')`)
       .bind(now.toISOString(), now.toISOString(), now.toISOString(), now.toISOString(), id).run();
     return this.get(id);
   }
-  /** Renew only a live owner. A cancelled/expired worker cannot resurrect itself or publish. */
   async heartbeat(row: MaintenanceRow, now = new Date()): Promise<void> {
     const changed = await this.db.prepare(`UPDATE financial_maintenance_tasks SET lease_until=?,updated_at=?
       WHERE task_id=? AND lease_token=? AND status='running' AND lease_until>? RETURNING task_id`)
@@ -78,13 +71,11 @@ export class FinancialMaintenanceStore {
     if (!changed) throw new Error("MAINTENANCE_LEASE_LOST");
   }
   async claim(now: Date) {
-    // A cancelled lease never becomes runnable again; stale workers cannot advance it.
     await this.db.prepare(`UPDATE financial_maintenance_tasks SET status='cancelled',completed_at=?,updated_at=?,lease_token=NULL,lease_until=NULL
       WHERE status='cancel_requested' AND (lease_until IS NULL OR lease_until<=?)`).bind(now.toISOString(), now.toISOString(), now.toISOString()).run();
     await this.db.prepare(`UPDATE financial_maintenance_tasks SET status='failed',error_code='LEASE_EXPIRED',completed_at=?,updated_at=?,lease_token=NULL,lease_until=NULL
       WHERE status='running' AND (lease_until IS NULL OR lease_until<=?) AND attempt>=3 AND stage NOT IN ('analysis_dispatch','analysis_wait')`)
       .bind(now.toISOString(),now.toISOString(),now.toISOString()).run();
-    // Recover interrupted data steps with their persisted checkpoint and attempt count intact.
     await this.db.prepare(`UPDATE financial_maintenance_tasks SET status='queued',error_code='LEASE_EXPIRED_RETRY',
       next_attempt_at=?,updated_at=?,lease_token=NULL,lease_until=NULL
       WHERE status='running' AND (lease_until IS NULL OR lease_until<=?) AND attempt<3 AND stage NOT IN ('analysis_dispatch','analysis_wait')`)
@@ -111,9 +102,6 @@ export class FinancialMaintenanceStore {
   }
   async failStep(row: MaintenanceRow, now: Date) {
     if (["analysis_dispatch", "analysis_wait"].includes(row.stage)) {
-      // A provider timeout is not proof that a Workflow did not start. Keep its id and lock until
-      // the same instance is observable; a new retry task would risk duplicate model runs. An instance that stays
-      // unobservable for about a day (ANALYSIS_STATUS_ATTEMPTS checks two minutes apart) ends the task as failed.
       await this.db.prepare(`UPDATE financial_maintenance_tasks SET status=CASE WHEN attempt>=? THEN 'failed' ELSE 'queued' END,error_code='WORKFLOW_STATUS_UNAVAILABLE',
         completed_at=CASE WHEN attempt>=? THEN ? ELSE NULL END,next_attempt_at=?,updated_at=?,lease_token=NULL,lease_until=NULL WHERE task_id=? AND lease_token=? AND lease_until>?`)
         .bind(ANALYSIS_STATUS_ATTEMPTS,ANALYSIS_STATUS_ATTEMPTS,now.toISOString(),new Date(now.getTime()+120_000).toISOString(),now.toISOString(),row.task_id,row.lease_token,now.toISOString()).run();

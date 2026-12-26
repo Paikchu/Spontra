@@ -97,11 +97,6 @@ function countConsecutiveBelow(points: ProviderPoint[] | undefined, threshold: n
   return count;
 }
 
-/**
- * Returns how many trading observations have passed since the most recent inverted day if
- * the series was meaningfully inverted (>= 5 observations in the trailing 30) and un-inverted
- * within the last 10 observations. Returns null once the un-inversion window expires (>= 10 obs).
- */
 function recentUninversionAge(points: ProviderPoint[] | undefined, threshold: number): number | null {
   if (!points || points.length < 6) return null;
   const latest = points[points.length - 1]!;
@@ -201,11 +196,6 @@ const CURVE_DYNAMICS_EN: Record<MacroYieldCurveDynamics, string> = {
   stable: "structurally steady",
 };
 
-/**
- * Deterministic Treasury Yield Curve structure & inversion analyzer.
- * Captures 10Y-2Y, 10Y-3M, 30Y-2Y, and 2Y-3M spreads, inversion depth & consecutive trading days,
- * curve dynamics, and transitions (fresh inversion vs. bull-steepening un-inversion).
- */
 export function analyzeYieldCurve(ctx: MacroMonitorContext): MacroYieldCurveAnalysis | null {
   const { byId, pointsBySeriesId, harness, previousSummary } = ctx;
   const t10y2y = harness.anomalyTrigger.curve10y2yInversionBpsThreshold;
@@ -401,8 +391,6 @@ export function analyzeYieldCurve(ctx: MacroMonitorContext): MacroYieldCurveAnal
     valuationImpactEn,
   };
 }
-
-// MARK: - Pluggable Multi-Macro Signal Monitors
 
 const yieldCurveMonitor: MacroSignalMonitor = {
   monitorKey: "yield_curve_inversion",
@@ -964,11 +952,6 @@ const volatilityPositioningMonitor: MacroSignalMonitor = {
   },
 };
 
-/**
- * Pluggable registry of deterministic multi-macro monitors.
- * Adding a new macro monitor automatically feeds into snapshots, valuation packs,
- * macro stage blocks, portfolio risk context, and proactive UserAgent briefings.
- */
 export const MACRO_SIGNAL_MONITORS: readonly MacroSignalMonitor[] = [
   yieldCurveMonitor,
   creditStressMonitor,
@@ -1029,11 +1012,6 @@ export function toMacroSignalSummary(signal: MacroSignal): MacroSignalSummary {
   };
 }
 
-/**
- * Selects high-priority signals that warrant proactive fan-out to UserAgent subscribers,
- * prioritizing fresh transitions (`new`/`escalated`/`uninverted`) ahead of persisting signals
- * so newly fired secondary alerts are never starved behind long-running persisting criticals.
- */
 export function selectNotableMacroSignals(signals: readonly MacroSignal[]): MacroSignal[] {
   const isFresh = (s: MacroSignal): boolean =>
     s.transition === "new" || s.transition === "escalated" || s.transition === "uninverted";
@@ -1054,12 +1032,6 @@ export function selectNotableMacroSignals(signals: readonly MacroSignal[]): Macr
     });
 }
 
-/**
- * Deterministically resolves `yieldCurveAnalysis` and `signals` for any macro snapshot record,
- * automatically hydrating legacy snapshots that were frozen before the multi-macro monitor engine
- * was introduced. Guarantees consistent Chinese/English narratives across MacroStage, PortfolioRisk,
- * UserAgent, and Valuation without requiring a forced sync first.
- */
 export function hydrateMacroSignalsFromSnapshot(input: {
   asOf: string;
   summary?: MacroSnapshotSummary | null;
@@ -1147,7 +1119,6 @@ export function hydrateMacroSignalsFromSnapshot(input: {
         if (sid) putSynthetic(sid, pt.yieldPct);
       }
 
-      // Legacy pre-upgrade D1 snapshots may store yieldCurve tenors without precomputed 10Y-3M / 30Y-2Y / 2Y-3M slopes.
       const y3m = rowVal(byId, "macro_us_ust_3m");
       const y2y = rowVal(byId, "macro_us_ust_2y");
       const y10y = rowVal(byId, "macro_us_ust_10y");

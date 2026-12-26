@@ -5,7 +5,6 @@ import type { RevenueHistory, RevenueHistoryQuarter } from "../revenue-history-c
 import { TICKER_PATTERN } from "./policy.ts";
 import { daysBetween as days } from "../../../lib/dates.ts";
 
-/** Eight displayed quarters plus four prior-year comparison quarters. */
 const HISTORY_QUARTERS = 12;
 const amount = z.string().refine(v => v.trim() !== "" && Number.isFinite(Number(v)));
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -30,7 +29,6 @@ export const revenueHistorySchema = z.object({ schemaVersion: z.literal("revenue
 
 const near = (a: number, b: number) => Math.abs(a - b) <= Math.max(1, Math.max(Math.abs(a), Math.abs(b)) * 1e-9);
 
-/** A quarter is kept only when it is a three-month period whose disclosed nonnegative businesses add up to revenue. */
 export function validHistoryQuarter(q: RevenueHistoryQuarter): boolean {
   if (!quarterSchema.safeParse(q).success) return false;
   const span = days(q.periodStart, q.periodEnd), revenue = Number(q.revenue);
@@ -39,7 +37,6 @@ export function validHistoryQuarter(q: RevenueHistoryQuarter): boolean {
   return q.segments.every(s => !s.children || (s.children.length > 0 && new Set(s.children.map(c => c.id)).size === s.children.length && s.children.every(c => Number(c.value) >= 0) && near(s.children.reduce((sum, c) => sum + Number(c.value), 0), Number(s.value))));
 }
 
-/** Projects an extracted flow quarter onto revenue only; children are kept only when they reconcile. */
 export function historyQuarterFrom(q: BusinessFlowQuarter, source: RevenueHistoryQuarter["source"]): RevenueHistoryQuarter | null {
   const revenue = q.figures.revenue?.value;
   if (!q.periodStart || revenue == null || !q.segmentsComplete || !q.segments.length || q.segments.some(s => s.revenue?.value == null)) return null;
@@ -61,9 +58,6 @@ export function historyQuarterFrom(q: BusinessFlowQuarter, source: RevenueHistor
   return validHistoryQuarter(candidate) ? candidate : null;
 }
 
-/** Q4 only: one million reporting-currency units or one basis point (0.01%), whichever
- * is larger. Convert the absolute floor to the stored scale. This is a ranking tolerance,
- * never a relaxation of the exact segment reconciliation gate. */
 export function roundingCompatible(a: RevenueHistoryQuarter, b: RevenueHistoryQuarter): boolean {
   return a.currency === b.currency && a.scale === b.scale && a.periodStart === b.periodStart && a.periodEnd === b.periodEnd
     && Math.abs(Number(a.revenue) - Number(b.revenue)) <= Math.max(1_000_000 / a.scale, Math.max(Math.abs(Number(a.revenue)), Math.abs(Number(b.revenue))) * 0.0001);
@@ -73,7 +67,6 @@ export function reconcileRounding(split: RevenueHistoryQuarter, total: RevenueHi
   const adjustments = (split.revenueAdjustments ?? []).filter(a => a.id !== "rounding");
   const originalTotal = split.segments.reduce((sum,s)=>sum+Number(s.value),0) + adjustments.reduce((sum,a)=>sum+Number(a.value),0);
   const difference = Number(total.revenue) - originalTotal;
-  // Keep the directly reported consolidated total; the split's own provenance remains on its leaves.
   const lineage = [...(total.lineage ?? []), ...(split.lineage ?? []), ...split.segments.flatMap(s => s.lineage ?? []), ...(split.revenueAdjustments ?? []).flatMap(a=>a.lineage??[])];
   if (!lineage.length) return split;
   const result: RevenueHistoryQuarter = {...split, revenue: total.revenue, basis: split.basis, formula: split.basis === "derived" ? `${split.formula ?? "Verified split"}; adjusted to reported revenue ${total.revenue}`.slice(0,500) : undefined,
@@ -85,16 +78,12 @@ export function reconcileRounding(split: RevenueHistoryQuarter, total: RevenueHi
   return validHistoryQuarter(result) ? result : split;
 }
 
-/** A verified Q4 split beats a rounding-compatible total-only placeholder. Otherwise reported beats derived,
- * and a periodic report (10-Q, 10-K, 20-F, 6-K) beats the earnings release it supersedes;
- * then prefer the newest disclosure, retaining a verified split over an equal-revenue total-only fallback. */
 export function mergeHistory(ticker: string, existing: RevenueHistoryQuarter[], incoming: RevenueHistoryQuarter[], updatedAt: string): RevenueHistory {
   const byPeriod = new Map<string, RevenueHistoryQuarter>();
   const rank = (q: RevenueHistoryQuarter) => [(q.basis === "reported" ? 2 : 0) + (q.source.form === "8-K" ? 0 : 1), q.source.filedAt] as const;
   for (const q of alignReleaseSplits([...existing, ...incoming].filter(validHistoryQuarter).map(q => ({...q})))) {
     const old = byPeriod.get(q.periodEnd);
     if (!old) { byPeriod.set(q.periodEnd, q); continue; }
-    // EPS is independently reported; keep it even when a periodic split wins the revenue ranking.
     const eps = q.currency === old.currency && q.periodStart === old.periodStart ? (q.dilutedEps && (!old.dilutedEps || q.dilutedEps.source.filedAt >= old.dilutedEps.source.filedAt) ? q.dilutedEps : old.dilutedEps) : undefined;
     if (eps) { q.dilutedEps = eps; old.dilutedEps = eps; }
     const [a, b] = [rank(q), rank(old)];
@@ -118,12 +107,6 @@ export function mergeHistory(ticker: string, existing: RevenueHistoryQuarter[], 
   return { schemaVersion: "revenue-history.v1", ticker, updatedAt, quarters };
 }
 
-/**
- * A series compares like with like: an earnings release's revenue lines stand only where they name the categories a
- * neighbouring periodic report (the nearest before or after its quarter) splits revenue into. Another split (a release
- * printing products and services beside reports split by segment) reads as the company total, as a release that
- * prints no split does.
- */
 function alignReleaseSplits(quarters: RevenueHistoryQuarter[]): RevenueHistoryQuarter[] {
   const names = (q: RevenueHistoryQuarter) => q.segments.map(s => s.name.trim().toLowerCase()).sort().join("|");
   const periodic = quarters.filter(q => q.source.form !== "8-K" && q.segments.length > 1).sort((a, b) => a.periodEnd.localeCompare(b.periodEnd));
@@ -136,7 +119,6 @@ function alignReleaseSplits(quarters: RevenueHistoryQuarter[]): RevenueHistoryQu
   });
 }
 
-/** Public projection: invalid payloads are dropped, never repaired. */
 export function readHistory(raw: unknown, ticker: string): RevenueHistory | null {
   const parsed = revenueHistorySchema.safeParse(raw);
   if (!parsed.success || parsed.data.ticker !== ticker) return null;
@@ -144,7 +126,6 @@ export function readHistory(raw: unknown, ticker: string): RevenueHistory | null
   return quarters.length ? { ...parsed.data, quarters } : null;
 }
 
-/** Snapshot quarters already passed the complete-flow review, so they anchor the history at the periods the Sankey shows. */
 export function historyFromSnapshot(q: BusinessFlowQuarter): RevenueHistoryQuarter | null {
   const lineage = q.figures.revenue?.lineage?.[0];
   if (!lineage || !q.reportedAt) return null;

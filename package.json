@@ -1,6 +1,6 @@
 {
   "name": "spontra",
-  "description": "Spontra Analysis 单 Worker 财报分析后端、运维后台与 iOS 只读 API 网关（含内部报告预览）。",
+  "description": "Spontra 单 Worker 后端、公司研究与个人金融助手、Web 管理后台和 iOS 客户端。",
   "version": "0.1.0",
   "private": true,
   "engines": {
@@ -14,6 +14,7 @@
     "build": "npm run prepare:assets && npm run check:i18n && npm run check:issuer-literals && npm run build:web",
     "check:i18n": "node --experimental-strip-types --no-warnings scripts/checks/check-i18n.ts",
     "check:issuer-literals": "node --experimental-strip-types --no-warnings scripts/checks/check-issuer-literals.ts",
+    "check:architecture": "node --experimental-strip-types scripts/checks/check-architecture.ts",
     "check:boundary": "node --experimental-strip-types scripts/checks/check-analysis-boundary.ts",
     "check:migrations": "node --experimental-strip-types scripts/checks/check-migrations.ts",
     "typecheck:worker": "tsc --noEmit -p tsconfig.worker.json",
@@ -21,7 +22,7 @@
     "typecheck:scripts": "tsc --noEmit -p tsconfig.json",
     "typecheck": "npm run typecheck:worker && npm run typecheck:web && npm run typecheck:scripts",
     "test:agents": "node --experimental-strip-types --test 'src/**/*.test.ts'",
-    "check": "npm run check:repository && npm run test:agents && npm run check:boundary && npm run check:guards && npm run typecheck && npm run build && npm run deploy:dry-run",
+    "check": "npm run check:repository && npm run test:agents && npm run check:architecture && npm run check:boundary && npm run check:guards && npm run typecheck && npm run build && npm run deploy:dry-run",
     "lint": "eslint . --ignore-pattern dist",
     "migrate:ci": "node scripts/checks/check-repository.mjs --release && wrangler d1 migrations apply DB --remote --config wrangler.jsonc --env=\"\"",
     "deploy:dry-run": "wrangler deploy --config wrangler.jsonc --env=\"\" --dry-run",

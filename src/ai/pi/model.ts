@@ -19,7 +19,6 @@ import {
   type StoredProvider,
 } from "../providers/index.ts";
 
-/** Legacy provider id kept for in-flight DO sessions. */
 export const PI_PROVIDER = PI_LEGACY_PROVIDER;
 const CONTEXT_WINDOW = 128_000;
 const OPENROUTER_CONTEXT_WINDOW = 256_000;
@@ -46,7 +45,6 @@ function openrouterCatalog(): readonly Model<"openai-completions">[] {
   return openrouterCatalogCache;
 }
 
-/** The models a session may run on across configured providers. */
 export function piModels(
   env: ModelEnv,
   ids: readonly string[],
@@ -140,7 +138,6 @@ function buildProviderModel(
   };
 }
 
-/** Replaces every configured provider on the open registry so admin edits take effect live. */
 export function installPiModels(
   registry: ReturnType<typeof createModels>,
   env: ModelEnv,
@@ -205,7 +202,6 @@ export function installPiModels(
 
 export { piThinkingLevel } from "./reasoning.ts";
 
-/** Every model the admin may pick for a tool, and the deployment's own; a session can switch to any of them. */
 export function piModelIds(env: ProviderEnv): string[] {
   return knownModelChoices(env);
 }

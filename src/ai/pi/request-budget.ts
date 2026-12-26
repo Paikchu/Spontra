@@ -5,7 +5,6 @@ const MIN_COMPLETION_TOKENS = 256;
 const OUTPUT_HEADROOM_TOKENS = 512;
 
 export type ProviderRequestGate = (estimate: number) => Promise<(message: Pick<AssistantMessage, "usage" | "stopReason">) => void>;
-export const DEFAULT_REQUEST_TOKEN_LIMIT = 16_000_000;
 
 export type MeterStatus = {
   spent: number;
@@ -14,7 +13,6 @@ export type MeterStatus = {
   ratio: number;
 };
 
-/** Reads cumulative meter consumption (including cached input & unsettled reservations), matching `reserveRequest`. */
 export function readMeterStatus(sql: SqlStorage, operation: string, limit: number): MeterStatus {
   const usage = sql.exec<{ spent: number; last: number | null }>(
     `SELECT COALESCE(SUM(COALESCE(input+output,reserved)),0) AS spent,
@@ -30,7 +28,6 @@ export function readMeterStatus(sql: SqlStorage, operation: string, limit: numbe
   return { spent, last, remainingCalls, ratio };
 }
 
-/** Emits Chinese wrap-up guidance well before `reserveRequest` rejects calls at the cumulative meter ceiling. */
 export function researchBudgetNotice(sql: SqlStorage, operation: string, limit: number): string | undefined {
   const status = readMeterStatus(sql, operation, limit);
   if (status.spent <= 0) return undefined;
@@ -44,27 +41,6 @@ export function researchBudgetNotice(sql: SqlStorage, operation: string, limit: 
   return undefined;
 }
 
-/** Same accounting as reserveRequest, including cached input and unsettled
- * reservations. The latest request size is an estimate, never an authorization. */
-export function filingBudgetNotice(sql: SqlStorage, operation: string, limit: number): string | undefined {
-  const status = readMeterStatus(sql, operation, limit);
-  if (status.last <= 0 || status.remainingCalls === null) return;
-  const remaining = status.remainingCalls;
-  // Long inputs can exhaust the budget well before the turn cap. Keep room
-  // for verification, mobile preview and independent revision.
-  if (remaining > 12) {
-    if (remaining > 45 || status.spent < limit * 0.35) return;
-    const step = remaining <= 24 ? "Complete and verify the draft now. Resolve any concrete review objections." :
-      "Move from broad research to writing out/metrics.json, blocks and meta now. Use short targeted checks only.";
-    return "At the latest request size about " + remaining + " calls remain. " + step;
-  }
-  if (remaining <= 3) return "The token budget is nearly exhausted. If verification, preview and visual review are clean, finish immediately. Avoid further file reads or cosmetic edits. Do not skip required checks.";
-  return `The current context leaves about ${remaining} model requests in the token budget. Stop exploring. Complete the report, verify, preview, inspect the screenshots and finish. Fix blocking issues only.`;
-}
-
-// Reserve at the HTTP boundary, including SDK retries and background compaction.
-// A request with no reported usage keeps its reservation rather than becoming free,
-// while internal SDK retries release earlier unsettled attempts before applying final usage.
 export function installProviderRequestGate(models: Models, resolve: (sessionId: string | undefined) => Promise<ProviderRequestGate>) {
   const stream = models.streamSimple.bind(models);
   models.streamSimple = (model, context, options) => {

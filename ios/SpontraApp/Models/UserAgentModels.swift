@@ -427,7 +427,6 @@ struct PendingFilingTarget: Equatable, Sendable {
 }
 
 #if DEBUG
-// MARK: - 模拟器对话流调试夹具（`-agentPreview`，仅 DEBUG）
 
 enum AgentPreviewFixtures {
     static func iso(minutesAgo: Double) -> String {
@@ -489,7 +488,6 @@ enum AgentPreviewFixtures {
                 try await Task.sleep(for: .milliseconds(900))
                 continuation.yield(.toolStatus(step: UserToolStepDTO(label: "正在读取持仓快照…", status: "done")))
 
-                // 模拟服务端 4~10Hz 的分块推送：每次推送累计全文，块大小不均匀
                 for (index, full) in replyBubbles.enumerated() {
                     let chars = Array(full)
                     var cursor = 0

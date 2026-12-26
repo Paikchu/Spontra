@@ -1,73 +1,10 @@
-import { readCompletePublicationForTicker } from "../../../../foundation/financials/data/publication.ts";
-import { readMapDerived } from "../../../../foundation/financials/data/derived.ts";
 import { readFilingMaterialState, readMaterialSnapshot } from "../../../../foundation/filing-material/store.ts";
 import { filingFullText } from "../../../../foundation/filing-material/fulltext.ts";
 import { D1SecRepository, readFiscalFocus } from "../../../../foundation/sec-filings/index.ts";
 import type { AnalysisEnv } from "../../../../operations.ts";
-import type { ResearchReferenceInput, ResearchSourceRead } from "../../contract.ts";
+import type { ResearchSourceRead } from "../../contract.ts";
+import { formatReferencesMarkdown, readResearchFinancials } from "../workspace-inputs.ts";
 import type { ResearchSkillDefinition } from "../../tools/host.ts";
-
-function csvCell(v: unknown): string {
-  const s = v == null ? "" : String(v);
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
-
-function formatFinancialsCsv(
-  quarters: Array<{
-    periodEnd: string;
-    fiscalYear?: number | null;
-    fiscalQuarter?: number | null;
-    income?: {
-      revenue?: { value?: string | number | null };
-      grossProfit?: { value?: string | number | null };
-      operatingIncome?: { value?: string | number | null };
-      netIncome?: { value?: string | number | null };
-    } | null;
-    segments?: Array<{ name?: string; label?: string; revenue?: { value?: string | number | null } }>;
-  }>,
-  capital?: Array<{
-    periodEnd: string;
-    cashFlow?: { operatingCashFlow?: { value?: string | number | null }; capex?: { value?: string | number | null } };
-    balanceSheet?: { cash?: { value?: string | number | null }; debt?: { value?: string | number | null } };
-  }>,
-): string {
-  const capByPeriod = new Map((capital ?? []).map((c) => [c.periodEnd, c]));
-  const header = ["periodEnd", "fiscal", "revenue", "grossProfit", "operatingIncome", "netIncome", "operatingCashFlow", "capex", "cash", "debt", "segments"];
-  const rows = [header.join(",")];
-  for (const q of quarters) {
-    const cap = capByPeriod.get(q.periodEnd);
-    const fiscal = q.fiscalYear && q.fiscalQuarter ? `FY${q.fiscalYear}Q${q.fiscalQuarter}` : "";
-    const segs = (q.segments ?? [])
-      .slice(0, 8)
-      .map((s) => `${s.label || s.name || "seg"}:${s.revenue?.value ?? ""}`)
-      .join(" | ");
-    rows.push(
-      [
-        q.periodEnd,
-        fiscal,
-        q.income?.revenue?.value ?? "",
-        q.income?.grossProfit?.value ?? "",
-        q.income?.operatingIncome?.value ?? "",
-        q.income?.netIncome?.value ?? "",
-        cap?.cashFlow?.operatingCashFlow?.value ?? "",
-        cap?.cashFlow?.capex?.value ?? "",
-        cap?.balanceSheet?.cash?.value ?? "",
-        cap?.balanceSheet?.debt?.value ?? "",
-        segs,
-      ].map(csvCell).join(","),
-    );
-  }
-  return rows.join("\n");
-}
-
-function formatReferencesMarkdown(refs: ResearchReferenceInput[]): string {
-  if (!refs.length) return "# 补充参考资料\n\n（无额外指定参考资料）\n";
-  return [
-    "# 补充参考资料",
-    "",
-    ...refs.map((r, i) => `## ${i + 1}. ${r.label || (r.kind === "url" ? "参考链接" : "补充说明")}\n\n${r.content}`),
-  ].join("\n");
-}
 
 export const businessSkill: ResearchSkillDefinition = {
   id: "business",
@@ -80,29 +17,14 @@ export const businessSkill: ResearchSkillDefinition = {
     const nowIso = new Date().toISOString();
     const initialSources: ResearchSourceRead[] = [];
 
-    const [publication, fiscalFocus, filingsPage] = await Promise.all([
-      db ? readCompletePublicationForTicker(db, ticker).catch(() => null) : null,
+    const [financials, fiscalFocus, filingsPage] = await Promise.all([
+      readResearchFinancials(db, ticker, "business"),
       db ? readFiscalFocus(db, ticker).catch(() => null) : null,
       db ? new D1SecRepository(db).listPublicFilings(ticker, null, 20).catch(() => ({ filings: [], nextCursor: null })) : { filings: [], nextCursor: null },
     ]);
 
-    const flow = publication?.status === "ready" ? publication.flow : null;
-    const derived = db && flow ? await readMapDerived(db, flow).catch(() => null) : null;
-    const mergedQuarters = flow
-      ? [
-          ...new Map(
-            [...(derived?.reports?.quarters ?? []), ...flow.quarters].map((q) => [q.periodEnd, q]),
-          ).values(),
-        ].sort((a, b) => b.periodEnd.localeCompare(a.periodEnd))
-      : [];
-
     const companyName = fiscalFocus?.issuers.get(ticker)?.name || filingsPage.filings[0]?.companyName || ticker;
-    const latestPeriod = mergedQuarters[0]?.periodEnd ?? filingsPage.filings[0]?.reportDate ?? nowIso.slice(0, 10);
-
-    const financialsCsv = formatFinancialsCsv(
-      mergedQuarters as never,
-      (derived?.capital?.quarters ?? []) as never,
-    );
+    const latestPeriod = financials.latestPeriod ?? filingsPage.filings[0]?.reportDate ?? nowIso.slice(0, 10);
 
     const filingsSummary = filingsPage.filings.map((f) => ({
       accessionNumber: f.accessionNumber,
@@ -113,9 +35,9 @@ export const businessSkill: ResearchSkillDefinition = {
       indexUrl: f.indexUrl,
     }));
 
-    if (mergedQuarters.length > 0) {
+    if (financials.quarterCount > 0) {
       initialSources.push({
-        title: `${ticker} 标准化财务报表（${mergedQuarters.length} 个季度，截至 ${latestPeriod}）`,
+        title: `${ticker} 标准化财务报表（${financials.quarterCount} 个季度，截至 ${latestPeriod}）`,
         sourceType: "financials",
         readAt: nowIso,
       });
@@ -132,13 +54,13 @@ export const businessSkill: ResearchSkillDefinition = {
       ticker,
       companyName,
       latestPeriodEnd: latestPeriod,
-      currency: flow?.quarters[0]?.currency ?? "USD",
+      currency: financials.currency ?? null,
       fiscalYearEndMonth: fiscalFocus?.issuers.get(ticker)?.fiscalYearEndMonth ?? null,
     };
 
     const workspaceFiles = [
       { path: "/workspace/in/company.json", content: JSON.stringify(companyMeta, null, 2) },
-      { path: "/workspace/in/financials.csv", content: financialsCsv },
+      { path: "/workspace/in/financials.csv", content: financials.csv },
       { path: "/workspace/in/filings-index.json", content: JSON.stringify(filingsSummary, null, 2) },
       { path: "/workspace/in/references.md", content: formatReferencesMarkdown(input.referenceInputs) },
     ];
@@ -146,7 +68,7 @@ export const businessSkill: ResearchSkillDefinition = {
     const contextSummary = [
       `公司：${companyName}（${ticker}）`,
       `最新财务报告期：${latestPeriod}`,
-      `可用季度财务数据：${mergedQuarters.length} 期`,
+      `可用季度财务数据：${financials.quarterCount} 期`,
       `可用 SEC 申报：${filingsSummary.slice(0, 8).map((f) => `${f.form} (${f.filingDate}, ${f.accessionNumber})`).join("、") || "暂无"}`,
     ].join("\n");
 

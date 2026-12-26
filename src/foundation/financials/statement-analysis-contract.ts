@@ -1,44 +1,27 @@
 import type { BusinessFlowQuarter } from "./business-flow-contract.ts";
 import type { FindingAnchors, FindingEvidence, FindingRef, FindingSpan } from "../../lib/findings-contract.ts";
 
-/**
- * The three-statement checkup: a fixed catalogue of metrics, each a
- * reference the findings runtime resolves, and fixed rules with thresholds. The page and Spontra Analysis run the same
- * pure function over the same data, so a flag the reader sees is the flag the findings writer and the analyst were
- * told about. Nothing here is written by a model; nothing here is a sentence.
- */
-
-/** Bumped when the catalogue, a formula or a threshold changes; part of the findings fingerprint, never stored in a table. */
 export const STATEMENT_ANALYSIS_VERSION = "statement-analysis.v1";
 
 export const STATEMENT_DIMENSIONS = ["growth", "profitability", "earningsQuality", "capitalEfficiency", "safety"] as const;
 export type StatementDimension = (typeof STATEMENT_DIMENSIONS)[number];
 
 export type IncomeModel = NonNullable<BusinessFlowQuarter["incomeModel"]>;
-/** The presentations a metric applies to; "unknown" and an absent model read as "standard". */
 export type MetricModels = "all" | IncomeModel[];
 
-/** How a metric's number is written: a rate, a multiple ("2.6x"), an amount, a per-share figure, a change in points, or a count of months. */
 export type MetricForm = "percent" | "multiple" | "money" | "per_share" | "points" | "months";
 export type MetricBetter = "high" | "low" | "none";
 
-/**
- * What the metric measures of its reference: the resolved value, its year-over-year or quarter-over-quarter change
- * (percent for amounts, points for rates), or the spread of its year-over-year change over another reference's.
- */
 export type MetricMeasure = "value" | "yoy" | "qoq" | "spread";
 
 export type StatementMetricDef = {
   id: string;
   dimension: StatementDimension;
-  /** English and Chinese names; the English one is also what the ledger shows the model. */
   label: [en: string, zh: string];
   ref: FindingRef;
   measure: MetricMeasure;
-  /** The reference a spread is measured against. */
   against?: FindingRef;
   form: MetricForm;
-  /** The span each quarterly point is read at: the quarter itself, or the four quarters ending there. */
   span: FindingSpan;
   better: MetricBetter;
   models: MetricModels;
@@ -49,12 +32,10 @@ const FINANCIAL: MetricModels = ["financial", "insurance"];
 const revenue = { metric: "revenue" } as const;
 
 export const STATEMENT_METRICS: readonly StatementMetricDef[] = [
-  // Growth: is the business getting bigger, and does profit scale faster than revenue?
   { id: "revenue-growth", dimension: "growth", label: ["Revenue growth", "营收同比"], ref: revenue, measure: "yoy", form: "percent", span: "quarter", better: "high", models: "all" },
   { id: "operating-leverage", dimension: "growth", label: ["Operating income growth over revenue growth", "经营杠杆（营业利润同比 − 营收同比）"], ref: { metric: "operating" }, measure: "spread", against: revenue, form: "points", span: "quarter", better: "high", models: STANDARD },
   { id: "eps-growth", dimension: "growth", label: ["Diluted EPS growth", "摊薄每股收益同比"], ref: { fundamental: "diluted_eps" }, measure: "yoy", form: "percent", span: "quarter", better: "high", models: "all" },
   { id: "rpo-to-revenue", dimension: "growth", label: ["RPO over four-quarter revenue", "RPO ÷ 近四季营收"], ref: { ratio: { numerator: { capital: "rpo" }, denominator: revenue } }, measure: "value", form: "multiple", span: "fiscal_year", better: "none", models: "all" },
-  // Profitability: what each dollar of revenue keeps.
   { id: "gross-margin", dimension: "profitability", label: ["Gross margin", "毛利率"], ref: { ratio: { numerator: { metric: "gross" }, denominator: revenue } }, measure: "value", form: "percent", span: "quarter", better: "high", models: ["standard"] },
   { id: "operating-margin", dimension: "profitability", label: ["Operating margin", "营业利润率"], ref: { ratio: { numerator: { metric: "operating" }, denominator: revenue } }, measure: "value", form: "percent", span: "quarter", better: "high", models: STANDARD },
   { id: "net-margin", dimension: "profitability", label: ["Net margin", "净利率"], ref: { ratio: { numerator: { metric: "net" }, denominator: revenue } }, measure: "value", form: "percent", span: "quarter", better: "high", models: "all" },
@@ -62,14 +43,12 @@ export const STATEMENT_METRICS: readonly StatementMetricDef[] = [
   { id: "sm-intensity", dimension: "profitability", label: ["S&M % of revenue", "销售及市场费用率"], ref: { ratio: { numerator: { metric: "sales" }, denominator: revenue } }, measure: "value", form: "percent", span: "quarter", better: "none", models: ["standard"] },
   { id: "ga-intensity", dimension: "profitability", label: ["G&A % of revenue", "管理费用率"], ref: { ratio: { numerator: { metric: "administration" }, denominator: revenue } }, measure: "value", form: "percent", span: "quarter", better: "none", models: ["standard"] },
   { id: "tax-rate", dimension: "profitability", label: ["Effective tax rate", "有效税率"], ref: { ratio: { numerator: { metric: "tax" }, denominator: { metric: "pretax" } } }, measure: "value", form: "percent", span: "quarter", better: "none", models: "all" },
-  // Earnings quality: is the profit cash?
   { id: "cash-conversion", dimension: "earningsQuality", label: ["Operating cash flow over net income", "经营现金流 ÷ 净利润"], ref: { ratio: { numerator: { capital: "operatingCashFlow" }, denominator: { metric: "net" } } }, measure: "value", form: "multiple", span: "fiscal_year", better: "high", models: "all" },
   { id: "accruals", dimension: "earningsQuality", label: ["Accruals ratio", "应计项比率"], ref: { derived: "accruals" }, measure: "value", form: "percent", span: "fiscal_year", better: "low", models: "all" },
   { id: "receivables-vs-revenue", dimension: "earningsQuality", label: ["Receivables growth over revenue growth", "应收账款增速 − 营收增速"], ref: { capital: "receivables" }, measure: "spread", against: revenue, form: "points", span: "quarter", better: "low", models: STANDARD },
   { id: "inventory-vs-revenue", dimension: "earningsQuality", label: ["Inventory growth over revenue growth", "存货增速 − 营收增速"], ref: { capital: "inventory" }, measure: "spread", against: revenue, form: "points", span: "quarter", better: "low", models: STANDARD },
   { id: "sbc-intensity", dimension: "earningsQuality", label: ["Stock-based compensation % of revenue", "股权激励 ÷ 营收"], ref: { ratio: { numerator: { derived: "stockCompensationExpense" }, denominator: revenue } }, measure: "value", form: "percent", span: "fiscal_year", better: "low", models: "all" },
   { id: "working-capital-share", dimension: "earningsQuality", label: ["Working-capital change over operating cash flow", "营运资本变动 ÷ 经营现金流"], ref: { ratio: { numerator: { derived: "workingCapitalChange" }, denominator: { capital: "operatingCashFlow" } } }, measure: "value", form: "percent", span: "fiscal_year", better: "none", models: "all" },
-  // Capital efficiency: what the capital put in earns, and whether new capital is still earning.
   { id: "roe", dimension: "capitalEfficiency", label: ["Return on equity", "净资产收益率（ROE）"], ref: { ratio: { numerator: { metric: "net" }, denominator: { derived: "averageEquity" } } }, measure: "value", form: "percent", span: "fiscal_year", better: "high", models: "all" },
   { id: "roa", dimension: "capitalEfficiency", label: ["Return on assets", "总资产收益率（ROA）"], ref: { ratio: { numerator: { metric: "net" }, denominator: { derived: "averageAssets" } } }, measure: "value", form: "percent", span: "fiscal_year", better: "high", models: FINANCIAL },
   { id: "roic", dimension: "capitalEfficiency", label: ["Return on invested capital", "投入资本回报率（ROIC）"], ref: { ratio: { numerator: { derived: "nopat" }, denominator: { derived: "averageInvestedCapital" } } }, measure: "value", form: "percent", span: "fiscal_year", better: "high", models: STANDARD },
@@ -78,7 +57,6 @@ export const STATEMENT_METRICS: readonly StatementMetricDef[] = [
   { id: "capex-intensity", dimension: "capitalEfficiency", label: ["Capex % of revenue", "资本开支 ÷ 营收"], ref: { ratio: { numerator: { capital: "capex" }, denominator: revenue } }, measure: "value", form: "percent", span: "fiscal_year", better: "none", models: STANDARD },
   { id: "asset-formation", dimension: "capitalEfficiency", label: ["Property and equipment over four-quarter revenue", "固定资产 ÷ 近四季营收"], ref: { ratio: { numerator: { capital: "productive" }, denominator: revenue } }, measure: "value", form: "multiple", span: "fiscal_year", better: "none", models: STANDARD },
   { id: "incremental-return", dimension: "capitalEfficiency", label: ["Return on added capital", "增量资本回报"], ref: { derived: "incrementalReturn" }, measure: "value", form: "percent", span: "fiscal_year", better: "high", models: STANDARD },
-  // Safety: can the company carry its debts and fund its plans?
   { id: "net-debt-to-ebitda", dimension: "safety", label: ["Net debt over EBITDA", "净债务 ÷ EBITDA"], ref: { ratio: { numerator: { derived: "netDebt" }, denominator: { derived: "ebitda" } } }, measure: "value", form: "multiple", span: "fiscal_year", better: "low", models: STANDARD },
   { id: "cash-to-debt", dimension: "safety", label: ["Cash over debt", "现金 ÷ 有息债务"], ref: { ratio: { numerator: { capital: "cash" }, denominator: { capital: "debt" } } }, measure: "value", form: "multiple", span: "quarter", better: "high", models: "all" },
   { id: "current-ratio", dimension: "safety", label: ["Current ratio", "流动比率"], ref: { ratio: { numerator: { capital: "currentAssets" }, denominator: { capital: "currentLiabilities" } } }, measure: "value", form: "multiple", span: "quarter", better: "high", models: STANDARD },
@@ -93,11 +71,6 @@ export const STATEMENT_METRICS: readonly StatementMetricDef[] = [
 
 export type FlagLevel = "alert" | "watch" | "note";
 
-/**
- * One test of a metric's series at a quarter, in the metric's own display units (a rate in percent, a multiple in
- * turns, an amount's change in percent, a spread in points): the value or its change against a threshold, a sign
- * flip against four quarters earlier, or a run of falling quarters.
- */
 export type RuleCondition =
   | { metric: string; on: "value" | "yoy" | "qoq"; op: "<" | ">"; value: number }
   | { metric: string; flipped: "toNegative" | "toPositive" }
@@ -106,20 +79,12 @@ export type RuleCondition =
 export type StatementRuleDef = {
   id: string;
   dimension: StatementDimension;
-  /** The metric the flag is filed under; the one whose figure the flag shows. */
   metric: string;
-  /** Every condition must hold. */
   all: RuleCondition[];
-  /** Consecutive quarters, ending at the report, over which every condition must hold; a run quiets one-quarter noise. */
   persist: number;
   level: FlagLevel;
 };
 
-/**
- * The thresholds the checkup flags on. They are a starting point, the same for every company; a presentation that
- * disables a metric never trips its rules. The 8% in `returns-below-cost` stands in for a cost of capital and is
- * shown as the constant it is.
- */
 export const STATEMENT_RULES: readonly StatementRuleDef[] = [
   { id: "revenue-decline", dimension: "growth", metric: "revenue-growth", all: [{ metric: "revenue-growth", on: "value", op: "<", value: 0 }], persist: 2, level: "watch" },
   { id: "growth-decelerating", dimension: "growth", metric: "revenue-growth", all: [{ metric: "revenue-growth", falling: 3 }, { metric: "revenue-growth", on: "yoy", op: "<", value: -10 }], persist: 1, level: "watch" },
@@ -149,11 +114,8 @@ export const STATEMENT_RULES: readonly StatementRuleDef[] = [
   { id: "interest-burden", dimension: "safety", metric: "interest-burden", all: [{ metric: "interest-burden", on: "value", op: ">", value: 20 }], persist: 1, level: "watch" },
 ];
 
-/* ---------- Output ---------- */
-
 export type MetricPoint = { periodEnd: string; value: number };
 
-/** A figure as the findings runtime resolves it (the runtime's `ResolvedValue`, stated here so the contract stays declarative). */
 export type ResolvedFigure = { value: number; unit: "USD" | "percent" | "per_share" | "shares" | "ratio" | "points"; currency: string | null; periodStart: string | null; periodEnd: string; span: FindingSpan; accessions: string[] };
 
 export type AssessedMetric = {
@@ -165,14 +127,10 @@ export type AssessedMetric = {
   form: MetricForm;
   span: FindingSpan;
   better: MetricBetter;
-  /** Quarterly points in display units, oldest first: up to nine, ending at the report; gaps are left out. */
   series: MetricPoint[];
-  /** The report's point, with what it resolved from. */
   current: { value: number; resolved: ResolvedFigure };
-  /** Change against a year earlier and the prior quarter, in display units: points for a rate, turns for a multiple, percent for an amount. */
   yoy: number | null;
   qoq: number | null;
-  /** The reader's evidence for this metric at the report, as a finding would cite it. */
   evidence: FindingEvidence;
 };
 
@@ -181,13 +139,9 @@ export type Flag = {
   level: FlagLevel;
   dimension: StatementDimension;
   metricId: string;
-  /** The flagged metric's value at the report, in display units. */
   value: number;
-  /** The rule as a formula in the reader's language: "< 0.8×, 2 quarters" / "< 0.8倍，连续 2 季". */
   threshold: string;
-  /** The oldest quarter of the run that ends at the report. */
   since: string;
-  /** What the three statement views light while the flag is in focus, in the findings' own shape. */
   anchors: FindingAnchors;
   evidence: FindingEvidence[];
 };
@@ -196,7 +150,6 @@ export type AssessedDimension = {
   id: StatementDimension;
   metrics: AssessedMetric[];
   flags: Flag[];
-  /** Metrics the presentation enables and, of those, how many resolved at the report. */
   total: number;
   covered: number;
 };
@@ -206,6 +159,5 @@ export type StatementAssessment = {
   periodEnd: string;
   model: IncomeModel;
   dimensions: AssessedDimension[];
-  /** Every flag, alerts first, then watches, then notes; within a level, the furthest past its threshold first. */
   flags: Flag[];
 };

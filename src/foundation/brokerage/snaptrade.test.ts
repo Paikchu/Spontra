@@ -135,16 +135,13 @@ test("fetchPersonalPortfolio only queries positions and recent orders on investm
     { sdk: fakeSdk, now: new Date("2026-12-08T14:00:00Z") },
   );
 
-  // Deposit account must NEVER call positions or recent orders
   assert.equal(calls.some((c) => c.accountId === "acct-dep-1" && c.method === "getAllAccountPositions"), false);
   assert.equal(calls.some((c) => c.accountId === "acct-dep-1" && c.method === "getAllAccountRecentOrders"), false);
 
-  // All 3 accounts still returned
   assert.equal(result.accounts.length, 3);
   assert.equal(result.accounts[0]!.positions.length, 1);
   assert.equal(result.accounts[2]!.positions.length, 0);
 
-  // Partial failure recorded and consumerKey redacted
   assert.equal(result.partialFailures.length, 1);
   assert.equal(result.partialFailures[0]!.scope, "positions");
   assert.equal(result.partialFailures[0]!.accountId, "acct-inv-2");

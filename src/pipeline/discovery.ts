@@ -14,7 +14,6 @@ import { requestFilingMaterial } from "../foundation/filing-material/index.ts";
 import { discoveryStateKey, type DiscoveryState } from "../foundation/sec-archive/discovery-state.ts";
 export { discoveryStateKey, type DiscoveryState, type DiscoveredFiling, type CollectableFiling } from "../foundation/sec-archive/discovery-state.ts";
 
-/** Forms something downstream reads: periodic reports, current reports and insider transactions with amendments, offerings and proxies. */
 const ANNOUNCED = (form: string) => /^(?:10-[QK]|20-F|40-F|6-K|8-K|4)(?:\/A)?$/.test(form) || isOfferingForm(form) || isProxyForm(form);
 const REMEMBERED = 200;
 
@@ -34,45 +33,29 @@ function recentFilings(payload: unknown): Filing[] {
   })).filter(f => /^\d{10}-\d{2}-\d{6}$/.test(f.accession));
 }
 
-/** The form of the issuer's latest annual report in its whole recent list, amendments read as the report they amend. */
 function annualForm(payload: unknown): string | null {
   const forms = (payload as { filings?: { recent?: { form?: unknown[] } } } | null)?.filings?.recent?.form;
   const form = Array.isArray(forms) ? forms.map(String).find(f => /^(?:10-K|20-F|40-F)(?:\/A)?$/.test(f)) : undefined;
   return form ? form.replace(/\/A$/, "") : null;
 }
 
-/**
- * The pipeline's only Cron. EDGAR pushes nothing, so every data company's submission list is read and compared with
- * the accessions seen last time; each new filing becomes a `filing.discovered` event, written in the same batch as
- * the new state. A company seen for the first time only records its baseline; one the pipeline has never collected
- * also has its first collection requested (`company.added`, `collection.requested`). Writes a heartbeat when done, and
- * fails the invocation when no company could be read, so an outage raises the Worker's error notification.
- * While scheduled analysis is off for a company its listings stay current for manual runs, but no event is written and
- * the accessions seen stay as they were, so the first sweep after it is on again announces what was filed meanwhile; a
- * company without a baseline waits for that sweep too.
- */
 export async function runSecDiscovery(env: AnalysisEnv, now = new Date(), fetcher: typeof fetch = fetch) {
   const db = env.DB!;
   const repository = new D1SecRepository(db);
   const listings = edgarListings(env, { fetcher });
   const pauses = await scheduledAnalysisPauses(db);
   const result = { paused: [] as string[], checked: 0, discovered: [] as string[], baseline: [] as string[], bootstrapped: [] as string[], unknown: [] as string[], failed: [] as string[] };
-  // The two reference directories (catalog/issuer-directory.ts) are read here at most once a day; every other reader
-  // uses the stored copies. EDGAR's names the CIK of a company the pipeline has not collected yet.
   let directory: Promise<Record<string, string>> | null = null;
   const ciks = () => directory ??= issuerDirectory(db, listings, now).then(entries => Object.fromEntries(entries.filter(e => e[3]).map(e => [e[0], e[3]])));
   await Promise.all([ciks().catch(() => undefined), refreshListings(db, fetcher, now).catch(() => undefined)]);
   for (const ticker of await scopeTickers(env, "map")) {
-    const announcing = pauses.at(ticker) === null;
+    const announcing = pauses.pausedAt(ticker) === null;
     if (!announcing) result.paused.push(ticker);
     let cik = await knownCik(db, ticker);
     let bootstrap = false;
-    // A company on the data list the pipeline has never collected: its CIK comes from EDGAR's issuer directory, and
-    // its first collection is asked for in the same batch as its baseline.
     if (!cik) {
       const listed = await ciks().then(d => ({ cik: d[ticker] ?? null, read: true })).catch(() => ({ cik: null, read: false }));
       cik = listed.cik; bootstrap = cik !== null;
-      // The directory was read and does not list the ticker: say so where the admin's company list looks.
       if (!cik && listed.read) await repository.setCache(`sec:financial-discovery-failure:v1:${ticker}`, { reason: "SEC_ISSUER_NOT_FOUND" }, now.toISOString()).catch(() => undefined);
     }
     if (!cik) { result.unknown.push(ticker); continue; }
@@ -83,8 +66,6 @@ export async function runSecDiscovery(env: AnalysisEnv, now = new Date(), fetche
       const previous = (await repository.getCache<DiscoveryState>(discoveryStateKey(ticker)))?.payload;
       const at = now.toISOString();
       const known = new Set(previous?.accessions ?? []);
-      // The bounded memory (REMEMBERED) is for the diff; the lists below are read from the whole recent block, as
-      // the SEC report reads its own window of filings, so a run of other forms never pushes a filing out of them.
       const remembered = filings.slice(0, REMEMBERED);
       const fresh = previous && !previous.baselinePending && announcing ? remembered.filter(f => !known.has(f.accession) && ANNOUNCED(f.form)) : [];
       for (const filing of fresh) {
@@ -105,21 +86,14 @@ export async function runSecDiscovery(env: AnalysisEnv, now = new Date(), fetche
           .bind(discoveryStateKey(ticker), JSON.stringify({ cik, accessions: announcing ? remembered.map(f => f.accession) : previous?.accessions ?? [], baselinePending: !announcing && (!previous || previous.baselinePending === true), checkedAt: at, collectable: collectable.map(f => f.accession), collected,
             fiscalYearEnd: typeof submissions?.fiscalYearEnd === "string" && /^\d{4}$/.test(submissions.fiscalYearEnd) ? submissions.fiscalYearEnd : null,
             name: typeof submissions?.name === "string" && submissions.name.trim() ? submissions.name.trim() : null, annualForm: annualForm(submissions),
-            // The report's own window of filings (its discovery reads the newest 40 business filings) and, apart from
-            // them, the prospectus supplements, so a run of supplements never pushes a report out of the list.
             current: [...filings.filter(f => reportedForm(f.form)).slice(0, 40), ...filings.filter(f => isProspectusSupplement(f.form)).slice(0, 40)].map(f => ({ accession: f.accession, form: f.form, items: f.items, filingDate: f.filingDate, reportDate: f.reportDate, document: f.primaryDocument, acceptedAt: f.acceptedAt })) } satisfies DiscoveryState), at),
-        // Record every fresh accession independently, even when discovery
-        // batches more documents than the normal latest-filings window.
         ...fresh.filter(f=>reportedForm(f.form)).map(f=>db.prepare(
           "INSERT OR IGNORE INTO filing_analyses(ticker,accession_number,form,filed_at,profile,status,updated_at) " +
           "SELECT ?,?,?,?,?, 'registered',? WHERE NOT EXISTS (SELECT 1 FROM sec_filing_summaries WHERE ticker=? AND accession_number=?) " +
           "AND NOT EXISTS (SELECT 1 FROM sec_cache c,json_each(c.payload) a WHERE c.cache_key=? AND a.value=?)")
           .bind(ticker,f.accession,f.form,f.filingDate,/^(?:8-K|6-K)/.test(f.form)?"current":"periodic",at,ticker,f.accession,"filing-cutover:v1:"+ticker,f.accession)),
-        // Oldest first, so subscribers that read the newest state see the filings in the order they were made.
         ...fresh.reverse().map(f => outboxStatement(db, { type: "filing.discovered", ticker, cik, detail: { form: f.form, items: f.items, accession: f.accession } }, at)),
         ...(bootstrap && announcing ? [outboxStatement(db, { type: "company.added", ticker, cik }, at), outboxStatement(db, { type: "collection.requested", ticker, cik }, at)] : []),
-        // A baseline announces no filing, so the current reports it lists are asked to be archived here; so are those of
-        // a state saved before `current` existed, whose archive task ran on its version change with nothing to list.
         ...(announcing && (!previous || previous.baselinePending || !previous.current) && filings.some(CURRENT) ? [outboxStatement(db, { type: "archive.requested", ticker, cik }, at)] : []),
       ]);
       if (bootstrap && announcing) result.bootstrapped.push(ticker);

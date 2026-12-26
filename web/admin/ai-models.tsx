@@ -78,7 +78,6 @@ function blankAddForm(): ProviderFormState {
 
 export type AiModelsTab = "providers" | "tools";
 
-/** Custom LLM providers (unlimited), automatic model reasoning capability discovery, and per-tool assignments. */
 export function AiModels({
   onUnauthorized,
   onAuthenticated,

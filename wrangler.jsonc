@@ -36,9 +36,7 @@
       "bucket_name": "earning-report-analysis-sec-filings"
     }
   ],
-  // Workers AI retained for env.AI.toMarkdown web page conversion (zero model tokens).
   "ai": { "binding": "AI" },
-  // Browser Rendering retained for SEC original PDF page rendering and OCR.
   "browser": { "binding": "BROWSER" },
   "d1_databases": [
     {
@@ -66,7 +64,6 @@
       { "queue": "spontra-pipeline-dlq", "max_batch_size": 10, "max_batch_timeout": 30, "max_concurrency": 1, "max_retries": 3 }
     ]
   },
-  // ResearchAgent + UserAgent SQLite-backed Durable Objects. Migrations are strictly append-only.
   "durable_objects": {
     "bindings": [
       { "name": "RESEARCH_AGENTS", "class_name": "ResearchAgent" },

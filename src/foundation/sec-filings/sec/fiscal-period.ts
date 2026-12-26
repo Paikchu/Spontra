@@ -4,19 +4,16 @@ import type { D1SecRepository } from './d1.ts';
 export const fiscalPeriodKey = (filing: Pick<SecFiling, 'ticker' | 'accessionNumber'>) => `sec:fiscal-period:v1:${filing.ticker}:${filing.accessionNumber}`;
 const periodic = (form: string) => /^(10-Q|10-K|20-F|40-F)(\/A)?$/.test(form);
 
-/** A DEI focus the form can carry: an annual report the fiscal year, a quarterly report one of its first three quarters. */
 function focusFits(form: string, period: string): boolean {
   if (!/^(FY|Q[1-4]|H[12]|M9)$/.test(period)) return false;
   if (/^(10-K|20-F|40-F)/.test(form)) return period === 'FY';
   return !/^10-Q/.test(form) || /^Q[1-3]$/.test(period);
 }
 
-/** Read document-focus DEI facts, never comparative metric contexts or generated prose. */
 export function parseFiscalPeriod(html: string, filing: Pick<SecFiling, "form" | "reportDate" | "accessionNumber" | "documentUrl">): SecFiscalPeriod | null {
-  if (!periodic(filing.form)) return null; // An 8-K document end is an event date.
+  if (!periodic(filing.form)) return null;
   const contexts = new Map<string, Map<string, Set<string>>>();
   const attr = (tag: string, name: string) => new RegExp(`\\b${name}\\s*=\\s*["']([^"']*)["']`, 'i').exec(tag)?.[1];
-  // Inline facts may be nested (Oracle wraps the fiscal year inside the period-end date).
   const stack: { attributes: string; start: number }[] = [];
   for (const token of html.matchAll(/<\/?ix:nonNumeric\b[^>]*>/gi)) {
     if (!token[0].startsWith('</')) { stack.push({ attributes: token[0], start: token.index! + token[0].length }); continue; }
@@ -56,12 +53,6 @@ export function parseFiscalPeriod(html: string, filing: Pick<SecFiling, "form" |
   return found[0];
 }
 
-/**
- * The fiscal focus of every periodic filing in the list, from the SEC Company Facts payload the pipeline already reads
- * for fundamentals. Each fact carries its filing's accession and the DEI focus that filing declared (`fy` is
- * DocumentFiscalYearFocus, `fp` DocumentFiscalPeriodFocus), so no filing document is fetched. A filing is labelled
- * only when all of its facts agree on the focus and one of them ends on the filing's report date.
- */
 export function fiscalPeriodsFromCompanyFacts(payload: unknown, filings: SecFiling[]): SecFiscalPeriod[] {
   const wanted = new Map(filings.filter(f => periodic(f.form) && /^\d{4}-\d{2}-\d{2}$/.test(f.reportDate)).map(f => [f.accessionNumber, f]));
   const seen = new Map<string, { years: Set<unknown>; periods: Set<unknown>; endsOnReportDate: boolean }>();

@@ -850,7 +850,7 @@ export async function buildMacroValuationPack(params: {
     .map(toMacroSignalSummary);
 
   const candidateHashInput = JSON.stringify({
-    rf10y: riskFree10y !== null ? Math.round(riskFree10y * 2000) : null, // 5bps bucket
+    rf10y: riskFree10y !== null ? Math.round(riskFree10y * 2000) : null,
     erp: Math.round(impliedErp * 2000),
     hy: hyOasBps !== null ? Math.round(hyOasBps / 25) * 25 : null,
     ng: Math.round(longRunNominalGrowth * 2000),
@@ -911,7 +911,6 @@ export async function buildMacroValuationPack(params: {
     params.harness.materialityGate,
   );
 
-  // Conservative gate: preserve previous materialAnchorHash when macro drift is non-material
   if (params.previousPack && params.harness.materialityGate.enabled && !materialityDiff.isMaterial) {
     candidatePack.materialAnchorHash = params.previousPack.materialAnchorHash;
   }

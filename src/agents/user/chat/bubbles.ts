@@ -16,15 +16,10 @@ export function stripTrailingPartialBubbleMarker(raw: string): string {
   return raw.replace(TRAILING_PARTIAL_TOKEN, "").trimEnd();
 }
 
-/**
- * Splits a markdown reply into natural ChatGPT Dots-style conversational bubbles
- * while preserving fenced code blocks, tables, and multi-item bullet groups.
- */
 export function splitIntoDotsBubbles(rawText: string, idPrefix = "b"): UserAgentBubble[] {
   const normalized = rawText.replace(/\r\n/g, "\n").trim();
   if (!normalized) return [];
 
-  // 1. Honor explicit [[BUBBLE]] or horizontal-rule separators first.
   const explicitParts = normalized
     .split(EXPLICIT_DELIMITER)
     .map(cleanChunk)
@@ -38,8 +33,6 @@ export function splitIntoDotsBubbles(rawText: string, idPrefix = "b"): UserAgent
     }));
   }
 
-  // 2. Otherwise split cleanly by blank-line blocks outside fenced code blocks,
-  //    then group tiny adjacent fragments so bubbles read like concise IM bursts.
   const blocks: string[] = [];
   const lines = normalized.split("\n");
   let current: string[] = [];
@@ -69,8 +62,6 @@ export function splitIntoDotsBubbles(rawText: string, idPrefix = "b"): UserAgent
     return [{ bubbleId: `${idPrefix}_1`, text: normalized, emphasis: "normal" }];
   }
 
-  // Merge heading + immediately following paragraph/list, and merge short consecutive blocks
-  // when combined length stays concise (<= 220 chars), aiming for 2-4 crisp Dots bubbles.
   const grouped: string[] = [];
   for (const block of blocks) {
     const prev = grouped.at(-1);

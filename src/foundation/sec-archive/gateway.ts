@@ -2,11 +2,6 @@ import { SEC_DOCUMENT_MAX_BYTES } from "../financials/runtime/limits.ts";
 import type { SecReader } from "../financials/data/provider.ts";
 import { parseSecArchiveDocumentUrl, SEC_DOMAIN, SEC_EXCHANGE_DIRECTORY_URL, secArchiveDocumentUrl, secArchiveRoot, secCompanyFactsUrl, secSubmissionsPageUrl, secSubmissionsUrl } from "./sec-sources.ts";
 
-/**
- * The one place Spontra Analysis talks to EDGAR. Every request carries the SEC contact
- * user-agent, is paced, and may only go to EDGAR's two hosts. The module exports no raw reader: documents leave here
- * only through `archivingReader` (which stores what it downloads) and listings only through `edgarListings`.
- */
 const HOSTS = new Set([`www.${SEC_DOMAIN}`, `data.${SEC_DOMAIN}`]);
 const COMPANY_FACTS_MAX_BYTES = 20_000_000;
 
@@ -38,7 +33,6 @@ export class SecHttpError extends Error {
   }
 }
 
-/** A paced EDGAR request: 403/429 is `SEC_ACCESS_PAUSED` (a wait, not a failure), any other error `SEC_SOURCE_UNAVAILABLE`. */
 export function pacedEdgarRequest(userAgent: string, options: GatewayOptions = {}): (url: string, accept?: string, timeoutMs?: number) => Promise<Response> {
   if (!userAgent.trim()) throw new Error("SEC contact user-agent is required");
   const fetcher = options.fetcher ?? fetch, delayMs = options.delayMs ?? 500;
@@ -55,18 +49,11 @@ export function pacedEdgarRequest(userAgent: string, options: GatewayOptions = {
   };
 }
 
-/**
- * EDGAR's listings: what exists, never a filing's text. The issuer directory, a company's submission list and its
- * continuation pages, its XBRL Company Facts, a filing's index page and an ownership form's XML.
- */
 export type EdgarListings = {
   issuerDirectory(): Promise<unknown>;
-  /** The submission list, or one of its continuation pages (`CIK##########-submissions-001.json`). */
   submissions(cik: string, page?: string): Promise<unknown>;
   companyFacts(cik: string): Promise<unknown>;
-  /** The filing index page (`<accession>-index.htm`) as HTML. */
   filingIndex(cikNumber: number, accession: string): Promise<string>;
-  /** A Form 3/4/5 XML document, by the URL the submission list names. */
   ownershipXml(url: string): Promise<string>;
 };
 
@@ -98,12 +85,7 @@ function listingsFrom(request: ReturnType<typeof pacedEdgarRequest>): EdgarListi
 }
 
 
-/**
- * The document side of the gateway: a `SecReader` whose `read` downloads filing documents, bounded to the largest
- * document the archive accepts. Only `archive.ts` builds one, and only inside a reader that archives what it reads.
- */
 export function edgarDocumentReader(userAgent: string, options: GatewayOptions = {}): SecReader {
-  // One pacer for documents and listings alike: SEC's fair-access limit is per client, not per kind of request.
   const request = pacedEdgarRequest(userAgent, options);
   const listings = listingsFrom(request);
   return {

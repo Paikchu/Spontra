@@ -23,7 +23,6 @@ function parseCftcRef(providerRef: string): { kind: "tff" | "disagg"; code: stri
   return null;
 }
 
-/** Fetches CFTC Commitments of Traders (TFF Leveraged Funds & Disaggregated Managed Money) positioning. */
 export async function fetchCftcMacroSeries(
   definitions: MacroSeriesDefinition[],
   now: Date,

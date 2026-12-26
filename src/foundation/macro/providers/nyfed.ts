@@ -25,7 +25,6 @@ type NyFedPrimaryDealerRow = {
 
 const NYFED_PD_TREASURY_REPO_URL = "https://markets.newyorkfed.org/api/pd/get/PDSORA-UTSETTOT.json";
 
-/** Parses NY Fed Primary Dealer Treasury repo rows (USD millions -> USD billions), skipping redacted values such as '*'. */
 export function parseNyFedPrimaryDealerPoints(rows: NyFedPrimaryDealerRow[], todayIso: string): ProviderPoint[] {
   const points: ProviderPoint[] = [];
   for (const row of rows) {

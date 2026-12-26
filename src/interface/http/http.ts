@@ -10,9 +10,6 @@ export function matchesEtag(header: string | null, etag: string): boolean {
     .some((candidate) => candidate === etag || candidate.replace(/^W\//, "") === normalizedTarget);
 }
 
-/**
- * Single JSON + ETag + edge-cache helper for public company endpoints.
- */
 export async function jsonCachedResponse(
   request: Request,
   payload: unknown,

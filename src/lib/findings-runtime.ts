@@ -14,15 +14,12 @@ import { DAY_MS, nominalFiscalMonth } from "./dates.ts";
 import { balanceSheetFinancingFacts, NET_DEBT_LABEL, operatingExpenseNetDebt } from "../foundation/financials/runtime/lease-basis.ts";
 import { resolveRpoWindows } from "../foundation/financials/rpo.ts";
 
-/* ---------- Schema ---------- */
-
 export const CAPITAL_METRICS = [
   "operatingCashFlow", "capex", "freeCashFlow", "financing", "debtIssued", "debtRepaid", "equityIssued", "buybacks", "dividends",
   "acquisitions", "investmentsNet", "leasePrincipal", "depreciation", "stockCompensation", "interestPaid", "taxesPaid", "unpaidCapex", "leaseAssetsObtained",
   "totalAssets", "debt", "cash", "equity", "totalLiabilities", "currentAssets", "currentLiabilities", "receivables", "inventory", "productive", "leaseAssets", "intangibles", "investments", "leases", "customerAdvances", "payables", "deferredTax",
   "rpo", "rpoNext12MonthsShare",
 ] as const satisfies readonly CapitalMetric[];
-/** Balance-sheet instants: read at the period end, no span. */
 export const CAPITAL_INSTANTS = ["totalAssets", "debt", "cash", "equity", "totalLiabilities", "currentAssets", "currentLiabilities", "receivables", "inventory", "productive", "leaseAssets", "intangibles", "investments", "leases", "customerAdvances", "payables", "deferredTax", "rpo", "rpoNext12MonthsShare"] as const satisfies readonly CapitalMetric[];
 const FUNDAMENTAL_KEYS = Object.keys(FUNDAMENTAL_METRIC_CATALOG) as [FundamentalMetricKey, ...FundamentalMetricKey[]];
 
@@ -35,7 +32,6 @@ const fundamentalsSchema = z.object({ series: z.array(z.object({
   points: z.array(z.object({ periodEnd: date, valueDecimal: z.string().max(40).nullable(), sourceAccession: z.string().max(40).optional() })).max(64),
   annual: z.array(z.object({ periodStart: date, periodEnd: date, valueDecimal: z.string().max(40), sourceAccession: z.string().max(40).optional() })).max(8).optional(),
 })).max(64) });
-/** A series this build does not know (a newer Spontra Analysis catalogue) is left out instead of failing the whole read. */
 const knownSeries = (value: unknown) => {
   const body = value as { series?: unknown } | null;
   return body && Array.isArray(body.series) ? { ...body, series: body.series.filter(s => FUNDAMENTAL_KEYS.includes((s as { metricKey?: FundamentalMetricKey } | null)?.metricKey as FundamentalMetricKey)) } : value;
@@ -43,11 +39,6 @@ const knownSeries = (value: unknown) => {
 
 const UNAVAILABLE_REASONS: readonly FundamentalsUnavailableReason[] = ["annual_only", "no_quarterly_values"];
 
-/**
- * The public subset of a fundamentals response: SEC-sourced series and points, nothing about refresh state. An
- * unavailable response (no quarterly income-statement or cash-flow value) keeps its series, which may still hold
- * year-end balances, and says why no metric can be shown.
- */
 export function readFindingFundamentals(value: unknown, ticker: string): FindingFundamentals | null {
   const body = value as { ticker?: unknown; source?: unknown; status?: unknown; unavailableReason?: unknown } | null;
   if (!body || body.ticker !== ticker || (body.source !== "sec_xbrl" && body.source !== "sec_filings")) return null;
@@ -57,13 +48,8 @@ export function readFindingFundamentals(value: unknown, ticker: string): Finding
   return parsed.success ? { ...parsed.data, ...(unavailable ? { unavailable: { reason: unavailable } } : {}) } : null;
 }
 
-/* ---------- Resolution ---------- */
-
-/** Everything a finding may point at, as the page already holds it. Absent data resolves to nothing, never to zero. */
 export type FindingFundamentalSeries = Pick<PublicFundamentalSeries, "metricKey" | "label" | "category" | "unitFamily" | "currency" | "available" | "annual"> & { points: Array<Pick<PublicFundamentalPoint, "periodEnd" | "valueDecimal" | "sourceAccession">> };
-/** The part of a fundamentals response findings read; a public copy stripped to these fields is enough. */
 export type FindingFundamentals = { series: FindingFundamentalSeries[];
-  /** No quarterly metric can be shown, and why (`PublicFundamentalsResponse.unavailableReason`). */
   unavailable?: { reason: FundamentalsUnavailableReason } };
 export type FindingData = {
   quarters: BusinessFlowQuarter[];
@@ -71,15 +57,11 @@ export type FindingData = {
   capital: PublicCapitalStructure | null;
   fundamentals: FindingFundamentals | null;
   release?: ReleaseSnapshot;
-  /** The peers projection, for `{ peer }` references; absent when not loaded. */
   peers?: PeersPublication | null;
-  /** Library passages the publication quotes or reads cells from, as served now; absent when not loaded. */
   passages?: FindingPassage[] | null;
-  /** The company's filed events, for `{ event }` references; absent when not loaded. */
   events?: EventsPublication | null;
 };
 
-/** `points`: a change in a rate, in percentage points, as a transformed lens series carries it. */
 export type ValueUnit = "USD" | "percent" | "per_share" | "shares" | "ratio" | "points";
 export type ResolvedValue = {
   value: number;
@@ -88,7 +70,6 @@ export type ResolvedValue = {
   periodStart: string | null;
   periodEnd: string;
   span: FindingSpan;
-  /** Filing accessions the value was read from, when known. */
   accessions: string[];
 };
 export type ResolvedEvidence = {
@@ -97,17 +78,13 @@ export type ResolvedEvidence = {
   current: ResolvedValue;
   compare: ResolvedValue | null;
   compareLabel: string | null;
-  /** Percent change for amounts; percentage-point change for rates; plain difference for ratios (×100 gives points). */
   delta: number | null;
-  /** Current over compare, for "2.6x" statements. */
   ratio: number | null;
 };
 
 const near = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) <= 20 * DAY_MS;
 const monthIndex = (date: string) => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)) - 1;
 const monthEnd = (index: number) => new Date(Date.UTC(Math.floor(index / 12), index % 12 + 1, 0)).toISOString().slice(0, 10);
-/** Shift from the nominal fiscal month: first-week closes belong to the previous month in 52/53-week calendars.
- * Match quarters within the existing twenty-day window around the resulting month end. */
 export const shiftPeriod = (periodEnd: string, months: number) => {
   const { year, month } = nominalFiscalMonth(Number(periodEnd.slice(0, 4)), Number(periodEnd.slice(5, 7)), Number(periodEnd.slice(8, 10)));
   return monthEnd(year * 12 + month - 1 + months);
@@ -117,7 +94,6 @@ const sum = (lines: Array<{ value: string | number }>) => lines.reduce((total, l
 
 export type Point = { value: number; periodStart: string | null; periodEnd: string; currency: string | null; accessions: string[] };
 
-/** The four quarterly points ending at `periodEnd`, summed; any gap leaves the span unresolved. */
 function overSpan(span: FindingSpan, periodEnd: string, at: (end: string) => Point | null): Point | null {
   if (span === "quarter") return at(periodEnd);
   const points = [0, -3, -6, -9].map(m => at(shiftPeriod(periodEnd, m)));
@@ -132,7 +108,6 @@ function flowQuarter(data: FindingData, periodEnd: string) {
 }
 const flowPoint = (q: BusinessFlowQuarter, value: number): Point => ({ value: value * q.scale, periodStart: q.periodStart, periodEnd: q.periodEnd, currency: q.currency, accessions: q.sources.map(s => s.id) });
 
-/** Income-statement lines the SEC fundamentals series also carry, for quarters the flow does not hold. */
 const FUNDAMENTAL_OF: Partial<Record<FlowMetric, string>> = { revenue: "total_revenue", gross: "gross_profit", operating: "operating_income", net: "net_income", research: "research_and_development" };
 function metricAt(data: FindingData, metric: FlowMetric, periodEnd: string): Point | null {
   const q = flowQuarter(data, periodEnd), v = q ? finite(q.figures[metric]?.value) : null;
@@ -164,13 +139,11 @@ function nodeAt(data: FindingData, id: string, periodEnd: string): Point | null 
 const BALANCE: readonly CapitalMetric[] = CAPITAL_INSTANTS.filter(m => m !== "rpo" && m !== "rpoNext12MonthsShare");
 const NON_CASH = { depreciation: /Depreciation|Amortization|Depletion/i, stockCompensation: /ShareBasedCompensation|StockBasedCompensation|ShareBasedPayment/i } as const;
 
-/** A disclosed window covering exactly the next twelve months, never an annual slice of a longer period. */
 function rpoNextYearShare(rpo: RpoDisclosure): number | null {
   const bucket = resolveRpoWindows(rpo).find(rung => rung.from === 0 && rung.to === 12)?.bucket;
   return bucket?.share != null ? Number(bucket.share) * 100 : null;
 }
 function cashMetric(c: CashFlowStatement, metric: CapitalMetric): number | null {
-  // A group absent from a reconciled section is zero by the statement's own arithmetic, not unknown.
   const lines = (section: "investing" | "financing", group: string) => { const l = c[section].lines; return l ? sum(l.filter(line => line.group === group)) : null; };
   const operating = Number(c.operating.total), capex = lines("investing", "capex");
   const nonCash = (pattern: RegExp) => { const l = c.operating.lines; if (!l) return null; const hits = l.filter(line => line.group === "nonCash" && pattern.test(line.concept)); return hits.length ? sum(hits) : null; };
@@ -200,7 +173,6 @@ function cashMetric(c: CashFlowStatement, metric: CapitalMetric): number | null 
 }
 const ASSET_GROUPS: Partial<Record<CapitalMetric, string>> = { cash: "cash", receivables: "receivables", inventory: "inventory", productive: "productive", leaseAssets: "leaseAssets", intangibles: "intangibles", investments: "investments" };
 const LIABILITY_GROUPS: Partial<Record<CapitalMetric, string>> = { debt: "debt", leases: "leases", customerAdvances: "customerAdvances", payables: "payables", deferredTax: "deferredTax" };
-/** A balance-sheet figure: a total as stated, or the sum of the lines in one economic group (zero when the group is empty on a reconciled sheet). */
 function balanceMetric(b: BalanceSheet, metric: CapitalMetric): number | null {
   if (metric === "totalAssets") return Number(b.totals.assets);
   if (metric === "equity") return Number(b.totals.equity);
@@ -218,7 +190,6 @@ const RELEASE_CAPITAL: Partial<Record<CapitalMetric, ReleaseMetric>> = {
   operatingCashFlow: "operating_cash_flow", capex: "capex", freeCashFlow: "free_cash_flow",
 };
 
-/** Only fill a missing statement, never replace a reconciled one or cross the publication boundary. */
 function releasePoint(data: FindingData, metric: CapitalMetric, end: string): Point | null {
   const release = data.release, key = RELEASE_CAPITAL[metric];
   if (!release || !key || !near(release.periodEnd, end)) return null;
@@ -229,9 +200,6 @@ function releasePoint(data: FindingData, metric: CapitalMetric, end: string): Po
     currency: q.currency, accessions: [release.accession, ...(!BALANCE.includes(metric) && fact.derivationFormula ? release.priorAccessions ?? [] : [])] };
 }
 
-// A full statement may be absent or its investing rows may not reconcile.
-// Company Facts can still supply an independently tagged quarterly amount.
-// In particular, long_term_debt alone does not establish total borrowing.
 function supplementalCapital(data: FindingData, metric: CapitalMetric, end: string): Point | null {
   const key = ({
     operatingCashFlow: "operating_cash_flow", capex: "capital_expenditure", freeCashFlow: "free_cash_flow",
@@ -264,7 +232,6 @@ function capitalAt(data: FindingData, metric: CapitalMetric, periodEnd: string, 
   }
   return cashFlowSpan(data, periodEnd, span, c => cashMetric(c, metric), metric);
 }
-/** A cash-flow figure over a span: the twelve-month statement as filed for a fiscal year, otherwise the quarterly statements summed. */
 function cashFlowSpan(data: FindingData, periodEnd: string, span: FindingSpan, pick: (c: CashFlowStatement) => number | null, metric?: CapitalMetric): Point | null {
   const quarters = data.capital?.quarters ?? [];
   const point = (c: CashFlowStatement | null | undefined): Point | null => { const v = c ? pick(c) : null; return c && v != null ? { value: v, periodStart: c.periodStart, periodEnd: c.periodEnd, currency: c.currency, accessions: c.sources.map(s => s.accession) } : null; };
@@ -277,10 +244,8 @@ function cashFlowSpan(data: FindingData, periodEnd: string, span: FindingSpan, p
     return point(statement) ?? (metric ? supplementalCapital(data, metric, end) : null);
   });
 }
-/** The sum of one economic group of the operating section, when the section's lines reconcile. */
 export const operatingGroup = (c: CashFlowStatement, group: "netIncome" | "nonCash" | "workingCapital" | "other") => c.operating.lines ? sum(c.operating.lines.filter(l => l.group === group)) : null;
 
-/** Lines the statement places between operating income and pretax income whose name says interest expense, as a positive charge. */
 function interestExpenseAt(data: FindingData, periodEnd: string): Point | null {
   const q = flowQuarter(data, periodEnd);
   const hits = (q?.otherComponents ?? []).filter(c => /\binterest\b/i.test(c.name) && !/\bincome\b/i.test(c.name.replace(/\(expense\)|expense/gi, "")));
@@ -289,10 +254,6 @@ function interestExpenseAt(data: FindingData, periodEnd: string): Point | null {
   return flowPoint(q, -values.reduce<number>((t, v) => t + (v ?? 0), 0));
 }
 
-/**
- * A figure no statement states, by one fixed formula over figures the statements do state. Every input must resolve;
- * nothing is assumed zero. Instants are read at the period end whatever the span; flows follow the span asked for.
- */
 function derivedAt(data: FindingData, metric: DerivedMetric, periodEnd: string, span: FindingSpan): ResolvedValue | null {
   const at = (ref: FindingRef, end = periodEnd, s: FindingSpan = span) => resolveRef(data, ref, end, s);
   const yearAgo = shiftPeriod(periodEnd, -12);
@@ -305,7 +266,6 @@ function derivedAt(data: FindingData, metric: DerivedMetric, periodEnd: string, 
   const v = (r: ResolvedValue | null) => r?.value ?? NaN;
   const average = (ref: FindingRef) => { const now = at(ref), then = at(ref, yearAgo); return join((v(now) + v(then)) / 2, "USD", [now, then]); };
   const group = (g: "nonCash" | "workingCapital") => { const p = cashFlowSpan(data, periodEnd, span, c => operatingGroup(c, g)); return p ? { ...p, unit: "USD" as const, span } : null; };
-  // Quarter by quarter, the statement's own lines where they reconcile and the SEC series of the same concept where they do not.
   const statementOrSeries = (capital: CapitalMetric, series: string) => {
     const p = overSpan(span, periodEnd, end => {
       const own = resolveRef(data, { capital }, end, "quarter");
@@ -326,7 +286,6 @@ function derivedAt(data: FindingData, metric: DerivedMetric, periodEnd: string, 
     }
     case "investedCapital": { const debt = at({ capital: "debt" }), leases = at({ capital: "leases" }), equity = at({ capital: "equity" }), cash = at({ capital: "cash" }); return join(v(debt) + v(leases) + v(equity) - v(cash), "USD", [debt, leases, equity, cash]); }
     case "nopat": {
-      // The effective rate of the same span, held between zero and 35%; a pretax loss shields nothing.
       const o = at({ metric: "operating" }), tax = at({ metric: "tax" }), pretax = at({ metric: "pretax" });
       const rate = v(pretax) > 0 ? Math.min(0.35, Math.max(0, v(tax) / v(pretax))) : 0;
       return join(v(o) * (1 - rate), "USD", [o, tax, pretax]);
@@ -345,7 +304,6 @@ function derivedAt(data: FindingData, metric: DerivedMetric, periodEnd: string, 
     case "interestExpense": { const p = overSpan(span, periodEnd, end => interestExpenseAt(data, end)); return p ? { ...p, unit: "USD", span } : null; }
     case "netExternalFunding": { const issued = at({ capital: "debtIssued" }), repaid = at({ capital: "debtRepaid" }), equity = at({ capital: "equityIssued" }); return join(v(issued) - v(repaid) + v(equity), "USD", [issued, repaid, equity]); }
     case "cashRunwayMonths": {
-      // Months of cash at the past year's burn; a company generating cash has no runway to count.
       const cash = at({ capital: "cash" }), fcf = at({ capital: "freeCashFlow" }, periodEnd, "fiscal_year");
       return v(fcf) < 0 && v(cash) >= 0 ? join(v(cash) / (-v(fcf) / 12), "ratio", [cash, fcf]) : null;
     }
@@ -356,7 +314,6 @@ function derivedAt(data: FindingData, metric: DerivedMetric, periodEnd: string, 
   }
 }
 
-/** The rungs of a filing's RPO schedule, nearest first, each as the months after the period end it covers and the amount expected in it. */
 export function rpoBuckets(rpo: RpoDisclosure): Array<{ from: number; to: number | null; amount: number | null; share: number | null }> {
   const total = Number(rpo.total);
   return resolveRpoWindows(rpo).map(({ bucket: b, from, to }) => {
@@ -365,7 +322,6 @@ export function rpoBuckets(rpo: RpoDisclosure): Array<{ from: number; to: number
     return { from, to, amount: amount != null && Number.isFinite(amount) ? amount : null, share: share != null && Number.isFinite(share) ? share : null };
   });
 }
-/** "within 12 months", "13–24 months", "after 24 months" / "12 个月内", "13–24 个月", "24 个月后". */
 export const rpoBucketSpan = (b: { from: number; to: number | null }, locale: Locale = "en") => locale === "zh-CN"
   ? b.from === 0 && b.to != null ? `${b.to} 个月内` : b.to == null ? `${b.from} 个月后` : `${b.from + 1}–${b.to} 个月`
   : b.from === 0 && b.to != null ? `within ${b.to} months` : b.to == null ? `after ${b.from} months` : `${b.from + 1}–${b.to} months`;
@@ -378,16 +334,13 @@ function fundamentalAt(data: FindingData, key: string, periodEnd: string, span: 
     const p = series.points.find(p => near(p.periodEnd, end)), v = p ? finite(p.valueDecimal) : null;
     return p && v != null ? { value: v, periodStart: null, periodEnd: p.periodEnd, currency: unit === "USD" ? series.currency : null, accessions: p.sourceAccession ? [p.sourceAccession] : [] } : null;
   };
-  // Rates and per-share figures do not add up across quarters.
   if (span === "fiscal_year" && series.category !== "income_statement" && series.category !== "cash_flow") return null;
   const point = overSpan(span, periodEnd, at);
   return point ? { point, unit } : null;
 }
 
-/** The figure a reference names at a period, or null when the page's data cannot answer it. */
 export function resolveRef(data: FindingData, ref: FindingRef, periodEnd: string, span: FindingSpan): ResolvedValue | null {
   if ("ratio" in ref) {
-    // Both sides at the same period and span.
     const n = resolveRef(data, ref.ratio.numerator, periodEnd, span), d = resolveRef(data, ref.ratio.denominator, periodEnd, span);
     if (!n || !d || d.value === 0) return null;
     return { value: n.value / d.value, unit: "ratio", currency: null, periodStart: n.periodStart ?? d.periodStart, periodEnd: n.periodEnd, span, accessions: [...new Set([...n.accessions, ...d.accessions])] };
@@ -412,7 +365,6 @@ const CAPITAL_LABEL: Record<CapitalMetric, string> = {
   rpo: "Remaining performance obligations (RPO)", rpoNext12MonthsShare: "RPO recognized within 12 months",
 };
 
-/** The same names in Chinese, for a reader's page; Spontra Analysis and the model read the English ones. */
 const METRIC_LABEL_ZH: Record<FlowMetric, string> = { revenue: "总营收", cost: "营业成本", gross: "毛利", research: "研发费用", sales: "销售及市场费用", administration: "管理费用", operatingExpenses: "营业费用", operating: "营业利润", other: "营业外收支", pretax: "税前利润", tax: "所得税", net: "净利润" };
 const CAPITAL_LABEL_ZH: Record<CapitalMetric, string> = {
   operatingCashFlow: "经营现金流", capex: "资本开支", freeCashFlow: "自由现金流", financing: "筹资活动净现金流", debtIssued: "新增借款", debtRepaid: "偿还债务", equityIssued: "股权融资", buybacks: "回购", dividends: "分红",
@@ -433,7 +385,6 @@ const DERIVED_LABEL: Record<DerivedMetric, [string, string]> = {
 const MARGIN_LABEL: Partial<Record<FlowMetric, string>> = { gross: "Gross margin", operating: "Operating margin", net: "Net margin", research: "R&D % of revenue", sales: "S&M % of revenue", administration: "G&A % of revenue" };
 const MARGIN_LABEL_ZH: Partial<Record<FlowMetric, string>> = { gross: "毛利率", operating: "营业利润率", net: "净利率", research: "研发费用率", sales: "销售及市场费用率", administration: "管理费用率" };
 
-/** Human label of a reference; a business node reads by its disclosed name when the data has it. `locale` names fixed metrics in the reader's language. */
 export function refLabel(data: FindingData, ref: FindingRef, locale: Locale = "en"): string {
   const zh = locale === "zh-CN";
   if ("ratio" in ref) {
@@ -459,38 +410,24 @@ export function refLabel(data: FindingData, ref: FindingRef, locale: Locale = "e
   return ref.nodeId;
 }
 
-/** The comparison the evidence asks for; null when it was asked for and the data cannot make it. */
 function compareOf(data: FindingData, e: FindingEvidence, current: ResolvedValue, locale: Locale = "en"): Pick<ResolvedEvidence, "compare" | "compareLabel" | "delta" | "ratio"> | null {
   if (!e.compare) return { compare: null, compareLabel: null, delta: null, ratio: null };
   const months = e.compare === "yoy" ? -12 : -3;
   const compare = resolveRef(data, e.ref, shiftPeriod(e.periodEnd, months), e.span);
   if (!compare) return null;
-  // Rates move in points: a margin, or a ratio of two figures, is compared by its difference ×100, never by its growth.
-  // A growth rate needs a positive base and a positive result; a sign change or a zero base has no meaningful rate.
   const delta = current.unit === "percent" ? current.value - compare.value : current.unit === "ratio" ? current.value - compare.value : compare.value > 0 && current.value > 0 ? (current.value - compare.value) / compare.value * 100 : null;
   return { compare, compareLabel: locale === "zh-CN" ? e.compare === "yoy" ? "上年同期" : "上一季度" : e.compare === "yoy" ? "Year ago" : "Prior quarter", delta, ratio: compare.value > 0 && current.value > 0 ? current.value / compare.value : null };
 }
 
-/** `locale` names the figure and its comparison in the reader's language; the figures are the same in every locale. */
 export function resolveEvidence(data: FindingData, e: FindingEvidence, locale: Locale = "en"): ResolvedEvidence | null {
   const current = resolveRef(data, e.ref, e.periodEnd, e.span), compared = current && compareOf(data, e, current, locale);
   return current && compared ? { evidence: e, label: e.label ?? refLabel(data, e.ref, locale), current, ...compared } : null;
 }
 
-/* ---------- Prose figure extraction ---------- */
-
 const MONTH_NAME = String.raw`Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?`;
 const PERIOD_UNIT = String.raw`months?|quarters?|years?|weeks?|days?|fiscal\s+(?:years?|quarters?)`;
-/** The same periods and counts written in Chinese: 12 个月, 8 个季度, 3 年, 第 2 季度. */
 const PERIOD_UNIT_ZH = String.raw`个?(?:月份?|季度|财季|季|财年|年|周|天|日)`;
-/** Chinese counts amounts in ten-thousands: 万, 亿 (10^8) and 万亿 (10^12). */
 const ZH_MAGNITUDE: Record<string, number> = { "万亿": 1e12, "亿": 1e8, "万": 1e4 };
-/**
- * A number in prose, with what may mark it as a period, a count or a name rather than a figure: a fiscal-period
- * prefix (FY2026, Q3, H1, 第) or a month name (May 31); a period unit (12 months, 8 quarters, a 3-year plan, 12 个月),
- * an ordinal (4th), a quarter or half suffix (3Q, 2H), a form name (10-K, 8-K, Form 4, Schedule 13D, Item 5.02) or a rule
- * name (Rule 10b5-1, 10b5-1 plan). Digits inside an ISO date or a word are never read. A Chinese magnitude after the number (285亿) is captured so the amount can be read in full.
- */
 const PROSE_NUMBER = new RegExp(
   String.raw`(?<![\w.])` +
   String.raw`(?<!(?:19|20)\d{2}-(?=(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?(?![\d.]|\s?(?:万亿|亿|万|%|trillion|billion|million|thousand|bn|mn|[TBMK]\b))))` +
@@ -502,11 +439,6 @@ const PROSE_NUMBER = new RegExp(
   "gi");
 
 const ENGLISH_SCALE: Record<string, number> = { trillion: 1e12, t: 1e12, billion: 1e9, bn: 1e9, b: 1e9, million: 1e6, mn: 1e6, m: 1e6, thousand: 1e3, k: 1e3 };
-/**
- * Every figure in prose at its full value, with the rounding its written digits allow: "$1,640 million" and
- * "16.40亿美元" are both 1.64e9, "50 million shares" and "5000万股" both 5e7. Periods, years, ordinals and form names
- * are skipped. For comparing a translation with its source, where both write the same figures in different units.
- */
 export function proseFigures(prose: string): Array<{ value: number; tolerance: number; raw: string; scaled: boolean }> {
   const out: Array<{ value: number; tolerance: number; raw: string; scaled: boolean }> = [];
   for (const match of prose.matchAll(PROSE_NUMBER)) {
@@ -515,11 +447,8 @@ export function proseFigures(prose: string): Array<{ value: number; tolerance: n
     const number = Number(raw!.replace("−", "-").replace(/,/g, ""));
     if (!Number.isFinite(number)) continue;
     const after = prose.slice(match.index! + match[0].length);
-    // In "year 1 and $10B", 1 is a period ordinal, not a member of the following money range.
     const periodOrdinal = /\b(?:years?|months?|quarters?)[\s–—-]*$/i.test(prose.slice(0, match.index));
-    // A range or a list writes its unit once, after the last number: "$90–95B", "$2 to $3 billion" and "86.3, 122.8 and 112.9 USD billion" scale every member.
     const unit = /^\s?(?:USD|US\$)?\s?(trillion|billion|million|thousand|bn|mn|[tbmk])\b/i.exec(after)?.[1] ?? (periodOrdinal ? null : /^(?:\s?(?:,|and|or|[-–—~]|to)\s?[$€£¥]?\d[\d,]*(?:\.\d+)?)+\s?(?:USD|US\$)?\s?(trillion|billion|million|thousand|bn|mn|[tbmk])\b/i.exec(after)?.[1]) ?? "";
-    // A Chinese range or list writes its magnitude once too: 900–950亿, 863、1228 和 1129亿 scale every member.
     const rangeMagnitude = magnitude || periodOrdinal ? null : /^(?:\s?(?:[-–—~～]|至|到|、|,|和|及|与|或)\s?\d[\d,]*(?:\.\d+)?)+\s?(万亿|亿|万)/.exec(after)?.[1] ?? null;
     const scale = magnitude ? ZH_MAGNITUDE[magnitude.trim()]! : rangeMagnitude ? ZH_MAGNITUDE[rangeMagnitude]! : ENGLISH_SCALE[unit.toLowerCase()] ?? 1;
     if (scale === 1 && Number.isInteger(number) && number >= 1900 && number <= 2100) continue;

@@ -1,8 +1,6 @@
 import SwiftUI
 import UIKit
 
-// MARK: - v2 ResearchAgent Publication DTOs
-
 struct ResearchTocEntryDTO: Codable, Identifiable, Hashable, Sendable {
     var id: String { anchor }
     let index: Int
@@ -64,8 +62,6 @@ struct ResearchPublicationsListResponseDTO: Decodable, Sendable {
     let publications: [ResearchPublicationSummaryDTO]
 }
 
-// MARK: - Zero-dependency GFM Block Parser (Swift 6 Sendable)
-
 enum MarkdownBlock: Identifiable, Sendable {
     case heading(id: String, level: Int, text: String)
     case paragraph(id: String, text: String)
@@ -113,7 +109,6 @@ enum MarkdownBlockParser {
                 continue
             }
 
-            // Fenced code block
             if trimmed.hasPrefix("```") {
                 let lang = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
                 var codeLines: [String] = []
@@ -131,7 +126,6 @@ enum MarkdownBlockParser {
                 continue
             }
 
-            // Horizontal rule
             if trimmed.count >= 3 && (trimmed.allSatisfy { $0 == "-" || $0 == " " } || trimmed.allSatisfy { $0 == "*" || $0 == " " }) {
                 let nonSpace = trimmed.filter { $0 != " " }
                 if nonSpace.count >= 3 {
@@ -141,7 +135,6 @@ enum MarkdownBlockParser {
                 }
             }
 
-            // Heading
             if let heading = parseHeading(trimmed) {
                 let anchor = tocAnchors[heading.text] ?? nextId("h\(heading.level)")
                 blocks.append(.heading(id: anchor, level: heading.level, text: heading.text))
@@ -149,7 +142,6 @@ enum MarkdownBlockParser {
                 continue
             }
 
-            // GFM Table
             if trimmed.contains("|") && i + 1 < lines.count && isTableSeparator(lines[i + 1]) {
                 let headers = splitTableRow(line)
                 let alignments = parseAlignments(lines[i + 1], count: headers.count)
@@ -167,7 +159,6 @@ enum MarkdownBlockParser {
                 continue
             }
 
-            // Blockquote
             if trimmed.hasPrefix(">") {
                 var quoteLines: [String] = []
                 while i < lines.count {
@@ -182,7 +173,6 @@ enum MarkdownBlockParser {
                 continue
             }
 
-            // Unordered list
             if isUnorderedListLine(trimmed) {
                 var items: [String] = []
                 while i < lines.count {
@@ -195,7 +185,6 @@ enum MarkdownBlockParser {
                 continue
             }
 
-            // Ordered list
             if let firstItem = stripOrderedPrefix(trimmed) {
                 var items: [String] = [firstItem]
                 i += 1
@@ -209,7 +198,6 @@ enum MarkdownBlockParser {
                 continue
             }
 
-            // Paragraph
             var paraLines: [String] = []
             while i < lines.count {
                 let pt = lines[i].trimmingCharacters(in: .whitespaces)
@@ -285,7 +273,6 @@ enum MarkdownBlockParser {
         }
     }
 
-    /// Safe inline Markdown parser enforcing `https://`-only links.
     static func safeInlineAttributed(_ text: String) -> AttributedString {
         guard let parsed = try? AttributedString(
             markdown: text,
@@ -305,8 +292,6 @@ enum MarkdownBlockParser {
         return sanitized
     }
 }
-
-// MARK: - Native SwiftUI Markdown Report Reader
 
 struct ResearchMarkdownView: View {
     let publication: ResearchPublicationDetailDTO
@@ -434,7 +419,6 @@ struct ResearchMarkdownView: View {
             }
             .foregroundStyle(DesignTokens.Colors.textPrimary)
 
-            // AI disclaimer banner
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "info.circle")
                     .font(.caption)
@@ -601,8 +585,6 @@ struct ResearchMarkdownView: View {
         }
     }
 }
-
-// MARK: - Sheet / Screen Loader for any v2 Research Publication ID
 
 struct ResearchPublicationLoaderView: View {
     @Environment(\.dismiss) private var dismiss

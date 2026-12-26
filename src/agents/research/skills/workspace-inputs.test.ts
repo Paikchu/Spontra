@@ -1,0 +1,147 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { parseCsv } from "../../../ai/computer/utils.ts";
+import type { BusinessFlowQuarter, FlowAmount, PublicBusinessFlow } from "../../../foundation/financials/business-flow-contract.ts";
+import type { CapitalLine, CapitalQuarter, CashFlowStatement } from "../../../foundation/financials/capital-structure-contract.ts";
+import type { MapDerived } from "../../../foundation/financials/data/derived.ts";
+import { checkCompleteFlow } from "../../../foundation/financials/runtime/completeness.ts";
+import { secArchiveDocumentUrl, secArchiveRoot } from "../../../foundation/sec-archive/sec-sources.ts";
+import { RESEARCH_SKILLS } from "./registry.ts";
+import { buildResearchFinancials } from "./workspace-inputs.ts";
+
+const accession = "0000000011-26-000001";
+const url = secArchiveDocumentUrl(secArchiveRoot(11, accession), "test.htm");
+const source = { accession, url, form: "10-Q", filedAt: "2026-11-10" };
+const periodEnd = "2026-09-30";
+const periodStart = "2026-07-01";
+const currency = "USD";
+
+function quarter(start: string, end: string): BusinessFlowQuarter {
+  function amount(concept: string, value: string): FlowAmount {
+    return {
+      value, basis: "reported", definition: concept, comparabilityKey: concept, sourceIds: [accession],
+      lineage: [{ accession, url, concept, contextId: "q", periodStart: start, periodEnd: end, dimensions: {}, parserVersion: "test" }],
+    };
+  }
+  const figures = { revenue: 120, cost: 60, gross: 60, operatingExpenses: 20, operating: 40, other: -2, pretax: 38, tax: 8, net: 30 };
+  return {
+    id: end, label: end, periodType: "3M", periodStart: start, periodEnd: end, incomeModel: "standard",
+    currency, scale: 1000, basisLabel: "test", reportedAt: source.filedAt, sources: [{ id: accession, title: "SEC filing", url }],
+    figures: Object.fromEntries(Object.entries(figures).map(([key, value]) => [key, amount(key, String(value))])),
+    segmentsComplete: true,
+    segments: [{
+      name: 'Cloud, "Core"', id: "cloud", revenue: amount("revenue", "120"), disclosure: "",
+      description: "", products: [], customers: null, monetization: null, sourceIds: [accession],
+    }],
+  };
+}
+
+const current = quarter(periodStart, periodEnd);
+const prior = quarter("2026-04-01", "2026-06-30");
+const flow: PublicBusinessFlow = { schemaVersion: "business-flow.v1", ticker: "TEST", quarters: [current, prior], fetchedAt: null };
+
+function line<Group extends string>(group: Group, value: string): CapitalLine<Group> {
+  return { id: group + value, group, label: group, concept: group, value };
+}
+
+const cashFlow: CashFlowStatement = {
+  periodStart, periodEnd, currency, basis: "reported", sources: [source],
+  operating: { total: "32000", lines: null },
+  investing: { total: "-76", lines: [line("capex", "-25.12"), line("capex", "-0.88"), line("acquisitions", "-50")] },
+  financing: { total: "0", lines: null }, netChange: "31924", fxEffect: null, supplemental: [],
+};
+const capital: CapitalQuarter = {
+  periodEnd, cashFlow, yearToDate: null,
+  balanceSheet: {
+    asOf: periodEnd, currency, source,
+    assets: [line("cash", "70"), line("cash", "30"), line("inventory", "50")],
+    liabilities: [line("debt", "40"), line("leases", "10")],
+    equity: [line("retained", "100")],
+    totals: { assets: "150", liabilities: "50", equity: "100", currentAssets: null, currentLiabilities: null },
+  },
+};
+function derivedWith(quarter: CapitalQuarter): MapDerived {
+  return {
+    ticker: flow.ticker, builtAt: source.filedAt, inputs: "test", pendingFilings: 0, reports: null,
+    flowKey: JSON.stringify([flow.ticker, flow.fetchedAt, flow.quarters.map(q => q.periodEnd)]),
+    capital: { schemaVersion: "capital-structure.v1", ticker: flow.ticker, quarters: [quarter] },
+  };
+}
+
+test("both skills mount published income figures and matching capital data in currency units", async () => {
+  assert.deepEqual(checkCompleteFlow(flow), { complete: true, reasons: [] });
+  const db = {
+    prepare(sql: string) {
+      return {
+        bind(...values: unknown[]) {
+          return {
+            async first() {
+              if (sql.includes("SELECT COALESCE(")) return { cik: "0000000011" };
+              if (sql.includes("SELECT v.payload_json")) return { payload_json: JSON.stringify(flow) };
+              if (values[0] === "sec:map-derived:v1:TEST") return { payload: JSON.stringify(derivedWith(capital)) };
+              return null;
+            },
+            async all() { return { results: [] }; },
+          };
+        },
+      };
+    },
+  } as unknown as D1Database;
+  for (const skill of Object.values(RESEARCH_SKILLS)) {
+    const workspace = await skill.prepareWorkspace({ DB: db, SEC_USER_AGENT: "test", SEC_FILINGS: {} as R2Bucket }, {
+      runId: "test", ticker: flow.ticker, objective: "check inputs", referenceInputs: [],
+    });
+    const filename = skill.id === "business" ? "financials.csv" : "financials-history.csv";
+    const csv = workspace.workspaceFiles.find(file => file.path === "/workspace/in/" + filename)?.content;
+    assert.ok(typeof csv === "string");
+    const [row, previous] = parseCsv(csv);
+    assert.deepEqual(row, {
+      periodEnd, revenue: "120000", grossProfit: "60000", operatingIncome: "40000", netIncome: "30000",
+      operatingCashFlow: "32000", capex: "26", currency,
+      ...(skill.id === "business" ? { fiscal: "", cash: "100", debt: "40", segments: 'Cloud, "Core":120000' } : {}),
+    });
+    assert.equal(previous?.operatingCashFlow, "");
+    assert.equal(previous?.capex, "");
+    assert.ok(workspace.initialSources.some(source => source.sourceType === "financials"));
+  }
+});
+
+test("do not mix cumulative, mismatched or undisclosed amounts into a quarter", () => {
+  const sheet = capital.balanceSheet!;
+  for (const mismatch of [
+    { ...capital, cashFlow: null, yearToDate: cashFlow, balanceSheet: null },
+    { ...capital, cashFlow: { ...cashFlow, currency: "EUR" }, balanceSheet: { ...sheet, currency: "EUR" } },
+    { ...capital, cashFlow: { ...cashFlow, periodStart: "2026-01-01" }, balanceSheet: { ...sheet, asOf: "2026-06-30" } },
+    { ...capital, cashFlow: { ...cashFlow, periodEnd: "2026-06-30" }, balanceSheet: { ...sheet, assets: [], liabilities: [] } },
+  ]) {
+    const first = parseCsv(buildResearchFinancials("business", flow, derivedWith(mismatch)).csv)[0]!;
+    for (const name of ["operatingCashFlow", "capex", "cash", "debt"]) assert.equal(first[name], "", name);
+  }
+});
+
+test("keep zeros, negative amounts and large decimals distinct from missing disclosures", () => {
+  const figures = {
+    revenue: { ...current.figures.revenue!, value: "9007199254740993.125" },
+    gross: { ...current.figures.gross!, value: null },
+    operating: { ...current.figures.operating!, value: "0" },
+    net: { ...current.figures.net!, value: "-0.0125" },
+  };
+  const custom = { ...flow, quarters: [{ ...current, figures }] };
+  const first = parseCsv(buildResearchFinancials("earnings", custom, null).csv)[0]!;
+  assert.equal(first.revenue, "9007199254740993125");
+  assert.equal(first.operatingIncome, "0");
+  assert.equal(first.grossProfit, "");
+  assert.equal(first.netIncome, "-12.5");
+});
+
+test("the published quarter wins over a duplicate and the earnings file keeps the latest twelve periods", () => {
+  const older = Array.from({ length: 12 }, (_, i) => ({ ...prior, periodEnd: `${2010 + i}-06-30` }));
+  const reports = { ...flow, quarters: [{ ...current, figures: {} }, ...older] };
+  const snapshot = { ...derivedWith(capital), reports };
+  const history = buildResearchFinancials("earnings", flow, snapshot);
+  const rows = parseCsv(history.csv);
+  assert.equal(rows.length, 12);
+  assert.equal(rows[0]!.revenue, "120000");
+  assert.equal(rows.at(-1)!.periodEnd, "2012-06-30");
+  assert.equal(buildResearchFinancials("business", flow, snapshot).quarterCount, 14);
+});

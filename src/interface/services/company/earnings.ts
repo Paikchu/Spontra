@@ -22,7 +22,6 @@ type CurrentPubRow = {
   version_number: number;
 };
 
-/** Pure SEC filing list enriched strictly with v2 `research_current_publications` (zero legacy HTML/summary tables). */
 export async function getPublicFilingDigests(
   database: D1Database,
   rawTicker: string,

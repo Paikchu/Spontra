@@ -4,7 +4,6 @@ import { Input } from "@/web/shared/ui/input";
 import { useCompanySearch } from "./admin-utils";
 import "./valuation-stage.css";
 
-/** Lazy-mounted disclosure section for admin panels below public stages. */
 export function AdminDisclosure({
   label,
   defaultOpen = false,
@@ -44,7 +43,6 @@ export function AdminDisclosure({
   );
 }
 
-/** Inline company selector shown on company-scoped sections before a ticker is chosen. */
 export function CompanyEmptyPicker({
   sectionTitle,
   recentTickers,

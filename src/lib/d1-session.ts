@@ -1,9 +1,3 @@
-/**
- * D1 Read Replication session helpers.
- * Wraps the `D1Database` binding in a request-scoped `D1DatabaseSession` while preserving
- * the `D1Database` shape expected across storage and agent modules.
- */
-
 const SESSION_MAP = new WeakMap<D1Database, D1DatabaseSession>();
 const RAW_DB_MAP = new WeakMap<D1Database, D1Database>();
 

@@ -10,8 +10,6 @@ export async function getCompanyRevisions(database: D1Database, rawTicker: strin
     readRevisions(database, ticker),
     shownLayers(database, ticker),
   ]);
-  // Dropping the legacy suffix makes installed readers refresh their cached
-  // display once. This does not create a publication or change any layer.
   const config = LAYERS.map((layer: Layer) => (currentLayers[layer] ? "1" : "0")).join("");
   return { schemaVersion: "revisions.v1", ticker, revisions, config };
 }

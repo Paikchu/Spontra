@@ -29,7 +29,6 @@ type ReportRunTurn = { turn: number; thought: string; action: string; input: str
 export type ReportRunProcess = {
   status: string | null; error: { message?: string } | null; step: string | null; updatedAt: string | null;
   sessions: Array<{ operationId: string; kind: string; turns: number; spent: number; active: boolean; trail: ReportRunTurn[] }>;
-  /** The run's summary row, once it has one. */
   summary?: ReportRunSummary | null;
 };
 type ReportRunSummary = {

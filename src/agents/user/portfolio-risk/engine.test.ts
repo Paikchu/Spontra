@@ -49,7 +49,6 @@ test("normalizePersonalPortfolio handles multi-currency accounts, option multipl
             currency: "USD",
           },
           {
-            // Long 2 call contracts @ $5.00, 100 multiplier => $1,000 market value, +$20,000 notional
             instrument: {
               kind: "option",
               id: "o-1",
@@ -66,7 +65,6 @@ test("normalizePersonalPortfolio handles multi-currency accounts, option multipl
             currency: "USD",
           },
           {
-            // Long 1 put contract @ $6.00, 100 multiplier => $600 market value, -$10,000 notional (profits when market drops)
             instrument: {
               kind: "option",
               id: "o-2",
@@ -129,7 +127,6 @@ test("normalizePersonalPortfolio handles multi-currency accounts, option multipl
         },
       },
       {
-        // Empty account should succeed cleanly
         account: {
           kind: "investment",
           id: "acct-2",
@@ -163,7 +160,6 @@ test("normalizePersonalPortfolio handles multi-currency accounts, option multipl
     fxRatesToBase: { USD: 1, CAD: 0.7 },
   });
 
-  // 2 accounts, first stale (>24h), preserves CAD reportedNetValue and multi-currency cash
   assert.equal(result.accounts.length, 2);
   const acct1 = result.accounts[0]!;
   assert.equal(acct1.isStale, true);
@@ -173,34 +169,26 @@ test("normalizePersonalPortfolio handles multi-currency accounts, option multipl
   assert.equal(acct1.buyingPower, null);
   assert.deepEqual(acct1.marginLoans, [{ currency: "USD", amount: 5000 }]);
 
-  // Empty account is not marked stale or errored
   assert.equal(result.accounts[1]!.isStale, false);
   assert.equal(result.accounts[1]!.positionsCount, 0);
 
-  // Snapshot checks
   const snap = result.snapshot!;
   assert.equal(snap.status, "ready");
   assert.equal(snap.exposure.netEquity, 35000);
-  // Gross exposure excludes cash_equivalent ($2000): 10000 stock + 1000 call + 600 put = 11600
   assert.equal(snap.exposure.grossExposure, 11600);
-  // Cash = 10000*0.7 + 2000 = 9000
   assert.equal(snap.exposure.cashTotal, 9000);
-  // Call notional +20000, Put notional -10000 => sum of abs = 30000
   assert.equal(snap.exposure.optionNotional, 30000);
   assert.equal(snap.margin?.basis, "estimated_reg_t");
   assert.equal(snap.margin?.marginDebt, 5000);
 
-  // Verify Long Put reduces drawdown in market crash (vs Long Call losing)
   const callPos = snap.positions.find((p) => p.optionDetails?.optionType === "call")!;
   const putPos = snap.positions.find((p) => p.optionDetails?.optionType === "put")!;
   assert.equal(callPos.marketValue, 1000);
   assert.equal(putPos.marketValue, 600);
   assert.equal(snap.stressTests.length, 4);
   const crash = snap.stressTests.find((s) => s.scenarioId === "systemic_crash_30")!;
-  // Equity loses ~3000, call capped at -1000, put gains +1650 => net loss around -2350
   assert.ok(crash.estimatedPnl > -3500 && crash.estimatedPnl < -1000);
 
-  // Recent orders & transactions normalized
   assert.equal(result.recentOrders.length, 1);
   assert.equal(result.recentOrders[0]!.symbol, "NVDA");
   assert.equal(result.transactions.length, 1);
@@ -302,7 +290,6 @@ test("normalizePersonalPortfolio computes daily P&L and portfolio daily change p
         recentOrdersAsOf: "2026-12-10T15:59:00.000Z",
         positions: [
           {
-            // $11,000 today after +10% gain => yesterday was $10,000 => +$1,000 dayPnl
             instrument: { kind: "stock", id: "s-1", symbol: "NVDA", raw_symbol: "NVDA", currency: "USD" },
             units: "100",
             price: "110",
@@ -310,7 +297,6 @@ test("normalizePersonalPortfolio computes daily P&L and portfolio daily change p
             currency: "USD",
           },
           {
-            // $4,000 today after -20% drop => yesterday was $5,000 => -$1,000 dayPnl
             instrument: { kind: "etf", id: "e-1", symbol: "QQQ", raw_symbol: "QQQ", currency: "USD" },
             units: "10",
             price: "400",
@@ -324,7 +310,6 @@ test("normalizePersonalPortfolio computes daily P&L and portfolio daily change p
     ],
   };
 
-  // Without dailyQuotes, dayPnl/dayChangePct remain null
   const withoutQuotes = normalizePersonalPortfolio({
     fetched,
     baseCurrency: "USD",
@@ -333,9 +318,6 @@ test("normalizePersonalPortfolio computes daily P&L and portfolio daily change p
   assert.equal(withoutQuotes.snapshot?.exposure.dayPnl, null);
   assert.equal(withoutQuotes.snapshot?.exposure.dayChangePct, null);
 
-  // With mixed positive + negative moves (+10% on $11k and -5% on $4k):
-  // NVDA dayPnl = +1000; QQQ dayPnl = 4000 * (-0.05 / 0.95) = -210.53; net = +789.47
-  // Prior close equity = 20000 - 789.47 = 19210.53 => +789.47 / 19210.53 = +4.11%
   const withQuotes = normalizePersonalPortfolio({
     fetched,
     baseCurrency: "USD",
@@ -399,8 +381,6 @@ test("normalizePersonalPortfolio handles multi-currency cash, cash_equivalent fa
     ],
   };
 
-  // fxRatesToBase: CAD=0.7 => USD cash 1000 + CAD cash 700 = 1700 cashTotal
-  // equity position 5000 + cash_equivalent 3000 + cashTotal 1700 => netEquity = 9700
   const normal = normalizePersonalPortfolio({
     fetched,
     baseCurrency: "USD",
@@ -409,11 +389,9 @@ test("normalizePersonalPortfolio handles multi-currency cash, cash_equivalent fa
   const snap = normal.snapshot!;
   assert.equal(snap.exposure.cashTotal, 1700);
   assert.equal(snap.exposure.netEquity, 9700);
-  // cash_only leverageRatio excludes cash_equivalent: 5000 / 9700 = 0.52
   assert.equal(snap.margin?.basis, "cash_only");
   assert.equal(snap.margin?.leverageRatio, 0.52);
 
-  // Guard netEquity <= 0 with positive cashTotal via underwater margin debt
   const underwater: SnapTradeFetchedPortfolio = {
     ...fetched,
     accounts: [

@@ -13,11 +13,6 @@ import type { TaskImplementation, TaskOutcome } from "./tasks.ts";
 const EARNINGS_FORMS = /^(?:10-[QK]|20-F|40-F|8-K|6-K)(?:\/A)?$/;
 
 export const RESEARCH_TASKS = {
-  /**
-   * Auto-runs Company Business Skill whenever a company's `tree` switch is enabled
-   * (or when its first financials publish or a new annual 10-K/20-F/40-F arrives).
-   * Uses the Skill's preset `default_objective`; no manual admin input required.
-   */
   "research-business": {
     version: "research-business.v1",
     async run(env, ticker): Promise<TaskOutcome> {
@@ -57,10 +52,6 @@ export const RESEARCH_TASKS = {
     },
   },
 
-  /**
-   * Auto-runs Earnings Skill for the company's latest ready periodic/earnings filing
-   * (or newly arrived transcript), strictly keyed by `earnings:<TICKER>:<ACCESSION>`.
-   */
   "research-earnings": {
     version: "research-earnings.v1",
     async run(env, ticker): Promise<TaskOutcome> {

@@ -1,7 +1,5 @@
 import Foundation
 
-// MARK: - 1. /api/business/v1/home?lang=zh-CN
-
 struct HomeDigestResponse: Decodable, Sendable {
     let companies: [HomeCompanyDTO]
 }
@@ -86,13 +84,10 @@ struct HomeRevenueDTO: Decodable, Hashable, Sendable {
     let currency: String
 }
 
-// MARK: - 2. /api/business/v1/companies/:ticker/revision & /market-daily
-
 struct CompanyRevisionsResponse: Decodable, Sendable {
     let revisions: [String: String]?
     let config: String?
 }
-
 
 struct DailyPriceBarDTO: Decodable, Sendable {
     let time: String
@@ -118,14 +113,10 @@ struct LiveMarketDailyDTO: Decodable, Sendable {
     }
 }
 
-// MARK: - 4. /api/business/v1/companies/:ticker/filings & /events
-
 struct FilingDigestsResponse: Decodable, Sendable {
     let status: String?
     let filings: FilingDigestsPayload?
 }
-
-// MARK: - 4b. /api/business/v1/companies/:ticker/filings/:accession（线上单篇财报/公告完整文章）
 
 struct FilingDetailAPIResponse: Decodable, Sendable {
     let filing: FilingDetailRecordDTO?
@@ -135,8 +126,6 @@ struct FilingDetailAPIResponse: Decodable, Sendable {
 extension FilingDetailAPIResponse {
     static let longReportCharThreshold = 600
 
-    /// Returns true when the filing detail carries a full HTML artifact or a long Markdown report.
-    /// Empirical production distribution: short 8-K notes are <= 260 chars; full reports are >= 3,600 chars.
     var isLongReport: Bool {
         if artifact?.html.trimmedNonEmpty != nil {
             return true
@@ -206,12 +195,12 @@ struct FilingDigestsPayload: Decodable, Sendable {
 }
 
 struct FilingOverallSignalDTO: Decodable, Hashable, Sendable {
-    let direction: String // "up" | "down"
-    let strength: Int     // 1 | 2 | 3
+    let direction: String
+    let strength: Int
 }
 
 struct FilingHighlightDTO: Decodable, Hashable, Sendable {
-    let signal: String // "positive" | "negative" | "risk" | "neutral"
+    let signal: String
     let text: String
 }
 
@@ -260,7 +249,6 @@ extension PublicFilingDigestDTO {
     }
 
     var earningsDay: String {
-        // A date in the filing is a calendar day, so no time zone conversion is appropriate.
         let dates = sourceForm == nil ? [earningsDate, date, filingDate] : [filingDate, date, earningsDate]
         for candidate in dates {
             if let day = candidate.trimmedNonEmpty.map(FinanceFormat.isoDay),
@@ -271,9 +259,6 @@ extension PublicFilingDigestDTO {
         return ""
     }
 
-    /// Predicts synchronously before detail fetch whether this filing opens a full-length report.
-    /// Matches 100% of periodic 10-Q/10-K with reports and 100% of HTML 8-K/6-K artifacts
-    /// with zero false positives on short bulleted 8-K summaries.
     var expectsLongReport: Bool {
         if isEarningsReport == true { return true }
         guard hasReport == true else { return false }
@@ -331,8 +316,6 @@ struct InsiderAggregateDTO: Decodable, Sendable {
     let averagePrice: Double?
 }
 
-// MARK: - 5. 统一前端展示用的公司动态条目（对齐网页 RailStream）
-
 enum StreamFilterCategory: String, CaseIterable, Identifiable {
     case reports, management
     var id: String { rawValue }
@@ -387,8 +370,6 @@ enum CompanyStreamBlock: Identifiable, Hashable, Sendable {
         }
     }
 }
-
-// MARK: - 6. 数字与日期格式化工具（缓存 Formatter 避免热路径重复分配）
 
 enum FinanceFormat {
     @MainActor private static var currencyFormatters: [String: NumberFormatter] = [:]
@@ -575,8 +556,6 @@ enum FinanceFormat {
         return relativeTimestamp(date)
     }
 }
-
-// MARK: - 7. /api/business/v1/macro/stage, /series & /valuation-pack
 
 enum MacroSeriesRange: String, CaseIterable, Identifiable, Sendable {
     case m1 = "1m"

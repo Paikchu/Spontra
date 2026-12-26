@@ -10,7 +10,7 @@ import type {
   ResearchSkillId,
   ResearchSourceRead,
 } from "../contract.ts";
-import type { ResearchHostModules } from "./index.ts";
+import type { ResearchHostModules } from "./registry.ts";
 
 export type PreparedSkillContext = {
   workspaceFiles: WorkspaceFile[];
@@ -73,8 +73,7 @@ const sourceSchema = z.object({
   url: z.string().url().startsWith("https://").optional(),
 });
 
-/** Builds runtime host modules with strict code-enforced web search & follow-up round budgets. */
-export function buildResearchHostModules(opts: {
+type ResearchHostContext = {
   env: AnalysisEnv;
   skill: ResearchSkillConfig;
   ticker: string;
@@ -89,68 +88,76 @@ export function buildResearchHostModules(opts: {
   onReportProgress: (summary: string) => Promise<void>;
   onWebSearchUsed: (used: number) => Promise<void>;
   workspaceWrite?: (path: string, content: string) => Promise<void>;
-}): ResearchHostModules {
-  const webPolicy = {
-    operationId: opts.runId,
-    mode: "company" as const,
-    ticker: opts.ticker,
-    maxSearches: opts.skill.maxSearches,
-    maxWebReads: Math.max(opts.skill.maxSearches, 12),
+};
+
+function createWebTools(ctx: ResearchHostContext): ResearchHostModules["web"] {
+  const { env, skill, runId, ticker, webState } = ctx;
+  if (!skill.webSearchEnabled || skill.maxSearches <= 0) return undefined;
+
+  const policy = {
+    operationId: runId,
+    ticker,
+    maxSearches: skill.maxSearches,
+    maxWebReads: Math.max(skill.maxSearches, 12),
   };
 
-  const webHost: ResearchHostModules["web"] | undefined =
-    opts.skill.webSearchEnabled && opts.skill.maxSearches > 0
-      ? {
-          search: async ([rawQuery]: readonly unknown[]) => {
-            if (typeof rawQuery !== "string") throw new Error("codemode:web.search(query) 需要字符串参数");
-            const res = await executeWebSearch(opts.env, webPolicy, opts.webState, rawQuery);
-            await opts.onWebSearchUsed(opts.webState.used.searches);
-            return res;
-          },
-          read: async ([rawTarget]: readonly unknown[]) => {
-            if (typeof rawTarget !== "string") throw new Error("codemode:web.read(hitOrUrl) 需要字符串参数");
-            const res = await executeWebRead(opts.env, webPolicy, opts.webState, rawTarget);
-            await opts.onRecordSource({
-              title: String((res as { title?: string }).title || (res as { url?: string }).url || rawTarget).slice(0, 200),
-              sourceType: "web",
-              url: typeof (res as { url?: string }).url === "string" ? (res as { url: string }).url : undefined,
-              readAt: new Date().toISOString(),
-            });
-            await opts.onWebSearchUsed(opts.webState.used.searches);
-            return res;
-          },
-        }
-      : undefined;
+  return {
+    async search([query]) {
+      if (typeof query !== "string") throw new Error("codemode:web.search(query) 需要字符串参数");
+      const results = await executeWebSearch(env, policy, webState, query);
+      await ctx.onWebSearchUsed(webState.used.searches);
+      return results;
+    },
+    async read([target]) {
+      if (typeof target !== "string") throw new Error("codemode:web.read(hitOrUrl) 需要字符串参数");
+      const page = await executeWebRead(env, policy, webState, target);
+      await ctx.onRecordSource({
+        title: (page.title || page.url || target).slice(0, 200),
+        sourceType: "web",
+        url: page.url,
+        readAt: new Date().toISOString(),
+      });
+      await ctx.onWebSearchUsed(webState.used.searches);
+      return page;
+    },
+  };
+}
 
-  const secHost: ResearchHostModules["sec"] | undefined = opts.secModule
-    ? {
-        ...opts.secModule,
-        ...(opts.secModule.readFiling
-          ? {
-              readFiling: async (
-                args: Parameters<NonNullable<ResearchHostModules["sec"]>["readFiling"]>[0],
-                ctx: Parameters<NonNullable<ResearchHostModules["sec"]>["readFiling"]>[1],
-              ) => {
-                const res = await opts.secModule!.readFiling!(args, ctx);
-                const rec = res && typeof res === "object" ? (res as Record<string, unknown>) : null;
-                if (rec?.found === true && typeof rec.text === "string" && rec.text.trim().length > 0) {
-                  const docUrl = typeof rec.documentUrl === "string" && rec.documentUrl.startsWith("https://")
-                    ? rec.documentUrl
-                    : undefined;
-                  await opts.onRecordSource({
-                    title: `${opts.ticker} ${String(rec.form || "SEC")} (${String(rec.accessionNumber || "")})`.trim(),
-                    sourceType: "sec_filing",
-                    ...(docUrl ? { url: docUrl } : {}),
-                    readAt: new Date().toISOString(),
-                  });
-                }
-                return res;
-              },
-            }
-          : {}),
-      }
-    : undefined;
+function createSecTools({ secModule, ticker, onRecordSource }: ResearchHostContext): ResearchHostModules["sec"] {
+  const readFiling = secModule?.readFiling;
+  if (!readFiling) return secModule;
 
+  return {
+    ...secModule,
+    async readFiling(args, context) {
+      const result = await readFiling(args, context);
+      if (!result || typeof result !== "object") return result;
+      const filing = result as Record<string, unknown>;
+      if (filing.found !== true || typeof filing.text !== "string" || !filing.text.trim()) return result;
+
+      const url = typeof filing.documentUrl === "string" ? filing.documentUrl : "";
+      await onRecordSource({
+        title: `${ticker} ${filing.form || "SEC"} (${filing.accessionNumber || ""})`.trim(),
+        sourceType: "sec_filing",
+        ...(url.startsWith("https://") ? { url } : {}),
+        readAt: new Date().toISOString(),
+      });
+      return result;
+    },
+  };
+}
+
+export function describeResearchAccess(modules: ResearchHostModules): string {
+  const secMethods = Object.keys(modules.sec ?? {});
+  return [
+    secMethods.length ? `本次 codemode:sec 仅可调用 ${secMethods.join("、")}。` : "本次没有 SEC 查询工具。",
+    modules.web ? "可使用 codemode:web 搜索和阅读外部权威资料。" : "本次未启用联网工具，请使用已挂载的资料。",
+  ].join("\n");
+}
+
+export function buildResearchHostModules(opts: ResearchHostContext): ResearchHostModules {
+  const webHost = createWebTools(opts);
+  const secHost = createSecTools(opts);
   return {
     ...(webHost ? { web: webHost } : {}),
     ...(secHost ? { sec: secHost } : {}),

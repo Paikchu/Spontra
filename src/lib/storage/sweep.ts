@@ -1,11 +1,9 @@
 import type { AnalysisEnv } from "../../operations.ts";
 import { cacheKeyPrefixRange } from "../../foundation/storage/sec-cache.ts";
 
-/** Removes retired legacy objects, workflow replay artifacts, and expired web-search cache objects. */
 export const STORAGE_SWEEP_VERSION = "storage-sweep.v3";
 
 const HOUR = 60 * 60_000, DAY = 24 * HOUR;
-/** R2 list pages one run reads, and keys per delete call (R2 accepts up to 1,000). */
 const PAGES_PER_RUN = 12, DELETE_BATCH = 500;
 export const STORAGE_SWEEP_CURSOR_KEY = "storage-sweep:v3:cursor";
 
@@ -24,13 +22,11 @@ const SWEEP_RULES: SweepRule[] = [
   { prefix: "public-research/reports/", why: "retired public research reports", dead: () => true },
   { prefix: "public-research/runs/", why: "retired public research run logs", dead: () => true },
   {
-    // The search cache reads only the object its D1 row points at, and never one older than 30 days (`service.ts`).
     prefix: "web-search/v1/", why: "search result replaced by a newer one, or past the longest cache age",
     dead: (key, uploaded, ctx) => ctx.now - uploaded > 30 * DAY || (ctx.liveSearchObjects.size > 0 && !ctx.liveSearchObjects.has(key) && ctx.now - uploaded > HOUR),
   },
 ];
 
-/** D1 cache rows of features that were removed or replaced; no code reads these prefixes any more. */
 const RETIRED_CACHE_PREFIXES = [
   "sec:text:", "sec:ticker-map", "sec:business-flow:", "narrative:v1:", "figures:v1:",
   "findings:", "dossier:", "analyst:", "checkup:",
@@ -49,14 +45,12 @@ async function context(env: AnalysisEnv, now: number): Promise<SweepContext> {
   return { now, liveSearchObjects: new Set(live.map(r => r.object_key)) };
 }
 
-/** One run: a few list pages through the rules in order, resuming where the last run stopped; the cache rows go first. */
 export async function sweepStorage(env: AnalysisEnv, now = Date.now()): Promise<{ done: boolean; listed: number; deleted: Record<string, number>; bytes: number; cacheRows: number }> {
   const db = env.DB!, bucket = env.SEC_FILINGS;
   const stored = (await db.prepare("SELECT payload FROM sec_cache WHERE cache_key = ?").bind(STORAGE_SWEEP_CURSOR_KEY).first<{ payload: string }>())?.payload;
   let position: Cursor = stored ? JSON.parse(stored) as Cursor : { rule: 0 };
   let cacheRows = 0;
   if (!stored) {
-    // Key ranges, not LIKE: D1 caps LIKE patterns, and a range uses the primary key.
     for (const prefix of RETIRED_CACHE_PREFIXES) {
       const [start, end] = cacheKeyPrefixRange(prefix);
       const result = await db.prepare("DELETE FROM sec_cache WHERE cache_key >= ? AND cache_key < ?").bind(start, end).run();
@@ -79,7 +73,6 @@ export async function sweepStorage(env: AnalysisEnv, now = Date.now()): Promise<
     if (rule.prefix === "web-search/v1/") deadSearch.push(...dead.map(o => o.key));
     position = page.truncated && page.cursor ? { rule: position.rule, cursor: page.cursor } : { rule: position.rule + 1 };
   }
-  // A search row whose object is gone reads as a cache miss; drop it unless a writer holds its lease right now.
   for (let i = 0; i < deadSearch.length; i += 200) {
     await db.prepare("DELETE FROM web_search_cache WHERE object_key IN (SELECT value FROM json_each(?)) AND lease_until <= ?").bind(JSON.stringify(deadSearch.slice(i, i + 200)), now).run();
   }

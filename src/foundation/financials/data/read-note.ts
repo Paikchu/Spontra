@@ -5,30 +5,20 @@ import { checkCompleteFlow } from '../runtime/completeness.ts';
 import {daysBetween as days} from '../../../lib/dates.ts';
 import {omit} from '../../../lib/omit.ts';
 
-/**
- * A new filing read by a read note: the note says where each amount of the newest
- * published quarter sits in the filing's tables and which period a column covers; code reads the amounts at those places
- * and accepts the quarter only when everything reconciles: every total the completeness gate knows, and the revenue row's
- * columns code finds repeating an already published quarter against that quarter. The note carries places, signs and a quoted date,
- * never an amount, so a wrong note fails the check instead of publishing a wrong figure.
- */
 export const READ_NOTE_VERSION = 'read-note.material.v1';
 
-/** One table as text: each row's non-empty cells, a parenthesised negative closed into one cell. */
 export type FilingTable = { id: number; url: string; rows: string[][] };
 export type TablePlace = { table: number; unit: 'units' | 'thousands' | 'millions' | 'billions'; current: number };
 export type NoteItem = { slot: string; table: number; row: number; sign?: 1 | -1 };
 export type NewItem = { group: 'expense' | 'other' | 'afterTax' | 'segment'; name: string; table: number; row: number; sign?: 1 | -1 };
 export type ReadNote = { period: { end: string; quote: string } | null; tables: TablePlace[]; items: NoteItem[]; new?: NewItem[] };
 type NoteSource = { accession: string; url: string; filedAt: string; form: string; material?: MaterialRef };
-/** What a note is checked against: the published pair (newest first) and the revenue history. */
 type NoteContext = { tables: FilingTable[]; text: string; published: BusinessFlowQuarter[]; history: RevenueHistoryQuarter[]; source: NoteSource };
 
 const SCALE = { units: 1, thousands: 1e3, millions: 1e6, billions: 1e9 } as const;
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 const DAY = 86_400_000;
 const nextDay = (date: string) => new Date(Date.parse(date) + DAY).toISOString().slice(0, 10);
-/** A printed amount: "1,203,855", "(10,496)", "—" (zero). Null for anything else. */
 export function printed(text: string): number | null {
   const raw = text.replace(/[$€£¥,\s]/g, '');
   if (/^[—–-]+$/.test(raw)) return 0;
@@ -37,11 +27,8 @@ export function printed(text: string): number | null {
   return raw.startsWith('(') || raw.startsWith('-') ? -value : value;
 }
 const label = (row: string[]) => (row[0] && printed(row[0]) === null ? row[0] : '');
-/** The amounts of a row in printed order; the k-th is the row's value in the table's k-th period column. */
 const amounts = (row: string[]) => row.slice(label(row) ? 1 : 0).map(printed).filter((n): n is number => n !== null);
 
-/** A note indexes printed amounts, while the table header indexes physical
- * cells. Only trust a date when both rows share the same column layout. */
 function datedAmountHeader(header: string[], row: string[], column: number) {
   if (header.length !== row.length || !label(row)) return null;
   const cells = row.flatMap((cell, i) => i > 0 && printed(cell) !== null ? [i] : []);
@@ -59,23 +46,19 @@ export function materialTables(material: MaterialSnapshot): FilingTable[] {
     rows: [["", ...asset.table.columns], ...asset.table.rows.map(row => [[...row.path, row.label].filter(Boolean).join(" › "), ...row.cells.map(cell => cell.text)])] }));
 }
 
-/** Every amount already published, in units: the published pair's every line and the revenue history's revenue and segments. */
 function knownAmounts(context: Pick<NoteContext, 'published' | 'history'>): number[] {
   const values = context.published.flatMap(q => [...Object.values(q.figures), ...q.segments.map(s => s.revenue), ...(q.expenseComponents ?? []).map(c => c.amount),
     ...(q.otherComponents ?? []).map(c => c.amount), ...(q.afterTaxComponents ?? []).map(c => c.amount)].map(a => Number(a?.value) * q.scale));
   values.push(...context.history.flatMap(q => [q.revenue, ...q.segments.map(s => s.value)].map(v => Number(v) * q.scale)));
   return values.filter(v => Number.isFinite(v) && v !== 0);
 }
-/** The tables that print an already published amount in any unit: the ones a note can be checked on. */
 function relevantTables(tables: FilingTable[], context: Pick<NoteContext, 'published' | 'history'>): FilingTable[] {
   const known = new Set(knownAmounts(context).map(v => Math.abs(Math.round(v))));
   const matches = (n: number) => Object.values(SCALE).some(s => known.has(Math.abs(Math.round(n * s))));
   return tables.filter(t => t.rows.some(row => amounts(row).some(n => n !== 0 && Number.isInteger(n) && matches(n))));
 }
-/** Tables as the model reads them: "T<id> R<row>: cell | cell | …". */
 export const renderTables = (tables: FilingTable[]) => tables.map(t => [`T${t.id}`, ...t.rows.map((row, i) => `R${i}: ${row.join(' | ')}`)].join('\n')).join('\n\n');
 
-/** The sentences of the filing that name a date between 60 and 120 days after `after`, for the quarter's end. */
 export function dateSentences(text: string, after: string, limit = 12): string[] {
   const found: string[] = [];
   for (const m of text.matchAll(/[^.;]{0,200}\b(january|february|march|april|may|june|july|august|september|october|november|december)\s+(\d{1,2}),?\s+(20\d{2})\b[^.;]{0,120}/gi)) {
@@ -89,10 +72,8 @@ function isoDate(month: string, day: string, year: string): string | null {
   const m = MONTHS.indexOf(month.toLowerCase()), d = Number(day);
   return m < 0 || d < 1 || d > 31 ? null : new Date(Date.UTC(Number(year), m, d)).toISOString().slice(0, 10);
 }
-/** The dates a quote names, as ISO dates. */
 const quotedDates = (quote: string) => [...quote.matchAll(/\b(january|february|march|april|may|june|july|august|september|october|november|december)\s+(\d{1,2}),?\s+(20\d{2})\b/gi)].map(m => isoDate(m[1]!, m[2]!, m[3]!)).filter((d): d is string => d !== null);
 
-/** The newest published quarter's lines, each a slot a note places: `figure:revenue`, `expense:<id>`, `segment:<id>`, … */
 export function slotsOf(template: BusinessFlowQuarter): Array<{ slot: string; name: string; value: string | null }> {
   return [
     ...Object.entries(template.figures).map(([key, a]) => ({ slot: `figure:${key}`, name: key, value: a?.value ?? null })),
@@ -104,11 +85,6 @@ export function slotsOf(template: BusinessFlowQuarter): Array<{ slot: string; na
   ];
 }
 
-/**
- * The quarter a note reads, or the reasons it does not reconcile, written for the model to correct its note. The newest
- * published quarter gives the structure; a note dated to that same quarter replaces it only when it came from an
- * earnings release (the quarterly report supersedes the release).
- */
 function applyNote(note: ReadNote, context: NoteContext): { quarter: BusinessFlowQuarter | null; issues: string[]; replaces: boolean } {
   const issues: string[] = [];
   const [newest, older] = context.published;
@@ -145,7 +121,6 @@ function applyNote(note: ReadNote, context: NoteContext): { quarter: BusinessFlo
   const placed = new Map(note.items.map(i => [i.slot, i]));
   for (const slot of placed.keys()) if (!slotsOf(template).some(s => s.slot === slot)) issues.push(`${slot} is not a line of the published quarter`);
 
-  // Figures: the note places each; gross profit, operating expenses and other income follow from the others when not printed.
   const figures: BusinessFlowQuarter['figures'] = {};
   for (const key of Object.keys(template.figures) as FlowMetric[]) {
     const at = placed.get(`figure:${key}`);
@@ -186,8 +161,6 @@ function applyNote(note: ReadNote, context: NoteContext): { quarter: BusinessFlo
       disclosure: template.segments[0]?.disclosure ?? '', sourceIds: [context.source.accession] })),
   ];
 
-  // The revenue row's other columns that repeat an already published quarter's revenue anchor the note outside its table;
-  // code finds them, so the model only places rows. One is required, and the table's net income must repeat that quarter's too.
   const revenueAt = placed.get('figure:revenue'), revenuePlace = revenueAt && places.get(revenueAt.table);
   const revenueRow = revenueAt && tables.get(revenueAt.table)?.rows[revenueAt.row];
   const quarters = [...context.published.map(q => ({ end: q.periodEnd, start: q.periodStart, revenue: Number(q.figures.revenue?.value) * q.scale })),
@@ -207,11 +180,6 @@ function applyNote(note: ReadNote, context: NoteContext): { quarter: BusinessFlo
         issues.push(`figure:net: T${netAt!.table} R${netAt!.row} column ${anchor.column} reads ${value / SCALE[revenuePlace.unit]} ${revenuePlace.unit}, but the published ${anchor.end} net income is ${known.value}`);
     }
 
-    // The current column is three months long. A cumulative column (six, nine or twelve months) is the three-month amount
-    // plus the year's earlier quarters, so a wrong current column shows itself three ways, each decided only on known quarters:
-    // the row prints current less earlier quarters; a larger column the row prints (half again current, so not a currency
-    // or percentage column) is not current plus them; or the year-ago cumulative column (an anchor plus its year's earlier
-    // quarters) has no larger current-year column at the offset current keeps from that anchor.
     const chain = (from: string | undefined) => {
       const out: number[] = [];
       for (let at = from; at && out.length < 3;) {
@@ -242,16 +210,12 @@ function applyNote(note: ReadNote, context: NoteContext): { quarter: BusinessFlo
           return now === undefined || Math.abs(now) <= Math.abs(current);
         });
       });
-      // A comparative layout can have three quarter columns but only two year
-      // columns. Date + independent YTD tie-out beats a positional offset.
       const tiedByDate = selected?.quarterly && selected.end === end && larger.some(({ u, k }) => {
         const ytd = datedAmountHeader(header, revenueRow, k);
         return ytd && !ytd.quarterly && ytd.end === end && sums.some(sum => Math.abs(u - current - sum) <= wide);
       });
       if (shorter || unmatched || (unpaired && !tiedByDate))
         issues.push(`figure:revenue: T${revenueAt.table} R${revenueAt.row} column ${revenuePlace.current} is not a three-month amount; "current" must be the three-month column`);
-      // The revenue row's year-to-date column ties net income to the published quarters as well: the net income row
-      // prints the current amount plus theirs there (Alphabet's "available to common stockholders" row does not).
       const ytd = larger.flatMap(({ u, k }) => { const n = sums.findIndex(sum => Math.abs(u - current - sum) <= wide); return n < 0 ? [] : [{ k, n }]; })[0];
       const nets: number[] = [];
       for (let at = base.periodEnd; ytd && nets.length <= ytd.n;) {
@@ -286,11 +250,6 @@ function applyNote(note: ReadNote, context: NoteContext): { quarter: BusinessFlo
   return { quarter, issues: [], replaces };
 }
 
-/**
- * A note the check turns down may only have proposed new lines that are no line of the statement (GOOGL's release: an
- * operating-loss row as a segment, preferred dividends after net income). It is read again without them, the most lines
- * kept first; every total still has to reconcile, so a new line the statement needs cannot be left out.
- */
 function applyNoteKeeping(note: ReadNote, context: NoteContext): { note: ReadNote; quarter: BusinessFlowQuarter | null; issues: string[]; replaces: boolean } {
   const first = applyNote(note, context), proposed = note.new ?? [];
   if (first.quarter || !proposed.length || proposed.length > 8) return { note, ...first };
@@ -303,7 +262,6 @@ function applyNoteKeeping(note: ReadNote, context: NoteContext): { note: ReadNot
   return { note, ...first };
 }
 
-/** A completeness reason as the arithmetic behind it, so the model can see which places to correct. */
 function gateText(reason: string, q: BusinessFlowQuarter): string {
   const v = (key: FlowMetric) => q.figures[key]?.value ?? 'missing';
   const sum = (list: Array<{ amount?: FlowAmount; revenue?: FlowAmount | null }> | undefined) => (list ?? []).reduce((n, c) => n + Number((c.amount ?? c.revenue)?.value ?? NaN), 0);
@@ -313,12 +271,6 @@ function gateText(reason: string, q: BusinessFlowQuarter): string {
   return `the quarter fails the completeness gate: ${reason}`;
 }
 
-/**
- * The previous note of the same kind of filing, placed on this filing by its row labels: each table of the old note is the
- * new table holding all of its rows' labels, the columns keep their order, and the period is the one date in the filing
- * 70–110 days after the newest published quarter (a quarterly report's own report date when it has one). Null when a
- * label or the period cannot be placed; the check still decides whether the placed note is right.
- */
 export function reuseNote(previous: { note: ReadNote; labels: Record<string, string> }, context: NoteContext, reportDate: string | null): ReadNote | null {
   const [newest] = context.published;
   if (!newest || !previous.note.period) return null;
@@ -341,7 +293,6 @@ export function reuseNote(previous: { note: ReadNote; labels: Record<string, str
   });
   return { period: { end, quote }, tables, items };
 }
-/** The printed label of every row a note places, kept with the note so the next filing can reuse it. */
 export const noteLabels = (note: ReadNote, tables: FilingTable[]): Record<string, string> =>
   Object.fromEntries(note.items.map(i => [i.slot, label(tables.find(t => t.id === i.table)?.rows[i.row] ?? [])]));
 
@@ -390,13 +341,9 @@ export function readNoteFrom(raw: unknown): ReadNote | null {
 
 export type NoteModel = (stage: string, system: string, payload: unknown) => Promise<Record<string, unknown>>;
 export type NoteRoute = 'reuse' | 'period' | 'full' | 'xbrl' | 'rechecked';
-/** One note the check turned down, with its problems: what the model was told to correct. */
 export type RejectedNote = { route: NoteRoute; problems: string[]; note: unknown };
-/** `nothing`: no table of the filing prints an already published amount, so it reports no quarter to read (a 6-K notice). */
 export type NoteOutcome = { quarter: BusinessFlowQuarter | null; note: ReadNote | null; route: NoteRoute; attempts: number; issues: string[]; replaces: boolean; rejected: RejectedNote[]; budget?: true; nothing?: true };
 
-/** Reuse only positions from a previously rejected note of this exact filing.
- * Re-read every amount and independently reconcile to its verified revenue history. */
 export function recheckPositions(context: NoteContext, rejected: RejectedNote[]): NoteOutcome | null {
   for (const entry of rejected) {
     let note: ReadNote | null;
@@ -414,12 +361,6 @@ export function recheckPositions(context: NoteContext, rejected: RejectedNote[])
   return null;
 }
 
-/**
- * A filing read the cheapest way that reconciles: the previous note placed by its labels (no model call); that note
- * with only the period asked (the date sentences alone); else the whole note written from the relevant tables, with
- * the problems sent back, at most `turns` times. `reserve` takes one call from the daily budget. Every note turned down
- * on the way is returned with its problems.
- */
 export async function readWithNote(context: NoteContext, model: NoteModel, options: { ticker: string; previous?: { note: ReadNote; labels: Record<string, string> } | null; reportDate?: string | null; turns?: number; reserve?: () => Promise<boolean> }): Promise<NoteOutcome> {
   const [newest] = context.published, reserve = options.reserve ?? (async () => true), rejected: RejectedNote[] = [];
   const none = (fields: Partial<NoteOutcome> & { attempts: number; issues: string[] }): NoteOutcome => ({ quarter: null, note: null, route: 'full', replaces: false, rejected, ...fields });
@@ -432,7 +373,6 @@ export async function readWithNote(context: NoteContext, model: NoteModel, optio
       if (applied.quarter) return { ...applied, note: reused, route: 'reuse', attempts: 0, rejected };
       rejected.push({ route: 'reuse', problems: applied.issues, note: reused });
     }
-    // The previous note may only miss the period: ask for that alone, then place the rest as before.
     if (sentences.length && await reserve()) {
       const answer = await model(`read-note-period-${options.ticker}`, PERIOD_SYSTEM, { publishedQuarterEnd: newest.periodEnd, sentences });
       const placed = typeof answer.end === 'string' && typeof answer.quote === 'string' ? reuseNote(options.previous, context, answer.end) : null;

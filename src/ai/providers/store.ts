@@ -97,7 +97,6 @@ function rowToStoredProvider(row: ProviderRowNext, index: number): StoredProvide
   });
 }
 
-/** Rows saved from the admin. */
 export async function listStoredProviders(db: D1Database): Promise<StoredProvider[]> {
   const rows = await db
     .prepare(
@@ -115,7 +114,6 @@ export async function listStoredProviders(db: D1Database): Promise<StoredProvide
   });
 }
 
-/** Providers carried on the request environment as `AI_PROVIDERS`. */
 export function readStoredProviders(env: { AI_PROVIDERS?: string }): StoredProvider[] {
   if (!env.AI_PROVIDERS) return [];
   try {

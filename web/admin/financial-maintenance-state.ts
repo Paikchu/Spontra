@@ -2,24 +2,36 @@ const PREFIX = "spontra:financial-maintenance:";
 const memory = new Map<string, string>();
 type RequestIdStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-/** Only an opaque operation UUID is persisted. No credential, company data or response body. */
+function readStoredRequestId(storage: RequestIdStore | undefined, key: string) {
+  try {
+    return storage?.getItem(PREFIX + key);
+  } catch {
+    return null;
+  }
+}
+
 export function pendingRequestId(key: string, storage?: RequestIdStore, create = () => crypto.randomUUID()): string {
-  let saved: string | null | undefined;
-  try { saved = storage?.getItem(PREFIX + key); } catch { /* Restricted browser storage. */ }
-  saved ||= memory.get(key);
+  const saved = readStoredRequestId(storage, key) || memory.get(key);
   if (saved && /^[a-f0-9-]{36}$/.test(saved)) return saved;
   const id = create();
   memory.set(key, id);
-  try { storage?.setItem(PREFIX + key, id); } catch { /* Memory still prevents a duplicate in this page. */ }
+  try {
+    storage?.setItem(PREFIX + key, id);
+  } catch {
+    return id;
+  }
   return id;
 }
 
 export function completeRequestId(key: string, storage?: RequestIdStore): void {
   memory.delete(key);
-  try { storage?.removeItem(PREFIX + key); } catch { /* Storage can be disabled. */ }
+  try {
+    storage?.removeItem(PREFIX + key);
+  } catch {
+    return;
+  }
 }
 
-/** Use the decimal string, preserving disclosed precision and never coercing null to zero. */
 export function displayFinancialValue(value: string | null): string {
   if (value === null) return "未提取";
   return value.replace(/^(-?\d+)(\.\d+)?$/, (_, integer: string, fraction: string | undefined) => integer.replace(/\B(?=(\d{3})+(?!\d))/g, ",") + (fraction ?? ""));

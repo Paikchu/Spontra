@@ -49,7 +49,6 @@ export async function launchResearchRun(
   const skillDef = getResearchSkill(input.skillId);
   const subjectKey = skillDef.subjectKey({ ticker, accessionNumber: input.accessionNumber });
 
-  // Prevent duplicate concurrent runs for the exact same subjectKey.
   const active = await findActiveRunBySubject(env.DB, subjectKey);
   if (active && !input.parentRunId) {
     return { run: active, reused: true };

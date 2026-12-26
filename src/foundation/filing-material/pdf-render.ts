@@ -13,10 +13,6 @@ export type PdfRenderHandle = {
   }>;
 };
 
-/**
- * Opens a PDF inside headless Chromium + pdf.js once and yields a typed page-rendering handle.
- * Shared by `formats.ts` (full material extraction) and `attachment.ts` (lazy exhibit vision).
- */
 export async function withPdfDocument<T>(
   browserBinding: BrowserWorker,
   bytes: Uint8Array,

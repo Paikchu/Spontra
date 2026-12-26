@@ -62,31 +62,6 @@ export type UserAgentToolDef = {
   execute(args: unknown, signal?: AbortSignal): Promise<string>;
 };
 
-function toolLabelFor(name: string): string {
-  switch (name) {
-    case "get_portfolio_snapshot":
-      return "正在核对实时持仓与敞口…";
-    case "read_company_research":
-      return "正在查阅站内个股研报与动态…";
-    case "read_research_report":
-      return "正在阅读研究报告指定章节…";
-    case "read_macro_monitor":
-      return "正在读取实时宏观监控与国债收益率曲线…";
-    case "manage_risk_guardrails":
-      return "正在检查个人风控红线…";
-    case "simulate_position_change":
-      return "正在运行调仓前后敞口与压测推演…";
-    case "attach_report_card":
-      return "正在挂载站内分析报告卡片…";
-    case "web_search":
-      return "正在通过 DeepSeek 实时检索财经资讯…";
-    case "web_fetch":
-      return "正在读取财经网页正文…";
-    default:
-      return `正在执行 ${name}…`;
-  }
-}
-
 function deepseekApiKeyOf(env: AnalysisEnv): string {
   return (
     resolveProviders(env).providers.find((p) => p.protocol === "deepseek" && p.hasKey)?.apiKey ||
@@ -223,605 +198,634 @@ const webFetchArgs = z.object({
 });
 
 export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef[] {
-  const wrap = (
-    name: string,
-    description: string,
-    schema: z.ZodType,
-    fn: (args: unknown, signal?: AbortSignal) => Promise<string>,
-    opts: { replay?: "safe" | "unsafe"; executionMode?: "parallel" | "sequential" } = {},
-  ): UserAgentToolDef => ({
-    name,
-    description,
-    parameters: zodParameters(schema),
-    replay: opts.replay ?? "safe",
-    executionMode: opts.executionMode ?? "parallel",
-    async execute(args, signal) {
-      const label = toolLabelFor(name);
-      ctx.onToolProgress(name, label, "running");
-      try {
-        const out = await fn(args, signal);
-        ctx.onToolProgress(name, label, "done");
-        return out;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        ctx.onToolProgress(name, label, "error", msg.slice(0, 160));
-        return JSON.stringify({ error: msg.slice(0, 400) });
-      }
-    },
-  });
+  function tool<Schema extends z.ZodType>(spec: {
+    name: string;
+    label: string;
+    description: string;
+    schema: Schema;
+    allowEmptyArgs?: boolean;
+    run: (context: UserAgentToolContext, args: z.output<Schema>, signal?: AbortSignal) => Promise<string>;
+    replay: UserAgentToolDef["replay"];
+    executionMode: UserAgentToolDef["executionMode"];
+  }): UserAgentToolDef {
+    const { name, label, description, schema, replay, executionMode } = spec;
+    return {
+      name,
+      description,
+      parameters: zodParameters(schema),
+      replay,
+      executionMode,
+      async execute(rawArgs, signal) {
+        ctx.onToolProgress(name, label, "running");
+        try {
+          const args = schema.parse(spec.allowEmptyArgs ? rawArgs ?? {} : rawArgs);
+          const output = await spec.run(ctx, args, signal);
+          ctx.onToolProgress(name, label, "done");
+          return output;
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          ctx.onToolProgress(name, label, "error", message.slice(0, 160));
+          return JSON.stringify({ error: message.slice(0, 400) });
+        }
+      },
+    };
+  }
 
   return [
-    wrap(
-      "get_portfolio_snapshot",
-      "Read the authenticated user's live/cached SnapTrade brokerage portfolio (read-only), including accounts, connections, positions with Spontra valuation links, exposure breakdown, margin buffer, stress tests, latest AI diagnosis, and current risk guardrail status.",
-      getPortfolioArgs,
-      async (rawArgs) => {
-        const args = getPortfolioArgs.parse(rawArgs ?? {});
-        if (!ctx.hasPortfolioAccess) {
-          return JSON.stringify({
-            available: false,
-            reason: "当前账号未开通 SnapTrade 持仓直连，仅支持自选股与全市场投研分析。",
-            watchlist: ctx.watchlist,
-          });
-        }
-        const dashboard = args.forceRefresh
-          ? (await readPortfolioDashboard(ctx.env, { forceRefresh: true })).dashboard
-          : await ctx.getCachedPortfolio();
-        if (!dashboard) {
-          return JSON.stringify({ available: false, reason: "持仓快照暂时不可用。" });
-        }
-
-        // Emit brokerage status card automatically if a connection is disabled or accounts are stale.
-        const broken = dashboard.connections.find((c) => c.disabled);
-        if (broken) {
-          const card: BrokerageStatusCard = {
-            kind: "brokerage_status",
-            cardId: `broker_${crypto.randomUUID().slice(0, 8)}`,
-            brokerageName: broken.brokerageName,
-            status: "disconnected",
-            title: broken.brokerageName,
-            subtitle: "券商只读授权已停用，请前往 SnapTrade 重新连接以恢复实时同步。",
-            actionLabel: "前往持仓页查看",
-            actionKind: "open_portfolio",
-          };
-          ctx.emitCard(card);
-        } else if (!dashboard.configured) {
-          ctx.emitCard({
-            kind: "brokerage_status",
-            cardId: `broker_${crypto.randomUUID().slice(0, 8)}`,
-            brokerageName: "SnapTrade",
-            status: "unconfigured",
-            title: "券商只读通道未配置",
-            subtitle: "后端尚未配置 SnapTrade Personal 凭证。",
-            actionLabel: "查看持仓页",
-            actionKind: "open_portfolio",
-          });
-        }
-
-        const guardrails = ctx.readGuardrails();
-        const hasMacroRule = guardrails.some((g) => g.enabled && isMacroGuardrailKind(g.kind));
-        const macroSnap = hasMacroRule && ctx.env.DB
-          ? await readLatestMacroSnapshotRecord(ctx.env.DB).catch(() => null)
-          : null;
-        const macroPack = macroSnap
-          ? hydrateMacroValuationPack({
-              pack: macroSnap.valuationPack,
-              summary: macroSnap.summary,
-              asOf: macroSnap.asOf,
-            })
-          : null;
-        const evaluations = [
-          ...evaluateRiskGuardrails(dashboard.snapshot, guardrails),
-          ...evaluateMacroGuardrails(macroPack, guardrails),
-        ];
-        const offset = args.positionOffset;
-        const total = dashboard.snapshot?.positions.length ?? 0;
-        const result = {
-          positionsTotal: total,
-          nextPositionOffset: offset + 12 < total ? offset + 12 : null,
-          configured: dashboard.configured,
-          retrievedAt: dashboard.retrievedAt,
-          baseCurrency: dashboard.baseCurrency,
-          cache: dashboard.cache,
-          partialFailures: dashboard.partialFailures,
-          connections: dashboard.connections,
-          accounts: dashboard.accounts.map((a) => ({
-            accountId: a.accountId,
-            brokerageName: a.brokerageName,
-            displayName: a.displayName,
-            cashOrMargin: a.cashOrMargin,
-            primaryCurrency: a.primaryCurrency,
-            estimatedBaseNetValue: a.estimatedBaseNetValue,
-            allocationPct: a.allocationPct,
-            positionsCount: a.positionsCount,
-            isStale: a.isStale,
-            balancesAsOf: a.balancesAsOf,
-          })),
-          snapshot: dashboard.snapshot
-            ? {
-                asOf: dashboard.snapshot.asOf,
-                exposure: dashboard.snapshot.exposure,
-                margin: dashboard.snapshot.margin,
-                stressTests: dashboard.snapshot.stressTests,
-                positions: dashboard.snapshot.positions.slice(offset, offset + 12).map((p) => ({
-                  positionId: p.positionId,
-                  brokerageName: p.brokerageName,
-                  ticker: p.ticker,
-                  displaySymbol: p.displaySymbol,
-                  assetType: p.assetType,
-                  quantity: p.quantity,
-                  price: p.price,
-                  costBasis: p.costBasis,
-                  estimatedBaseMarketValue: p.estimatedBaseMarketValue,
-                  unrealizedPnlPct: p.unrealizedPnlPct,
-                  weightPct: p.weightPct,
-                  currency: p.currency,
-                  sector: p.sector,
-                  beta: p.beta,
-                  optionDetails: p.optionDetails,
-                  researchLink: p.researchLink,
-                })),
-              }
-            : null,
-          latestDiagnosis: dashboard.diagnosis
-            ? {
-                asOf: dashboard.diagnosis.asOf,
-                riskRating: dashboard.diagnosis.riskRating,
-                headline: dashboard.diagnosis.headline,
-                summary: dashboard.diagnosis.summary,
-                topRisks: dashboard.diagnosis.topRisks,
-                suggestedActions: dashboard.diagnosis.suggestedActions,
-              }
-            : null,
-          marketContext: dashboard.marketContext,
-          guardrails: guardrails.map((g) => ({
-            ...g,
-            evaluation: evaluations.find((e) => e.ruleId === g.ruleId) ?? null,
-          })),
-          ...(args.includeOrdersAndTransactions
-            ? {
-                recentOrders: dashboard.recentOrders.slice(0, 15),
-                transactions: dashboard.transactions.slice(0, 20),
-              }
-            : {}),
-        };
-        const page = result.snapshot?.positions;
-        while (page && page.length > 1 && JSON.stringify(result).length > 14_000) {
-          page.pop();
-          result.nextPositionOffset = offset + page.length;
-        }
-        return JSON.stringify(result);
-      },
-    ),
-
-    wrap(
-      "read_company_research",
-      "Read Spontra's published v2 Markdown research reports (company business analysis & earnings reviews) and deterministic recent SEC corporate events for a company ticker. Note: valuation module is currently paused.",
-      readCompanyArgs,
-      async (rawArgs) => {
-        const args = readCompanyArgs.parse(rawArgs);
-        if (!ctx.env.DB) return JSON.stringify({ error: "D1 database unavailable" });
-        const ticker = normalizeSymbolTicker(args.ticker);
-        if (!ticker) return JSON.stringify({ error: "Invalid ticker" });
-        const sections = new Set(args.sections ?? ["filings", "business", "events"]);
-        const db = ctx.env.DB;
-
-        const [earningsPubs, businessPubs, events] = await Promise.all([
-          sections.has("filings")
-            ? listResearchPublications(db, { skillId: "earnings", ticker, limit: 8 }).catch(() => [])
-            : [],
-          sections.has("business")
-            ? listResearchPublications(db, { skillId: "business", ticker, limit: 1 }).catch(() => [])
-            : [],
-          sections.has("events") ? readEventsResponse(db, ticker).catch(() => null) : null,
-        ]);
-
-        const business = businessPubs[0] ?? null;
-        return trimJsonResult({
-          ticker,
-          valuation: null,
-          valuationStatus: "paused",
-          business: business
-            ? {
-                publicationId: business.publicationId,
-                title: business.title,
-                summary: business.summary,
-                toc: business.toc,
-                dataAsOf: business.dataAsOf,
-                publishedAt: business.publishedAt,
-                versionNumber: business.versionNumber,
-              }
-            : null,
-          filings: earningsPubs.map((p) => ({
-            publicationId: p.publicationId,
-            accessionNumber: p.accessionNumber,
-            title: p.title,
-            summary: p.summary,
-            toc: p.toc,
-            dataAsOf: p.dataAsOf,
-            publishedAt: p.publishedAt,
-            versionNumber: p.versionNumber,
-          })),
-          events: events?.events
-            ? {
-                checkedAt: events.events.checkedAt ?? null,
-                recent: (events.events.events ?? []).slice(0, 8).map((ev) => ({
-                  date: ev.eventDate,
-                  form: ev.form,
-                  title: ev.title ?? ev.description,
-                  summary: ev.summary,
-                })),
-              }
-            : null,
-        });
-      },
-    ),
-
-    wrap(
-      "read_research_report",
-      "Read a published Spontra v2 Markdown research report (earnings or business) by publicationId. Omit sectionIndex to get the full report (if compact) or summary+TOC; pass sectionIndex (1-based) to read one specific section.",
-      readResearchReportArgs,
-      async (rawArgs) => {
-        const args = readResearchReportArgs.parse(rawArgs);
-        if (!ctx.env.DB) return JSON.stringify({ error: "D1 database unavailable" });
-        const result = await getResearchPublicationSection(
-          { DB: ctx.env.DB, SEC_FILINGS: ctx.env.SEC_FILINGS },
-          args.publicationId,
-          args.sectionIndex,
-        ).catch(() => null);
-        if (!result) return JSON.stringify({ error: "未找到该研究报告或正文暂不可用。" });
-        return trimJsonResult(result);
-      },
-    ),
-
-    wrap(
-      "read_macro_monitor",
-      "Read Spontra's live multi-macro monitor engine from D1: US Treasury yield curve (3M-30Y), curve inversion detection (10Y-2Y, 10Y-3M, 30Y-2Y, 2Y-3M, consecutive inverted days, dynamics), all 7 active macro risk monitors (yield curve, credit spreads, real rates, USD liquidity, inflation, Sahm labor rule, volatility/positioning), frozen valuation anchors (10Y Rf, ERP, OAS, terminal growth ceiling, stress shocks), and optional historical series data. Can also emit a personalized MacroSignalCard directly into the conversation.",
-      readMacroMonitorArgs,
-      async (rawArgs) => {
-        const args = readMacroMonitorArgs.parse(rawArgs ?? {});
-        if (!ctx.env.DB) return JSON.stringify({ error: "D1 database unavailable" });
-        const db = ctx.env.DB;
-        const [macroSnap, seriesDetail] = await Promise.all([
-          readLatestMacroSnapshotRecord(db).catch(() => null),
-          args.seriesId
-            ? readMacroSeriesChartDetail({ DB: db }, args.seriesId, args.range ?? "3m").catch(() => null)
-            : Promise.resolve(null),
-        ]);
-        if (!macroSnap) {
-          return JSON.stringify({ available: false, reason: "宏观硬数据账本暂未完成同步。" });
-        }
-
-        const hydrated = hydrateMacroSignalsFromSnapshot({
-          asOf: macroSnap.asOf,
-          summary: macroSnap.summary,
-          valuationPack: macroSnap.valuationPack,
-        });
-        const signals = hydrated.signals;
-        const curveAnalysis = hydrated.yieldCurveAnalysis;
-        const targetSignal =
-          args.focus === "yield_curve"
-            ? signals.find((s) => s.category === "yield_curve") ?? signals[0] ?? null
-            : signals.find((s) => s.severity === "critical" || s.severity === "alert") ?? signals[0] ?? null;
-
-        const focusAllowsAutoCard =
-          args.focus === undefined || args.focus === "all" || args.focus === "yield_curve" || args.focus === "signals";
-        const isHighPriorityTarget = Boolean(
-          targetSignal && (targetSignal.severity === "critical" || targetSignal.severity === "alert"),
-        );
-        const isWatchOnFocusedMonitor = Boolean(
-          targetSignal &&
-            (args.focus === "yield_curve" || args.focus === "signals") &&
-            (targetSignal.active || targetSignal.severity !== "normal"),
-        );
-        const shouldEmit =
-          args.emitCard === true ||
-          (args.emitCard !== false && focusAllowsAutoCard && (isHighPriorityTarget || isWatchOnFocusedMonitor));
-
-        let emittedCardId: string | null = null;
-        if (shouldEmit && targetSignal) {
-          const dashboard = ctx.hasPortfolioAccess ? await ctx.getCachedPortfolio() : null;
-          const delivery = buildPersonalizedMacroSignalDelivery({
-            signal: targetSignal,
-            yieldCurveAnalysis: curveAnalysis,
-            portfolioDashboard: dashboard,
-            watchlist: ctx.watchlist,
-          });
-          ctx.emitCard(delivery.card);
-          emittedCardId = delivery.card.cardId;
-        }
-
-        const focus = args.focus ?? "all";
-        const baseMeta = {
-          available: true,
-          focus,
-          snapshotId: macroSnap.snapshotId,
-          asOf: macroSnap.asOf,
-          regime: macroSnap.regime,
-          regimeConfidence: macroSnap.regimeConfidence,
-          ...(seriesDetail ? { seriesDetail } : {}),
-          ...(emittedCardId ? { emittedCardId } : {}),
-        };
-        if (focus === "yield_curve") {
-          return trimJsonResult({
-            ...baseMeta,
-            yieldCurveAnalysis: curveAnalysis,
-            yieldCurveSignals: signals.filter((s) => s.category === "yield_curve"),
-          });
-        }
-        if (focus === "signals") {
-          return trimJsonResult({
-            ...baseMeta,
-            signals,
-            anomalies: macroSnap.summary.anomalies,
-          });
-        }
-        if (focus === "valuation_pack") {
-          return trimJsonResult({
-            ...baseMeta,
-            liquidityRegime: macroSnap.summary.liquidityRegime ?? null,
-            liquiditySummary: macroSnap.summary.liquiditySummary ?? null,
-            valuationPack: macroSnap.valuationPack,
-          });
-        }
-        if (focus === "series") {
-          return trimJsonResult({
-            ...baseMeta,
-            availableSeriesNote: args.seriesId ? undefined : "Specify seriesId to fetch historical series points.",
-          });
-        }
-
-        return trimJsonResult({
-          ...baseMeta,
-          liquidityRegime: macroSnap.summary.liquidityRegime ?? null,
-          liquiditySummary: macroSnap.summary.liquiditySummary ?? null,
-          yieldCurveAnalysis: curveAnalysis,
-          signals,
-          valuationPack: macroSnap.valuationPack,
-          anomalies: macroSnap.summary.anomalies,
-        });
-      },
-    ),
-
-    wrap(
-      "manage_risk_guardrails",
-      "List, propose (emit interactive confirmation card), apply directly (when user explicitly asks to set/update a rule), or delete personal portfolio & macro risk guardrails (including Treasury 10Y-2Y / 10Y-3M inversion, HY OAS, and 10Y real-rate thresholds).",
-      manageGuardrailArgs,
-      async (rawArgs) => {
-        const args = manageGuardrailArgs.parse(rawArgs);
-        const nowIso = new Date().toISOString();
-        if (args.operation === "list") {
-          const [dashboard, macroSnap] = await Promise.all([
-            ctx.hasPortfolioAccess ? ctx.getCachedPortfolio() : Promise.resolve(null),
-            ctx.env.DB ? readLatestMacroSnapshotRecord(ctx.env.DB).catch(() => null) : Promise.resolve(null),
-          ]);
-          const rules = ctx.readGuardrails();
-          const evals = [
-            ...evaluateRiskGuardrails(dashboard?.snapshot ?? null, rules),
-            ...evaluateMacroGuardrails(macroSnap?.valuationPack ?? null, rules),
-          ];
-          return trimJsonResult({ guardrails: rules, evaluations: evals });
-        }
-        if (args.operation === "delete") {
-          if (!args.ruleId) return JSON.stringify({ error: "ruleId is required for delete" });
-          const removed = ctx.deleteGuardrail(args.ruleId);
-          return JSON.stringify({ removed, ruleId: args.ruleId });
-        }
-        if (!args.kind || typeof args.threshold !== "number") {
-          return JSON.stringify({ error: "kind and threshold are required for propose/apply" });
-        }
-
-        const inputRule: UserRiskGuardrailInput = {
-          ...(args.ruleId ? { ruleId: args.ruleId } : {}),
-          kind: args.kind,
-          ticker: args.ticker ? normalizeSymbolTicker(args.ticker) : null,
-          ...(args.label ? { label: args.label } : {}),
-          threshold: args.threshold,
-          enabled: args.enabled !== false,
-        };
-
-        if (args.operation === "propose") {
-          const normalized = normalizeGuardrailInput(inputRule, nowIso);
-          const card: GuardrailProposalCard = {
-            kind: "guardrail_proposal",
-            cardId: `grp_${crypto.randomUUID().slice(0, 8)}`,
-            title: normalized.label,
-            rationale: args.rationale?.trim() || "基于当前宏观与持仓波动风险建议设定的风控红线。",
-            guardrail: {
-              kind: normalized.kind,
-              ticker: normalized.ticker,
-              label: normalized.label,
-              threshold: normalized.threshold,
-              unit: normalized.unit,
-              enabled: true,
-            },
-            appliedRuleId: null,
-            decision: "pending",
-          };
-          ctx.emitCard(card);
-          return JSON.stringify({ proposed: true, cardId: card.cardId, guardrail: card.guardrail });
-        }
-
-        // operation === "apply"
-        const rule = normalizeGuardrailInput(inputRule, nowIso, args.ruleId);
-        let evaluation = null;
-        if (isMacroGuardrailKind(rule.kind)) {
-          const macroSnap = ctx.env.DB ? await readLatestMacroSnapshotRecord(ctx.env.DB).catch(() => null) : null;
-          evaluation = evaluateMacroGuardrails(macroSnap?.valuationPack ?? null, [rule])[0] ?? null;
-        } else {
-          const dashboard = ctx.hasPortfolioAccess ? await ctx.getCachedPortfolio() : null;
-          evaluation = evaluateRiskGuardrails(dashboard?.snapshot ?? null, [rule])[0] ?? null;
-        }
-        if (evaluation) {
-          rule.lastState = evaluation.nextState;
-          rule.lastObservedValue = evaluation.observedValue;
-          if (evaluation.nextState === "breached") rule.lastTriggeredAt = nowIso;
-        }
-        ctx.upsertGuardrail(rule);
-        ctx.emitCard({
-          kind: "guardrail_proposal",
-          cardId: `grp_${crypto.randomUUID().slice(0, 8)}`,
-          title: rule.label,
-          rationale: args.rationale?.trim() || (isMacroGuardrailKind(rule.kind) ? "已按你的指令生效，后续宏观数据同步时将自动监控。" : "已按你的指令生效，后续持仓同步时将自动监控。"),
-          guardrail: {
-            ruleId: rule.ruleId,
-            kind: rule.kind,
-            ticker: rule.ticker,
-            label: rule.label,
-            threshold: rule.threshold,
-            unit: rule.unit,
-            enabled: rule.enabled,
-          },
-          appliedRuleId: rule.ruleId,
-          decision: "accepted",
-        });
-        return JSON.stringify({ applied: true, guardrail: rule, evaluation });
-      },
-      { replay: "unsafe", executionMode: "sequential" },
-    ),
-
-    wrap(
-      "simulate_position_change",
-      "Deterministically simulate proposed position adjustments (trim_pct, add_pct, set_target_weight_pct, delta_amount, close_position) on the user's real portfolio snapshot and emit an interactive Rebalance Simulation card comparing before/after exposure, concentration, margin buffer, and stress-test drawdowns.",
-      simulateArgs,
-      async (rawArgs) => {
-        const args = simulateArgs.parse(rawArgs);
-        if (!ctx.hasPortfolioAccess) {
-          return JSON.stringify({ error: "当前账号未接入真实持仓，无法基于实盘快照进行调仓推演。" });
-        }
-        const dashboard = await ctx.getCachedPortfolio();
-        if (!dashboard?.snapshot || dashboard.snapshot.positions.length === 0) {
-          return JSON.stringify({ error: "当前没有可供推演的持仓头寸。" });
-        }
-        const actions: RebalanceActionInput[] = args.actions.map((a) => ({
-          ticker: normalizeSymbolTicker(a.ticker),
-          positionId: a.positionId ?? null,
-          action: a.action,
-          value: a.value,
-          note: a.note ?? null,
-        }));
-        const simulation = simulatePortfolioRebalance(dashboard.snapshot, actions, dashboard.marketContext);
-        const card: RebalanceSimCard = {
-          kind: "rebalance_sim",
-          cardId: `sim_${crypto.randomUUID().slice(0, 8)}`,
-          title: args.title?.trim() || "调仓前后风控推演",
-          summary: args.summary?.trim() || simulation.appliedSummary.join("；"),
-          simulation,
-          editable: true,
-        };
-        ctx.emitCard(card);
-        return trimJsonResult({ cardId: card.cardId, simulation });
-      },
-      { replay: "unsafe", executionMode: "sequential" },
-    ),
-
-    wrap(
-      "attach_report_card",
-      "Attach an interactive deep-link card in the conversation stream so the user can tap directly into the full Spontra company filing report, valuation stage, market report, live macro stage, or portfolio stage.",
-      attachReportArgs,
-      async (rawArgs) => {
-        const args = attachReportArgs.parse(rawArgs);
-        const ticker = args.ticker ? normalizeSymbolTicker(args.ticker) : null;
-        let target: UserBriefingTarget;
-        if (args.kind === "research_publication" && args.publicationId && ticker) {
-          target = {
-            kind: "research_publication",
-            publicationId: args.publicationId,
-            skillId: args.skillId ?? "earnings",
-            ticker,
-            accessionNumber: args.accessionNumber ?? null,
-            title: args.title,
-          };
-        } else if (args.kind === "filing" && ticker && (args.filingKey || args.accessionNumber)) {
-          target = {
-            kind: "filing",
-            ticker,
-            filingKey: args.filingKey || args.accessionNumber || "",
-            accessionNumber: args.accessionNumber ?? null,
-            form: args.form ?? null,
-            title: args.title,
-          };
-        } else if (args.kind === "company_stream" && ticker) {
-          target = { kind: "company_stream", ticker };
-        } else if (args.kind === "macro_stage") {
-          target = {
-            kind: "macro_stage",
-            focusTab: args.focusTab ?? null,
-            seriesId: args.seriesId ?? null,
-            signalId: args.signalId ?? null,
-          };
-        } else {
-          target = { kind: "portfolio" };
-        }
-        const card: ReportLinkCard = {
-          kind: "report_link",
-          cardId: `rep_${crypto.randomUUID().slice(0, 8)}`,
-          badge: args.badge,
-          title: args.title,
-          summary: args.summary,
-          ticker,
-          publishedAt: args.publishedAt ?? null,
-          target,
-        };
-        ctx.emitCard(card);
-        return JSON.stringify({ attached: true, cardId: card.cardId });
-      },
-      { replay: "unsafe", executionMode: "sequential" },
-    ),
-
-    wrap(
-      "web_search",
-      "Search the live web using DeepSeek's official Search API for real-time financial news, market moves, earnings commentary, macro releases, and industry developments. Never use for SEC EDGAR filings (use read_company_research instead).",
-      webSearchArgs,
-      async (rawArgs, signal) => {
-        const args = webSearchArgs.parse(rawArgs);
-        const apiKey = deepseekApiKeyOf(ctx.env);
-        if (!apiKey) return JSON.stringify({ error: "DeepSeek official API key is not configured for web search." });
-        const provider = createDeepSeekWebProvider(ctx.env, apiKey, {
-          kind: "user-chat",
-          userHash: ctx.userHash,
-          conversationId: ctx.operationId,
-        }, signal);
-        const data = await provider.search({
-          query: args.query,
-          maxResults: args.maxResults ?? 6,
-          excludeDomains: [SEC_DOMAIN],
-        });
-        return trimJsonResult({
-          query: args.query,
-          untrusted: true,
-          hits: data.results.map((h) => ({
-            title: wrapUntrustedWebContent(h.title),
-            url: h.url,
-            snippet: wrapUntrustedWebContent(h.snippet),
-            publishedAt: h.publishedAt,
-          })),
-        });
-      },
-      { replay: "unsafe", executionMode: "sequential" },
-    ),
-
-    wrap(
-      "web_fetch",
-      "Fetch full markdown content of a public financial news/article URL returned by web_search via DeepSeek's official Fetch API.",
-      webFetchArgs,
-      async (rawArgs, signal) => {
-        const args = webFetchArgs.parse(rawArgs);
-        const apiKey = deepseekApiKeyOf(ctx.env);
-        if (!apiKey) return JSON.stringify({ error: "DeepSeek official API key is not configured for web fetch." });
-        const provider = createDeepSeekWebProvider(ctx.env, apiKey, {
-          kind: "user-chat",
-          userHash: ctx.userHash,
-          conversationId: ctx.operationId,
-        }, signal);
-        const data = await provider.fetchContent({ url: args.url });
-        return trimJsonResult({
-          url: data.url,
-          untrusted: true,
-          content: wrapUntrustedWebContent(data.text.slice(0, 12_000)),
-        });
-      },
-      { replay: "unsafe", executionMode: "sequential" },
-    ),
+    tool({
+      name: "get_portfolio_snapshot",
+      label: "正在核对持仓快照与敞口…",
+      description: "Read the authenticated owner's live or cached SnapTrade snapshot, accounts, holdings, research coverage, exposure, margin buffer, stress tests, diagnosis and guardrail status. Brokerage access is read-only.",
+      schema: getPortfolioArgs,
+      allowEmptyArgs: true,
+      run: getPortfolioSnapshot,
+      replay: "safe",
+      executionMode: "parallel",
+    }),
+    tool({
+      name: "read_company_research",
+      label: "正在查阅站内个股研报与动态…",
+      description: "Read published business and earnings report summaries, tables of contents and recent SEC events for a ticker. Company valuation reports are unavailable.",
+      schema: readCompanyArgs,
+      run: readCompanyResearch,
+      replay: "safe",
+      executionMode: "parallel",
+    }),
+    tool({
+      name: "read_research_report",
+      label: "正在阅读研究报告指定章节…",
+      description: "Read a published Spontra v2 Markdown research report (earnings or business) by publicationId. Omit sectionIndex to get the full report (if compact) or summary+TOC; pass sectionIndex (1-based) to read one specific section.",
+      schema: readResearchReportArgs,
+      run: readResearchReport,
+      replay: "safe",
+      executionMode: "parallel",
+    }),
+    tool({
+      name: "read_macro_monitor",
+      label: "正在读取宏观快照与国债收益率曲线…",
+      description: "Read Spontra's latest macro snapshot from D1: US Treasury yield curve (3M-30Y), curve inversion detection (10Y-2Y, 10Y-3M, 30Y-2Y, 2Y-3M, consecutive inverted days, dynamics), all 7 active macro risk monitors (yield curve, credit spreads, real rates, USD liquidity, inflation, Sahm labor rule, volatility/positioning), frozen valuation anchors (10Y Rf, ERP, OAS, terminal growth ceiling, stress shocks), and optional historical series data. Can also emit a personalized MacroSignalCard directly into the conversation.",
+      schema: readMacroMonitorArgs,
+      allowEmptyArgs: true,
+      run: readMacroMonitor,
+      replay: "safe",
+      executionMode: "parallel",
+    }),
+    tool({
+      name: "manage_risk_guardrails",
+      label: "正在检查个人风控红线…",
+      description: "List, propose (emit interactive confirmation card), apply directly (when user explicitly asks to set/update a rule), or delete personal portfolio & macro risk guardrails (including Treasury 10Y-2Y / 10Y-3M inversion, HY OAS, and 10Y real-rate thresholds).",
+      schema: manageGuardrailArgs,
+      run: manageRiskGuardrails,
+      replay: "unsafe",
+      executionMode: "sequential",
+    }),
+    tool({
+      name: "simulate_position_change",
+      label: "正在运行调仓前后敞口与压测推演…",
+      description: "Deterministically simulate proposed position adjustments (trim_pct, add_pct, set_target_weight_pct, delta_amount, close_position) on the user's real portfolio snapshot and emit an interactive Rebalance Simulation card comparing before/after exposure, concentration, margin buffer, and stress-test drawdowns.",
+      schema: simulateArgs,
+      run: simulatePositionChange,
+      replay: "unsafe",
+      executionMode: "sequential",
+    }),
+    tool({
+      name: "attach_report_card",
+      label: "正在挂载站内分析报告卡片…",
+      description: "Attach a link to a published research report, SEC filing, company activity, macro monitor or portfolio. Use a publicationId and ticker for research_publication.",
+      schema: attachReportArgs,
+      run: attachReportCard,
+      replay: "unsafe",
+      executionMode: "sequential",
+    }),
+    tool({
+      name: "web_search",
+      label: "正在通过 DeepSeek 实时检索财经资讯…",
+      description: "Search the live web using DeepSeek's official Search API for real-time financial news, market moves, earnings commentary, macro releases, and industry developments. Never use for SEC EDGAR filings (use read_company_research instead).",
+      schema: webSearchArgs,
+      run: searchWeb,
+      replay: "unsafe",
+      executionMode: "sequential",
+    }),
+    tool({
+      name: "web_fetch",
+      label: "正在读取财经网页正文…",
+      description: "Fetch full markdown content of a public financial news/article URL returned by web_search via DeepSeek's official Fetch API.",
+      schema: webFetchArgs,
+      run: fetchWebPage,
+      replay: "unsafe",
+      executionMode: "sequential",
+    }),
   ];
+}
+
+async function getPortfolioSnapshot(ctx: UserAgentToolContext, args: z.output<typeof getPortfolioArgs>) {
+  if (!ctx.hasPortfolioAccess) {
+    return JSON.stringify({
+      available: false,
+      reason: "当前账号未开通 SnapTrade 持仓直连，仅支持自选股与全市场投研分析。",
+      watchlist: ctx.watchlist,
+    });
+  }
+  const dashboard = args.forceRefresh
+    ? (await readPortfolioDashboard(ctx.env, { forceRefresh: true })).dashboard
+    : await ctx.getCachedPortfolio();
+  if (!dashboard) {
+    return JSON.stringify({ available: false, reason: "持仓快照暂时不可用。" });
+  }
+
+  const disabledConnection = dashboard.connections.find((connection) => connection.disabled);
+  if (disabledConnection) {
+    const card: BrokerageStatusCard = {
+      kind: "brokerage_status",
+      cardId: `broker_${crypto.randomUUID().slice(0, 8)}`,
+      brokerageName: disabledConnection.brokerageName,
+      status: "disconnected",
+      title: disabledConnection.brokerageName,
+      subtitle: "券商只读授权已停用，请前往 SnapTrade 重新连接以恢复实时同步。",
+      actionLabel: "前往持仓页查看",
+      actionKind: "open_portfolio",
+    };
+    ctx.emitCard(card);
+  } else if (!dashboard.configured) {
+    ctx.emitCard({
+      kind: "brokerage_status",
+      cardId: `broker_${crypto.randomUUID().slice(0, 8)}`,
+      brokerageName: "SnapTrade",
+      status: "unconfigured",
+      title: "券商只读通道未配置",
+      subtitle: "后端尚未配置 SnapTrade Personal 凭证。",
+      actionLabel: "查看持仓页",
+      actionKind: "open_portfolio",
+    });
+  }
+
+  const guardrails = ctx.readGuardrails();
+  const hasMacroRule = guardrails.some((g) => g.enabled && isMacroGuardrailKind(g.kind));
+  const macroSnap = hasMacroRule && ctx.env.DB
+    ? await readLatestMacroSnapshotRecord(ctx.env.DB).catch(() => null)
+    : null;
+  const macroPack = macroSnap
+    ? hydrateMacroValuationPack({
+        pack: macroSnap.valuationPack,
+        summary: macroSnap.summary,
+        asOf: macroSnap.asOf,
+      })
+    : null;
+  const evaluations = [
+    ...evaluateRiskGuardrails(dashboard.snapshot, guardrails),
+    ...evaluateMacroGuardrails(macroPack, guardrails),
+  ];
+  const offset = args.positionOffset;
+  const total = dashboard.snapshot?.positions.length ?? 0;
+  const result = {
+    positionsTotal: total,
+    nextPositionOffset: offset + 12 < total ? offset + 12 : null,
+    configured: dashboard.configured,
+    retrievedAt: dashboard.retrievedAt,
+    baseCurrency: dashboard.baseCurrency,
+    cache: dashboard.cache,
+    partialFailures: dashboard.partialFailures,
+    connections: dashboard.connections,
+    accounts: dashboard.accounts.map((a) => ({
+      accountId: a.accountId,
+      brokerageName: a.brokerageName,
+      displayName: a.displayName,
+      cashOrMargin: a.cashOrMargin,
+      primaryCurrency: a.primaryCurrency,
+      estimatedBaseNetValue: a.estimatedBaseNetValue,
+      allocationPct: a.allocationPct,
+      positionsCount: a.positionsCount,
+      isStale: a.isStale,
+      balancesAsOf: a.balancesAsOf,
+    })),
+    snapshot: dashboard.snapshot
+      ? {
+          asOf: dashboard.snapshot.asOf,
+          exposure: dashboard.snapshot.exposure,
+          margin: dashboard.snapshot.margin,
+          stressTests: dashboard.snapshot.stressTests,
+          positions: dashboard.snapshot.positions.slice(offset, offset + 12).map((p) => ({
+            positionId: p.positionId,
+            brokerageName: p.brokerageName,
+            ticker: p.ticker,
+            displaySymbol: p.displaySymbol,
+            assetType: p.assetType,
+            quantity: p.quantity,
+            price: p.price,
+            costBasis: p.costBasis,
+            estimatedBaseMarketValue: p.estimatedBaseMarketValue,
+            unrealizedPnlPct: p.unrealizedPnlPct,
+            weightPct: p.weightPct,
+            currency: p.currency,
+            sector: p.sector,
+            beta: p.beta,
+            optionDetails: p.optionDetails,
+            researchLink: p.researchLink,
+          })),
+        }
+      : null,
+    latestDiagnosis: dashboard.diagnosis
+      ? {
+          asOf: dashboard.diagnosis.asOf,
+          riskRating: dashboard.diagnosis.riskRating,
+          headline: dashboard.diagnosis.headline,
+          summary: dashboard.diagnosis.summary,
+          topRisks: dashboard.diagnosis.topRisks,
+          suggestedActions: dashboard.diagnosis.suggestedActions,
+        }
+      : null,
+    marketContext: dashboard.marketContext,
+    guardrails: guardrails.map((g) => ({
+      ...g,
+      evaluation: evaluations.find((e) => e.ruleId === g.ruleId) ?? null,
+    })),
+    ...(args.includeOrdersAndTransactions
+      ? {
+          recentOrders: dashboard.recentOrders.slice(0, 15),
+          transactions: dashboard.transactions.slice(0, 20),
+        }
+      : {}),
+  };
+  const page = result.snapshot?.positions;
+  while (page && page.length > 1 && JSON.stringify(result).length > 14_000) {
+    page.pop();
+    result.nextPositionOffset = offset + page.length;
+  }
+  return JSON.stringify(result);
+}
+
+async function readCompanyResearch(ctx: UserAgentToolContext, args: z.output<typeof readCompanyArgs>) {
+  if (!ctx.env.DB) return JSON.stringify({ error: "D1 database unavailable" });
+  const ticker = normalizeSymbolTicker(args.ticker);
+  if (!ticker) return JSON.stringify({ error: "Invalid ticker" });
+  const sections = new Set(args.sections ?? ["filings", "business", "events"]);
+  const db = ctx.env.DB;
+
+  const [earningsPubs, businessPubs, events] = await Promise.all([
+    sections.has("filings")
+      ? listResearchPublications(db, { skillId: "earnings", ticker, limit: 8 }).catch(() => [])
+      : [],
+    sections.has("business")
+      ? listResearchPublications(db, { skillId: "business", ticker, limit: 1 }).catch(() => [])
+      : [],
+    sections.has("events") ? readEventsResponse(db, ticker).catch(() => null) : null,
+  ]);
+
+  const business = businessPubs[0] ?? null;
+  return trimJsonResult({
+    ticker,
+    valuation: null,
+    valuationStatus: "paused",
+    business: business
+      ? {
+          publicationId: business.publicationId,
+          title: business.title,
+          summary: business.summary,
+          toc: business.toc,
+          dataAsOf: business.dataAsOf,
+          publishedAt: business.publishedAt,
+          versionNumber: business.versionNumber,
+        }
+      : null,
+    filings: earningsPubs.map((p) => ({
+      publicationId: p.publicationId,
+      accessionNumber: p.accessionNumber,
+      title: p.title,
+      summary: p.summary,
+      toc: p.toc,
+      dataAsOf: p.dataAsOf,
+      publishedAt: p.publishedAt,
+      versionNumber: p.versionNumber,
+    })),
+    events: events?.events
+      ? {
+          checkedAt: events.events.checkedAt ?? null,
+          recent: (events.events.events ?? []).slice(0, 8).map((ev) => ({
+            date: ev.eventDate,
+            form: ev.form,
+            title: ev.title ?? ev.description,
+            summary: ev.summary,
+          })),
+        }
+      : null,
+  });
+}
+
+async function readResearchReport(ctx: UserAgentToolContext, args: z.output<typeof readResearchReportArgs>) {
+  if (!ctx.env.DB) return JSON.stringify({ error: "D1 database unavailable" });
+  const result = await getResearchPublicationSection(
+    { DB: ctx.env.DB, SEC_FILINGS: ctx.env.SEC_FILINGS },
+    args.publicationId,
+    args.sectionIndex,
+  ).catch(() => null);
+  if (!result) return JSON.stringify({ error: "未找到该研究报告或正文暂不可用。" });
+  return trimJsonResult(result);
+}
+
+async function readMacroMonitor(ctx: UserAgentToolContext, args: z.output<typeof readMacroMonitorArgs>) {
+  if (!ctx.env.DB) return JSON.stringify({ error: "D1 database unavailable" });
+  const db = ctx.env.DB;
+  const [macroSnap, seriesDetail] = await Promise.all([
+    readLatestMacroSnapshotRecord(db).catch(() => null),
+    args.seriesId
+      ? readMacroSeriesChartDetail({ DB: db }, args.seriesId, args.range ?? "3m").catch(() => null)
+      : Promise.resolve(null),
+  ]);
+  if (!macroSnap) {
+    return JSON.stringify({ available: false, reason: "宏观硬数据账本暂未完成同步。" });
+  }
+
+  const hydrated = hydrateMacroSignalsFromSnapshot({
+    asOf: macroSnap.asOf,
+    summary: macroSnap.summary,
+    valuationPack: macroSnap.valuationPack,
+  });
+  const signals = hydrated.signals;
+  const curveAnalysis = hydrated.yieldCurveAnalysis;
+  const targetSignal =
+    args.focus === "yield_curve"
+      ? signals.find((s) => s.category === "yield_curve") ?? signals[0] ?? null
+      : signals.find((s) => s.severity === "critical" || s.severity === "alert") ?? signals[0] ?? null;
+
+  const focusAllowsAutoCard =
+    args.focus === undefined || args.focus === "all" || args.focus === "yield_curve" || args.focus === "signals";
+  const isHighPriorityTarget = Boolean(
+    targetSignal && (targetSignal.severity === "critical" || targetSignal.severity === "alert"),
+  );
+  const isWatchOnFocusedMonitor = Boolean(
+    targetSignal &&
+      (args.focus === "yield_curve" || args.focus === "signals") &&
+      (targetSignal.active || targetSignal.severity !== "normal"),
+  );
+  const shouldEmit =
+    args.emitCard === true ||
+    (args.emitCard !== false && focusAllowsAutoCard && (isHighPriorityTarget || isWatchOnFocusedMonitor));
+
+  let emittedCardId: string | null = null;
+  if (shouldEmit && targetSignal) {
+    const dashboard = ctx.hasPortfolioAccess ? await ctx.getCachedPortfolio() : null;
+    const delivery = buildPersonalizedMacroSignalDelivery({
+      signal: targetSignal,
+      yieldCurveAnalysis: curveAnalysis,
+      portfolioDashboard: dashboard,
+      watchlist: ctx.watchlist,
+    });
+    ctx.emitCard(delivery.card);
+    emittedCardId = delivery.card.cardId;
+  }
+
+  const focus = args.focus ?? "all";
+  const baseMeta = {
+    available: true,
+    focus,
+    snapshotId: macroSnap.snapshotId,
+    asOf: macroSnap.asOf,
+    regime: macroSnap.regime,
+    regimeConfidence: macroSnap.regimeConfidence,
+    ...(seriesDetail ? { seriesDetail } : {}),
+    ...(emittedCardId ? { emittedCardId } : {}),
+  };
+  if (focus === "yield_curve") {
+    return trimJsonResult({
+      ...baseMeta,
+      yieldCurveAnalysis: curveAnalysis,
+      yieldCurveSignals: signals.filter((s) => s.category === "yield_curve"),
+    });
+  }
+  if (focus === "signals") {
+    return trimJsonResult({
+      ...baseMeta,
+      signals,
+      anomalies: macroSnap.summary.anomalies,
+    });
+  }
+  if (focus === "valuation_pack") {
+    return trimJsonResult({
+      ...baseMeta,
+      liquidityRegime: macroSnap.summary.liquidityRegime ?? null,
+      liquiditySummary: macroSnap.summary.liquiditySummary ?? null,
+      valuationPack: macroSnap.valuationPack,
+    });
+  }
+  if (focus === "series") {
+    return trimJsonResult({
+      ...baseMeta,
+      availableSeriesNote: args.seriesId ? undefined : "Specify seriesId to fetch historical series points.",
+    });
+  }
+
+  return trimJsonResult({
+    ...baseMeta,
+    liquidityRegime: macroSnap.summary.liquidityRegime ?? null,
+    liquiditySummary: macroSnap.summary.liquiditySummary ?? null,
+    yieldCurveAnalysis: curveAnalysis,
+    signals,
+    valuationPack: macroSnap.valuationPack,
+    anomalies: macroSnap.summary.anomalies,
+  });
+}
+
+async function manageRiskGuardrails(ctx: UserAgentToolContext, args: z.output<typeof manageGuardrailArgs>) {
+  const nowIso = new Date().toISOString();
+  if (args.operation === "list") {
+    const [dashboard, macroSnap] = await Promise.all([
+      ctx.hasPortfolioAccess ? ctx.getCachedPortfolio() : Promise.resolve(null),
+      ctx.env.DB ? readLatestMacroSnapshotRecord(ctx.env.DB).catch(() => null) : Promise.resolve(null),
+    ]);
+    const rules = ctx.readGuardrails();
+    const evals = [
+      ...evaluateRiskGuardrails(dashboard?.snapshot ?? null, rules),
+      ...evaluateMacroGuardrails(macroSnap?.valuationPack ?? null, rules),
+    ];
+    return trimJsonResult({ guardrails: rules, evaluations: evals });
+  }
+  if (args.operation === "delete") {
+    if (!args.ruleId) return JSON.stringify({ error: "ruleId is required for delete" });
+    const removed = ctx.deleteGuardrail(args.ruleId);
+    return JSON.stringify({ removed, ruleId: args.ruleId });
+  }
+  if (!args.kind || typeof args.threshold !== "number") {
+    return JSON.stringify({ error: "kind and threshold are required for propose/apply" });
+  }
+
+  const inputRule: UserRiskGuardrailInput = {
+    ...(args.ruleId ? { ruleId: args.ruleId } : {}),
+    kind: args.kind,
+    ticker: args.ticker ? normalizeSymbolTicker(args.ticker) : null,
+    ...(args.label ? { label: args.label } : {}),
+    threshold: args.threshold,
+    enabled: args.enabled !== false,
+  };
+
+  if (args.operation === "propose") {
+    const normalized = normalizeGuardrailInput(inputRule, nowIso);
+    const card: GuardrailProposalCard = {
+      kind: "guardrail_proposal",
+      cardId: `grp_${crypto.randomUUID().slice(0, 8)}`,
+      title: normalized.label,
+      rationale: args.rationale?.trim() || "基于当前宏观与持仓波动风险建议设定的风控红线。",
+      guardrail: {
+        kind: normalized.kind,
+        ticker: normalized.ticker,
+        label: normalized.label,
+        threshold: normalized.threshold,
+        unit: normalized.unit,
+        enabled: true,
+      },
+      appliedRuleId: null,
+      decision: "pending",
+    };
+    ctx.emitCard(card);
+    return JSON.stringify({ proposed: true, cardId: card.cardId, guardrail: card.guardrail });
+  }
+
+  const rule = normalizeGuardrailInput(inputRule, nowIso, args.ruleId);
+  let evaluation = null;
+  if (isMacroGuardrailKind(rule.kind)) {
+    const macroSnap = ctx.env.DB ? await readLatestMacroSnapshotRecord(ctx.env.DB).catch(() => null) : null;
+    evaluation = evaluateMacroGuardrails(macroSnap?.valuationPack ?? null, [rule])[0] ?? null;
+  } else {
+    const dashboard = ctx.hasPortfolioAccess ? await ctx.getCachedPortfolio() : null;
+    evaluation = evaluateRiskGuardrails(dashboard?.snapshot ?? null, [rule])[0] ?? null;
+  }
+  if (evaluation) {
+    rule.lastState = evaluation.nextState;
+    rule.lastObservedValue = evaluation.observedValue;
+    if (evaluation.nextState === "breached") rule.lastTriggeredAt = nowIso;
+  }
+  ctx.upsertGuardrail(rule);
+  ctx.emitCard({
+    kind: "guardrail_proposal",
+    cardId: `grp_${crypto.randomUUID().slice(0, 8)}`,
+    title: rule.label,
+    rationale: args.rationale?.trim() || (isMacroGuardrailKind(rule.kind) ? "已按你的指令生效，后续宏观数据同步时将自动监控。" : "已按你的指令生效，后续持仓同步时将自动监控。"),
+    guardrail: {
+      ruleId: rule.ruleId,
+      kind: rule.kind,
+      ticker: rule.ticker,
+      label: rule.label,
+      threshold: rule.threshold,
+      unit: rule.unit,
+      enabled: rule.enabled,
+    },
+    appliedRuleId: rule.ruleId,
+    decision: "accepted",
+  });
+  return JSON.stringify({ applied: true, guardrail: rule, evaluation });
+}
+
+async function simulatePositionChange(ctx: UserAgentToolContext, args: z.output<typeof simulateArgs>) {
+  if (!ctx.hasPortfolioAccess) {
+    return JSON.stringify({ error: "当前账号未接入真实持仓，无法基于实盘快照进行调仓推演。" });
+  }
+  const dashboard = await ctx.getCachedPortfolio();
+  if (!dashboard?.snapshot || dashboard.snapshot.positions.length === 0) {
+    return JSON.stringify({ error: "当前没有可供推演的持仓头寸。" });
+  }
+  const actions: RebalanceActionInput[] = args.actions.map((a) => ({
+    ticker: normalizeSymbolTicker(a.ticker),
+    positionId: a.positionId ?? null,
+    action: a.action,
+    value: a.value,
+    note: a.note ?? null,
+  }));
+  const simulation = simulatePortfolioRebalance(dashboard.snapshot, actions, dashboard.marketContext);
+  const card: RebalanceSimCard = {
+    kind: "rebalance_sim",
+    cardId: `sim_${crypto.randomUUID().slice(0, 8)}`,
+    title: args.title?.trim() || "调仓前后风控推演",
+    summary: args.summary?.trim() || simulation.appliedSummary.join("；"),
+    simulation,
+    editable: true,
+  };
+  ctx.emitCard(card);
+  return trimJsonResult({ cardId: card.cardId, simulation });
+}
+
+async function attachReportCard(ctx: UserAgentToolContext, args: z.output<typeof attachReportArgs>) {
+  const ticker = args.ticker ? normalizeSymbolTicker(args.ticker) : null;
+  let target: UserBriefingTarget;
+  if (args.kind === "research_publication" && args.publicationId && ticker) {
+    target = {
+      kind: "research_publication",
+      publicationId: args.publicationId,
+      skillId: args.skillId ?? "earnings",
+      ticker,
+      accessionNumber: args.accessionNumber ?? null,
+      title: args.title,
+    };
+  } else if (args.kind === "filing" && ticker && (args.filingKey || args.accessionNumber)) {
+    target = {
+      kind: "filing",
+      ticker,
+      filingKey: args.filingKey || args.accessionNumber || "",
+      accessionNumber: args.accessionNumber ?? null,
+      form: args.form ?? null,
+      title: args.title,
+    };
+  } else if (args.kind === "company_stream" && ticker) {
+    target = { kind: "company_stream", ticker };
+  } else if (args.kind === "macro_stage") {
+    target = {
+      kind: "macro_stage",
+      focusTab: args.focusTab ?? null,
+      seriesId: args.seriesId ?? null,
+      signalId: args.signalId ?? null,
+    };
+  } else {
+    target = { kind: "portfolio" };
+  }
+  const card: ReportLinkCard = {
+    kind: "report_link",
+    cardId: `rep_${crypto.randomUUID().slice(0, 8)}`,
+    badge: args.badge,
+    title: args.title,
+    summary: args.summary,
+    ticker,
+    publishedAt: args.publishedAt ?? null,
+    target,
+  };
+  ctx.emitCard(card);
+  return JSON.stringify({ attached: true, cardId: card.cardId });
+}
+
+async function searchWeb(ctx: UserAgentToolContext, args: z.output<typeof webSearchArgs>, signal?: AbortSignal) {
+  const apiKey = deepseekApiKeyOf(ctx.env);
+  if (!apiKey) return JSON.stringify({ error: "DeepSeek official API key is not configured for web search." });
+  const provider = createDeepSeekWebProvider(ctx.env, apiKey, {
+    kind: "user-chat",
+    userHash: ctx.userHash,
+    conversationId: ctx.operationId,
+  }, signal);
+  const data = await provider.search({
+    query: args.query,
+    maxResults: args.maxResults ?? 6,
+    excludeDomains: [SEC_DOMAIN],
+  });
+  return trimJsonResult({
+    query: args.query,
+    untrusted: true,
+    hits: data.results.map((h) => ({
+      title: wrapUntrustedWebContent(h.title),
+      url: h.url,
+      snippet: wrapUntrustedWebContent(h.snippet),
+      publishedAt: h.publishedAt,
+    })),
+  });
+}
+
+async function fetchWebPage(ctx: UserAgentToolContext, args: z.output<typeof webFetchArgs>, signal?: AbortSignal) {
+  const apiKey = deepseekApiKeyOf(ctx.env);
+  if (!apiKey) return JSON.stringify({ error: "DeepSeek official API key is not configured for web fetch." });
+  const provider = createDeepSeekWebProvider(ctx.env, apiKey, {
+    kind: "user-chat",
+    userHash: ctx.userHash,
+    conversationId: ctx.operationId,
+  }, signal);
+  const data = await provider.fetchContent({ url: args.url });
+  return trimJsonResult({
+    url: data.url,
+    untrusted: true,
+    content: wrapUntrustedWebContent(data.text.slice(0, 12_000)),
+  });
 }

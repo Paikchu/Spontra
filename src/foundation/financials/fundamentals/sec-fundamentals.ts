@@ -19,7 +19,6 @@ export type FundamentalQuery = {
 
 export const secFundamentalsKey = (ticker: string) => `sec:fundamentals:${ticker}`;
 
-// Do not equate SEC total debt / diluted weighted shares with Yahoo long-term debt / ordinary shares.
 const SERIES: Partial<Record<HistoricalObservation["seriesId"], FundamentalMetricKey>> = {
   revenue: "total_revenue", gross_profit: "gross_profit", operating_income: "operating_income",
   net_income: "net_income", diluted_eps: "diluted_eps", operating_cash_flow: "operating_cash_flow",
@@ -30,7 +29,6 @@ const SERIES: Partial<Record<HistoricalObservation["seriesId"], FundamentalMetri
   buybacks: "share_repurchases", dividends: "dividends_paid",
   equity_securities_gains: "equity_securities_gains", interest_income: "nonoperating_interest_income", interest_expense: "nonoperating_interest_expense", fx_gains: "foreign_exchange_gains",
 };
-/** Series that also carry their fiscal-year totals, for shareholder returns read over full years against free cash flow and stock pay. */
 const ANNUAL: ReadonlySet<FundamentalMetricKey> = new Set(["share_repurchases", "dividends_paid", "free_cash_flow", "operating_cash_flow", "capital_expenditure", "stock_based_compensation"]);
 const ANNUAL_YEARS = 4;
 const FLOW_CATEGORIES = new Set(["income_statement", "cash_flow"]);
@@ -61,13 +59,9 @@ const RELEASE_METRICS: Partial<Record<FundamentalMetricKey, ReleaseMetric>> = {
   stockholders_equity: "equity", long_term_debt: "long_term_debt",
 };
 
-// A release is an overlay for readers only. Never persist its quarter in the Company Facts
-// snapshot, which independently drives the catch-up clock and formal filing reconciliation.
 async function buildSecFundamentals(history: SecHistorySnapshot, query: { ticker: string; metricKeys: FundamentalMetricKey[] | null; periodCount: number; release?: ReleaseSnapshot }, fetchedAt: string | null, now = new Date(), releaseQuarters: RevenueHistoryQuarter[] = []): Promise<PublicFundamentalsResponse> {
   history = withReleaseEps(history, releaseQuarters);
   const revenue = history.series.find((series) => series.seriesId === "revenue")?.quarters ?? [];
-  // Revenue may be absent even when a quarter's other statements were disclosed. Keep the
-  // period visible with null revenue instead of hiding every metric from that period.
   const quarterIndex = (date: string) => {
     const parsed = new Date(`${date}T00:00:00Z`);
     return parsed.getUTCFullYear() * 4 + Math.floor(parsed.getUTCMonth() / 3);
@@ -81,8 +75,6 @@ async function buildSecFundamentals(history: SecHistorySnapshot, query: { ticker
     reportedDates.sort();
   }
   const latestDate = reportedDates.at(-1);
-  // Reserve each consecutive calendar quarter. Keep actual SEC period ends (including
-  // 52/53-week filers); only absent quarters get a synthetic calendar-quarter end.
   const dates = latestDate ? Array.from({ length: query.periodCount }, (_, index) => {
     const quarter = quarterIndex(latestDate) - query.periodCount + 1 + index;
     return reportedDates.findLast(date => quarterIndex(date) === quarter)
@@ -104,7 +96,6 @@ async function buildSecFundamentals(history: SecHistorySnapshot, query: { ticker
     const currency = latest?.currency ?? fact?.currency ?? "";
     const unit = definition.unitFamily === "percent" ? "%" : latest?.unit ?? fact?.unit ?? "";
     const points = dates.map((periodEnd) => {
-      // A single series must never silently mix currencies or units.
       const point = candidates.find((item) => item.endDate === periodEnd && (item.currency ?? "") === currency && item.unit === latest?.unit);
       const valueDecimal = point && point.value != null && String(point.value).trim() !== "" && Number.isFinite(Number(point.value))
         ? point.unit === "ratio" ? String(Number(point.value) * 100) : point.value : null;
@@ -118,7 +109,6 @@ async function buildSecFundamentals(history: SecHistorySnapshot, query: { ticker
         ...(point ? { sourceAccession: point.sourceAccession, sourceFiledAt: point.sourceFiledAt,
           ...(point.derivationFormula ? { derivationFormula: point.derivationFormula } : {}) } : {}) };
     });
-    // Fiscal years as filed in the 10-K / 20-F: one twelve-month value per year end, in the series' own currency and unit.
     const annual = ANNUAL.has(metricKey) && latest ? [...new Map((source?.annual ?? [])
       .filter((item) => item.qualityStatus === "validated_xbrl" && item.startDate && item.unit === latest.unit && (item.currency ?? "") === currency && Number.isFinite(Number(item.value)))
       .sort((a, b) => b.endDate.localeCompare(a.endDate) || b.sourceFiledAt.localeCompare(a.sourceFiledAt))
@@ -129,8 +119,6 @@ async function buildSecFundamentals(history: SecHistorySnapshot, query: { ticker
       displaySign: definition.displaySign, defaultMark: definition.defaultMark, allowedTransforms: definition.allowedTransforms,
       available: points.some((point) => point.valueDecimal !== null), points, ...(annual?.length ? { annual } : {}) };
   });
-  // Periods with no income-statement or cash-flow value anywhere (only year-end balances copied from annual reports): no
-  // metric to show, and the reason is the filer's, not a refresh still to come.
   const empty = dates.length > 0 && latestFundamentalsQuarter(series) == null;
   const unavailableReason: FundamentalsUnavailableReason | null = !empty ? null
     : history.series.some((item) => FLOW_CATEGORIES.has(FUNDAMENTAL_METRIC_CATALOG[SERIES[item.seriesId]!]?.category ?? "") && item.annual.some((point) => point.qualityStatus === "validated_xbrl"))
@@ -149,7 +137,6 @@ async function buildSecFundamentals(history: SecHistorySnapshot, query: { ticker
   };
 }
 
-/** A release's printed quarterly EPS fills holes only; EPS is never an additive FY-minus-nine-month measure. */
 function withReleaseEps(history: SecHistorySnapshot, quarters: RevenueHistoryQuarter[]): SecHistorySnapshot {
   const existing = history.series.find(s => s.seriesId === "diluted_eps");
   const additions: HistoricalObservation[] = quarters.flatMap(q => {

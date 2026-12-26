@@ -1,12 +1,6 @@
-/**
- * Contracts for Spontra's `@cloudflare/computer` Workspace, host modules,
- * controlled web access, and deterministic computation re-execution.
- */
-
 export const WORKSPACE_ROOT = "/workspace";
 export const WORKSPACE_IN = "/workspace/in";
 export const WORKSPACE_OUT = "/workspace/out";
-export const WORKSPACE_REVIEW = "/workspace/review";
 
 export type WorkspaceFile = {
   path: string;
@@ -14,41 +8,10 @@ export type WorkspaceFile = {
   readOnly?: boolean;
 };
 
-export type WorkspaceComputationInput = {
-  ref: string;
-  label?: string;
-  shown?: string;
-  statement?: string | null;
-  period?: string | null;
-  url?: string | null;
-  valueBase?: number | null;
-  unit?: string | null;
-};
-
-export type WorkspaceComputationRecord = {
-  id: string;
-  label: string;
-  scriptPath?: string;
-  codeSnippet: string;
-  value: number;
-  unit: string;
-  inputs: WorkspaceComputationInput[];
-};
-
-export type WorkspaceComputationVerification = {
-  ok: boolean;
-  verified: Record<string, WorkspaceComputationRecord>;
-  scriptSource: string;
-  errors: string[];
-};
-
 export type WorkspaceWebPolicy = {
   operationId: string;
   ticker?: string;
-  mode: "company" | "market";
-  /** ISO timestamp or YYYY-MM-DD cutoff; fetched pages published after this date are rejected. */
   asOf?: string;
-  /** Optional allowlist of primary domains (required for market research). */
   allowedDomains?: readonly string[];
   maxSearches: number;
   maxWebReads: number;
@@ -98,6 +61,7 @@ export type ComputerRuntimeExecResultLike = {
 };
 
 export type ComputerRuntimeLike = {
+  backends(): Array<{ id: string }>;
   exec(
     source: string,
     options: {
@@ -111,7 +75,6 @@ export type ComputerRuntimeLike = {
   }>;
 };
 
-/** Structural subset of `@cloudflare/computer` `Workspace` for deterministic testing. */
 export type ComputerWorkspaceLike = {
   readonly fs: ComputerFsLike;
   readonly runtime: ComputerRuntimeLike;

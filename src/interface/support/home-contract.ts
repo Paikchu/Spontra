@@ -1,10 +1,5 @@
 import type { FiscalPeriodFields } from "../../lib/period.ts";
 
-/**
- * The public homepage digest: one read for every covered company.
- * Amounts are decimal strings in the filing currency (value × scale). Missing figures stay null.
- */
-
 export type HomeDigestStatus = "ready" | "partial" | "unavailable";
 export type HomeCompanyStatus = "ready" | "preparing" | "partial";
 

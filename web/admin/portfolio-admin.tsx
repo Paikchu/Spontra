@@ -53,12 +53,6 @@ const RISK_RATING_META: Record<string, { label: string; toneClass: string }> = {
   high: { label: "高风险", toneClass: "bg-[var(--danger-soft)] text-[var(--danger)]" },
 };
 
-const VALUATION_POS_LABEL: Record<string, { label: string; toneClass: string }> = {
-  below: { label: "低于估值区间", toneClass: "bg-[var(--gain-soft)] text-[var(--gain)]" },
-  within: { label: "位于区间内", toneClass: "bg-secondary text-secondary-foreground" },
-  above: { label: "高于估值区间", toneClass: "bg-[var(--caution-soft)] text-[var(--caution)]" },
-};
-
 const CHART_COLORS = [
   "var(--chart-1)",
   "var(--chart-2)",
@@ -246,7 +240,6 @@ export function PortfolioAdmin({ onUnauthorized, onAuthenticated, onOpenCompany 
 
   return (
     <div className="flex flex-col gap-6">
-      {/* 顶部控制与状态条 */}
       <section className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-border bg-card p-4">
         <div className="flex flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -387,7 +380,6 @@ export function PortfolioAdmin({ onUnauthorized, onAuthenticated, onOpenCompany 
         );
       })()}
 
-      {/* 未配置凭证引导 */}
       {dashboard && !dashboard.configured && (
         <section className="rounded-lg border border-border bg-card p-6">
           <h2 className="text-base font-semibold">尚未配置 SnapTrade Personal 凭证</h2>
@@ -406,7 +398,6 @@ npx wrangler secret put SNAPTRADE_CONSUMER_KEY`}
         </section>
       )}
 
-      {/* 断连连接 / 部分接口失败 / 陈旧数据警告 */}
       {brokenConnections.length > 0 && (
         <section role="alert" className="flex items-start gap-3 rounded-lg border border-[var(--caution)] bg-[var(--caution-soft)] p-4 text-sm text-[var(--caution)]">
           <AlertTriangle size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
@@ -441,7 +432,6 @@ npx wrangler secret put SNAPTRADE_CONSUMER_KEY`}
         </div>
       )}
 
-      {/* 账户总览（严格保留各账户原币种余额/买力/借款） */}
       {dashboard?.configured && (
         <section className="flex flex-col gap-3">
           <div className="flex items-baseline justify-between gap-2">
@@ -522,7 +512,6 @@ npx wrangler secret put SNAPTRADE_CONSUMER_KEY`}
         </section>
       )}
 
-      {/* 核心风控 KPI + 保证金安全边际 */}
       {dashboard?.snapshot && (
         <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           <div className="rounded-lg border border-border bg-card p-4">
@@ -574,7 +563,6 @@ npx wrangler secret put SNAPTRADE_CONSUMER_KEY`}
         </section>
       )}
 
-      {/* 行业分布 / 资产配置 / 压力测试图表 */}
       {dashboard?.snapshot && (
         <section className="grid gap-4 lg:grid-cols-3">
           <div className="rounded-lg border border-border bg-card p-4">
@@ -640,7 +628,6 @@ npx wrangler secret put SNAPTRADE_CONSUMER_KEY`}
         </section>
       )}
 
-      {/* AI 组合风控诊断 */}
       {(dashboard?.diagnosis || (dashboard?.diagnosisHistory.length ?? 0) > 0) && (
         <section className="rounded-lg border border-border bg-card p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -711,12 +698,6 @@ npx wrangler secret put SNAPTRADE_CONSUMER_KEY`}
                     <p className="mt-1 text-xs leading-relaxed">{dashboard.diagnosis.optionAndMarginReview}</p>
                   </div>
                 )}
-                {dashboard.diagnosis.valuationAlignmentNotes && (
-                  <div className="rounded-md border border-border p-3">
-                    <div className="text-xs font-semibold text-muted-foreground">站内估值锚点对齐</div>
-                    <p className="mt-1 text-xs leading-relaxed">{dashboard.diagnosis.valuationAlignmentNotes}</p>
-                  </div>
-                )}
                 {dashboard.diagnosis.macroRegimeAlignmentNotes && (
                   <div className="rounded-md border border-border p-3">
                     <div className="text-xs font-semibold text-muted-foreground">宏观体制与收益率曲线匹配</div>
@@ -746,7 +727,6 @@ npx wrangler secret put SNAPTRADE_CONSUMER_KEY`}
         </section>
       )}
 
-      {/* 持仓 / 近期订单 / 交易流水标签页 */}
       {dashboard?.configured && (
         <Tabs defaultValue="positions" className="rounded-lg border border-border bg-card p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -800,12 +780,11 @@ npx wrangler secret put SNAPTRADE_CONSUMER_KEY`}
                       <TableHead className="text-right">市值（原币种）</TableHead>
                       <TableHead className="text-right">未实现盈亏</TableHead>
                       <TableHead className="text-right">组合占比</TableHead>
-                      <TableHead>Spontra 站内估值</TableHead>
+                      <TableHead>站内研究</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {filteredPositions.map((pos: PortfolioPosition) => {
-                      const valMeta = pos.researchLink?.pricePosition ? VALUATION_POS_LABEL[pos.researchLink.pricePosition] : null;
                       return (
                         <TableRow key={pos.positionId}>
                           <TableCell>
@@ -861,14 +840,7 @@ npx wrangler secret put SNAPTRADE_CONSUMER_KEY`}
                                 onClick={() => onOpenCompany?.(pos.ticker)}
                                 className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs hover:bg-secondary"
                               >
-                                {valMeta ? (
-                                  <span className={`rounded px-1.5 py-0.5 text-[11px] ${valMeta.toneClass}`}>
-                                    {valMeta.label}
-                                    {pos.researchLink.gapToBasePct !== null ? ` (${fmtPct(pos.researchLink.gapToBasePct, true)})` : ""}
-                                  </span>
-                                ) : (
-                                  <span>查看估值研报</span>
-                                )}
+                                <span>查看公司动态</span>
                                 <ArrowUpRight size={12} aria-hidden="true" />
                               </button>
                             ) : (

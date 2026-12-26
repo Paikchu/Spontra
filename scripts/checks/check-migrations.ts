@@ -6,24 +6,11 @@ import ts from "typescript";
 
 const ANALYSIS_WORKER_CONFIG_PATH = "wrangler.jsonc";
 
-/**
- * Deploying the Worker and applying D1 migrations are two separate commands, and nothing used to
- * notice when only the first one ran. A catalog that wrote a new `unit_family` shipped against a
- * database whose CHECK constraint still rejected it, so every fundamentals sync failed on the
- * constraint while the stored snapshot stayed a catalog version behind — which in turn marked it
- * permanently stale, so every single request queued another doomed sync. This check compares the
- * migrations in the build against the ones the database records and refuses a deploy that would
- * put newer code on an older schema.
- */
-
 const execFileAsync = promisify(execFile);
 
-// Spontra Analysis Worker owns the D1 database and its migrations (`wrangler.jsonc`).
 const configPath = process.env.SEC_WRANGLER_CONFIG ?? ANALYSIS_WORKER_CONFIG_PATH;
-// `npx` resolves the pinned devDependency; the override lets a test stand in for the real CLI.
 const [wranglerCommand, ...wranglerArgs] = (process.env.SEC_WRANGLER_BIN ?? "npx wrangler").split(" ");
 
-// Wrangler's JSONC supports comments and trailing commas.
 const config = ts.parseConfigFileTextToJson(configPath, await readFile(configPath, "utf8")).config as {
   d1_databases?: Array<{
     binding: string;
@@ -56,8 +43,6 @@ if (unapplied.length) {
 }
 
 if (unknown.length) {
-  // The reverse drift: the build predates migrations the database already ran, so its schema
-  // assumptions are the stale ones. Rebuilding from the branch that owns them is the fix.
   problems.push(`has ${unknown.length} migration(s) this build does not carry: ${unknown.join(", ")}`);
 }
 
@@ -92,15 +77,11 @@ async function readAppliedMigrations(): Promise<Set<string>> {
   try {
     ({ stdout } = await execFileAsync(wranglerCommand!, args));
   } catch (error) {
-    // A database that has never been migrated has no bookkeeping table, which is drift the caller
-    // can still fix by applying everything. Any other failure is the check itself being broken.
     const output = `${describe(error)}${readStream(error, "stdout")}${readStream(error, "stderr")}`;
     if (/no such table/i.test(output)) return new Set();
     throw new Error(`Could not read applied migrations from ${databaseName}: ${output.trim()}`);
   }
 
-  // Wrangler keeps its banner and warnings on stderr, but the slice makes the parse independent
-  // of anything it decides to print ahead of the payload.
   const payload = JSON.parse(stdout.slice(stdout.indexOf("["))) as Array<{ results?: Array<{ name?: unknown }> }>;
   return new Set(
     payload

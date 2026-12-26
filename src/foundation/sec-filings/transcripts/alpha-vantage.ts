@@ -1,15 +1,9 @@
-/** A call as the provider returned it. */
 export type TranscriptDocument = { title: string; url: string; text: string };
 
 export type TranscriptRef = { fiscalYear: number; quarter: 1 | 2 | 3 | 4; date: string };
 
 export class TranscriptAccessError extends Error {}
 
-/**
- * The provider refused the request for its rate. `daily`: the key's allowance for the day is spent. `burst`: requests
- * came too close together (Alpha Vantage's free key allows one a second); the next one may go a minute later.
- * `detail` is the provider's own words with the key and links removed, for the log.
- */
 export class TranscriptQuotaError extends Error {
   readonly scope: "daily" | "burst";
   readonly detail: string;
@@ -19,11 +13,6 @@ export class TranscriptQuotaError extends Error {
   }
 }
 
-/**
- * Which limit an Alpha Vantage notice is about. Shared-IP or daily-quota notices often mention "higher API call
- * frequency" alongside "25 requests per day" or "higher API call volume", so daily/volume wording takes precedence
- * over generic frequency phrasing unless an explicit per-second/per-minute burst clause is present.
- */
 function alphaVantageLimit(message: string): "daily" | "burst" | null {
   if (!/rate|limit|frequency|requests? per|(?:api )?call volume/i.test(message)) return null;
   if (/per\s+day|daily|25\s+requests|higher\s+api\s+call\s+(?:volume|frequency)/i.test(message)) return "daily";
@@ -31,7 +20,6 @@ function alphaVantageLimit(message: string): "daily" | "burst" | null {
   return "daily";
 }
 
-/** One request per fiscal quarter. The API supplies ordered speaker turns, but no call date. */
 export class AlphaVantageTranscriptProvider {
   private readonly apiKey: string;
   private readonly fetcher: typeof fetch;
@@ -45,10 +33,9 @@ export class AlphaVantageTranscriptProvider {
     url.searchParams.set("apikey", this.apiKey);
     let response: Response;
     try {
-      const fetcher = this.fetcher; // Workers' global fetch requires an unbound call.
+      const fetcher = this.fetcher;
       response = await fetcher(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(30_000) });
     } catch {
-      // Fetch errors can include the credential-bearing request URL.
       throw new Error("Alpha Vantage transcript request failed");
     }
     if ([401, 402, 403].includes(response.status)) throw new TranscriptAccessError(`Alpha Vantage HTTP ${response.status}`);
@@ -60,7 +47,6 @@ export class AlphaVantageTranscriptProvider {
     };
     const message = data.Information ?? data.Note ?? data["Error Message"];
     if (message) {
-      // Every notice upsells "premium plans" and names the key, so those words alone do not mean access is denied.
       const reason = message.replaceAll(this.apiKey, '[redacted]').replace(/https?:\/\/\S+/g, '[url]').slice(0, 300);
       const limit = alphaVantageLimit(message);
       if (/premium endpoint|invalid api ?key|apikey is invalid|entitlement/i.test(message)) throw new TranscriptAccessError(`Alpha Vantage transcript access denied: ${reason}`);

@@ -144,7 +144,6 @@ extension SpontraStore {
         }
     }
 
-    /// 一次性清理流式状态：与落库条目写入处于同一主线程周期，保证 SwiftUI 只看到一次「流式 → 落库」替换
     func resetAgentStreamingState() {
         isAgentStreaming = false
         activeOperationId = nil
@@ -225,7 +224,6 @@ extension SpontraStore {
                     case .toolStatus(let step):
                         self.agentActiveToolStatus = step.status == "running" ? step.label : nil
                     case .bubbleDelta(let index, let bubbleId, let text):
-                        // 收到正文流式片段说明工具阶段已结束，同步清除工具提示避免状态行残留抖动
                         if self.agentActiveToolStatus != nil {
                             self.agentActiveToolStatus = nil
                         }
@@ -409,12 +407,8 @@ extension SpontraStore {
             activeDestination = .company
             isHomeBriefingSheetPresented = false
             Task { await loadCompanyBundle(ticker: normalized, force: false) }
-        case .valuation(let ticker):
+        case .valuation(let ticker), .companyStream(let ticker):
             selectCompany(ticker.uppercased())
-            isHomeBriefingSheetPresented = false
-        case .companyStream(let ticker):
-            selectCompany(ticker.uppercased())
-            companySubView = .stream
             isHomeBriefingSheetPresented = false
         case .marketReport:
             isHomeBriefingSheetPresented = false

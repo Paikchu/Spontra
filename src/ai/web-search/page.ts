@@ -2,24 +2,19 @@ import { extractText } from "unpdf";
 import { WebSearchError, type ContentData, type ContentRequest, type SearchData, type SearchProvider, type SearchRequest } from "./types.ts";
 import { isEdgarUrl, normalizeContent, publicUrl } from "./validation.ts";
 
-/** Workers AI document conversion (`env.AI.toMarkdown`); HTML and PDF convert without model tokens. */
 export type MarkdownConverter = {
   toMarkdown(file: { name: string; blob: Blob }, options?: { conversionOptions?: { html?: { hostname?: string } } }):
     Promise<{ format: string; data?: string; error?: string } | Array<{ format: string; data?: string; error?: string }>>;
 };
-/** How one page read went, for the logs: read here, or handed to the fallback and why. */
 type PageReadRecord = { url: string; outcome: "direct" | "fallback"; reason?: string; status?: number; contentType?: string; characters?: number; durationMs: number };
 export type DirectPageOptions = { fetcher?: typeof fetch; markdown?: MarkdownConverter; timeoutMs?: number; record?: (read: PageReadRecord) => void };
 
 const MAX_BYTES = 8 * 1024 * 1024, MAX_REDIRECTS = 5, TIMEOUT_MS = 20_000;
-/** Below this a page is a script shell, a cookie wall or an error page, not an article. */
 const MIN_CHARACTERS = 500;
-/** The page text kept per depth, in characters: about what the fallback's `max_content_tokens` allows. */
 const KEEP_CHARACTERS = { basic: 40_000, advanced: 100_000 } as const;
 const BLOCKED = /just a moment\.\.\.|enable javascript and cookies|attention required|access denied|verify you are (?:a )?human|captcha/i;
 const ACCEPT = "text/markdown, text/html;q=0.9, application/xhtml+xml;q=0.9, application/pdf;q=0.8, text/plain;q=0.5";
 
-/** Why a page could not be read here; the provider then asks its fallback. */
 class Unreadable extends Error {
   readonly status?: number; readonly contentType?: string;
   constructor(reason: string, status?: number, contentType?: string) { super(reason); this.status = status; this.contentType = contentType; }
@@ -44,11 +39,6 @@ async function body(response: Response): Promise<Uint8Array<ArrayBuffer>> {
   return all;
 }
 
-/**
- * Reads one public page in the Worker: redirects followed by hand so every hop passes the same public-URL check, Markdown
- * taken as served, HTML converted by Workers AI, a PDF's text extracted with unpdf. Throws `Unreadable` when the page
- * needs a browser or refuses the request.
- */
 export async function readPageDirect(url: string, depth: "basic" | "advanced", options: DirectPageOptions): Promise<{ text: string; contentType: string; status: number }> {
   const fetcher = options.fetcher ?? fetch;
   let current = publicUrl(url), response: Response | undefined;
@@ -58,7 +48,6 @@ export async function readPageDirect(url: string, depth: "basic" | "advanced", o
     if (!location) break;
     await response.body?.cancel().catch(() => undefined);
     try { current = publicUrl(new URL(location, current).href); } catch { throw new Unreadable("redirect-not-public", response.status); }
-    // A hop onto EDGAR is refused like a direct request for it: SEC text comes from the archive.
     if (isEdgarUrl(current)) throw new WebSearchError("archive_only");
     if (hop === MAX_REDIRECTS) throw new Unreadable("too-many-redirects", response.status);
   }
@@ -83,11 +72,6 @@ export async function readPageDirect(url: string, depth: "basic" | "advanced", o
   return { text: trimmed.slice(0, KEEP_CHARACTERS[depth]), contentType, status: response.status };
 }
 
-/**
- * Searches through `inner` and reads pages in the Worker, so a page's text never passes through a model; only a page
- * that cannot be read here (a block, a script-only page, an unsupported type) goes to the raw Fetch API. Page reads
- * carry their own cache version, so changing how pages are read leaves the search cache intact.
- */
 export class DirectPageProvider implements SearchProvider {
   readonly id: string;
   readonly contentId: string;
@@ -106,7 +90,6 @@ export class DirectPageProvider implements SearchProvider {
       this.options.record?.({ url: r.url, outcome: "direct", status: page.status, contentType: page.contentType, characters: page.text.length, durationMs: Date.now() - started });
       return { kind: "content", url: r.url, text: page.text, format: "markdown", completeness: "unverified" };
     } catch (error) {
-      // An invalid request, or the refusal of an EDGAR page, is final: no provider reads it either.
       if (error instanceof WebSearchError && (error.code === "invalid_request" || error.code === "archive_only")) throw error;
       const reason = error instanceof Unreadable ? error.message : error instanceof Error && error.name === "TimeoutError" ? "timeout" : "transport";
       this.options.record?.({ url: r.url, outcome: "fallback", reason, ...(error instanceof Unreadable ? { status: error.status, contentType: error.contentType } : {}), durationMs: Date.now() - started });

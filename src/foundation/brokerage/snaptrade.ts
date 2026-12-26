@@ -98,10 +98,6 @@ function normalizeAdapterHeaders(
   return out;
 }
 
-/**
- * Custom Axios adapter using global `fetch` without browser-only `RequestInit` defaults
- * (`cache: "default"`, `mode`, `priority`, etc.) that Cloudflare Workers rejects.
- */
 function createWorkersFetchAdapter(fetcher: typeof fetch = fetch) {
   return async (config: AdapterRequestConfig) => {
     const targetUrl = buildAdapterTargetUrl(config.url, config.baseURL, config.params);

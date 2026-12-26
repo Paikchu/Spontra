@@ -6,7 +6,6 @@ import type { Locale } from "../../lib/locale.ts";
 const PERIODIC = /^(10-Q|10-K|20-F|40-F)(\/A)?$/;
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 
-/** Reporting period end for a periodic filing or an earnings release; null for a standalone event. */
 export function filingPeriodEnd(
   filing: Pick<PublicSecFiling, "form" | "reportDate" | "fiscalPeriod" | "isEarningsReport">,
 ): string | null {
@@ -15,7 +14,6 @@ export function filingPeriodEnd(
   return ISO.test(end) ? end : null;
 }
 
-/** Issuer quarter for a filing. DEI focus is kept when it agrees with the fiscal calendar; a missing focus is derived. */
 export function filingFiscalFields(
   filing: Pick<
     PublicSecFiling,
@@ -37,7 +35,6 @@ export function filingFiscalFields(
   };
 }
 
-/** The issuer quarter, or the period-end phrase when the quarter cannot be determined. Events keep their form name. */
 export function formatFilingPeriodLabel(filing: PublicSecFiling, locale: Locale = "en"): string {
   const fields = filingFiscalFields(filing);
   if (!fields) return filing.form;

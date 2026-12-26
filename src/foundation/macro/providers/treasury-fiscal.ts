@@ -29,7 +29,6 @@ function parseFiscalUsdBn(raw: string | undefined): number | null {
   return Number.isFinite(val) && val > 0 ? val / 1000 : null;
 }
 
-/** Parses nominal 10Y Treasury Note auction results (excluding TIPS) into Bid-to-Cover and Indirect Bidder share (%). */
 export function parseTreasury10yAuctionRows(
   rows: AuctionRow[],
   todayIso: string,
@@ -61,7 +60,6 @@ export function parseTreasury10yAuctionRows(
   };
 }
 
-/** Fetches US Treasury General Account (TGA) daily cash balance and 10Y nominal auction demand metrics. */
 export async function fetchTreasuryFiscalSeries(
   definitions: MacroSeriesDefinition[],
   now: Date,

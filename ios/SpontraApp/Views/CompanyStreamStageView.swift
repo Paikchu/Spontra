@@ -58,7 +58,6 @@ struct CompanyStreamStageView: View {
                 }
                 .padding(.top, 2)
 
-                // 财报和公告按各自的申报时间排列。
                 ForEach([CompanyFeed.filings, .events], id: \.self) { feed in
                     switch store.phase(feed) {
                     case .failed:
@@ -115,7 +114,6 @@ struct CompanyStreamStageView: View {
             await store.refreshCompanyAsync(ticker: store.selectedTicker)
         }
         .overlay(alignment: .bottom) {
-            // iOS 26/27 悬浮 Sheet 底部有微弱圆角间隙，弹窗开启时遮蔽最底缘避免底层文字漏出
             DesignTokens.Colors.canvas
                 .frame(height: 44)
                 .ignoresSafeArea(edges: .bottom)
@@ -520,7 +518,6 @@ struct CompanyStreamDetailSheet: View {
                 onLongReportResolved: onLongReportResolved
             )
 
-            // 全屏详情使用关闭按钮，半屏详情使用系统拖动条。
             Button {
                 dismiss()
             } label: {

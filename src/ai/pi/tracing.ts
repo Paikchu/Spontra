@@ -1,8 +1,6 @@
-/** The part of the Workers custom spans API the Pi host uses. */
 export type PiSpan = { setAttribute(key: string, value: string | number | boolean | undefined): void; end(): void };
 export type PiTracer = { enterSpan<T>(name: string, callback: (span: PiSpan) => T): T };
 
-/** Set by the Worker's entry module, the one file that loads `cloudflare:workers`; unset, nothing is traced. */
 let tracer: PiTracer | undefined;
 export function installPiTracer(value: PiTracer | undefined) { tracer = value; }
 export const currentPiTracer = () => tracer;
@@ -11,21 +9,13 @@ const DEFAULT_PROVIDER = "deepseek";
 const AGENT_VERSION = "1";
 type Identity = { kind: string; conversation: string };
 export type ToolTrace = { name: string; callId: string; durationMs: number; error: boolean };
-/** One turn, metadata only: names, models, token counts, timings and outcomes, never messages or tool payloads. */
 export type TurnTrace = Identity & { provider?: string; model: string; turn: number; durationMs: number; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheCreationTokens: number; finishReason?: string; error: boolean; tools: ToolTrace[] };
 type Open = TurnTrace & { startedAt: number };
 
-/** A trace never fails the work it observes. */
 function quietly<T>(work: () => T, fallback: T): T {
   try { return work(); } catch { return fallback; }
 }
 
-/**
- * Records what each turn of a Pi session did. Pi carries a session on past the invocation that started it, into a
- * context whose trace has already closed, and every span made there is lost, the platform's own included. So nothing is
- * traced while a turn runs: its record goes to `sink` when it ends, and `emitTurnSpans` writes the spans later, from an
- * invocation of its own.
- */
 export class PiTurnTraces {
   private readonly open = new Map<string, Open>();
   private readonly sink: (turn: TurnTrace) => void;
@@ -71,7 +61,6 @@ function identify(span: PiSpan, operation: string, turn: Identity) {
   span.setAttribute("cloudflare.agents.integration.name", "pi");
 }
 
-/** What a model call and the turn around it share, as the Agents SDK writes them on its own spans. */
 function describeModel(span: PiSpan, turn: TurnTrace) {
   span.setAttribute("gen_ai.provider.name", turn.provider || DEFAULT_PROVIDER);
   span.setAttribute("cloudflare.agents.operation.name", "pi.turn");
@@ -79,7 +68,6 @@ function describeModel(span: PiSpan, turn: TurnTrace) {
   span.setAttribute("gen_ai.request.model", turn.model);
 }
 
-/** One recorded turn as the GenAI spans the Agents dashboard reads: `invoke_agent` holding `chat` and each `execute_tool`. */
 export function emitTurnSpans(trace: PiTracer | undefined, turn: TurnTrace) {
   if (!trace) return;
   quietly(() => trace.enterSpan(`invoke_agent spontra-${turn.kind}`, (agent) => {

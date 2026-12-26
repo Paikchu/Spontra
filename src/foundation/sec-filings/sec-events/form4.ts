@@ -1,11 +1,5 @@
 import type { InsiderLine, InsiderTransaction, InsiderTransactionCode } from "./events-contract.ts";
 
-/**
- * Form 4 is filed as an `ownershipDocument` XML. Workers have no DOM, and the document is small
- * and regular, so a tag scanner is enough: every figure sits in `<field><value>…</value></field>`
- * beside an optional footnote reference.
- */
-
 const CODES = new Set<InsiderTransactionCode>(["S", "P", "M", "F", "A", "G", "D", "C", "J", "X", "W", "I", "Z", "L", "U", "O", "E", "H", "K"]);
 
 function blocks(xml: string, name: string): string[] {
@@ -24,7 +18,6 @@ function blocks(xml: string, name: string): string[] {
 
 const decode = (s: string) => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#39;|&apos;/g, "'").replace(/\s+/g, " ").trim();
 
-/** The text of the first `<name>` in the fragment, reading through a `<value>` wrapper when there is one. */
 function field(xml: string, name: string): string | null {
   const block = blocks(xml, name)[0];
   if (block == null) return null;
@@ -49,18 +42,14 @@ function line(xml: string, derivative: boolean): InsiderLine | null {
   };
 }
 
-/** The raw XML sits beside the rendered one EDGAR lists as the primary document (`xslF345X05/form4.xml` → `form4.xml`). */
 export function form4XmlUrl(archiveRoot: string, primaryDocument: string): string {
   return `${archiveRoot}/${primaryDocument.replace(/^xsl[^/]*\//i, "")}`;
 }
 
-/** A CIK as EDGAR compares it: digits without the leading zeros some documents pad it with. */
 export const normalizeCik = (cik: string | number | null | undefined) => cik == null ? null : String(cik).trim().replace(/^0+(?=\d)/, "") || null;
 
 export function parseForm4(xml: string): InsiderTransaction | null {
   if (!/<ownershipDocument/i.test(xml)) return null;
-  // The company whose shares moved. EDGAR lists a filing under every party to it, so a holder that is itself a filer
-  // (Berkshire reporting its sales of DaVita) files Form 4s that sit in its own submission list but are about another issuer.
   const issuer = blocks(xml, "issuer")[0] ?? "";
   const issuerCik = normalizeCik(field(issuer, "issuerCik"));
   const issuerTradingSymbol = field(issuer, "issuerTradingSymbol")?.toUpperCase() ?? null;
@@ -73,7 +62,6 @@ export function parseForm4(xml: string): InsiderTransaction | null {
     ...blocks(xml, "nonDerivativeTransaction").map(b => line(b, false)),
     ...blocks(xml, "derivativeTransaction").map(b => line(b, true)),
   ].filter((l): l is InsiderLine => l != null).sort((a, b) => a.date.localeCompare(b.date));
-  // Sales and purchases are summed over the non-derivative lines of the filing; one 10b5-1 day is often split across prices.
   const sum = (code: InsiderTransactionCode, ad: "A" | "D") => {
     const picked = lines.filter(l => !l.derivative && l.code === code && l.acquiredDisposed === ad);
     const shares = picked.reduce((s, l) => s + l.shares, 0);
@@ -92,7 +80,6 @@ export function parseForm4(xml: string): InsiderTransaction | null {
   return {
     issuerCik, issuerTradingSymbol, ownerCik, ownerName, title: field(relationship, "officerTitle"),
     isDirector: flag(field(relationship, "isDirector")) === true, isOfficer: flag(field(relationship, "isOfficer")) === true, isTenPercentOwner: flag(field(relationship, "isTenPercentOwner")) === true,
-    // Before the 2023 form change there was no box; a footnote naming a 10b5-1 plan still counts.
     rule10b51: planFlag ?? (footnotes.some(f => /10b5-1/i.test(f)) ? true : null),
     planAdoptedOn: adopted ? isoDate(adopted) : null,
     securityTitle: field(blocks(xml, "nonDerivativeTransaction")[0] ?? xml, "securityTitle") ?? "Common Stock",

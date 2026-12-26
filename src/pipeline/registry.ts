@@ -2,10 +2,6 @@ import type { Feature, Layer } from "../foundation/policy/features-contract.ts";
 import { isOfferingForm, isProxyForm } from "../foundation/sec-filings/sec-events/events-runtime.ts";
 import { reportedForm } from "./filing-forms.ts";
 
-/**
- * Clean event graph for Spontra v2:
- * Data foundation tasks + deterministic SEC events + `research-business` & `research-earnings` Skills.
- */
 export const EVENT_TYPES = [
   "company.added", "filing.discovered", "collection.requested", "maintenance.requested",
   "financials.published", "filing.archived", "archive.superseded", "archive.requested",
@@ -77,9 +73,7 @@ export const TASKS: Record<TaskName, TaskMeta> = {
   "fundamentals": { emits: ["fundamentals.updated"], debounceMs: MINUTE, maxWaitMs: 10 * MINUTE, scope: "map" },
   "events": { emits: ["events.published", "filings.indexed"], debounceMs: MINUTE, maxWaitMs: 10 * MINUTE, scope: "map" },
   "extract": { emits: ["extract.published"], debounceMs: MINUTE, maxWaitMs: 10 * MINUTE, scope: "map" },
-  // Auto-triggered Company Business Skill (preset objective, feeds iOS Business page).
   "research-business": { emits: ["research.published"], debounceMs: MINUTE, maxWaitMs: 10 * MINUTE, scope: "tree" },
-  // Auto-triggered Earnings Skill (per accessionNumber, feeds iOS Stream page).
   "research-earnings": { emits: ["research.published"], debounceMs: MINUTE, maxWaitMs: 10 * MINUTE, scope: "filings" },
   "storage-sweep": { emits: [], debounceMs: MINUTE, maxWaitMs: 10 * MINUTE, scope: "global" },
   "presentation": { emits: ["maintenance.requested"], debounceMs: 2 * MINUTE, maxWaitMs: 30 * MINUTE, scope: "map" },

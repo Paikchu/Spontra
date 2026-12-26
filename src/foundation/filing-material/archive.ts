@@ -25,7 +25,11 @@ export async function loadCachedSources(env: Pick<AnalysisEnv, "DB">, filing: Ma
     .bind(prefix, `${prefix}\uffff`).all<{ payload: string }>();
   const out: MaterialSource[] = [];
   for (const row of rows.results) {
-    try { out.push(JSON.parse(row.payload) as MaterialSource); } catch { /* ignore */ }
+    try {
+      out.push(JSON.parse(row.payload) as MaterialSource);
+    } catch {
+      continue;
+    }
   }
   return out;
 }

@@ -46,10 +46,6 @@ export type MacroSyncOutcome = {
   yieldCurveAnalysis: MacroYieldCurveAnalysis | null;
 };
 
-/**
- * Pure deterministic macro telemetry sync (zero LLM calls, zero macro research agent runs).
- * Collects 8-pillar data across configured providers, derives composite series, and freezes a snapshot.
- */
 export async function syncMacroTelemetry(
   env: AnalysisEnv,
   triggerType: "manual" | "cron" = "manual",
@@ -248,7 +244,6 @@ export function decideMacroCronSyncAction(input: {
   return { action: "skip", reason: "interval_not_elapsed" };
 }
 
-/** Pure telemetry cron refresh (no macro research agent scheduling). */
 export async function refreshMacroTelemetry(
   env: AnalysisEnv,
   now = new Date(),

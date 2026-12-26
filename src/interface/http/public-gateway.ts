@@ -141,7 +141,6 @@ export async function handlePublicGatewayRequest(
 ): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname.startsWith("/api/")) {
-    // 0. Unified v2 ResearchAgent Markdown publications (`/api/business/v2/research*`).
     const v2Research = url.pathname.match(/^\/api\/business\/v2\/research(?:\/([^/]+))?\/?$/);
     if (v2Research) {
       if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
@@ -221,7 +220,6 @@ export async function handlePublicGatewayRequest(
       }
     }
 
-    // 1. Retired v1 research endpoints return explicit paused/unavailable status.
     if (/^\/api\/business\/v1\/research(?:\/.*)?$/.test(url.pathname)) {
       if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
       const out = json({ status: "unavailable", reason: "paused" }, 200);
@@ -229,7 +227,6 @@ export async function handlePublicGatewayRequest(
       return out;
     }
 
-    // 2. Macro telemetry stage & series detail — pure deterministic data (no macro reports).
     if (url.pathname === "/api/business/v1/macro/stage" || url.pathname === "/api/business/v1/macro/stage/") {
       if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
       if (url.href.length > 2048 || [...url.searchParams.keys()].some((k) => k !== "lang")) return json({ error: "Not found" }, 404);
@@ -294,7 +291,6 @@ export async function handlePublicGatewayRequest(
       }
     }
 
-    // 3. Public home digest.
     if (url.pathname === "/api/business/v1/home") {
       if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
       const locale = homeLocale(url.searchParams);
@@ -327,7 +323,6 @@ export async function handlePublicGatewayRequest(
       return revalidated(request, response);
     }
 
-    // 4. Company endpoints (`/companies/:ticker/...`).
     const match = url.pathname.match(/^\/api\/business\/v1\/companies\/([A-Z][A-Z0-9.-]{0,11})(\/revision|\/events|\/filings|\/filings\/(?:\d{10}-\d{2}-\d{6}|(?:earnings|event):[A-Za-z0-9][A-Za-z0-9._-]{0,119})|\/market-daily|\/valuation(?:\/.*)?)?$/);
     const detail = match?.[2]?.startsWith("/filings/") ? match[2].slice("/filings/".length) : null;
     const isValuation = Boolean(match?.[2]?.startsWith("/valuation"));

@@ -42,8 +42,6 @@ async function fetchPublicFeed<T>(
   if (!promise) {
     const headers: Record<string, string> = {};
     if (bookmark) headers["x-d1-bookmark"] = bookmark;
-    // The cached translation can hide a new source edition and its version
-    // picker entry. Keep local prefetch reuse, but ask the origin for the head.
     const liveFiling = /\/filings(?:\/[^/?]+)?(?:\?|$)/.test(url) && !url.includes("artifactVersion=");
     if (liveFiling) headers["Cache-Control"] = "no-cache";
     promise = fetch(url, {
@@ -120,7 +118,6 @@ export function usePublicFeedCache<T>(
       })
       .catch(() => {
         if (controller.signal.aborted) return;
-        // Keep stale cache visible on background revalidation error when data is already loaded.
         setState(prev => (prev?.url === url && prev.data !== undefined ? prev : { url, failure: true }));
       });
     return () => controller.abort();

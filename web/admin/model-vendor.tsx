@@ -17,10 +17,6 @@ type ModelVendorMeta = {
   raw: string;
 };
 
-/**
- * Resolves a model identifier into its vendor identity and split namespace/model parts
- * so pickers can render crisp vendor marks alongside standardized brand colors.
- */
 export function resolveModelVendor(model?: string | null): ModelVendorMeta {
   const raw = (model ?? "").trim();
   if (!raw) {
@@ -74,7 +70,6 @@ export function resolveModelVendor(model?: string | null): ModelVendorMeta {
   return { id, label, namespace, name, raw };
 }
 
-/** Monochrome `currentColor` vendor marks sized for 12-16px UI chrome. */
 export function ModelVendorIcon({
   vendor,
   size = 14,
@@ -96,7 +91,6 @@ export function ModelVendorIcon({
 
   switch (vendor) {
     case "deepseek":
-      // Sleek geometric whale silhouette
       return (
         <svg {...props}>
           <path
@@ -112,7 +106,6 @@ export function ModelVendorIcon({
       );
 
     case "inclusionai":
-      // Sharp 4-point diamond prism with central facet
       return (
         <svg {...props}>
           <path
@@ -128,7 +121,6 @@ export function ModelVendorIcon({
       );
 
     case "openai":
-      // Geometric hexagonal orbital knot
       return (
         <svg {...props}>
           <circle cx="8" cy="8" r="2.1" stroke="currentColor" strokeWidth="1.3" />
@@ -142,7 +134,6 @@ export function ModelVendorIcon({
       );
 
     case "anthropic":
-      // Slanted A architectural bars
       return (
         <svg {...props}>
           <path
@@ -156,7 +147,6 @@ export function ModelVendorIcon({
       );
 
     case "google":
-      // Four-point curved Gemini star
       return (
         <svg {...props}>
           <path
@@ -171,7 +161,6 @@ export function ModelVendorIcon({
       );
 
     case "qwen":
-      // Isometric faceted hexagon
       return (
         <svg {...props}>
           <path
@@ -192,7 +181,6 @@ export function ModelVendorIcon({
       );
 
     case "meta":
-      // Smooth geometric infinity loop
       return (
         <svg {...props}>
           <path
@@ -205,7 +193,6 @@ export function ModelVendorIcon({
       );
 
     case "openrouter":
-      // Branching router nodes
       return (
         <svg {...props}>
           <circle cx="3.2" cy="8" r="1.4" fill="currentColor" />

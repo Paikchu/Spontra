@@ -9,49 +9,58 @@ import {historyFromSnapshot,mergeHistory,readHistory} from '../runtime/history.t
 import type {RevenueHistoryQuarter} from '../revenue-history-contract.ts';
 import { TICKER_PATTERN } from "../runtime/policy.ts";
 
-/** Admin list metadata comes from the same verified publications as the detail view, never an
- * in-progress/failed attempt or a newly discovered filing that has not yielded usable data. */
-export function financialPublicationMetadata(ticker: string, source: {
- cik: string | null; currentPayload: string | null; publishedAt: string | null;
- historyPayload: string | null;
-}): { latestPeriodEnd: string | null; lastUpdatedAt: string | null } {
- let flow: PublicBusinessFlow | null = null;
- try {
-  if (source.currentPayload) {
-   const current = publicFlowSchema.parse(JSON.parse(source.currentPayload));
-   if (!checkCompleteFlow(current).complete) throw new Error('Published snapshot failed validation');
-   flow = current.ticker === ticker ? current : source.cik ? flowForIssuer(current, source.cik, ticker) : null;
-  }
- } catch { /* A corrupt publication must not hide other companies in the admin list. */ }
- let history = null;
- if (source.cik && source.historyPayload) {
+type PublicationMetadataSource = {
+  cik: string | null;
+  currentPayload: string | null;
+  publishedAt: string | null;
+  historyPayload: string | null;
+};
+
+function readValidCurrentFlow(ticker: string, { currentPayload, cik }: PublicationMetadataSource) {
+  if (!currentPayload) return null;
   try {
-   const candidate = historyForIssuer(JSON.parse(source.historyPayload), source.cik, ticker);
-   history = candidate ? readHistory(candidate, ticker) : null;
-  } catch { /* Supplementary history never invalidates a complete snapshot. */ }
- }
- const periods = [...(flow?.quarters ?? []), ...(history?.quarters ?? [])].map(quarter => quarter.periodEnd).sort();
- const updates = [flow ? (source.currentPayload ? source.publishedAt ?? flow.fetchedAt : flow.fetchedAt) : null, history?.updatedAt]
-  .filter((value): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value)))
-  .sort((a, b) => Date.parse(a) - Date.parse(b));
- return { latestPeriodEnd: periods.at(-1) ?? null, lastUpdatedAt: updates.at(-1) ?? null };
+    const current = publicFlowSchema.parse(JSON.parse(currentPayload));
+    if (!checkCompleteFlow(current).complete) return null;
+    if (current.ticker === ticker) return current;
+    return cik ? flowForIssuer(current, cik, ticker) : null;
+  } catch {
+    return null;
+  }
 }
-/** Reads only the pointer to complete immutable versions, never staged quarters. */
+
+function readOptionalHistory(ticker: string, { historyPayload, cik }: PublicationMetadataSource) {
+  if (!cik || !historyPayload) return null;
+  try {
+    const candidate = historyForIssuer(JSON.parse(historyPayload), cik, ticker);
+    return candidate ? readHistory(candidate, ticker) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function financialPublicationMetadata(ticker: string, source: PublicationMetadataSource) {
+  const flow = readValidCurrentFlow(ticker, source);
+  const history = readOptionalHistory(ticker, source);
+  const periods = [...(flow?.quarters ?? []), ...(history?.quarters ?? [])]
+    .map(quarter => quarter.periodEnd)
+    .sort();
+  const updates = [flow ? source.publishedAt ?? flow.fetchedAt : null, history?.updatedAt]
+    .filter((value): value is string => typeof value === "string" && Number.isFinite(Date.parse(value)))
+    .sort((a, b) => Date.parse(a) - Date.parse(b));
+  return { latestPeriodEnd: periods.at(-1) ?? null, lastUpdatedAt: updates.at(-1) ?? null };
+}
+
 export async function readCompletePublication(db:D1Database,cik:string):Promise<CompleteFlowPublication>{
  const row=await db.prepare(`SELECT v.payload_json FROM financial_complete_current c JOIN financial_complete_versions v ON v.version_id=c.version_id WHERE c.cik=?`).bind(cik).first<{payload_json:string}>();
  const attempt=await db.prepare(`SELECT status,reasons_json,updated_at FROM financial_collection_jobs WHERE cik=? ORDER BY generation DESC LIMIT 1`).bind(cik).first<{status:string;reasons_json:string;updated_at:string}>();
- // A stored version the current validator rejects (a stricter check shipped after it was published) reads as unavailable,
- // not as a storage outage: the map answers for the company, and the next collection publishes a version that passes.
  let flow:PublicBusinessFlow|null=null,invalid=false;
  if(row){try{const parsed=publicFlowSchema.safeParse(JSON.parse(row.payload_json));if(parsed.success&&checkCompleteFlow(parsed.data).complete)flow=parsed.data;else invalid=true;}catch{invalid=true;}}
  if(invalid){console.error(JSON.stringify({event:'published-snapshot-invalid',cik}));return {schemaVersion:'complete-business-flow.v1',status:'unavailable',flow:null,reasons:['INVALID_PAYLOAD'],outdated:false,lastAttemptAt:attempt?.updated_at??null};}
  return {schemaVersion:'complete-business-flow.v1',status:flow?'ready':attempt?.status==='unavailable'?'unavailable':'preparing',flow,reasons:attempt&&attempt.status!=='succeeded'?JSON.parse(attempt.reasons_json):flow?[]:['MISSING_TWO_QUARTERS'],outdated:!!flow&&!!attempt&&attempt.status!=='succeeded',lastAttemptAt:attempt?.updated_at??null};
 }
 
-/** Data-only public projection: no AI payload, no staged partial quarters, no read-side refresh. */
 export async function readCompletePublicationForTicker(db:D1Database,ticker:string):Promise<CompleteFlowPublication>{
  ticker=ticker.trim().toUpperCase();if(!TICKER_PATTERN.test(ticker))throw new AnalysisRequestError('INVALID_TICKER','Invalid company ticker.');
- // Scalar fallbacks preserve source priority without exceeding D1's compound SELECT limit.
  const resolved=await db.prepare(`SELECT COALESCE(
   (SELECT cik FROM financial_collection_jobs WHERE ticker=? ORDER BY generation DESC LIMIT 1),
   (SELECT v.cik FROM financial_complete_current c JOIN financial_complete_versions v ON v.version_id=c.version_id WHERE v.ticker=? ORDER BY v.generation DESC LIMIT 1),
@@ -63,7 +72,6 @@ export async function readCompletePublicationForTicker(db:D1Database,ticker:stri
  ) cik`).bind(ticker,ticker,ticker,ticker,ticker,ticker).first<{cik:string|null}>();
  const identity=resolved?.cik!=null?{cik:resolved.cik}:null;
  const publication=await readFlowPublication(db,ticker,identity);
- // Revenue history is supplementary: a missing or invalid record never affects the snapshot.
  const stored=identity?await readRevenueHistory(db,identity.cik,ticker).catch(()=>null):null;
  const anchors=(publication.flow?.quarters??[]).map(historyFromSnapshot).filter((q):q is RevenueHistoryQuarter=>q!==null);
  const history=stored||anchors.length?readHistory(mergeHistory(ticker,stored?.quarters??[],anchors,stored?.updatedAt??publication.flow?.fetchedAt??new Date().toISOString()),ticker):null;
@@ -79,8 +87,6 @@ async function readFlowPublication(db:D1Database,ticker:string,identity:{cik:str
  return current??{schemaVersion:'complete-business-flow.v1',status:'preparing',flow:null,reasons:['MISSING_TWO_QUARTERS'],outdated:false,lastAttemptAt:null};
 }
 
-/** Share classes use one issuer snapshot. Relabel only this CIK-keyed, validated publication,
- * after checking every source and all amount provenance; the general flow validator stays strict. */
 export function flowForIssuer(flow:PublicBusinessFlow,cik:string,ticker:string):PublicBusinessFlow|null{
  if(!/^\d{10}$/.test(cik)||Number(cik)<=0)return null;
  const sameIssuer=(value:string)=>edgarArchiveCik(value)===Number(cik);

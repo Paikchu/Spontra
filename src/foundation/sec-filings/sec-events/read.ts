@@ -8,10 +8,6 @@ export const eventsCacheKey = (ticker: string) => `events:v1:${ticker}`;
 export const insiderCacheKey = (ticker: string, accession: string) => `insider:v1:${ticker}:${accession}`;
 export const exhibitsCacheKey = (ticker: string, accession: string) => `exhibits:v1:${ticker}:${accession}`;
 
-/**
- * The stored publication, re-validated; nothing stored (or an invalid record) reads as preparing. `hidden` is the reports
- * feature switched off for readers: the filings are still listed, as filings, without the summaries the model wrote.
- */
 export async function readEventsResponse(db: D1Database, rawTicker: string, options: { hidden?: boolean } = {}): Promise<EventsResponse> {
   const ticker = rawTicker.trim().toUpperCase();
   if (!TICKER_PATTERN.test(ticker)) throw new AnalysisRequestError("INVALID_TICKER", "Invalid company ticker.");

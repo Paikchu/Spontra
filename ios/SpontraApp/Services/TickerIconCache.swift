@@ -1,8 +1,6 @@
 import Foundation
 import UIKit
 
-/// Two-tier (L1 memory + L2 disk) cache for Ticker logo PNGs.
-/// Eliminates AsyncImage flicker and avoids re-downloading logos across views and app launches.
 final class TickerIconCache: @unchecked Sendable {
     static let shared = TickerIconCache()
 
@@ -11,11 +9,10 @@ final class TickerIconCache: @unchecked Sendable {
 
     private init() {
         memoryCache.countLimit = 200
-        memoryCache.totalCostLimit = 20 * 1024 * 1024 // 20 MB
+        memoryCache.totalCostLimit = 20 * 1024 * 1024
         self.loader = TickerIconLoader(memoryCache: memoryCache)
     }
 
-    /// Synchronous L0 bundled / L1 memory lookup for zero-flicker initial render in SwiftUI views.
     func cachedImage(for ticker: String) -> UIImage? {
         let key = Self.normalizedKey(ticker)
         if let bundled = UIImage(named: key) {
@@ -24,7 +21,6 @@ final class TickerIconCache: @unchecked Sendable {
         return memoryCache.object(forKey: key as NSString)
     }
 
-    /// Async lookup: L0 bundled -> L1 memory -> L2 disk -> deduplicated network fetch.
     func image(for ticker: String) async -> UIImage? {
         let key = Self.normalizedKey(ticker)
         if let bundled = UIImage(named: key) {
@@ -36,7 +32,6 @@ final class TickerIconCache: @unchecked Sendable {
         return await loader.load(ticker: key)
     }
 
-    /// Warms up memory and disk caches for non-bundled tickers in the background.
     func prefetch(tickers: [String]) {
         let normalized = Array(Set(tickers.map(Self.normalizedKey)))
             .filter { !$0.isEmpty && UIImage(named: $0) == nil }
@@ -61,8 +56,8 @@ private actor TickerIconLoader {
     private let memoryCache: NSCache<NSString, UIImage>
     private let diskDirectory: URL
     private let session: URLSession
-    private let diskTTL: TimeInterval = 30 * 24 * 3600 // 30 days
-    private let failureCooldown: TimeInterval = 10 * 60 // 10 minutes
+    private let diskTTL: TimeInterval = 30 * 24 * 3600
+    private let failureCooldown: TimeInterval = 10 * 60
 
     private var inFlight: [String: Task<UIImage?, Never>] = [:]
     private var failedAt: [String: Date] = [:]
@@ -96,14 +91,12 @@ private actor TickerIconLoader {
             return await existingTask.value
         }
 
-        // Check L2 disk cache before hitting the network
         let fileURL = diskFileURL(for: ticker)
         if let diskImage = readValidDiskImage(at: fileURL) {
             storeInMemory(diskImage, for: ticker)
             return diskImage
         }
 
-        // Avoid hammering 404/unreachable URLs within cooldown window
         if let lastFailure = failedAt[ticker], Date().timeIntervalSince(lastFailure) < failureCooldown {
             return nil
         }
@@ -131,7 +124,6 @@ private actor TickerIconLoader {
             guard let http = response as? HTTPURLResponse,
                   (200...299).contains(http.statusCode),
                   let image = UIImage(data: data) else {
-                // Fall back to stale disk image if present, otherwise record failure cooldown
                 if let stale = readRawDiskImage(at: fileURL) {
                     storeInMemory(stale, for: ticker)
                     return stale

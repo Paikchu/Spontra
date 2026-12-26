@@ -16,7 +16,6 @@ function scaleExponent(scale: number): number | null {
   return Number.isInteger(exponent) && Math.abs(exponent) <= 20 ? exponent : null;
 }
 
-/** Shift decimal strings without converting disclosed amounts into floating-point numbers. */
 function shiftDecimal(value: string, places: number): string {
   const negative = value.startsWith("-");
   const [integer, fraction = ""] = value.replace(/^-/, "").split(".");

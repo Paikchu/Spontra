@@ -52,7 +52,6 @@ if (existsSync(".git")) {
     if (/\.(?:[cm]?[jt]sx?|jsonc?|toml|pem|env)$/.test(path) && existsSync(path)
       && /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----|\bsk-(?:proj-)?[\w-]{32,}/.test(read(path))) errors.push(`${path}: remove embedded credential and rotate it`);
   }
-  // Compare later additions with the upstream branch as well as the portable baseline.
   const upstream = git("branch", "--list", "--remote", "origin/main").trim();
   const base = upstream ? git("merge-base", "HEAD", "origin/main").trim() : git("rev-parse", "--revs-only", "HEAD").trim();
   if (base) {

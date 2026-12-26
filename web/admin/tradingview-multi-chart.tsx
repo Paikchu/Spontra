@@ -65,7 +65,6 @@ function fmtScaleValue(value: number | null | undefined, scale: TvChartScaleMode
   return fmtMacroMetric(value, unit);
 }
 
-/** TradingView-style interactive multi-line chart with right/left scales, legend toggling, magnetic crosshair, and pan/zoom. */
 export function TradingViewMultiChart({
   groupId,
   title,
@@ -153,7 +152,6 @@ export function TradingViewMultiChart({
     });
   };
 
-  // Merge date grid & align observations across all series in this panel
   const aligned = useMemo(() => {
     const dateSet = new Set<string>();
     const rawSeriesList = seriesEntries.map((entry, idx) => {
@@ -221,7 +219,6 @@ export function TradingViewMultiChart({
     else updateZoom({ start: nextStart, end: nextEnd });
   };
 
-  // Compute plot coordinates inside the visible [zoomStart..zoomEnd] slice
   const chartGeom = useMemo(() => {
     if (totalDates === 0) return null;
     const visDates = aligned.dates.slice(zoomStart, zoomEnd + 1);
@@ -339,7 +336,6 @@ export function TradingViewMultiChart({
       ? hoverIdx
       : null;
 
-  // Build collision-free right-axis tags for visible right/single-axis lines
   const rightAxisTags = useMemo(() => {
     if (!chartGeom) return [];
     const idxToRead = activeHoverIdx;
@@ -356,7 +352,6 @@ export function TradingViewMultiChart({
       .filter((t): t is NonNullable<typeof t> => t !== null)
       .sort((a, b) => a.y - b.y);
 
-    // Separate vertically by >= 14px so stacked tenors stay legible
     const minGap = 14;
     const maxY = chartGeom.svgH - PAD_BOTTOM - 7;
     const adjusted: typeof rawTags = [];
@@ -394,7 +389,6 @@ export function TradingViewMultiChart({
 
   return (
     <article className="bbg-panel flex flex-col gap-2.5 p-3.5" data-chart-group={groupId}>
-      {/* Header Row */}
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 space-y-0.5">
           <div className="flex flex-wrap items-center gap-2">
@@ -459,7 +453,6 @@ export function TradingViewMultiChart({
         </div>
       </div>
 
-      {/* Interactive TradingView Multi-Line Legend */}
       <div className="flex flex-wrap items-center gap-1.5">
         {(chartGeom?.lines ?? seriesEntries.map((entry, idx) => ({
           entry,
@@ -503,7 +496,6 @@ export function TradingViewMultiChart({
         )}
       </div>
 
-      {/* TradingView SVG Canvas */}
       <div className="bbg-well relative min-w-0 p-1.5">
         {!chartGeom || chartGeom.nPts === 0 ? (
           <div className="flex items-center justify-center text-xs text-[var(--bbg-muted)]" style={{ height: chartHeight }}>
@@ -559,7 +551,6 @@ export function TradingViewMultiChart({
               </clipPath>
             </defs>
 
-            {/* Horizontal Gridlines & Axis Ticks */}
             {chartGeom.yTicks.map((tick, idx) => (
               <g key={idx}>
                 <line
@@ -594,7 +585,6 @@ export function TradingViewMultiChart({
               </g>
             ))}
 
-            {/* Neutral Zero Reference Line */}
             {chartGeom.rightDomain.showZero && (
               <line
                 x1={chartGeom.padLeft}
@@ -607,7 +597,6 @@ export function TradingViewMultiChart({
               />
             )}
 
-            {/* Vertical Date Axis Labels */}
             {chartGeom.xTickIndices.map(idx => {
               const x = chartGeom.xOf(idx);
               const dateStr = chartGeom.visDates[idx] ?? "";
@@ -626,7 +615,6 @@ export function TradingViewMultiChart({
               );
             })}
 
-            {/* Plotted Series Lines & Bars */}
             <g clipPath={`url(#${clipId})`}>
               {chartGeom.visibleLines.map(line => {
                 const dimmed = hoverLegendId !== null && hoverLegendId !== line.entry.seriesId;
@@ -658,7 +646,6 @@ export function TradingViewMultiChart({
                   );
                 }
 
-                // Split continuous segments across null boundaries
                 const segments: string[] = [];
                 let activeCmds: string[] = [];
                 line.plotValues.forEach((val, idx) => {
@@ -694,7 +681,6 @@ export function TradingViewMultiChart({
                 );
               })}
 
-              {/* Crosshair Lines & Active Dots */}
               {hoverX !== null && activeHoverIdx !== null && (
                 <g>
                   <line
@@ -726,7 +712,6 @@ export function TradingViewMultiChart({
               )}
             </g>
 
-            {/* Right-Axis Colored Latest/Hover Price Tags */}
             {rightAxisTags.map(tag => (
               <g key={tag.seriesId}>
                 <rect
@@ -750,7 +735,6 @@ export function TradingViewMultiChart({
               </g>
             ))}
 
-            {/* Floating Crosshair X-Axis Date Pill */}
             {hoverX !== null && hoverDate && (
               <g>
                 <rect
@@ -778,7 +762,6 @@ export function TradingViewMultiChart({
         )}
       </div>
 
-      {/* Collapsible Series Controls & Audit Drawer */}
       <details className="bbg-well px-2.5 py-1.5 text-xs">
         <summary className="bbg-mono flex cursor-pointer items-center justify-between gap-2 select-none text-[11px] text-[var(--bbg-muted)]">
           <span>

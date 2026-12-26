@@ -22,8 +22,6 @@ function originalRange(text: string, range: Range) {
   return text.slice(start, end);
 }
 
-// Pre-slice PDF/image snapshots only store very large transcriptions in a byte range.
-// Never treat a page locator as a text offset, or a byte offset as a JS string index.
 async function legacyTranscription(env: SourceEnv, snapshot: MaterialSnapshot, block: MaterialIndexedBlock) {
   const range = block.range;
   if (!range) throw new Error("TRANSCRIPTION_RANGE_MISSING:" + block.id);
@@ -34,7 +32,6 @@ async function legacyTranscription(env: SourceEnv, snapshot: MaterialSnapshot, b
   return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 }
 
-/** Old pinned snapshots remain immutable. Reconstruct just their missing views from the verified archive. */
 export async function withSourceReadings(env: SourceEnv, snapshot: MaterialSnapshot): Promise<MaterialSnapshot> {
   const missing = new Map<string, number[]>();
   snapshot.blocks.forEach((block, i) => {
@@ -74,7 +71,6 @@ export async function withSourceReadings(env: SourceEnv, snapshot: MaterialSnaps
 
 export type OriginalRequest = { ref: string; accession?: string; cursor?: string; maxChars?: number };
 
-/** Literal filing markup, restricted to one pinned source id. No URL or storage key comes from the model. */
 export async function readFilingOriginal(env: SourceEnv, snapshots: readonly MaterialSnapshot[], request: OriginalRequest) {
   const { ref, accession, cursor, maxChars = 6_000 } = request;
   const matches = snapshots.flatMap(snapshot => {

@@ -8,11 +8,8 @@ export type ProviderProtocol = "deepseek" | "openrouter" | "openai";
 export type EffortSource = "api" | "catalog" | "inferred" | "none";
 export type ProviderKeySource = "admin" | "env" | "none";
 
-/** DeepSeek's OpenAI-compatible Chat Completions endpoint. */
 export const DEEPSEEK_BASE_URL = "https://api.deepseek.com";
-/** OpenRouter's OpenAI-compatible Chat Completions endpoint. */
 export const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
-/** OpenAI's official Chat Completions API endpoint. */
 export const OPENAI_BASE_URL = "https://api.openai.com/v1";
 
 export const DEEPSEEK_SUGGESTED_MODELS = ["deepseek-flash", "deepseek-v4-pro"] as const;

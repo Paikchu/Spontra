@@ -2,8 +2,6 @@ import type { MaterialSnapshot } from "./contract.ts";
 
 export const FULL_TEXT_FORMAT = "sec-fulltext.v1";
 
-/** One continuous view per accession. Source IDs remain stable across the
- * reading pass, numeric index, independent review and published links. */
 export function filingFullText(snapshot: MaterialSnapshot) {
   const lines: string[] = [];
   const refs = new Set<string>();

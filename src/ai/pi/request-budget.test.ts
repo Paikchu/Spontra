@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import type { AssistantMessage, Models } from "@earendil-works/pi-ai";
-import { initializeRequestMeter, installProviderRequestGate, reserveRequest } from "./request-budget.ts";
+import { initializeRequestMeter, installProviderRequestGate, researchBudgetNotice, reserveRequest } from "./request-budget.ts";
 
 test("a retry and a continuation share the first attempt's token allowance", () => {
   const db = new DatabaseSync(":memory:");
@@ -15,10 +15,8 @@ test("a retry and a continuation share the first attempt's token allowance", () 
   assert.ok(first);
   assert.equal(reserveRequest(sql,"run","parallel",25,100),null);
   first({stopReason:"toolUse",usage:{input:10,cacheRead:30,cacheWrite:5,output:5} as AssistantMessage["usage"]});
-  // A duplicate callback must never erase a completed bill.
   first({stopReason:"error",usage:{} as AssistantMessage["usage"]});
   initializeRequestMeter(sql);
-  // Billed total (including cached input) is 10 + 30 + 5 + 5 = 50.
   assert.equal(reserveRequest(sql,"run","resume",51,100),null);
   const retry = reserveRequest(sql,"run","resume",50,100);
   assert.ok(retry);
@@ -28,21 +26,20 @@ test("a retry and a continuation share the first attempt's token allowance", () 
   db.close();
 });
 
-test("filing prompts see the request limit before the turn limit, including cached input, without spending a reservation",async () => {
-  const {filingBudgetNotice} = await import("./request-budget.ts");
+test("research prompts see the request limit before the turn limit, including cached input, without spending a reservation",async () => {
   const db = new DatabaseSync(":memory:");
   const sql = {exec(query:string, ...params:(string|number|null)[]) {
     const rows = db.prepare(query).all(...params);
     return {toArray:()=>rows};
   }} as unknown as SqlStorage;
   initializeRequestMeter(sql);
-  assert.equal(filingBudgetNotice(sql,"run",1000),undefined);
+  assert.equal(researchBudgetNotice(sql,"run",1000),undefined);
   const first = reserveRequest(sql,"run","a",100,1000)!;
   first({stopReason:"toolUse",usage:{input:10,cacheRead:80,cacheWrite:0,output:10} as AssistantMessage["usage"]});
-  assert.match(filingBudgetNotice(sql,"run",1000)!,/9 model requests/);
+  assert.match(researchBudgetNotice(sql,"run",1000)!,/9 次/);
   assert.ok(reserveRequest(sql,"run","b",650,1000));
-  assert.match(filingBudgetNotice(sql,"run",1000)!,/nearly exhausted/);
-  assert.equal(filingBudgetNotice(sql,"unrelated",1000),undefined);
+  assert.match(researchBudgetNotice(sql,"run",1000)!,/强制收束/);
+  assert.equal(researchBudgetNotice(sql,"unrelated",1000),undefined);
   assert.ok(reserveRequest(sql,"run","b",250,1000));
   assert.equal(reserveRequest(sql,"run","b",1,1000),null);
   db.close();
@@ -98,21 +95,22 @@ test("installProviderRequestGate enforces maxTokens window bounds and releases r
     /Context window exhausted/,
   );
 
-  // retry_superseded clears unsettled reservation so remaining limit stays available
   const r1 = reserveRequest(sql, "retry-op", "attempt1", 90, 100)!;
   r1({ stopReason: "retry_superseded" as AssistantMessage["stopReason"], usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } as AssistantMessage["usage"] });
   assert.ok(reserveRequest(sql, "retry-op", "attempt2", 100, 100));
   db.close();
 });
 
-test("large full-text investigations receive a writing and revision reminder before the last calls",async()=>{
-  const {filingBudgetNotice} = await import("./request-budget.ts");
-  const estimate = (spent:number,last:number) => {
-    const sql = {exec:()=>({toArray:()=>[{spent,last}]})} as unknown as SqlStorage;
-    return filingBudgetNotice(sql, "filing", 10_000);
-  };
-  assert.equal(estimate(2_000,200), undefined);
-  assert.match(estimate(4_000,160)!,/writing out\/metrics/);
-  assert.match(estimate(6_000,200)!,/verify the draft/);
-  assert.match(estimate(9_800,200)!,/nearly exhausted/);
+test("budget notices ask for Markdown at the soft and hard research limits", () => {
+  function noticeAt(spent: number, last: number) {
+    const sql = { exec: () => ({ toArray: () => [{ spent, last }] }) } as unknown as SqlStorage;
+    return researchBudgetNotice(sql, "research", 10_000);
+  }
+
+  assert.equal(noticeAt(6_499, 100), undefined);
+  assert.match(noticeAt(6_500, 100)!, /report\.md/);
+  assert.match(noticeAt(8_000, 100)!, /强制收束/);
+  assert.equal(noticeAt(4_500, 500), undefined);
+  assert.match(noticeAt(5_000, 500)!, /10 次/);
+  assert.match(noticeAt(4_000, 1_500)!, /强制收束/);
 });

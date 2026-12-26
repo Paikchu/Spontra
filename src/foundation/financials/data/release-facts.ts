@@ -14,7 +14,6 @@ export type PreviousReleaseQuarter = {
   capex?: number;
 };
 
-/** Physical coordinates are zero-based. Offsets refer to the original HTML string, end exclusive. */
 type CellRef = { label: string; table: number; row: number; column: number; start: number; end: number };
 export type ReleaseFact = CellRef & {
   value: number;
@@ -25,7 +24,6 @@ export type ReleaseFact = CellRef & {
   additionalSource?: CellRef;
 };
 
-/** Figures from a single earnings exhibit. These are not a reconciled balance sheet or XBRL observations. */
 export type ReleaseSnapshot = {
   ticker: string;
   periodStart: string;
@@ -58,7 +56,6 @@ function statement(title: string): Statement | null {
   return null;
 }
 
-/** No inheritance from a preceding table. A bare “in millions” does not identify a currency. */
 function dollarScale(title: string, hasVerifiedDollars: boolean): number | null {
   if (/\b(?:CAD|AUD|HKD|SGD|CNY|RMB|EUR|GBP|JPY|Canadian|Australian)\b|[A-Z]\$|[€¥£]/i.test(title.replace(/\bUS\$/gi, "$"))) return null;
   const scale = title.match(/(?:US\s*\$|\$|USD|U\.?S\.? dollars?)\s*(?:in\s+)?(thousands|millions|billions)\b/i)
@@ -79,7 +76,6 @@ function datedColumn(header: string) {
   return { date, duration };
 }
 
-/** A fiscal code becomes usable only if the same release ties it to a dated statement. */
 function fiscalCode(text: string): string | null {
   const match = text.match(/\bQ([1-4])\s*(?:fiscal|FY)\s*(20\d{2})\b/i);
   if (match) return match[2] + "Q" + match[1];
@@ -156,15 +152,12 @@ function amount(row: GridCell[], index: number, scale: number): number | null {
   return Number.isSafeInteger(Math.round(value)) && Math.abs(value - Math.round(value)) < 0.001 ? Math.round(value) : null;
 }
 
-/** Month-end reporters only. All six months must be covered by exactly two adjacent quarters. */
 function firstHalfMatches(end: string, prior: PreviousReleaseQuarter) {
   const d = new Date(end);
   const at = (offset: number, day: number) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + offset, day)).toISOString().slice(0, 10);
   return prior.currency === "USD" && end === at(1, 0) && prior.periodEnd === at(-2, 0) && prior.periodStart === at(-5, 1);
 }
 
-/** A dash by itself is ambiguous. On a balance sheet we can verify it only
- * if every other current liability is numeric and they exhaust the subtotal. */
 function balancedDebtDash(table: ReturnType<typeof releaseTables>[number], r: number, header: string): boolean {
   const {rows, columns, scale} = table;
   const start = rows.slice(0, r).findLastIndex(row => row.length === 1 && /^current liabilities:?$/i.test(row[0].text));
@@ -187,10 +180,6 @@ function balancedDebtDash(table: ReturnType<typeof releaseTables>[number], r: nu
   return false;
 }
 
-/**
- * Read only the release's dated, labelled statements. Never treat the press release date, a year-to-date total,
- * a percentage, an adjusted measure or a financing-adjusted cash outlay as the quarter's reported amount.
- */
 export function extractReleaseFacts(html: string, periodEnd: string, previous?: PreviousReleaseQuarter, verifiedCurrency?: string): Partial<Record<ReleaseMetric, ReleaseFact>> {
   if (!/^20\d\d-\d\d-\d\d$/.test(periodEnd) || !Number.isFinite(Date.parse(periodEnd)) || new Date(periodEnd).toISOString().slice(0, 10) !== periodEnd) return {};
   const tables = releaseTables(html, verifiedCurrency);
@@ -249,7 +238,6 @@ export function extractReleaseFacts(html: string, periodEnd: string, previous?: 
     const a = quarter[first], b = quarter[second];
     if (!a || !b || a.table !== b.table || conflicts.has(first) || conflicts.has(second) || !Number.isSafeInteger(a.value + b.value)) return;
     if (key === "debt") {
-      // A separate maturity or another borrowing line would leave the sum incomplete.
       const table = tables.find(t => t.index === a.table);
       if (table?.rows.some((row, r) => r !== a.row && r !== b.row && row.length > 1 &&
         /\b(?:commercial paper|debt|borrowings?|notes payable|loans payable)\b/i.test(row[0].text) && !/^total (?:debt|borrowings)$/i.test(row[0].text))) return;

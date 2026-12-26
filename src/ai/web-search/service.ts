@@ -14,13 +14,10 @@ export class WebSearchService {
   async search(request: SearchRequest, policy: CachePolicy): Promise<Retrieval<SearchData>> {
     const normalized = normalizeSearch(request);
     const found = await this.retrieve("search", normalized, policy, () => this.provider.search(normalized));
-    // An EDGAR hit is dropped on the way out, cached results included: a filing's text, even as a provider's excerpt,
-    // reaches an agent only from the SEC archive.
     return { ...found, data: { ...found.data, results: found.data.results.filter(hit => !isEdgarUrl(hit.url)) } };
   }
   async fetchContent(request: ContentRequest, policy: CachePolicy): Promise<Retrieval<ContentData>> {
     const normalized = normalizeContent(request);
-    // EDGAR documents come from the SEC archive, never through a web provider's extraction.
     if (isEdgarUrl(normalized.url)) throw new WebSearchError("archive_only");
     return this.retrieve("content", normalized, policy, () => this.provider.fetchContent(normalized));
   }
@@ -44,15 +41,13 @@ export class WebSearchService {
     if (!policy.refresh && usable(prior)) return wrap(prior, "hit");
     const owner = crypto.randomUUID();
     if (!await this.store.claim(key, owner, this.now(), this.now() + 2 * MINUTE))
-      throw new WebSearchError("busy", true); // Caller retries via its Workflow, no unbounded polling.
+      throw new WebSearchError("busy", true);
     try {
-      // Another owner may have completed between our initial read and claim.
       const current = await this.store.read(key);
       if (usable(current) && (!policy.refresh || current.fetchedAt > (prior?.fetchedAt ?? -1)))
         return wrap(current, "hit");
       const data = await fetchData();
       const fetchedAt = this.now();
-      // Empty searches expire quickly; extraction failures throw and never overwrite old evidence.
       const ttl = data.kind === "search" && !data.results.length ? Math.min(maxAge, 5 * MINUTE) : maxAge;
       const stored = { data, fetchedAt, expiresAt: fetchedAt + ttl };
       if (!await this.store.publish(key, owner, this.now, stored)) throw new WebSearchError("lease_lost", true);

@@ -46,7 +46,6 @@ test("web host module blocks SEC domain and enforces quota + prompt injection fi
     { SEC_FILINGS: null as never, SEC_USER_AGENT: "test-agent/1.0" } as unknown as AnalysisEnv,
     {
       operationId: "op-web-1",
-      mode: "company",
       asOf: "2026-10-01",
       maxSearches: 1,
       maxWebReads: 1,

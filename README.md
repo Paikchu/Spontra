@@ -1,0 +1,48 @@
+# Spontra
+
+Spontra 把上市公司的公开资料整理成中文研究报告。登录后，用户还可以结合自选股、宏观数据和获授权的只读持仓提问。
+
+[系统总图](#系统总图) · [研究助手](#研究助手) · [个人助手](#个人助手) · [工具和数据来源](docs/architecture/README.md) · [本地验证](#本地验证)
+
+## 系统总图
+
+**看一份新财报怎么走。** 定时任务发现申报，队列安排归档和材料准备。研究助手写出报告，系统校验并发布。个人助手收到发布事件后，给关注或持有这家公司的订阅者生成简报。
+
+[![Spontra 系统架构。后台与任务队列启动研究，报告经 R2 和 D1 发布，iOS 可以直接阅读。个人助手单独处理会话和提醒。](docs/architecture/overview.excalidraw.svg)](docs/architecture/overview.excalidraw.svg)
+
+[Worker 入口](src/index.ts) 导出两类有独立存储的 Durable Object。[请求、定时任务和队列](src/worker.ts) 在同一个 Worker 中处理。两类 Agent 各有多个实例，分别按研究任务和用户划分。
+
+| 从哪里开始 | 代码入口 | 职责 |
+| --- | --- | --- |
+| 管理后台 | [Web](web/admin/business-view-admin.tsx) · [网关](src/api/admin/gateway.ts) | 发起研究、确认计划、维护公司数据和模型设置 |
+| iOS | [客户端](ios/README.md) · [公开 API](src/interface/http/public-gateway.ts) · [账户 API](src/interface/http/profile-router.ts) | 查报告与公司动态，登录后使用个人会话和持仓功能 |
+| 定时任务与队列 | [发现申报](src/pipeline/discovery.ts) · [事件订阅](src/pipeline/registry.ts) · [消费者](src/pipeline/consumer.ts) | 按配置每 10 分钟调度，按事件安排后续任务 |
+| 数据与模型 | [数据源](src/foundation) · [模型路由](src/ai/providers/index.ts) · [绑定配置](wrangler.jsonc) | 管理 SEC、财务、宏观、券商数据，以及模型、队列和存储连接 |
+
+## 研究助手
+
+**ResearchAgent 每次负责一项研究。** 公司业务分析和财报分析是它的两种技能。公司业务分析按公司组织，财报分析还要区分每一份申报的编号。研究工作区接收公司材料，不接入个人会话或持仓工具。
+
+[![ResearchAgent 的研究步骤、八个工作区工具、四组模块、两种技能各自的 SEC 读取方法和报告发布顺序。](docs/architecture/research-agent.excalidraw.svg)](docs/architecture/research-agent.excalidraw.svg)
+
+[启动任务](src/agents/research/binding.ts) → [准备资料与执行研究](src/agents/research/agent.ts) → [校验报告](src/agents/research/reports/validate.ts) → [发布新版本](src/agents/research/store/publications.ts)
+
+## 个人助手
+
+**UserAgent 为每位用户保留一个长期会话。** 它读取已发布的研报，不能修改研究工作区。它可以保存个人风控规则，调仓工具只在快照上模拟，不能向券商下单。
+
+[![UserAgent 的消息检查和流式回复、九个可调用工具、权限、简报来源与各用户独立的存储。](docs/architecture/user-agent.excalidraw.svg)](docs/architecture/user-agent.excalidraw.svg)
+
+[消息入口](src/interface/http/profile-router.ts) → [个人会话](src/agents/user/chat/durable-agent.ts) → [工具清单](src/agents/user/chat/tools.ts) · [主动简报](src/agents/user/chat/events.ts) · [持仓接入](docs/portfolio-snaptrade.md)
+
+## 本地验证
+
+使用 Node.js 22.13 或以上版本。以下命令在仓库根目录运行，不发布到生产环境。
+
+```sh
+npm ci
+npm run check
+npm run lint
+```
+
+单独运行 `npm run check:architecture` 可核对图中的 Agent、工具和资源绑定。[维护说明](docs/architecture/README.md#更新图和代码) 包含图的编辑方法和验证范围。iOS 构建步骤见 [iOS 说明](ios/README.md)。

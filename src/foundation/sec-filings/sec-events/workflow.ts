@@ -90,7 +90,6 @@ async function indexFilings(db: D1Database, ticker: string, cik: string, submiss
   return fresh.length;
 }
 
-/** Deterministic company event rail refresh (no LLM summaries, pure EDGAR current reports/Form 4/exhibits). */
 export async function refreshCompanyEvents(
   env: EventsSweepEnv,
   ticker: string,

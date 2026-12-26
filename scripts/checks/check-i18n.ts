@@ -1,6 +1,3 @@
-/**
- * Offline translation check for shared UI/runtime tables.
- */
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join, relative } from "node:path";
 import ts from "typescript";

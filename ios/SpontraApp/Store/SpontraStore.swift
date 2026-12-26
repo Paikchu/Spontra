@@ -4,16 +4,16 @@ import SwiftUI
 import UIKit
 
 enum WorkspaceDestination: String, Identifiable {
-    case home         // 侧边栏固定项：主页（宏观/行业动态总览与持仓风控入口）
-    case portfolio    // 侧边栏固定项：持仓风控（SnapTrade Personal 只读接入）
-    case macro        // 侧边栏固定项：宏观
-    case company      // 侧边栏自选公司
+    case home
+    case portfolio
+    case macro
+    case company
     var id: String { rawValue }
 }
 
 enum CompanySubView: Hashable {
-    case valuation  // 公司估值
-    case stream     // 公司动态（财报 + 管理层动态）
+    case valuation
+    case stream
     case businessMap
 }
 
@@ -83,7 +83,6 @@ enum FeedPhase {
 @Observable
 @MainActor
 final class SpontraStore {
-    // MARK: 导航与菜单浮层状态
     var activeDestination: WorkspaceDestination = .home
     var companySubView: CompanySubView = .stream
     var isMenuOpen: Bool = false
@@ -91,13 +90,11 @@ final class SpontraStore {
     var colorSchemePreference: ColorSchemePreference = .system
     var sidebarCompanyOrder: [String] = []
 
-    // MARK: 公司目录与账号
     var companies: [HomeCompanyDTO] = []
     var selectedTicker: String = ""
     let account = SpontraAccount()
     var watchlistTickers: [String] { account.watchlist }
 
-    // MARK: 宏观数据看板
     var macroStage: MacroStageResponseDTO?
     var macroSeriesByKey: [String: MacroSeriesDetailResponseDTO] = [:]
     var isLoadingMacroStage: Bool = false
@@ -105,11 +102,9 @@ final class SpontraStore {
     var loadingMacroSeriesKeys: Set<String> = []
     var macroSeriesErrors: [String: String] = [:]
 
-    // MARK: 持仓风控（SnapTrade Personal 后端 D1 缓存 + 本地磁盘缓存）
     static let portfolioCacheKey = "portfolio_dashboard_v1"
     static let agentStateCacheKey = "user_agent_state_v1"
 
-    // MARK: 主页 UserAgent 对话流、离线简报与风控红线
     var agentItems: [UserThreadItemDTO] = []
     var agentBriefings: [UserBriefingItemDTO] = []
     var agentGuardrails: [UserRiskGuardrailDTO] = []
@@ -120,7 +115,6 @@ final class SpontraStore {
     var agentActiveToolStatus: String?
     var streamingBubbles: [UserAgentBubbleDTO] = []
     var streamingCards: [UserAgentCardDTO] = []
-    /// 当前流式回复对应的客户端消息 ID：对话流用它给「流式气泡 → 落库气泡」保持同一视图身份，避免完成瞬间闪烁跳动
     var streamingClientMessageId: String?
     var agentError: String?
     var scrollToThreadItemId: String?
@@ -182,13 +176,11 @@ final class SpontraStore {
         #endif
     }
 
-    // MARK: 当前公司的行情与动态流缓存
     var marketDailyByTicker: [String: LiveMarketDailyDTO] = [:]
     var marketDailyStatusByTicker: [String: String] = [:]
     var streamBlocksByTicker: [String: [CompanyStreamBlock]] = [:]
     var filingDetailsByKey: [String: FilingDetailAPIResponse] = [:]
 
-    // MARK: 加载与错误状态
     var isBootstrapping: Bool = false
     var phases: [String: [CompanyFeed: FeedPhase]] = [:]
     var filingsByTicker: [String: [PublicFilingDigestDTO]] = [:]
@@ -250,7 +242,6 @@ final class SpontraStore {
             .sorted { abs($0.estimatedBaseMarketValue) > abs($1.estimatedBaseMarketValue) }
     }
 
-    /// 解析持仓对应的标的代码；期权优先使用 underlyingTicker。
     static func resolvedPositionTicker(_ pos: PortfolioPositionDTO) -> String {
         if pos.assetType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "option",
            let underlying = pos.optionDetails?.underlyingTicker.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(),
@@ -260,7 +251,6 @@ final class SpontraStore {
         return pos.ticker.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
     }
 
-    /// 返回带方向的持仓占比（买入为正，卖出/空头为负）。
     static func signedWeightPct(for pos: PortfolioPositionDTO) -> Double {
         let magnitude = abs(pos.weightPct)
         let isShort = pos.quantity < 0 || pos.estimatedBaseMarketValue < 0 || pos.weightPct < 0
@@ -279,7 +269,6 @@ final class SpontraStore {
         ) != nil
     }
 
-    /// 过滤掉现金、货币基金、债券、数字资产等，保留个股正股、ETF 及对应期权（按多账户合并后总市值降序）。
     static func isSidebarHeldPosition(_ pos: PortfolioPositionDTO) -> Bool {
         let ticker = resolvedPositionTicker(pos)
         guard !ticker.isEmpty else { return false }
@@ -320,7 +309,6 @@ final class SpontraStore {
             .map(\.key)
     }
 
-    /// 标的仓位占比（按 ticker 合并多账户正股、ETF 与期权净权重，买入为正、卖出为负，单位 %）。
     var portfolioWeightByTicker: [String: Double] {
         let positions = displayPortfolioDashboard?.snapshot?.positions ?? []
         var weights: [String: Double] = [:]
@@ -331,7 +319,6 @@ final class SpontraStore {
         return weights
     }
 
-    /// 侧边栏标的列表：默认合并自选标的与用户持仓（个股、ETF、期权），去重，自选优先，持仓按市值降序。
     var sidebarCompanies: [SidebarCompanyItem] {
         let companyMap = Dictionary(
             uniqueKeysWithValues: companies.map { ($0.ticker.uppercased(), $0) }
@@ -474,8 +461,6 @@ final class SpontraStore {
     func isWatched(_ ticker: String) -> Bool {
         watchlistTickers.contains(ticker)
     }
-
-    // MARK: 本机外观偏好
 
     private func loadLocalPreferences() {
         if let rawTheme = UserDefaults.standard.string(forKey: themeKey),
@@ -631,8 +616,6 @@ final class SpontraStore {
         }
     }
 
-    // MARK: 本地磁盘缓存读写
-
     func filingsCacheKey(_ ticker: String) -> String { "company_\(ticker)_filings_v4" }
     func eventsCacheKey(_ ticker: String) -> String { "company_\(ticker)_events_v2" }
     func marketDailyCacheKey(_ ticker: String) -> String { "company_\(ticker)_market_daily" }
@@ -739,8 +722,6 @@ final class SpontraStore {
         }
     }
 
-    // MARK: 后台 API 加载（带 ETag 条件请求 + Revision 增量检查）
-
     func bootstrap() async {
         guard !isBootstrapping else { return }
         isBootstrapping = true
@@ -776,7 +757,6 @@ final class SpontraStore {
                 }
             }
         } catch {
-            // 启动列表拉取失败时保留已缓存数据，避免阻断其余阶段加载
         }
 
         if activeDestination == .company, !selectedTicker.isEmpty {
@@ -794,7 +774,6 @@ final class SpontraStore {
             Task { await loadPortfolio(force: false) }
         }
         if account.isSignedIn {
-            // 冷启动在展示本地缓存后做一次权威窗口同步，确保旧缓存气泡与服务端最新规范保持一致
             Task { await loadAgentState(incremental: false) }
         }
     }

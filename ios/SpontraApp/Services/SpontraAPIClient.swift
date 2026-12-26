@@ -59,8 +59,6 @@ actor SpontraAPIClient {
         return try await request("/api/business/v1/macro/series/\(encodedId)?range=\(range.rawValue)")
     }
 
-    // MARK: - v2 ResearchAgent Markdown Publications
-
     func fetchResearchPublications(
         skill: String? = nil,
         ticker: String? = nil,

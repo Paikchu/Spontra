@@ -72,7 +72,6 @@ struct RootWorkspaceView: View {
                     WorkspaceBottomBar(progress: progress, isDrawerOpen: isDrawerOpen)
                 }
             }
-            // Leave the first row to iPadOS window controls in a compact window without double-padding safe area insets.
             .padding(.top, UIDevice.current.userInterfaceIdiom == .pad && !usesSplitLayout ? max(0, 32 - geo.safeAreaInsets.top) : 0)
             .background(DesignTokens.Colors.canvas.ignoresSafeArea())
             .onChange(of: usesSplitLayout) { _, _ in
@@ -180,13 +179,10 @@ struct RootWorkspaceView: View {
         }
     }
 
-    // MARK: - 主视图容器
-
     private func mainContentLayer(docked: Bool, companySubView: Binding<CompanySubView>) -> some View {
         ZStack(alignment: .top) {
             DesignTokens.Colors.canvas.ignoresSafeArea()
 
-            // 主舞台内容区（根据侧边栏所选：主页 / 宏观 / 行业 / 公司）
             Group {
                 switch store.activeDestination {
                 case .home:
@@ -233,7 +229,6 @@ struct RootWorkspaceView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            // 上方渐进模糊消失层
             VStack(spacing: 0) {
                 ProgressiveEdgeBlurView(
                     height: docked
@@ -325,7 +320,6 @@ struct RootWorkspaceView: View {
 
             Spacer()
 
-            // 右上：主页简报与红线 / 公司页自选星标 / 其余页搜索公司
             if isHome {
                 Button {
                     DesignTokens.selectionTick()
@@ -617,8 +611,6 @@ private struct DrawerPanGesture: UIGestureRecognizerRepresentable {
     }
 }
 
-// MARK: - 公司 Logo 图标组件（优先加载本地同名 PNG，新公司回退远端与首字母徽章）
-
 struct CompanyLogoView: View {
     let ticker: String
     var size: CGFloat = 28
@@ -708,8 +700,6 @@ struct CompanyLogoView: View {
     }
 }
 
-// MARK: - 原生 Tab Bar 滚动自动缩小（iOS 26+）
-
 private struct NativeTabBarMinimizeModifier: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
@@ -719,8 +709,6 @@ private struct NativeTabBarMinimizeModifier: ViewModifier {
         }
     }
 }
-
-// MARK: - 抽屉底部操作栏
 
 private struct WorkspaceBottomBar: View, @MainActor Animatable {
     var progress: CGFloat
@@ -740,8 +728,6 @@ private struct WorkspaceBottomBar: View, @MainActor Animatable {
             .accessibilityHidden(!isDrawerOpen)
     }
 }
-
-// MARK: - 未覆盖持仓 / ETF 详情舞台
 
 private struct HoldingAssetStageView: View {
     @Environment(SpontraStore.self) private var store

@@ -8,7 +8,6 @@ type PolicyEnv = { DB?: D1Database; SEC_DATA_TICKERS?: string; SEC_AI_TICKERS?: 
 type Row = { ticker: string; enabled: number };
 type FeatureRow = { ticker: string; feature: Feature; generate: number | null };
 
-/** The resolved feature lists and global switches, carried in the environment as `FEATURE_RESOLVED` (JSON). */
 type FeatureResolution = { enabled: Record<Feature, boolean>; tickers: Record<Feature, string[]> };
 
 export function parseFeatureResolution(value: string | undefined): FeatureResolution | null {
@@ -19,11 +18,6 @@ export function parseFeatureResolution(value: string | undefined): FeatureResolu
   } catch { return null; }
 }
 
-/**
- * Before the admin's switches: the deployment's global flags (SEC_AI_ENABLED for the filings layer,
- * BUSINESS_TREE_ENABLED, VALUATION_ENABLED) and no company. The deployment never lists companies; every company is
- * switched on one by one in the admin (`business_feature_settings`).
- */
 function defaultFeatureResolution(env: Omit<PolicyEnv, 'DB'>): FeatureResolution {
   const aiOn = aiIsEnabled(env);
   return {
@@ -32,29 +26,17 @@ function defaultFeatureResolution(env: Omit<PolicyEnv, 'DB'>): FeatureResolution
   };
 }
 
-/**
- * The admin's choices are the company lists: the whitelist (`financial_company_settings`) is the collection list, and
- * the feature switches (`business_feature_settings`) are each feature's list, over its global switch
- *. A list in the deployment's variables is ignored. The result is carried as
- * `SEC_DATA_TICKERS` and `FEATURE_RESOLVED`; `SEC_AI_TICKERS` is set to the layer-2 (filings) list so code reading it as "the AI
- * list" keeps working.
- * Applying it twice gives the same lists, so every entry point applies it once and code below reads the environment as
- * before. A settings read failure aborts resolution; defaults apply only when no row exists. The admin's model settings ride along as
- * `AI_TOOL_SETTINGS` (ai-config.ts).
- */
 const POLICY_RESOLVED = Symbol.for("spontra.policy");
 
 export async function companyPolicyEnvironment<T extends PolicyEnv>(env: T, options?: { force?: boolean }): Promise<T> {
   if (!options?.force && (env as Record<symbol, unknown>)[POLICY_RESOLVED]) return env;
   if (!env.DB) return env;
-  // A second application starts from the resolved list; a first one from nothing, never from a deployment list.
   const enabledData = env.FEATURE_RESOLVED !== undefined ? dataTickers(env) : new Set<string>();
   const data = await env.DB.prepare('SELECT ticker,enabled FROM financial_company_settings').bind().all<Row>();
   for (const row of data.results) {
     if (row.enabled) enabledData.add(row.ticker);
     else enabledData.delete(row.ticker);
   }
-  // A second application starts from the resolved lists, so its explicit removals stay removed.
   const resolution = parseFeatureResolution(env.FEATURE_RESOLVED) ?? defaultFeatureResolution(env);
   const sets = Object.fromEntries(FEATURES.map(f => [f, new Set(resolution.tickers[f])])) as Record<Feature, Set<string>>;
   const enabled = { ...resolution.enabled };
@@ -65,7 +47,6 @@ export async function companyPolicyEnvironment<T extends PolicyEnv>(env: T, opti
     else if (row.generate) sets[row.feature].add(row.ticker);
     else sets[row.feature].delete(row.ticker);
   }
-  // A feature runs for a company only while its required base layer (`map`) is on.
   for (const feature of FEATURES) {
     const below = LAYER_REQUIRES[feature];
     const allowed = below === 'map' ? enabledData : sets[below as Feature];
@@ -85,21 +66,15 @@ export async function companyPolicyEnvironment<T extends PolicyEnv>(env: T, opti
   return result;
 }
 
-/**
- * The companies a feature runs for, after the admin's switches; empty while the feature is globally off. Before
- * `companyPolicyEnvironment` ran, the deployment defaults.
- */
 export function featureTickersFor(env: Omit<PolicyEnv, 'DB'>, feature: Feature): string[] {
   const resolution = parseFeatureResolution(env.FEATURE_RESOLVED) ?? defaultFeatureResolution(env);
   return resolution.enabled[feature] ? [...resolution.tickers[feature]].sort() : [];
 }
 
-/** The companies a feature is switched on for, whatever its global switch says: what the admin's per-company switch shows. */
 export function featureCompaniesFor(env: Omit<PolicyEnv, 'DB'>, feature: Feature): string[] {
   return [...(parseFeatureResolution(env.FEATURE_RESOLVED) ?? defaultFeatureResolution(env)).tickers[feature]].sort();
 }
 
-/** Whether the feature is generated at all (the admin's global switch over the deployment flag). */
 export function featureEnabled(env: Omit<PolicyEnv, 'DB'>, feature: Feature): boolean {
   return (parseFeatureResolution(env.FEATURE_RESOLVED) ?? defaultFeatureResolution(env)).enabled[feature];
 }
