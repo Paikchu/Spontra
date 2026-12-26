@@ -18,7 +18,6 @@ export function ResearchSkillsAdmin({
 }) {
   const [skills, setSkills] = useState<ResearchSkillConfig[]>([]);
   const [models, setModels] = useState<AiModelSettings | null>(null);
-  const [selectedId, setSelectedId] = useState<ResearchSkillId>("earnings");
   const [draft, setDraft] = useState<ResearchSkillConfig | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -56,7 +55,6 @@ export function ResearchSkillsAdmin({
   }, [load]);
 
   function selectSkill(id: ResearchSkillId) {
-    setSelectedId(id);
     const found = skills.find((s) => s.skillId === id);
     if (found) setDraft({ ...found });
     setNotice("");

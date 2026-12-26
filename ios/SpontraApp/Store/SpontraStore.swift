@@ -72,7 +72,6 @@ enum CompanyLookupSheet: Identifiable {
 }
 
 enum CompanyFeed: String {
-    case valuation = "估值"
     case filings = "财报"
     case events = "事件"
 }
@@ -98,10 +97,7 @@ final class SpontraStore {
     let account = SpontraAccount()
     var watchlistTickers: [String] { account.watchlist }
 
-    // MARK: 宏观 / 行业研报与信号舞台
-    var researchReports: [PublicReportSummaryDTO] = []
-    var researchDetails: [String: PublicReportDetailDTO] = [:]
-
+    // MARK: 宏观数据看板
     var macroStage: MacroStageResponseDTO?
     var macroSeriesByKey: [String: MacroSeriesDetailResponseDTO] = [:]
     var isLoadingMacroStage: Bool = false
@@ -186,8 +182,7 @@ final class SpontraStore {
         #endif
     }
 
-    // MARK: 当前公司的估值与动态流缓存
-    var valuationsByTicker: [String: ValuationAPIResponse] = [:]
+    // MARK: 当前公司的行情与动态流缓存
     var marketDailyByTicker: [String: LiveMarketDailyDTO] = [:]
     var marketDailyStatusByTicker: [String: String] = [:]
     var streamBlocksByTicker: [String: [CompanyStreamBlock]] = [:]
@@ -203,7 +198,6 @@ final class SpontraStore {
     private let themeKey = "spontra.ios.theme.v1"
     private let sidebarOrderKey = "spontra.ios.sidebarCompanyOrder.v1"
     private let homeCacheKey = "home_zh-CN"
-    let researchListCacheKey = "research_list_v2"
     let macroStageCacheKey = "macro_stage_zh-CN"
     let catalogRefreshTTL: TimeInterval = 5 * 60
     let marketDailyTTL: TimeInterval = 5 * 60
@@ -469,10 +463,6 @@ final class SpontraStore {
         DesignTokens.selectionTick()
     }
 
-    var currentValuation: ValuationAPIResponse? {
-        valuationsByTicker[selectedTicker]
-    }
-
     var currentStreamBlocks: [CompanyStreamBlock] {
         streamBlocksByTicker[selectedTicker] ?? []
     }
@@ -643,7 +633,6 @@ final class SpontraStore {
 
     // MARK: 本地磁盘缓存读写
 
-    func valuationCacheKey(_ ticker: String) -> String { "company_\(ticker)_valuation" }
     func filingsCacheKey(_ ticker: String) -> String { "company_\(ticker)_filings_v4" }
     func eventsCacheKey(_ ticker: String) -> String { "company_\(ticker)_events_v2" }
     func marketDailyCacheKey(_ ticker: String) -> String { "company_\(ticker)_market_daily" }
@@ -682,9 +671,6 @@ final class SpontraStore {
                 selectedTicker = fallback
             }
         }
-        if let cachedResearch = diskCache.load(PublicResearchListResponse.self, forKey: researchListCacheKey) {
-            researchReports = cachedResearch.value.reports
-        }
         if !selectedTicker.isEmpty {
             hydrateCompanyFromDisk(ticker: selectedTicker)
         }
@@ -715,13 +701,6 @@ final class SpontraStore {
     }
 
     func hydrateCompanyFromDisk(ticker: String) {
-        if valuationsByTicker[ticker] == nil,
-           let cachedVal = diskCache.load(ValuationAPIResponse.self, forKey: valuationCacheKey(ticker)) {
-            valuationsByTicker[ticker] = cachedVal.value
-            if phases[ticker]?[.valuation] == nil {
-                phases[ticker, default: [:]][.valuation] = .ready
-            }
-        }
         var streamHydrated = false
         if filingsByTicker[ticker] == nil,
            let cachedFilings = diskCache.load(FilingDigestsResponse.self, forKey: filingsCacheKey(ticker)) {
@@ -777,7 +756,6 @@ final class SpontraStore {
         async let homeTask: ConditionalFetchResult<HomeDigestResponse>? = shouldFetchHome
             ? (try await api.fetchHomeDigest(ifNoneMatch: homeMeta?.etag))
             : nil
-        async let researchTask: Void = loadResearchList(force: false)
 
         do {
             if let result = try await homeTask {
@@ -800,8 +778,6 @@ final class SpontraStore {
         } catch {
             // 启动列表拉取失败时保留已缓存数据，避免阻断其余阶段加载
         }
-
-        _ = await researchTask
 
         if activeDestination == .company, !selectedTicker.isEmpty {
             if isCoveredCompany(selectedTicker) {

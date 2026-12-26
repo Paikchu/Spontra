@@ -4,26 +4,6 @@ import SwiftUI
 extension SpontraStore {
     // MARK: v2 ResearchAgent Publications
 
-    var pushedResearchReports: [PublicReportSummaryDTO] {
-        []
-    }
-
-    func latestResearchReport(kind: PublicResearchKind) -> PublicReportSummaryDTO? {
-        nil
-    }
-
-    func openLatestResearchReport(kind: PublicResearchKind) {
-        archivedReportAlertMessage = "历史宏观/行业报告已清理，当前仅保留实时宏观监控数据。"
-    }
-
-    func refreshResearchReports() async {
-        // Legacy v1 research reports are removed.
-    }
-
-    func loadResearchList(force: Bool = false) async {
-        // Legacy v1 research reports are removed.
-    }
-
     func loadLatestBusinessPublication(ticker: String) async throws -> ResearchPublicationDetailDTO? {
         let (list, _) = try await api.fetchResearchPublications(skill: "business", ticker: ticker, limit: 1)
         guard let first = list.publications.first else { return nil }

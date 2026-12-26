@@ -3,18 +3,13 @@ import test from "node:test";
 import { SEC_DOMAIN } from "../../foundation/sec-archive/sec-sources.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 import {
-  WORKSPACE_OPERATOR_SOURCES_PATH,
-  appendOperatorSources,
   bpsDiff,
   cagr,
-  createInMemoryWorkspace,
   createWebHostModule,
   emptyWorkspaceWebState,
   parseCsv,
   parseCsvRows,
   pctChange,
-  prepareOperatorSupplements,
-  readOperatorSources,
   round,
   safeDiv,
 } from "./index.ts";
@@ -108,35 +103,4 @@ test("UTILS_MODULE_SOURCE exports all 7 ESM functions for codemode:utils", async
   assert.equal(mod.pctChange(120, 100, 1), 20);
   assert.equal(mod.bpsDiff(75.5, 74.0, 1), 150);
   assert.equal(mod.cagr(100, 121, 2, 1), 10);
-});
-
-test("prepareOperatorSupplements & appendOperatorSources persist deduplicated refs in workspace", async () => {
-  const ws = createInMemoryWorkspace();
-  const prepared = await prepareOperatorSupplements(
-    [{ title: "Call Transcript Note", url: "https://ir.example.com/call", content: "Margin impact is temporary." }],
-    "2026-12-11T09:00:00.000Z",
-  );
-  assert.equal(prepared.length, 1);
-  assert.ok(prepared[0]!.ref.startsWith("op_"));
-
-  await appendOperatorSources(ws.fs, prepared);
-  await appendOperatorSources(ws.fs, [
-    {
-      ref: "w_abc123def456",
-      kind: "web",
-      title: "External Commentary",
-      url: "https://example.com/commentary",
-      path: "/workspace/in/operator/web_w_abc123def456.md",
-      addedAt: "2026-12-11T09:01:00.000Z",
-      content: "# External Commentary\nSupply chain tight.\n",
-    },
-  ]);
-
-  const list = await readOperatorSources(ws.fs);
-  assert.equal(list.length, 2);
-  const rawManifest = await ws.fs.readFile(WORKSPACE_OPERATOR_SOURCES_PATH, "utf8");
-  assert.ok(rawManifest.includes(prepared[0]!.ref));
-  assert.ok(rawManifest.includes("w_abc123def456"));
-  const body = await ws.fs.readFile(prepared[0]!.path, "utf8");
-  assert.ok(body.includes("Margin impact is temporary."));
 });

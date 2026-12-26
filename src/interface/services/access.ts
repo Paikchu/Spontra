@@ -2,7 +2,6 @@ import { readFiscalFocus, type PublicSecFiling } from "../../foundation/sec-fili
 import { TICKER_PATTERN } from "../../foundation/financials/runtime/policy.ts";
 import { AnalysisRequestError } from "../../lib/errors.ts";
 import type { IssuerCalendar } from "../../lib/fiscal-label.ts";
-import type { Locale } from "../../lib/locale.ts";
 
 export function requireTicker(raw: string): string {
   const ticker = raw.trim().toUpperCase();
@@ -23,17 +22,6 @@ export async function readIssuerCalendar(
     name: null,
     annualForm: null,
   };
-}
-
-/** Translation system removed; returns value as-is. */
-export async function translateResource<T>(
-  _db: D1Database,
-  _locale: Locale | null,
-  _kind: string,
-  _ticker: string,
-  value: T,
-): Promise<T> {
-  return value;
 }
 
 export function withoutSummary(filing: PublicSecFiling): PublicSecFiling {

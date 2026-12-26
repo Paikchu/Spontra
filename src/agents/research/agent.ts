@@ -1,4 +1,4 @@
-import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 import {
   AssistantEntry,
@@ -8,7 +8,6 @@ import {
   hook,
   ToolTask,
   type EntryRecord,
-  type HookApi,
   type ToolExecutionResult,
   type ToolHookCall,
 } from "@earendil-works/pi-durable";
@@ -282,7 +281,7 @@ export class ResearchAgent extends Agent<Env> {
           },
         }),
         hook(GenerationTask, {
-          beforeRequest: async (req, _api: HookApi, _context: Context) => {
+          beforeRequest: async (req) => {
             const row = this.readState();
             if (!row) return undefined;
             const skill = parseJson<ResearchSkillConfig>(row.skill_json, {} as ResearchSkillConfig);

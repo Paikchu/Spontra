@@ -27,7 +27,6 @@
     "deploy:dry-run": "wrangler deploy --config wrangler.jsonc --env=\"\" --dry-run",
     "deploy": "npm run migrate:ci && npm run check:migrations && wrangler deploy --config wrangler.jsonc --env=\"\"",
     "check:repository": "node scripts/checks/check-repository.mjs",
-    "check:benchmark": "node --experimental-strip-types scripts/checks/check-benchmark.mjs",
     "postdeploy": "node --experimental-strip-types scripts/checks/check-live.mjs",
     "check:guards": "node scripts/acceptance/ci-guards.mjs"
   },

@@ -19,7 +19,6 @@ extension SpontraStore {
         hydrateCompanyFromDisk(ticker: ticker)
 
         if !force,
-           valuationsByTicker[ticker] != nil,
            filingsByTicker[ticker] != nil,
            eventsByTicker[ticker] != nil,
            let lastCheck = lastRevisionCheckByTicker[ticker],
@@ -33,7 +32,6 @@ extension SpontraStore {
             lastRevisionCheckByTicker[ticker] = Date()
         }
 
-        let remoteValRev = revResp?.revisions?["valuation"]
         let remoteFilingsRev = revResp?.revisions?["filings"]
         let remoteEventsRev = revResp?.revisions?["events"]
         let remoteCfg = revResp?.config
@@ -47,20 +45,16 @@ extension SpontraStore {
             return false
         }
 
-        let fetchVal = await shouldRefresh(hasLocal: valuationsByTicker[ticker] != nil, cacheKey: valuationCacheKey(ticker), remoteRev: remoteValRev)
         let fetchFilings = await shouldRefresh(hasLocal: filingsByTicker[ticker] != nil, cacheKey: filingsCacheKey(ticker), remoteRev: remoteFilingsRev)
         let fetchEvents = await shouldRefresh(hasLocal: eventsByTicker[ticker] != nil, cacheKey: eventsCacheKey(ticker), remoteRev: remoteEventsRev)
 
-        async let valuation: Void = fetchVal
-            ? loadFeed(.valuation, ticker: ticker, force: true, rev: remoteValRev, cfg: remoteCfg)
-            : ()
         async let filings: Void = fetchFilings
             ? loadFeed(.filings, ticker: ticker, force: true, rev: remoteFilingsRev, cfg: remoteCfg)
             : ()
         async let events: Void = fetchEvents
             ? loadFeed(.events, ticker: ticker, force: true, rev: remoteEventsRev, cfg: remoteCfg)
             : ()
-        _ = await (valuation, filings, events)
+        _ = await (filings, events)
     }
 
     func phase(_ feed: CompanyFeed) -> FeedPhase? {
@@ -69,7 +63,6 @@ extension SpontraStore {
 
     func hasCachedData(_ feed: CompanyFeed) -> Bool {
         switch feed {
-        case .valuation: currentValuation != nil
         case .filings: filingsByTicker[selectedTicker]?.isEmpty == false
         case .events: eventsByTicker[selectedTicker]?.isEmpty == false
         }
@@ -87,9 +80,6 @@ extension SpontraStore {
         phases[ticker, default: [:]][feed] = .loading
         do {
             switch feed {
-            case .valuation:
-                phases[ticker, default: [:]][feed] = .ready
-                return
             case .filings:
                 let key = filingsCacheKey(ticker)
                 let etag = await diskCache.metaAsync(forKey: key)?.etag
@@ -118,19 +108,16 @@ extension SpontraStore {
                     diskCache.touch(forKey: key, etag: newETag, revision: rev, config: cfg)
                 }
             }
-            if feed != .valuation {
-                streamBlocksByTicker[ticker] = Self.buildStreamBlocks(
-                    filings: filingsByTicker[ticker] ?? [],
-                    events: eventsByTicker[ticker] ?? [],
-                    companyName: streamCompanyName(for: ticker)
-                )
-            }
+            streamBlocksByTicker[ticker] = Self.buildStreamBlocks(
+                filings: filingsByTicker[ticker] ?? [],
+                events: eventsByTicker[ticker] ?? [],
+                companyName: streamCompanyName(for: ticker)
+            )
             phases[ticker, default: [:]][feed] = .ready
         } catch {
             if error is CancellationError || (error as? URLError)?.code == .cancelled {
                 if phases[ticker]?[feed] == .loading {
                     let cached: Bool = switch feed {
-                    case .valuation: valuationsByTicker[ticker] != nil
                     case .filings: filingsByTicker[ticker]?.isEmpty == false
                     case .events: eventsByTicker[ticker]?.isEmpty == false
                     }

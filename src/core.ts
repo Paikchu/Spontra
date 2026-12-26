@@ -2,11 +2,6 @@ import { featureTickersFor } from "./foundation/financials/data/company-policy.t
 import type { Feature } from "./foundation/policy/features-contract.ts";
 import { aiIsEnabled, dataTickers, normalizeTicker, tickerList } from "./foundation/financials/runtime/policy.ts";
 
-export type SecWorkflowBinding<T = SecWorkflowParams> = {
-  create(options: { id: string; params: T }): Promise<{ id: string }>;
-  get?(id: string): Promise<{ status(): Promise<{ status: string }> }>;
-};
-
 export type SecWorkflowParams = {
   ticker: string;
   requestedBy: "scheduled" | "manual";
@@ -15,12 +10,6 @@ export type SecWorkflowParams = {
   regenerateReport?: boolean;
   /** Resolves a persisted authenticated one-off request; not a general policy override. */
   maintenanceTaskId?: string;
-};
-
-export type SecMemoryWorkflowParams = {
-  jobId: string;
-  ticker: string;
-  ownerToken?: string;
 };
 
 export type SecCronEnv = {
@@ -33,7 +22,6 @@ export type SecCronEnv = {
   REPORT_ADMIN_PASSWORD?: string;
   /** The same D1 database the Web Worker binds. Optional only so tests can build a partial env. */
   DB?: D1Database;
-  SEC_MEMORY_WORKFLOW?: SecWorkflowBinding<SecMemoryWorkflowParams>;
 };
 
 /**
@@ -74,8 +62,4 @@ export function dataTickersFor(env:Pick<SecCronEnv,"SEC_DATA_TICKERS">):string[]
 export function requireDb(env: Pick<SecCronEnv, "DB">): D1Database {
   if (!env.DB) throw new Error("SEC pipeline D1 binding is not configured");
   return env.DB;
-}
-
-export async function startCompanyMemory(): Promise<{ started: string | null; leasedUntil: string | null }> {
-  return { started: null, leasedUntil: null };
 }

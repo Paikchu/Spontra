@@ -1,31 +1,32 @@
 import type { AnalysisEnv } from "../../operations.ts";
 import { cacheKeyPrefixRange } from "../../foundation/storage/sec-cache.ts";
 
-/** Removes expired replay results, shadow runs, and web-search cache objects. */
-export const STORAGE_SWEEP_VERSION = "storage-sweep.v2";
+/** Removes retired legacy objects, workflow replay artifacts, and expired web-search cache objects. */
+export const STORAGE_SWEEP_VERSION = "storage-sweep.v3";
 
 const HOUR = 60 * 60_000, DAY = 24 * HOUR;
 /** R2 list pages one run reads, and keys per delete call (R2 accepts up to 1,000). */
 const PAGES_PER_RUN = 12, DELETE_BATCH = 500;
-export const STORAGE_SWEEP_CURSOR_KEY = "storage-sweep:v2:cursor";
+export const STORAGE_SWEEP_CURSOR_KEY = "storage-sweep:v3:cursor";
 
 type SweepContext = { now: number; liveSearchObjects: Set<string> };
 type SweepRule = { prefix: string; why: string; dead(key: string, uploaded: number, ctx: SweepContext): boolean };
 
 const SWEEP_RULES: SweepRule[] = [
-  {
-    // A large step result is read when its Workflow replays; instances are kept for 30 days.
-    prefix: "workflow-results/v1/", why: "Workflow step result older than instance retention",
-    dead: (_key, uploaded, ctx) => ctx.now - uploaded > 30 * DAY,
-  },
+  { prefix: "workflow-results/v1/", why: "retired Workflow step results", dead: () => true },
+  { prefix: "research-shadow/", why: "retired shadow research runs", dead: () => true },
+  { prefix: "artifacts/", why: "retired HTML/JSON report artifacts", dead: () => true },
+  { prefix: "visual-qa/", why: "retired visual QA screenshots", dead: () => true },
+  { prefix: "translations/", why: "retired translation artifacts", dead: () => true },
+  { prefix: "valuation/", why: "retired valuation reports", dead: () => true },
+  { prefix: "business-map/", why: "retired business mind map artifacts", dead: () => true },
+  { prefix: "business-guide/", why: "retired business guide artifacts", dead: () => true },
+  { prefix: "public-research/reports/", why: "retired public research reports", dead: () => true },
+  { prefix: "public-research/runs/", why: "retired public research run logs", dead: () => true },
   {
     // The search cache reads only the object its D1 row points at, and never one older than 30 days (`service.ts`).
     prefix: "web-search/v1/", why: "search result replaced by a newer one, or past the longest cache age",
     dead: (key, uploaded, ctx) => ctx.now - uploaded > 30 * DAY || (ctx.liveSearchObjects.size > 0 && !ctx.liveSearchObjects.has(key) && ctx.now - uploaded > HOUR),
-  },
-  {
-    prefix: "research-shadow/", why: "shadow or failed research run older than 30 days",
-    dead: (_key, uploaded, ctx) => ctx.now - uploaded > 30 * DAY,
   },
 ];
 
@@ -33,9 +34,10 @@ const SWEEP_RULES: SweepRule[] = [
 const RETIRED_CACHE_PREFIXES = [
   "sec:text:", "sec:ticker-map", "sec:business-flow:", "narrative:v1:", "figures:v1:",
   "findings:", "dossier:", "analyst:", "checkup:",
-  "item-analysis:", "items:", "ai-version:v1:analyst:", "ai-version:v1:findings:",
-  "ai-run:v1:analyst:", "ai-run:v1:findings:", "i18n:v1:zh-CN:item:", "i18n:v1:zh-CN:findings:",
-  "operating-metrics:", "ownership:", "admin:backup:", "admin:review:",
+  "item-analysis:", "items:", "ai-version:", "ai-run:",
+  "i18n:", "topic-route:", "translate:", "filing-cutover:",
+  "business-tags:", "business-classification:", "business-guide:",
+  "admin:summary:", "operating-metrics:", "ownership:", "admin:backup:", "admin:review:",
   "filing-material:pilot:v1:", "filing-material:recovery:v1:", "filing-material:reconciliation:v1:",
   "filing-impact:", "research:v1:", "pipeline:discovery-heartbeat",
 ];
@@ -60,10 +62,6 @@ export async function sweepStorage(env: AnalysisEnv, now = Date.now()): Promise<
       const result = await db.prepare("DELETE FROM sec_cache WHERE cache_key >= ? AND cache_key < ?").bind(start, end).run();
       cacheRows += result.meta?.changes ?? 0;
     }
-    const [cpStart, cpEnd] = cacheKeyPrefixRange("business-guide:checkpoint:");
-    const cpResult = await db.prepare("DELETE FROM sec_cache WHERE cache_key >= ? AND cache_key < ? AND fetched_at < ?")
-      .bind(cpStart, cpEnd, new Date(now - 7 * DAY).toISOString()).run();
-    cacheRows += cpResult.meta?.changes ?? 0;
     await db.prepare("DELETE FROM web_search_cache WHERE object_key IS NULL AND lease_until <= ?").bind(now).run();
   }
   const ctx = await context(env, now);

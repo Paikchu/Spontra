@@ -25,15 +25,6 @@ export {
   resetWorkspacePaths,
   writeWorkspaceFile,
 } from "./fs-helpers.ts";
-export {
-  WORKSPACE_OPERATOR_DIR,
-  WORKSPACE_OPERATOR_SOURCES_PATH,
-  appendOperatorSources,
-  prepareOperatorSupplements,
-  readOperatorSources,
-  type OperatorSourceRecord,
-  type OperatorSupplementInput,
-} from "./operator-sources.ts";
 export { UTILS_MODULE_SOURCE, bpsDiff, cagr, parseCsv, parseCsvRows, pctChange, round, safeDiv } from "./utils-source.ts";
 export {
   createWebHostModule,

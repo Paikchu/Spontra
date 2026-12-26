@@ -368,15 +368,12 @@ struct HomeStageView: View {
         case user(id: String, item: UserThreadItemDTO, showsStatus: Bool)
         case agentBubble(id: String, bubble: UserAgentBubbleDTO, isLive: Bool)
         case agentCard(id: String, card: UserAgentCardDTO, isLive: Bool)
-        case report(PublicReportSummaryDTO)
         case liveStatus(String)
 
         var id: String {
             switch self {
             case .timestamp(let id, _), .user(let id, _, _), .agentBubble(let id, _, _), .agentCard(let id, _, _):
                 id
-            case .report(let summary):
-                "report_\(summary.id)"
             case .liveStatus:
                 "live_status"
             }
@@ -385,11 +382,10 @@ struct HomeStageView: View {
 
     private enum TimelineEntry {
         case thread(UserThreadItemDTO, Date?)
-        case report(PublicReportSummaryDTO, Date?)
 
         var date: Date? {
             switch self {
-            case .thread(_, let date), .report(_, let date): date
+            case .thread(_, let date): date
             }
         }
     }
@@ -399,31 +395,9 @@ struct HomeStageView: View {
         return item.itemId
     }
 
-    /// 把落库对话条目与推送研报按时间合并（研报插入到首个晚于其发布时间的对话之前）。
+    /// 将落库对话条目转换为时间轴列表。
     private func timelineEntries() -> [TimelineEntry] {
-        let threadEntries = store.agentItems.map { TimelineEntry.thread($0, FinanceFormat.parseISO($0.createdAt)) }
-        let reports = store.pushedResearchReports
-            .map { ($0, Self.parseReportDate($0)) }
-            .sorted { ($0.1 ?? .distantPast) < ($1.1 ?? .distantPast) }
-        guard !reports.isEmpty else { return threadEntries }
-
-        var result: [TimelineEntry] = []
-        result.reserveCapacity(threadEntries.count + reports.count)
-        var reportIndex = 0
-        for entry in threadEntries {
-            while reportIndex < reports.count,
-                  let entryDate = entry.date,
-                  (reports[reportIndex].1 ?? .distantPast) <= entryDate {
-                result.append(.report(reports[reportIndex].0, reports[reportIndex].1))
-                reportIndex += 1
-            }
-            result.append(entry)
-        }
-        while reportIndex < reports.count {
-            result.append(.report(reports[reportIndex].0, reports[reportIndex].1))
-            reportIndex += 1
-        }
-        return result
+        store.agentItems.map { TimelineEntry.thread($0, FinanceFormat.parseISO($0.createdAt)) }
     }
 
     private func buildChatRows() -> [ChatRow] {
@@ -480,15 +454,6 @@ struct HomeStageView: View {
                             isLive: false
                         ))
                     }
-                }
-            case .report(let summary, _):
-                if showsTimestamp, let date {
-                    rows.append(.timestamp(id: uniqueId("ts_report_\(summary.id)", fallback: "ts_report_\(summary.id)_dup"), label: FinanceFormat.relativeTimestamp(date)))
-                }
-                let row = ChatRow.report(summary)
-                if !usedIds.contains(row.id) {
-                    usedIds.insert(row.id)
-                    rows.append(row)
                 }
             }
 
@@ -562,9 +527,7 @@ struct HomeStageView: View {
             .scrollPosition($chatScrollPosition)
             .scrollDismissesKeyboard(.interactively)
             .refreshable {
-                async let agent: Void = store.loadAgentState(incremental: true)
-                async let research: Void = store.refreshResearchReports()
-                _ = await (agent, research)
+                await store.loadAgentState(incremental: true)
             }
             .onScrollPhaseChange { old, next, context in
                 chatScrollPhase = next
@@ -683,8 +646,6 @@ struct HomeStageView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 2)
             .modifier(ChatRowAppearModifier(shouldAnimate: isLive))
-        case .report(let summary):
-            pushedReportRow(summary)
         case .liveStatus(let text):
             HStack(spacing: 8) {
                 ProgressView()
@@ -699,36 +660,6 @@ struct HomeStageView: View {
             .frame(height: 22, alignment: .leading)
             .modifier(ChatRowAppearModifier(shouldAnimate: true))
         }
-    }
-
-    /// 宏观 / 行业研报以「Spontra 推送」的形式进入对话流，复用现成的研报直达卡片。
-    private func pushedReportRow(_ summary: PublicReportSummaryDTO) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: summary.researchKind == .macro ? "globe.asia.australia.fill" : "square.grid.2x2.fill")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.techCyan)
-                Text("Spontra 为你推送了最新\(summary.researchKind.reportTitle)")
-                    .font(.footnote)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-            }
-
-            HomeAgentCardView(
-                card: .reportLink(ReportLinkCardDTO(
-                    cardId: "push_\(summary.id)",
-                    badge: "\(summary.researchKind.reportTitle) · \(summary.scopeLine)",
-                    title: summary.title,
-                    summary: summary.summary,
-                    ticker: nil,
-                    publishedAt: summary.asOf ?? summary.publishedAt,
-                    target: .marketReport(researchKind: summary.type, reportId: summary.reportId)
-                ))
-            ) { followUp in
-                store.sendAgentMessage(text: followUp)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 4)
     }
 
     private func dotsAgentBubble(_ bubble: UserAgentBubbleDTO) -> some View {
@@ -968,15 +899,6 @@ struct HomeStageView: View {
             .foregroundStyle(DesignTokens.Colors.textTertiary)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 6)
-    }
-
-    private static func parseReportDate(_ report: PublicReportSummaryDTO) -> Date? {
-        for raw in [report.publishedAt, report.asOf].compactMap({ $0 }) where !raw.isEmpty {
-            if let date = FinanceFormat.parseISO(raw) ?? FinanceFormat.parseDay(raw) {
-                return date
-            }
-        }
-        return nil
     }
 }
 

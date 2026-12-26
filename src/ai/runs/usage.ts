@@ -32,7 +32,6 @@ export type AiUsageCall = { at: string; durationMs: number; provider: string; ti
 
 /** Preserve usage attribution on runs without an explicit ledger kind. */
 function aiUsageKind(stage: string): string {
-  if (stage.startsWith("guide-")) return "business-guide";
   return stage.split(/[-:]/, 1)[0] || stage;
 }
 
