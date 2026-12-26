@@ -268,3 +268,32 @@ test("pre-slice archives recover their original byte order without recreating a 
  record.receipts.d1="other-company";
  await assert.rejects(getMaterialMarkdown(env,pinned),/MATERIAL_RECEIPT_SCOPE/);
 });
+
+test("independent table coverage requires an exact start and a complete range, even with overlapping candidates", async () => {
+  const html = `<p>Debt notes</p>${debt}<p>Other debt notes</p>${debt}`;
+  const { snapshot } = await fixture(html);
+  const makeParsed = () => parseMaterialHtml(filing, snapshot.documents[0]!, html);
+  const parsed = makeParsed();
+  const tables = parsed.blocks.filter(block => block.kind === "table");
+  assert.equal(tables.length, 2);
+  const [first, second] = tables;
+  const short = { ...first!, locator: { ...first!.locator, end: first!.locator.end! - 1 } };
+  const wrongStart = { ...second!, locator: { ...second!.locator, start: second!.locator.start! - 1 } };
+  // A shorter range at the same start must not mask a later complete one.
+  parsed.blocks.unshift(short);
+  verifyMaterialHtmlCoverage(html, parsed);
+  assert.equal(parsed.coverage.htmlBaseline?.tables, 2);
+  assert.equal(parsed.coverage.htmlBaseline?.mappedTables, 2);
+  assert.deepEqual(parsed.coverage.issues, []);
+
+  // Text can still be mapped, but the original exact table range is no longer covered.
+  parsed.blocks = parsed.blocks.filter(block => block !== first && block !== second);
+  parsed.blocks.push(wrongStart);
+  parsed.coverage.issues = [];
+  verifyMaterialHtmlCoverage(html, parsed);
+  assert.equal(parsed.coverage.htmlBaseline?.mappedTables, 0);
+  assert.deepEqual(parsed.coverage.issues.filter(issue => issue.startsWith("INDEPENDENT_HTML_TABLE:")), [
+    `INDEPENDENT_HTML_TABLE:${first!.locator.start}`,
+    `INDEPENDENT_HTML_TABLE:${second!.locator.start}`,
+  ]);
+});
