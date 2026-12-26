@@ -13,13 +13,15 @@ import { enqueueReview, type MacroDraft, type ReviewCursor } from "./macro-revie
 
 export const OWNER_TEST_EVENT = "macro-owner-test:v1";
 export type OwnerTestAction = "start" | "push" | "status";
-type CheckStatus = { phase: string; reviewed?: number; pushState?: string };
+type CheckStatus = { phase: string; reviewed?: number; pushState?: string; recovery?: boolean };
 
 export async function saveOwnerCheck(env: AnalysisEnv, status: CheckStatus, action: "start" | "push" = "start") {
   const next = status.pushState === "sending" ? action : ["reviewing", "stalled"].includes(status.phase) ? "start" : "done";
   await env.DB!.prepare(`UPDATE macro_owner_check SET action=?, input_json=NULL, status_json=?, updated_at=?
-    WHERE id=1 AND action=? AND COALESCE(json_extract(status_json, '$.reviewed'), 0) <= ?`)
-    .bind(next, JSON.stringify(status), new Date().toISOString(), action, status.reviewed ?? Number.MAX_SAFE_INTEGER).run();
+    WHERE id=1 AND action=? AND (COALESCE(json_extract(status_json, '$.reviewed'), 0) <= ?
+      OR (? = 1 AND json_extract(status_json, '$.pushState') = 'review_failed'))`)
+    .bind(next, JSON.stringify(status), new Date().toISOString(), action, status.reviewed ?? Number.MAX_SAFE_INTEGER,
+      status.recovery ? 1 : 0).run();
 }
 
 // The command is intentionally unavailable through both public and admin HTTP routes.
@@ -146,6 +148,11 @@ function trial(sql: SqlStorage) {
     macro_date TEXT NOT NULL, category TEXT NOT NULL, positions INTEGER NOT NULL, companies INTEGER NOT NULL,
     claimed INTEGER NOT NULL DEFAULT -1, push_state TEXT NOT NULL DEFAULT 'pending', result TEXT, opened_at TEXT
   )`);
+  // Separate singleton so an already-deployed trial needs no destructive schema change.
+  sql.exec(`CREATE TABLE IF NOT EXISTS user_macro_owner_recovery (
+    k INTEGER PRIMARY KEY CHECK (k=1), review_id TEXT NOT NULL,
+    briefing_id TEXT NOT NULL, thread_item_id TEXT NOT NULL
+  )`);
   return sql.exec<OwnerTrial>("SELECT * FROM user_macro_owner_test WHERE k=1").toArray()[0];
 }
 
@@ -162,17 +169,69 @@ export async function recordOwnerTestOpen(env: AnalysisEnv, sql: SqlStorage, now
 }
 
 function publishedTest(sql: SqlStorage) {
-  return sql.exec<{ briefing_id: string; thread_item_id: string; analyzed: number; read_at: string | null }>(`
+  return sql.exec<{ briefing_id: string; thread_item_id: string; companies: string; read_at: string | null }>(`
     SELECT b.briefing_id, b.thread_item_id, b.read_at,
-      (SELECT count(*) FROM json_each(t.cards_json, '$[0].companyAnalysis.companies')
-        WHERE json_extract(value, '$.status') = 'analyzed') AS analyzed
+      json_extract(t.cards_json, '$[0].companyAnalysis.companies') AS companies
     FROM user_briefings b JOIN user_thread_items t ON t.item_id=b.thread_item_id
-    WHERE b.event_key=? AND b.dismissed_at IS NULL`, OWNER_TEST_EVENT).toArray()[0];
+    WHERE b.event_key=? AND b.dismissed_at IS NULL AND t.role='assistant' AND t.origin='proactive_event'`, OWNER_TEST_EVENT).toArray()[0];
+}
+
+function recovery(sql: SqlStorage) {
+  return sql.exec<{ review_id: string; briefing_id: string; thread_item_id: string }>(
+    "SELECT review_id, briefing_id, thread_item_id FROM user_macro_owner_recovery WHERE k=1",
+  ).toArray()[0];
+}
+
+function coverage(raw: string | null | undefined) {
+  const companies = JSON.parse(raw || "[]");
+  const failureCounts = { missingReport: 0, validation: 0, model: 0, other: 0 };
+  let analyzed = 0;
+  let unavailable = 0;
+  for (const company of Array.isArray(companies) ? companies : []) {
+    if (company?.status === "analyzed") { analyzed++; continue; }
+    if (company?.status === "unavailable") unavailable++;
+    // Legacy cards stored localized fallback text, not structured failure codes.
+    const reason = company?.earnings ?? "";
+    if (/^(暂时无法核实|没有与最新申报)/.test(reason)) failureCounts.missingReport++;
+    else if (/^分析未通过/.test(reason)) failureCounts.validation++;
+    else if (/^模型未能完成/.test(reason)) failureCounts.model++;
+    else failureCounts.other++;
+  }
+  return { analyzed, unavailable, failureCounts, total: Array.isArray(companies) ? companies.length : 0 };
+}
+
+function recoverable(sql: SqlStorage, prior: OwnerTrial) {
+  if (prior.push_state !== "waiting" || !prior.result || recovery(sql)) return null;
+  const receipt = JSON.parse(prior.result);
+  if (receipt?.accepted !== 0 || receipt.failed !== 0 || receipt.removed !== 0 || !(receipt.skipped > 0)) return null;
+  const saved = publishedTest(sql);
+  const counts = coverage(saved?.companies);
+  return saved && prior.companies > 0 && counts.total === prior.companies && counts.unavailable === counts.total ? saved : null;
+}
+
+// Called inside the same SQL transaction that discards the completed schedule.
+export function replaceOwnerTest(sql: SqlStorage, cursor: ReviewCursor, draft: MacroDraft, nextSeq: () => number) {
+  const target = recovery(sql);
+  const prior = publishedTest(sql);
+  if (!target || target.review_id !== cursor.id || !prior || target.briefing_id !== prior.briefing_id
+    || target.thread_item_id !== prior.thread_item_id || coverage(prior.companies).analyzed) return { accepted: false };
+  // Existing iOS caches page by sequence but merge by item ID.
+  sql.exec("UPDATE user_thread_items SET seq=?, bubbles_json=?, cards_json=? WHERE item_id=?",
+    nextSeq(), JSON.stringify(draft.bubbles), JSON.stringify(draft.cards), target.thread_item_id);
+  sql.exec("UPDATE user_briefings SET title=?, summary=? WHERE briefing_id=? AND event_key=?",
+    draft.title.slice(0, 120), draft.summary.slice(0, 320), target.briefing_id, OWNER_TEST_EVENT);
+  return { accepted: true, briefingId: target.briefing_id, threadItemId: target.thread_item_id };
 }
 
 export async function pushOwnerTest(env: AnalysisEnv, sql: SqlStorage, userId: string) {
   const saved = publishedTest(sql);
   if (!saved || (await resolveMacroOwner(env)) !== userId) return;
+  if (sql.exec("SELECT 1 FROM user_macro_reviews WHERE event_key=?", OWNER_TEST_EVENT).toArray().length) return;
+  if (!coverage(saved.companies).analyzed) {
+    sql.exec("UPDATE user_macro_owner_test SET push_state='waiting', result=? WHERE k=1 AND push_state='pending'",
+      JSON.stringify({ accepted: 0, skipped: 1, failed: 0, removed: 0 }));
+    return;
+  }
   // Consume the one send permission before I/O. Only a confirmed zero-attempt skip
   // (e.g. no token yet) reopens it. A timeout or lost receipt never does.
   const claimed = sql.exec<{ category: MacroSignalCategory }>(`UPDATE user_macro_owner_test SET push_state='sending'
@@ -192,17 +251,21 @@ export async function runOwnerTest(
   const sql = storage.sql;
   if (!authorized() || await resolveMacroOwner(env) !== userId || !authorized()) return { phase: "forbidden" };
   let record = trial(sql);
-  if (action === "start" && !record) {
+  const command = action === "start" && (!record || recoverable(sql, record))
+    ? await env.DB!.prepare(`SELECT input_json, json_extract(status_json,'$.pushState') AS prior_state
+        FROM macro_owner_check WHERE id=1 AND action='start'`)
+      .first<{ input_json: string | null; prior_state: string | null }>()
+    : null;
+  const retry = command?.prior_state === "review_failed";
+  if (command && (retry ? record && command.input_json : !record)) {
+    if (!authorized()) return { phase: "forbidden" };
     if (env.SEC_AI_ENABLED === "false") return { phase: "analysis_disabled" };
     const context = await loadPersonalizedMacroContext(env.DB);
     const rank = { critical: 3, alert: 2, watch: 1, normal: 0 };
     const signal = context?.signals.slice().sort((a, b) => rank[b.severity] - rank[a.severity])[0];
     if (!signal) return { phase: "no_signal" };
     const { dashboard: stored } = await readPortfolioDashboard(env, { refreshIfStale: true });
-    const command = await env.DB!.prepare("SELECT input_json FROM macro_owner_check WHERE id=1 AND action='start'")
-      .first<{ input_json: string | null }>();
-    if (trial(sql)) return { phase: "reviewing", reviewed: 0 };
-    if (!command || !authorized()) return { phase: "forbidden" };
+    if (!authorized()) return { phase: "forbidden" };
     const local = command.input_json == null ? null : independentPortfolio(stored, command.input_json);
     if (local && "phase" in local) return { phase: local.phase };
     const dashboard = local?.dashboard ?? stored;
@@ -223,9 +286,19 @@ export async function runOwnerTest(
     };
     const asOf = new Date().toISOString();
     const cursor = storage.transactionSync(() => {
-      if (trial(sql)) return null;
+      const prior = trial(sql);
+      const target = retry && prior ? recoverable(sql, prior) : null;
+      if (retry ? !target : prior) return null;
       const next = enqueueReview(sql, { userId, asOf, draft, holdings });
       if (!next) return null;
+      if (target) {
+        sql.exec("INSERT INTO user_macro_owner_recovery VALUES (1,?,?,?)",
+          next.id, target.briefing_id, target.thread_item_id);
+        sql.exec(`UPDATE user_macro_owner_test SET review_id=?,started_at=?,macro_date=?,category=?,positions=?,
+          companies=?,claimed=-1,push_state='pending',result=NULL WHERE k=1`,
+          next.id, asOf, signal.asOf, signal.category, positions, holdings.length);
+        return next;
+      }
       sql.exec(`INSERT INTO user_macro_owner_test
         (k,review_id,started_at,macro_date,category,positions,companies) VALUES (1,?,?,?,?,?,?)`,
         next.id, asOf, signal.asOf, signal.category, positions, holdings.length);
@@ -242,22 +315,22 @@ export async function runOwnerTest(
     .bind(userId).first<{ n: number }>();
   record = trial(sql);
   if (!record) return { phase: "not_started", devices: devices?.n ?? 0 };
-  const review = sql.exec<{ progress: number; analyzed: number; updated_at: string }>(`
-    SELECT progress, updated_at, (SELECT count(*) FROM json_each(payload, '$.companies')
-      WHERE json_extract(value, '$.status') = 'analyzed') AS analyzed
+  const review = sql.exec<{ progress: number; companies: string; updated_at: string }>(`
+    SELECT progress, updated_at, json_extract(payload, '$.companies') AS companies
     FROM user_macro_reviews WHERE id=?`, record.review_id).toArray()[0];
-  const published = publishedTest(sql);
+  const published = review ? null : publishedTest(sql);
   const stalled = review && Date.now() - Date.parse(review.updated_at) > 3 * 60_000;
   if (action === "start" && stalled) {
     await schedule({ id: record.review_id, offset: review.progress });
   }
   const reviewed = published ? record.companies : review?.progress ?? 0;
-  const analyzed = published?.analyzed ?? review?.analyzed ?? 0;
+  const { analyzed, failureCounts } = coverage(published?.companies ?? review?.companies);
   return {
     phase: published ? "completed" : !review ? "discarded" : stalled ? "stalled" : "reviewing",
     startedAt: record.started_at, macroDate: record.macro_date, category: record.category,
     positions: record.positions, companies: record.companies, reviewed, analyzed, failed: reviewed - analyzed,
-    devices: devices?.n ?? 0, pushState: record.push_state,
+    failureCounts, recovery: Boolean(recovery(sql)),
+    devices: devices?.n ?? 0, pushState: published && !analyzed ? "review_failed" : record.push_state,
     apns: record.result ? JSON.parse(record.result) as Awaited<ReturnType<typeof sendMacroPush>> : null,
     openedAt: record.opened_at, readAt: published?.read_at ?? null,
   };

@@ -50,7 +50,7 @@ const system = `你是 Spontra 个人助手的宏观事件分析员。为每家�
 每个元素格式 {"ticker":"原代码","evidence":"连续原文","earnings":"盈利影响","valuation":"估值影响","thesisVerdict":"支持|削弱|推翻|暂难判断","thesis":"原判断和变化依据","watch":"验证指标"}。
 evidence 逐字复制本公司本期 filingText、earningsText、releaseText 或 updateText 中 8 至 160 字的关键证据，不要改写。严禁使用别家资料或旧财报冒充本期。分清业绩快报和定期报表。较新的公告内容缺失时说明不确定性。
 earnings 解释宏观变化通过需求、提价、原材料、利息或汇率中的具体渠道如何影响公司利润，结合本期证据，区分事实与条件推断。valuation 分开分析盈利变化和折现率、风险溢价或估值倍数，指出可能的抵消因素。没有可靠依据就说明无法量化。绝不编造股价、目标价、倍数或 EPS。估值与盈利分析写方向，用文字，不写数字。不要把压力测试当作盈利预测。
-thesis 只对照 baseline 给出的原判断，简述逻辑是否仍成立和原因。research 是公开研究假设，不能冒充用户本人的买入理由。没有 baseline 时写暂难判断。宏观变化本身不足以推翻长期投资逻辑。watch 写下次可核验的公司指标及什么变化会推翻判断。每栏尽量不超过 90 字。区分公司经营与仓位方向，空头及期权不可按正股多头推断盈亏。weightPct 为净市值占组合净值比例，包含期权权利金，不等同于名义敞口。不要复述持仓金额。各段不使用网址或 Markdown。`;
+thesis 只对照 baseline 给出的原判断，简述逻辑是否仍成立和原因。research 是公开研究假设，不能冒充用户本人的买入理由。没有 baseline 时写暂难判断。宏观变化本身不足以推翻长期投资逻辑。watch 写下次可核验的公司指标及什么变化会推翻判断。每栏尽量不超过 90 字。所有判断和观察指标尽量用纯中文，除逐字证据外不要自行添加数值或重新换算数字。evidence 直接复制原文中一句有关经营的短句或一项完整的财务指标，保留英文和数字，不要翻译。区分公司经营与仓位方向，空头及期权不可按正股多头推断盈亏。weightPct 为净市值占组合净值比例，包含期权权利金，不等同于名义敞口。不要复述持仓金额。各段不使用网址或 Markdown。`;
 
 const plainText = z.string().trim().min(2).max(300).refine((v) => !/https?:|\]\(|\[\[BUBBLE\]\]|<[^>]+>/i.test(v));
 const companyAnswer = z.object({
@@ -114,7 +114,7 @@ function validatedImpact(item: Prepared, raw: unknown): MacroCompanyImpact {
   const source = fromUpdate ? e.latestUpdate : fromRelease ? e.earningsRelease : e.latestFiling;
   if (!source || row.ticker !== holding.ticker) return invalid();
   const facts = [quote, personal?.text, e.business?.excerpt].filter(Boolean).join(" ");
-  const numbers = (s: string) => s.match(/[+-]?\d[\d,]*(?:\.\d+)?%?/g) ?? [];
+  const numbers = (s: string) => s.match(/[+-]?\d+(?:,\d{3})*(?:\.\d+)?%?/g) ?? [];
   const allowed = new Set(numbers(facts));
   if (numbers([row.earnings, row.valuation, row.thesis, row.watch].join(" ")).some((n) => !allowed.has(n))) return invalid();
   const origin = personal ? `个人记录 ${personal.recordedAt.slice(0, 10)}`
@@ -173,7 +173,9 @@ export async function reviewCompanyBatch(
       // Fetching public disclosure material can take time. Recheck the owner
       // immediately before putting any private context on the model request.
       if (request.stillAuthorized && !request.stillAuthorized()) throw new Error("portfolio_access_changed");
-      const tool = "user-briefing";
+      // This analysis handles portfolio data. Follow the portfolio diagnosis
+      // configuration, independent of the conversation/briefing provider.
+      const tool = "portfolio-risk";
       const payload = {
         asOf,
         macro: cards.map(({ category, severity, transition, metrics, asOf: date }) =>
@@ -183,7 +185,7 @@ export async function reviewCompanyBatch(
       const raw = await (dependencies.model ?? callWorkerSecModel)(
         aiEnv, dependencies.fetcher ?? fetch, "user-briefing-macro-companies", system, payload,
         modelFor(aiEnv, tool), 75_000,
-        { kind: tool, runId: request.runId, userHash: request.userHash, maxTokens: 6200,
+        { kind: "user-briefing", runId: request.runId, userHash: request.userHash, maxTokens: 6200,
           providerId: effectiveProviderFor(aiEnv, tool), reasoning: reasoningFor(aiEnv, tool) },
       );
       const answers = z.array(z.unknown()).max(holdings.length + 4).parse(raw.companies);

@@ -134,7 +134,7 @@ import { companyPositions } from "./macro-company.ts";
 import { sendMacroPush } from "./macro-push.ts";
 import {
   claimOwnerBatch, OWNER_TEST_EVENT, pushOwnerTest, recordOwnerTestOpen, resolveMacroOwner,
-  runOwnerTest, saveOwnerCheck, type OwnerTestAction,
+  replaceOwnerTest, runOwnerTest, saveOwnerCheck, type OwnerTestAction,
 } from "./macro-owner-test.ts";
 import {
   discardReview, enqueueReview, ensureReviews, finishReview, loadReview, reviewNextBatch,
@@ -1301,6 +1301,7 @@ ${macroContextBlock}${proactiveBlock}
       const db = this.db();
       if (cursor) discardReview(db, cursor);
       if (db.exec("SELECT 1 FROM user_briefings WHERE event_key = ?", draft.eventKey).toArray().length) {
+        if (cursor && draft.eventKey === OWNER_TEST_EVENT) return replaceOwnerTest(db, cursor, draft, () => this.nextSeq());
         return { accepted: false };
       }
       const { cards, bubbles, ...brief } = draft;

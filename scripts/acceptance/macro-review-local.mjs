@@ -484,3 +484,89 @@ test("invalid, outdated or mis-scoped temporary input cannot override holdings o
     assert.deepEqual(c.visible(), [0, 0, 0]);
   }
 });
+
+async function failedOwner(t) {
+  const c = await splitBrokerFixture(t);
+  const model = c.model;
+  c.model = async (...args) => { await model(...args); throw new Error("fixture"); };
+  c.submit(c.replacement);
+  await c.tick();
+  await c.run();
+  await c.run();
+  assert.deepEqual(c.visible(), [1, 1, 0]);
+  assert.equal(c.read().pushState, "review_failed");
+  assert.deepEqual(c.read().failureCounts, { model: 5, missingReport: 1, validation: 0, other: 0 });
+  const retry = () => c.db.prepare("UPDATE macro_owner_check SET action='start',input_json=?").run(JSON.stringify(c.replacement));
+  return Object.assign(c, { retry, goodModel: model });
+}
+
+test("owner recovery updates one cached item with a new sequence, even across duplicate schedules", async (t) => {
+  const c = await failedOwner(t);
+  const prior = (await c.targeted("msg_unknown")).briefings[0];
+  const old = await c.targeted(prior.threadItemId);
+  c.model = c.goodModel;
+  c.db.exec("UPDATE macro_owner_check SET action='push'");
+  await c.tick();
+  assert.deepEqual(c.visible(), [1, 1, 0]);
+  c.retry();
+  await Promise.all([c.tick(), c.tick()]);
+  assert.equal(c.read().reviewed, 0);
+  assert.equal(c.read().recovery, true);
+  assert.ok(c.cleared());
+  assert.equal(c.queue.length, 1);
+  await c.run();
+  assert.equal(c.read().reviewed, 4);
+  assert.equal(c.read().phase, "reviewing");
+  c.restart();
+  const last = c.queue.shift();
+  await Promise.all([c.run(last), c.run(last)]);
+  assert.deepEqual(c.visible(), [1, 1, 1]);
+  assert.equal(c.pushes[0].payload.threadItemId, prior.threadItemId);
+  assert.equal(c.pushes[0].payload.briefingId, prior.briefingId);
+  assert.equal(c.read().analyzed, 5);
+  assert.equal(c.read().apns.accepted, 1);
+  assert.equal(c.count("user_event_cooldowns"), 0);
+  c.db.exec("DELETE FROM macro_snapshots");
+  const page = await c.agent.readState(owner, { afterSeq: old.lastSeq });
+  assert.equal(page.items.length, 1);
+  assert.equal(page.items[0].itemId, prior.threadItemId);
+  assert.ok(page.items[0].seq > old.lastSeq);
+  assert.equal(page.items[0].cards[0].companyAnalysis.companies[0].status, "analyzed");
+  assert.equal(page.briefings[0].briefingId, prior.briefingId);
+  assert.notEqual(page.briefings[0].summary, prior.summary);
+});
+
+test("zero verified results never push, and the one recovery cannot be repeated", async (t) => {
+  const c = await failedOwner(t);
+  c.model = async (...args) => {
+    const result = await c.goodModel(...args);
+    for (const row of result.companies) row.evidence = "并不存在的财报告摘录";
+    return result;
+  };
+  c.retry();
+  await c.tick();
+  await c.run();
+  await c.run();
+  assert.equal(c.read().failureCounts.validation, 5);
+  assert.equal(c.read().pushState, "review_failed");
+  c.restart();
+  c.retry();
+  await c.tick();
+  assert.ok(c.cleared());
+  assert.equal(c.queue.length, 0);
+  assert.equal(c.batches.length, 4);
+  assert.deepEqual(c.visible(), [1, 1, 0]);
+});
+
+test("recovery requires both an operator command and proof of a skipped delivery", async (t) => {
+  const c = await failedOwner(t);
+  c.retry();
+  c.db.exec("UPDATE macro_owner_check SET status_json=json_set(status_json,'$.pushState','waiting')");
+  await c.tick();
+  assert.equal(c.queue.length, 0);
+  c.storage.sql.exec("UPDATE user_macro_owner_test SET result=?", JSON.stringify({ failed: 1, accepted: 0, skipped: 0, removed: 0 }));
+  c.retry();
+  await c.tick();
+  assert.equal(c.queue.length, 0);
+  assert.deepEqual(c.visible(), [1, 1, 0]);
+});

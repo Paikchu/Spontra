@@ -192,3 +192,22 @@ test("rechecks portfolio permission before sending a paid request and validates 
   assert.equal(active[0]!.status, "analyzed");
   assert.equal(active[0]!.evidence, quote);
 });
+
+test("filing review uses the portfolio-risk route even when a different chat briefing model is explicitly pinned", async () => {
+  const configured = {
+    ...env,
+    AI_TOOL_SETTINGS: JSON.stringify({
+      "user-briefing": { providerId: "openrouter-muse", model: "meta/muse-ember-1.1:free" },
+      "portfolio-risk": { providerId: "deepseek", model: "deepseek-flash" },
+    }),
+  };
+  const calls: string[] = [];
+  const rows = await reviewCompanyBatch(configured, request, () => null, {
+    evidence, model: async (_env, _fetch, _stage, _prompt, _payload, model, _limit, options) => {
+      calls.push([options?.providerId, model, options?.kind].join("/"));
+      return { companies: [answer("ALFA")] };
+    },
+  });
+  assert.deepEqual(calls, ["deepseek/deepseek-flash/user-briefing"]);
+  assert.equal(rows[0]!.status, "analyzed");
+});
