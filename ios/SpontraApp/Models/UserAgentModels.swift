@@ -121,12 +121,30 @@ struct UserBriefingItemDTO: Codable, Equatable, Sendable, Identifiable {
     let summary: String
     let ticker: String?
     let target: UserBriefingTargetDTO
+    let threadItemId: String?
     var readAt: String?
     let dismissedAt: String?
     let createdAt: String
 
     var id: String { briefingId }
     var isUnread: Bool { readAt == nil }
+
+    // target 是简报详情的入口（如宏观页），对话定位使用独立的消息 ID。旧缓存只有 target。
+    var conversationItemId: String? {
+        if let id = threadItemId?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty {
+            return id
+        }
+        guard case .threadItem(let rawId) = target else { return nil }
+        let id = rawId.trimmingCharacters(in: .whitespacesAndNewlines)
+        return id.isEmpty ? nil : id
+    }
+
+    // 旧服务端曾把首次持仓诊断、连接失效简报都关联到没有风险正文的欢迎语。
+    func isUnrelatedWelcome(_ item: UserThreadItemDTO?) -> Bool {
+        guard category == "portfolio_risk", let item, item.id == conversationItemId,
+              item.cards.isEmpty, !item.bubbles.isEmpty else { return false }
+        return item.bubbles.allSatisfy { $0.id == "welcome_1" || $0.id == "welcome_2" }
+    }
 
     var categoryLabel: String {
         switch category {
@@ -473,7 +491,9 @@ enum AgentPreviewFixtures {
         "我的建议是：把 NVDA 单票上限设为 25%，减出来的资金可分配到现金或低相关资产。需要的话，我可以帮你发起一次调仓压测推演。"
     ]
 
-    static func stream(clientMessageId: String, text: String, lastSeq: Int) -> AsyncThrowingStream<UserAgentSseEventDTO, Error> {
+    static func stream(
+        clientMessageId: String, text: String, lastSeq: Int, attachments: [UserChatAttachmentDTO] = []
+    ) -> AsyncThrowingStream<UserAgentSseEventDTO, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 let op = clientMessageId
@@ -481,7 +501,7 @@ enum AgentPreviewFixtures {
                     seq: lastSeq + 1, itemId: "usr_\(op.suffix(8))", clientMessageId: op, role: "user",
                     status: "completed",
                     bubbles: [UserAgentBubbleDTO(bubbleId: "ub_\(op.suffix(8))", text: text, emphasis: "normal")],
-                    cards: [], attachments: [], createdAt: iso(minutesAgo: 0)
+                    cards: [], attachments: attachments, createdAt: iso(minutesAgo: 0)
                 )
                 try await Task.sleep(for: .milliseconds(350))
                 continuation.yield(.ack(userItem: userItem, operationId: op))

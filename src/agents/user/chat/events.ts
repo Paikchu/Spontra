@@ -27,8 +27,11 @@ export async function registerUserAgentSubscriber(
   db: D1Database | undefined,
   caller: UserAgentCallerContext,
   nowIso = new Date().toISOString(),
+  incremental = false,
 ): Promise<void> {
   if (!db || !caller.userId) return;
+  // Coalesce polling heartbeats; profile or access changes still apply immediately.
+  const staleBefore = incremental ? new Date(Date.parse(nowIso) - 60_000).toISOString() : nowIso;
   await db
     .prepare(
       `INSERT INTO user_agent_subscribers (user_sub, email, display_name, has_portfolio_access, last_seen_at)
@@ -37,9 +40,15 @@ export async function registerUserAgentSubscriber(
          email = excluded.email,
          display_name = excluded.display_name,
          has_portfolio_access = excluded.has_portfolio_access,
-         last_seen_at = excluded.last_seen_at`,
+         last_seen_at = excluded.last_seen_at
+       WHERE user_agent_subscribers.last_seen_at <= excluded.last_seen_at AND (
+         user_agent_subscribers.last_seen_at <= ?
+         OR user_agent_subscribers.email <> excluded.email
+         OR user_agent_subscribers.display_name <> excluded.display_name
+         OR user_agent_subscribers.has_portfolio_access <> excluded.has_portfolio_access
+       )`,
     )
-    .bind(caller.userId, caller.email, caller.displayName, caller.hasPortfolioAccess ? 1 : 0, nowIso)
+    .bind(caller.userId, caller.email, caller.displayName, caller.hasPortfolioAccess ? 1 : 0, nowIso, staleBefore)
     .run()
     .catch(() => undefined);
 }

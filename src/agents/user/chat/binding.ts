@@ -2,6 +2,7 @@ import { sha256 } from "../../../lib/sha256.ts";
 import type {
   RebalanceActionInput,
   RebalanceSimulationResult,
+  UserAgentStateOptions,
   UserAgentStateResponse,
   UserBriefingItem,
   UserProactiveEventInput,
@@ -19,7 +20,7 @@ export type UserAgentRpcStub = {
   fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
   readState(
     caller: UserAgentCallerContext,
-    options?: { afterSeq?: number; limit?: number },
+    options?: UserAgentStateOptions,
   ): Promise<UserAgentStateResponse>;
   updateBriefing(
     briefingId: string,

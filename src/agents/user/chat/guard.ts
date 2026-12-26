@@ -26,6 +26,22 @@ const VALID_ATTACHMENT_KINDS = new Set<UserChatAttachment["kind"]>([
   "macro_monitor",
 ]);
 const ATTACHMENT_TICKER_RE = /^[A-Z0-9.-]{1,16}$/;
+const MAX_MESSAGE_LENGTH = 6_000;
+const MAX_ATTACHMENTS = 6;
+
+/** Validate before sanitizing at both HTTP boundaries. String.length counts UTF-16 code units. */
+export function parseUserChatMessage(body: { text?: unknown; attachments?: unknown } | null):
+  | { text: string; attachments: UserChatAttachment[] }
+  | { error: string } {
+  const text = typeof body?.text === "string" ? body.text.trim() : "";
+  if (text.length > MAX_MESSAGE_LENGTH) return { error: "消息过长，请分成多条发送。" };
+  if (Array.isArray(body?.attachments) && body.attachments.length > MAX_ATTACHMENTS) {
+    return { error: `每条消息最多可附加 ${MAX_ATTACHMENTS} 项内容。` };
+  }
+  const attachments = sanitizeUserChatAttachments(body?.attachments);
+  if (!text && attachments.length === 0) return { error: "请输入消息内容或选择快捷上下文。" };
+  return { text, attachments };
+}
 
 export function sanitizeUserChatAttachments(raw: unknown): UserChatAttachment[] {
   if (!Array.isArray(raw)) return [];
@@ -48,7 +64,7 @@ export function sanitizeUserChatAttachments(raw: unknown): UserChatAttachment[] 
       .slice(0, 48);
     if (!label) continue;
     out.push({ kind, ...(ticker ? { ticker } : {}), label });
-    if (out.length >= 6) break;
+    if (out.length >= MAX_ATTACHMENTS) break;
   }
   return out;
 }
@@ -188,7 +204,7 @@ export async function evaluateFinancialDomainGuard(input: {
   }
 
   const payload = {
-    userMessage: trimmed.slice(0, 6000),
+    userMessage: trimmed.slice(0, MAX_MESSAGE_LENGTH),
     attachments: (input.attachments ?? []).map((a) => ({ kind: a.kind, ticker: a.ticker ?? null, label: a.label })),
     recentContext: (input.recentContext ?? []).slice(-3).map((line) => line.slice(0, 240)),
   };

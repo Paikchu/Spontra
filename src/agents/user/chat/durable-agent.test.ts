@@ -1,0 +1,287 @@
+import assert from "node:assert/strict";
+import * as modules from "node:module";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { after, test, type TestContext } from "node:test";
+import { parseUserChatMessage } from "./guard.ts";
+import { registerUserAgentSubscriber } from "./events.ts";
+import type { UserAgentCallerContext } from "./durable-agent.ts";
+
+// Node cannot load cloudflare:workers. Isolate the platform adapters in this
+// test process while keeping the real UserAgent, SQL, guard and SSE paths.
+const fakes: Record<string, string> = {
+  "agents": "export class Agent { constructor(ctx, env) { this.ctx = ctx; this.env = env; this.lifecycle = { use() {} } } }",
+  "agents/harness/pi": "export class PiHarness {}; export const ROOT_SESSION = 'root'",
+  "../portfolio-risk/index.ts": "export const readPortfolioDashboard = async env => ({ dashboard: env.dashboard })",
+};
+const resolve: modules.ResolveHookSync = function resolve(id, context, next) {
+  if (context.parentURL?.endsWith("/durable-agent.ts") && Object.hasOwn(fakes, id)) {
+    return { shortCircuit: true, url: "data:text/javascript," + encodeURIComponent(fakes[id]!) };
+  }
+  return next(id, context);
+};
+if (modules.registerHooks) {
+  const hooks = modules.registerHooks({ resolve });
+  after(() => hooks.deregister());
+} else {
+  // Node 22.13–22.14 predates registerHooks.
+  modules.register("data:text/javascript," + encodeURIComponent(`const fakes=${JSON.stringify(fakes)};export ${resolve}`));
+}
+
+const caller: UserAgentCallerContext = {
+  userId: "test", email: "test@example.com", displayName: "Test", watchlist: [], hasPortfolioAccess: false,
+};
+const attachment = { kind: "macro_monitor", label: "宏观监控" };
+
+async function fixture(t: TestContext, dashboard?: unknown) {
+  const { UserAgent } = await import("./durable-agent.ts");
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const sql = {
+    exec(query: string, ...params: SQLInputValue[]) {
+      const rows = db.prepare(query).all(...params);
+      return { toArray: () => rows };
+    },
+  };
+  const ctx = { storage: { sql }, waitUntil() {} };
+  const agent = new UserAgent(ctx as unknown as DurableObjectState, { dashboard, OPENROUTER_API_KEY: "test-only" } as unknown as Env);
+  const aborted: string[] = [];
+  const submitted: string[] = [];
+  const session = {
+    async submit(_prompt: string, options: { operationId: string }) { submitted.push(options.operationId); },
+    async abort(id: string) { aborted.push(id); return true; },
+    async wait(id: string, signal: AbortSignal) { signal.throwIfAborted(); return { status: "done", text: "reply " + id }; },
+    async watch() { return { start() {}, async stop() {} }; },
+  };
+  Object.assign(agent, {
+    piHarness: { session: () => session },
+    configureRootModel: async () => ({ providerId: "offline", model: "stub", effort: "off" }),
+    buildTurnContextPrefix: async () => "",
+  });
+  const send = (clientMessageId: string, payload: object = { attachments: [attachment] }) =>
+    agent.onRequest(new Request("https://agent.local/messages", {
+      method: "POST",
+      body: JSON.stringify({ caller, clientMessageId, ...payload }),
+    }));
+  return { agent, db, send, session, aborted, submitted };
+}
+
+test("idle polls skip metadata writes without delaying permission changes or subscriber heartbeats", async (t) => {
+  const { agent, db } = await fixture(t);
+  await agent.readState(caller);
+  const changes = () => db.prepare("SELECT total_changes() AS n").get()?.n;
+  const first = changes();
+  await agent.readState(caller, { afterSeq: 1 });
+  assert.equal(changes(), first);
+  await agent.readState({ ...caller, watchlist: ["ALPHA"] }, { afterSeq: 1 });
+  assert.notEqual(changes(), first);
+
+  db.exec("CREATE TABLE user_agent_subscribers (user_sub TEXT PRIMARY KEY, email TEXT, display_name TEXT, has_portfolio_access INTEGER, last_seen_at TEXT)");
+  const d1 = {
+    prepare(query: string) {
+      return { bind: (...params: SQLInputValue[]) => ({ run: async () => db.prepare(query).run(...params) }) };
+    },
+  } as unknown as D1Database;
+  const seen = () => db.prepare("SELECT last_seen_at FROM user_agent_subscribers").get()?.last_seen_at;
+  const poll = (seconds: number, access = false, incremental = true) =>
+    registerUserAgentSubscriber(d1, { ...caller, hasPortfolioAccess: access }, new Date(seconds * 1000).toISOString(), incremental);
+  await poll(0);
+  assert.equal(seen(), new Date(0).toISOString());
+  const before = changes();
+  await poll(25);
+  await poll(50);
+  assert.equal(changes(), before);
+  await poll(75);
+  assert.equal(seen(), new Date(75_000).toISOString());
+  await poll(76, true);
+  assert.equal(db.prepare("SELECT has_portfolio_access FROM user_agent_subscribers").get()?.has_portfolio_access, 1);
+  await poll(77, true, false);
+  await poll(1, false);
+  assert.equal(seen(), new Date(77_000).toISOString());
+});
+
+test("beforeSeq returns the previous window in ascending order, including the first message", async (t) => {
+  const { agent, db } = await fixture(t);
+  await agent.readState(caller);
+  db.exec(`WITH RECURSIVE seq(n) AS (SELECT 2 UNION ALL SELECT n+1 FROM seq WHERE n < 101)
+    INSERT INTO user_thread_items SELECT n, 'm'||n, NULL, 'assistant', 'chat', 'completed',
+    '[]', '[]', '[]', '[]', '2026-12-20' FROM seq;
+    UPDATE user_thread_meta SET last_seq = 101`);
+  const latest = await agent.readState(caller, { limit: 100 });
+  assert.equal(latest.items[0]?.seq, 2);
+  const first = await agent.readState(caller, { beforeSeq: latest.items[0]!.seq, limit: 100 });
+  assert.deepEqual(first.items.map((item) => item.seq), [1]);
+  assert.equal(first.lastSeq, 101);
+  assert.deepEqual((await agent.readState(caller, { beforeSeq: 1 })).items, []);
+  assert.deepEqual((await agent.readState(caller, { beforeSeq: 5, limit: 2 })).items.map((item) => item.seq), [3, 4]);
+  assert.deepEqual((await agent.readState(caller, { afterSeq: 4, limit: 2 })).items.map((item) => item.seq), [5, 6]);
+  await assert.rejects(agent.readState(caller, { afterSeq: 1, beforeSeq: 3 }), RangeError);
+  await assert.rejects(agent.readState(caller, { beforeSeq: 1.5 }), RangeError);
+});
+
+for (const [name, dashboard] of Object.entries({
+  diagnosis: { diagnosis: { diagnosisId: "d", riskRating: "high", headline: "集中度偏高", summary: "请检查单一持仓。" } },
+  disconnected: { connections: [{ connectionId: "c", brokerageName: "Test Broker", disabled: true }] },
+})) {
+  test(`initial ${name} links real risk content, never the greeting`, async (t) => {
+    const { agent, db } = await fixture(t, dashboard);
+    const owner = { ...caller, hasPortfolioAccess: true };
+    const state = await agent.readState(owner);
+    const [welcome, notice] = state.items;
+    const [briefing] = state.briefings;
+    assert.equal(state.items.length, 2);
+    assert.equal(briefing!.threadItemId, notice!.itemId);
+    assert.ok(notice!.bubbles[0]!.text.includes(briefing!.title));
+    assert.ok(notice!.bubbles[0]!.text.includes(briefing!.summary));
+    assert.equal((await agent.readState(owner)).items.length, 2);
+
+    db.prepare("UPDATE user_briefings SET thread_item_id = ?, target_json = ?").run(
+      welcome!.itemId, JSON.stringify({ kind: "thread_item", threadItemId: welcome!.itemId }),
+    );
+    const legacy = await agent.readState(owner);
+    assert.equal(legacy.briefings[0]!.threadItemId, null);
+    assert.deepEqual(legacy.briefings[0]!.target, { kind: "portfolio" });
+    assert.equal(legacy.unreadBriefingsCount, 1);
+  });
+}
+
+test("oversized submissions are rejected before writing or acknowledging anything", async (t) => {
+  const { send, submitted, agent } = await fixture(t);
+  const text = "😀".repeat(3_000);
+  const attachments = Array.from({ length: 6 }, () => attachment);
+  assert.deepEqual(parseUserChatMessage({ text, attachments }), { text, attachments });
+  for (const body of [{ text: text + "!" }, { attachments: [...attachments, attachment] }]) {
+    assert.ok("error" in parseUserChatMessage(body));
+    assert.equal((await send("oversize", body)).status, 400);
+  }
+  assert.deepEqual(submitted, []);
+  assert.equal((await agent.readState(caller)).items.length, 1);
+});
+
+test("a queued retry is coalesced and a late stop cannot abort the next turn", { timeout: 5_000 }, async (t) => {
+  const { agent, send, session, aborted, submitted } = await fixture(t);
+  const first = Promise.withResolvers<void>();
+  const second = Promise.withResolvers<void>();
+  const began = Promise.withResolvers<void>();
+  session.wait = async (id) => {
+    if (id === "a") await first.promise;
+    if (id === "b") { began.resolve(); await second.promise; }
+    return { status: "done", text: id };
+  };
+  const a = (await send("a")).text();
+  const b = (await send("b")).text();
+  const retry = send("b").then((r) => r.text());
+  const c = (await send("c")).text();
+  assert.equal((await agent.abortTurn("c")).aborted, true);
+  first.resolve();
+  await began.promise;
+  assert.equal((await agent.abortTurn("a")).aborted, false);
+  assert.deepEqual(aborted, []);
+  second.resolve();
+  assert.match(await a, /event: done/);
+  assert.match(await b, /event: done/);
+  assert.match(await retry, /event: done/);
+  assert.match(await c, /event: error/);
+  assert.deepEqual(submitted, ["a", "b"]);
+  const state = await agent.readState(caller);
+  assert.equal(state.items.filter((item) => item.clientMessageId === "b").length, 2);
+  assert.equal(state.items.filter((item) => item.role === "assistant" && item.clientMessageId === "c").length, 0);
+});
+
+test("stopping the current reply lets the next user message finish without stale output", { timeout: 5_000 }, async (t) => {
+  const { agent, send, session, aborted, submitted } = await fixture(t);
+  const began = Promise.withResolvers<void>();
+  session.wait = async (id, signal) => {
+    if (id === "a") {
+      began.resolve();
+      await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+    }
+    return { status: "done", text: "reply " + id };
+  };
+  const first = (await send("a")).text();
+  await began.promise;
+  const second = (await send("b")).text();
+  assert.equal((await agent.abortTurn("a")).aborted, true);
+  assert.match(await first, /event: error/);
+  assert.match(await second, /event: done/);
+  assert.deepEqual(aborted, ["a"]);
+  assert.deepEqual(submitted, ["a", "b"]);
+  const state = await agent.readState(caller);
+  assert.equal(state.items.some((row) => row.role === "assistant" && row.clientMessageId === "a"), false);
+  assert.equal(state.items.filter((row) => row.clientMessageId === "b").length, 2);
+});
+
+test("a proactive risk turn waits for the same Pi session without overwriting the current chat", { timeout: 5_000 }, async (t) => {
+  const { agent, send, session, submitted } = await fixture(t, {
+    connections: [], snapshot: { positions: [], exposure: { cashWeightPct: 0, underlyingExposures: [] } },
+  });
+  await agent.upsertGuardrailRpc(caller, { kind: "min_cash_pct", threshold: 1 });
+  const began = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  session.wait = async (id) => {
+    if (id === "a") {
+      began.resolve();
+      await release.promise;
+    }
+    return { status: "done", text: "reply " + id };
+  };
+  const first = (await send("a")).text();
+  await began.promise;
+  const risk = agent.ingestProactiveEvent({ ...caller, hasPortfolioAccess: true }, {
+    kind: "portfolio_sync", eventKey: "portfolio_test", payloadHash: "risk", syncedAt: new Date().toISOString(),
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(submitted, ["a"]);
+  release.resolve();
+  assert.match(await first, /event: done/);
+  assert.equal((await risk).accepted, true);
+  assert.equal(submitted.length, 2);
+  assert.match(submitted[1]!, /^proactive_gr_/);
+});
+
+function allowedGuardResponse(): Response {
+  const content = JSON.stringify({ allowed: true, category: "portfolio_risk", reason: "portfolio" });
+  const chunk = { choices: [{ index: 0, delta: { content }, finish_reason: "stop" }] };
+  return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
+    headers: { "content-type": "text/event-stream" },
+  });
+}
+
+test("a transient guard failure keeps the acknowledged row, and its retry does not duplicate it", async (t) => {
+  const { agent, send, submitted } = await fixture(t);
+  const payload = { text: "检查组合风险" };
+  let offline = true;
+  t.mock.method(globalThis, "fetch", async () => {
+    if (offline) return new Response("unavailable", { status: 400 });
+    return allowedGuardResponse();
+  });
+  const failed = await (await send("retry", payload)).text();
+  assert.match(failed, /event: ack/);
+  assert.match(failed, /event: error/);
+  assert.equal(submitted.length, 0);
+  const before = await agent.readState(caller);
+  assert.equal(before.items.length, 2);
+  offline = false;
+  assert.match(await (await send("retry", payload)).text(), /event: done/);
+  const after = await agent.readState(caller);
+  assert.equal(after.items.length, 3);
+  assert.equal(after.items[1]?.itemId, before.items[1]?.itemId);
+  assert.deepEqual(submitted, ["retry"]);
+});
+
+test("a stop during the financial guard prevents model submission even when the verdict arrives late", { timeout: 5_000 }, async (t) => {
+  const { agent, send, aborted, submitted } = await fixture(t);
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  t.mock.method(globalThis, "fetch", async () => {
+    entered.resolve();
+    await release.promise;
+    return allowedGuardResponse();
+  });
+  const pending = (await send("early", { text: "组合集中度如何？" })).text();
+  await entered.promise;
+  assert.equal((await agent.abortTurn("early")).aborted, true);
+  release.resolve();
+  assert.match(await pending, /event: error/);
+  assert.deepEqual(aborted, []);
+  assert.deepEqual(submitted, []);
+});

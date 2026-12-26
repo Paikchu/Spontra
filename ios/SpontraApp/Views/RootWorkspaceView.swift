@@ -2,6 +2,11 @@ import SwiftUI
 import UIKit
 
 struct RootWorkspaceView: View {
+    private struct AccountSession: Equatable {
+        let signedIn: Bool
+        let generation: Int
+    }
+
     @Environment(SpontraStore.self) private var store
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
@@ -92,8 +97,13 @@ struct RootWorkspaceView: View {
                 Task { await store.handleSceneDidBecomeActive() }
             }
         }
-        .onChange(of: store.account.isSignedIn) { _, signedIn in
-            store.handleAccountSignInChanged(signedIn)
+        .onChange(of: AccountSession(signedIn: store.account.isSignedIn, generation: store.account.sessionGeneration)) { old, new in
+            // 多次状态变化可能合并成同一帧，此时两个账号都显示为已登录。
+            if old.signedIn && new.signedIn {
+                store.clearPortfolioState()
+                store.clearAgentState()
+            }
+            store.handleAccountSignInChanged(new.signedIn)
         }
         .onChange(of: store.account.watchlist) { _, watchlist in
             store.handleWatchlistUpdated(watchlist)
@@ -186,7 +196,7 @@ struct RootWorkspaceView: View {
             Group {
                 switch store.activeDestination {
                 case .home:
-                    HomeStageView()
+                    HomeStageView(header: topFloatingHeader(docked: docked))
                 case .portfolio:
                     PortfolioStageView()
                 case .macro:
@@ -229,17 +239,20 @@ struct RootWorkspaceView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            VStack(spacing: 0) {
-                ProgressiveEdgeBlurView(
-                    height: docked
-                        ? DesignTokens.Layout.topSafeClearance
-                        : DesignTokens.Layout.topProgressiveBlurHeight
-                )
-                Spacer()
-            }
-            .ignoresSafeArea(edges: .top)
+            // 主页由滚动视图统一管理顶栏和渐变，避免叠加两层遮罩。
+            if store.activeDestination != .home {
+                VStack(spacing: 0) {
+                    ProgressiveEdgeBlurView(
+                        height: docked
+                            ? DesignTokens.Layout.topSafeClearance
+                            : DesignTokens.Layout.topProgressiveBlurHeight
+                    )
+                    Spacer()
+                }
+                .ignoresSafeArea(edges: .top)
 
-            topFloatingHeader(docked: docked)
+                topFloatingHeader(docked: docked)
+            }
         }
     }
 
@@ -421,7 +434,7 @@ struct RootWorkspaceView: View {
                 Image("SpontraAvatar")
                     .resizable()
                     .scaledToFill()
-                    .frame(width: 46, height: 46)
+                    .frame(width: DesignTokens.Layout.floatingButtonSize, height: DesignTokens.Layout.floatingButtonSize)
                     .background(
                         Circle()
                             .fill(colorScheme == .dark ? Color.white.opacity(0.10) : Color.clear)
@@ -438,6 +451,8 @@ struct RootWorkspaceView: View {
                     }
                     .shadow(color: DesignTokens.Colors.ambientShadow, radius: 10, x: 0, y: 4)
             }
+            // 光圈向头像外扩，避免生成时把标题推到未读按钮上。
+            .frame(width: DesignTokens.Layout.floatingButtonSize, height: DesignTokens.Layout.floatingButtonSize)
 
             Text("Spontra")
                 .font(.caption.weight(.bold))

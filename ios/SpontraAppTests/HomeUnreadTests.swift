@@ -1,0 +1,219 @@
+import Foundation
+import Testing
+@testable import Spontra
+
+@MainActor
+struct HomeUnreadTests {
+    private func briefing(
+        _ id: String, at date: String = "2026-12-26T12:00:00Z",
+        target: UserBriefingTargetDTO = .portfolio, read: Bool = false, dismissed: Bool = false
+    ) -> UserBriefingItemDTO {
+        UserBriefingItemDTO(
+            briefingId: "brf_\(id)", category: "portfolio_risk", severity: "watch",
+            title: id, summary: "", ticker: nil, target: target, threadItemId: id,
+            readAt: read ? date : nil, dismissedAt: dismissed ? date : nil, createdAt: date
+        )
+    }
+
+    private func message(_ id: String, seq: Int) -> UserThreadItemDTO {
+        UserThreadItemDTO(
+            seq: seq, itemId: id, clientMessageId: nil, role: "assistant", status: "completed",
+            bubbles: [.init(bubbleId: id, text: id, emphasis: nil)], cards: [], attachments: [],
+            createdAt: "2026-12-26T12:00:00Z"
+        )
+    }
+
+    @Test func decodesLegacyCacheWithoutTopLevelThreadID() throws {
+        let json = """
+        {"briefingId":"b","category":"guardrail_breach","severity":"high","title":"test","summary":"",
+         "target":{"kind":"thread_item","threadItemId":" old "},"createdAt":"2026-12-26T12:00:00Z"}
+        """
+        let old = try JSONDecoder().decode(UserBriefingItemDTO.self, from: Data(json.utf8))
+        #expect(old.threadItemId == nil)
+        #expect(old.conversationItemId == "old")
+    }
+
+    @Test func prefersExplicitConversationAndTrimsIDs() {
+        let target = UserBriefingTargetDTO.threadItem(threadItemId: " old ")
+        #expect(briefing(" new\n", target: target).conversationItemId == "new")
+        #expect(briefing(" \t", target: target).conversationItemId == "old")
+        #expect(briefing(" \n").conversationItemId == nil)
+        #expect(briefing("", target: .threadItem(threadItemId: " ")).conversationItemId == nil)
+    }
+
+    @Test func skipsReadDismissedAndUnlinkedBriefings() {
+        let excluded = [briefing("read", read: true), briefing("hidden", dismissed: true), briefing(" ")]
+        let unread = briefing("older", at: "2026-12-25T12:00:00Z")
+        #expect(HomeUnread.latest(in: [], items: []) == nil)
+        #expect(HomeUnread.latest(in: excluded, items: []) == nil)
+        #expect(HomeUnread.latest(in: excluded + [unread], items: []) == unread)
+    }
+
+    @Test func newestMayStillNeedLoading() {
+        let older = briefing("loaded", at: "2026-12-26T20:00:00+08:00")
+        let newest = briefing("missing", at: "2026-12-26T12:00:00.001Z")
+        let candidates = [older, newest, briefing("bad", at: "invalid")]
+        #expect(HomeUnread.latest(in: candidates, items: [message("loaded", seq: 90)]) == newest)
+    }
+
+    @Test func sameInstantUsesLargestSequenceInEitherOrder() {
+        let later = briefing("a", at: "2026-12-26T12:00:00.000Z")
+        let earlier = briefing("b")
+        let items = [message("a", seq: 19), message("b", seq: 18)]
+        #expect(HomeUnread.latest(in: [earlier, later], items: items) == later)
+        #expect(HomeUnread.latest(in: [later, earlier], items: items) == later)
+    }
+
+    @Test func invalidDatesRemainReachableAfterValidOnes() {
+        let invalid = briefing("invalid", at: "not-a-date")
+        let valid = briefing("valid")
+        #expect(HomeUnread.latest(in: [invalid, valid], items: []) == valid)
+        #expect(HomeUnread.latest(in: [invalid], items: []) == invalid)
+    }
+
+    @Test func historyUsesEarlierPagesOnlyUntilTheRequestedItemIsFound() async throws {
+        var requests: [Int] = []
+        let history = try await HomeUnread.history(containing: "item-122") { after, before, limit in
+            #expect(after == 0)
+            requests.append(before ?? 0)
+            let start = (before ?? 301) - limit
+            return (start..<(start + limit)).map { message("item-\($0)", seq: $0) }
+        }
+        #expect(requests == [0, 201])
+        #expect(history.contains { $0.itemId == "item-122" })
+    }
+
+    @Test func deletedMessageDoesNotImportAnUnrelatedHistoryWindow() async throws {
+        var requests = 0
+        let history = try await HomeUnread.history(containing: "deleted") { _, _, limit in
+            requests += 1
+            return (500..<(500 + limit)).map { message("item-\($0)", seq: $0) }
+        }
+        #expect(history.isEmpty)
+        #expect(requests == 3)
+    }
+
+    @Test func backfillAndSendReceiptLeaveOnlyOneCopy() {
+        func userItem(_ id: String, client: String, seq: Int) -> UserThreadItemDTO {
+            UserThreadItemDTO(seq: seq, itemId: id, clientMessageId: client, role: "user", status: "completed",
+                              bubbles: [], cards: [], attachments: [], createdAt: "2026-12-26T12:00:00Z")
+        }
+        let pending = userItem("pending_a", client: "a", seq: 4)
+        let other = userItem("pending_b", client: "b", seq: 5)
+        let receipt = userItem("a-ack", client: "a", seq: 4)
+        let merged = HomeUnread.mergingItems([receipt, message("old", seq: 1), receipt], local: [pending, other])
+        #expect(merged.map(\.itemId) == ["old", "a-ack", "pending_b"])
+    }
+
+    @Test func outstandingReadAndDismissRemainVisibleUntilConfirmed() {
+        var changes = AgentBriefingChanges()
+        let local = [briefing("first"), briefing("second"), briefing("third")]
+        let first = changes.enqueue(.read("brf_first"), current: local, at: "a")
+        _ = changes.enqueue(.dismiss("brf_second"), current: first, at: "b")
+        let afterRead = changes.finish(response: [briefing("first", read: true), briefing("second"), briefing("third")])
+        #expect(afterRead.map(\.id) == ["brf_first", "brf_third"])
+        let afterFailedDismiss = changes.finish(response: nil)
+        #expect(afterFailedDismiss.filter(\.isUnread).map(\.id) == ["brf_second", "brf_third"])
+    }
+}
+
+@MainActor
+struct HomeChatTimelineTests {
+    private func reply(
+        _ id: String, seq: Int, text: [String], client: String? = nil, cards: [UserAgentCardDTO] = []
+    ) -> UserThreadItemDTO {
+        UserThreadItemDTO(
+            seq: seq, itemId: id, clientMessageId: client, role: "assistant", status: "completed",
+            bubbles: text.enumerated().map { index, value in
+                UserAgentBubbleDTO(bubbleId: "saved_\(index)", text: value, emphasis: index == 0 ? "normal" : "muted")
+            },
+            cards: cards, attachments: [], createdAt: "2026-12-26T12:00:00Z"
+        )
+    }
+
+    @Test func separatePushesAtTheSameInstantKeepTheirOwnBubblesAndScrollTargets() throws {
+        let first = reply("a", seq: 1, text: ["**标题**", "说明"])
+        let second = reply("b", seq: 2, text: ["第二条"])
+        let timeline = HomeChatTimeline(items: [first, second])
+        let messages = timeline.rows.filter(\.isAgentMessage)
+        #expect(messages.count == 2)
+        let row = try #require(messages.first)
+        guard case let .agentMessage(_, paragraphs) = row else { return }
+        #expect(paragraphs == first.bubbles)
+        #expect(timeline.firstRowIDs[first.id] == row.id)
+        #expect(timeline.firstRowIDs[second.id] == messages.last?.id)
+        #expect(timeline.firstRowIDs[first.id] != timeline.firstRowIDs[second.id])
+    }
+
+    @Test func streamingAndSavedParagraphsShareOneRowDespiteDifferentBubbleIds() throws {
+        let live = ["第一段", "第二段"].map { UserAgentBubbleDTO(bubbleId: "live", text: $0, emphasis: nil) }
+        let streaming = HomeChatTimeline(items: []).appendingTail(streamingKey: "turn", streamingBubbles: live)
+        let saved = HomeChatTimeline(items: [reply("a", seq: 1, text: live.map(\.text), client: "turn")])
+        let row = try #require(streaming.rows.first)
+        #expect(streaming.rows.count == 1)
+        #expect(row.isAgentMessage)
+        #expect(row.id == saved.firstRowIDs["a"])
+    }
+
+    @Test func syncBeforeStreamCompletionDoesNotDuplicateBubblesOrCards() {
+        let card = UserAgentCardDTO.reportLink(.init(
+            cardId: "r", badge: "财报", title: "报告", summary: "", ticker: nil, publishedAt: nil, target: .portfolio
+        ))
+        let saved = reply("a", seq: 12, text: ["完整正文"], client: "turn", cards: [card])
+        let history = HomeChatTimeline(items: [saved])
+        let overlap = history.appendingTail(
+            streamingKey: "turn", streamingBubbles: [.init(bubbleId: "live", text: "完整", emphasis: nil)],
+            streamingCards: [card], toolStatus: "处理中"
+        )
+        #expect(overlap.rows.map(\.id) == history.rows.map(\.id))
+        #expect(overlap.firstRowIDs == history.firstRowIDs)
+    }
+
+    @Test func onlyNewProactiveMessagesCanMoveTheReadingPosition() {
+        let items = [
+            reply("backfill", seq: 1, text: ["历史"]),
+            reply("first", seq: 10, text: ["新消息 1"]),
+            reply("second", seq: 11, text: ["新消息 2"]),
+            reply("chat", seq: 12, text: ["普通回答"], client: "turn")
+        ]
+        let history = HomeChatTimeline(items: items)
+        #expect(history.arrivals(after: 9) == ["agent_first_0", "agent_second_0"])
+        #expect(history.arrivals(after: 10).first == history.firstRowIDs["second"])
+        #expect(history.arrivals(after: 11).isEmpty)
+        #expect(history.arrivals(after: 12).isEmpty)
+    }
+
+    @Test func draftClearsOnlyAfterTheQueueAcceptsIt() {
+        let draft = HomeChatDraft()
+        draft.text = "第一行\n第二行"
+        draft.attachments = [.init(kind: "ticker", ticker: "EX", label: "示例")]
+        let rejected = draft.submit { _, _ in false }
+        #expect(!rejected)
+        #expect(draft.text == "第一行\n第二行" && draft.attachments.count == 1)
+        draft.text = String(repeating: "字", count: 6001)
+        let invalid = draft.submit { _, _ in
+            Issue.record("不应提交超限草稿")
+            return true
+        }
+        #expect(!invalid && draft.validationError != nil)
+        #expect(draft.text.count == 6001 && draft.attachments.count == 1)
+    }
+
+    @Test func whitespaceHasNoBubbleAndCardsStayIndependent() {
+        let card = UserAgentCardDTO.reportLink(.init(
+            cardId: "r", badge: "财报", title: "报告", summary: "", ticker: nil, publishedAt: nil, target: .portfolio
+        ))
+        let timeline = HomeChatTimeline(items: [
+            reply("empty", seq: 1, text: [" \n "]),
+            reply("card", seq: 2, text: ["\t"], cards: [card]),
+            reply("both", seq: 3, text: ["摘要"], cards: [card])
+        ])
+        #expect(timeline.firstRowIDs["empty"] == nil)
+        #expect(timeline.rows.filter(\.isAgentMessage).count == 1)
+        let cards = timeline.rows.filter { if case .agentCard = $0 { true } else { false } }
+        #expect(cards.count == 2)
+        #expect(timeline.firstRowIDs["card"] == cards.first?.id)
+        #expect(timeline.firstRowIDs["both"] == timeline.rows.first(where: \.isAgentMessage)?.id)
+        #expect(Set(timeline.rows.map(\.id)).count == timeline.rows.count)
+    }
+}

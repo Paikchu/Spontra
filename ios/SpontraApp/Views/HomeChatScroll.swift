@@ -1,0 +1,111 @@
+import SwiftUI
+
+struct ChatViewport: Equatable {
+    let height: CGFloat
+    let content: CGFloat
+    let gap: CGFloat
+
+    init(_ geometry: ScrollGeometry) {
+        height = geometry.containerSize.height.rounded()
+        content = geometry.contentSize.height.rounded()
+        gap = (max(0, geometry.contentSize.height - geometry.containerSize.height)
+               - geometry.contentInsets.top - geometry.contentOffset.y).rounded()
+    }
+
+    var nearBottom: Bool { gap < 56 }
+}
+
+// 单独记录滚动状态。位置变化不需要重新计算气泡、解析 Markdown 或更新输入区。
+@MainActor
+final class HomeChatScroll {
+    static let end = "chat_end"
+    private var movement: Task<Void, Never>?
+    private var check: Task<Void, Never>?
+    private var readingNewMessage = false
+    private var phase: ScrollPhase = .idle
+    private var viewport: ChatViewport?
+    private(set) var following = true
+
+    var isDragging: Bool { phase == .interacting || phase == .decelerating || phase == .tracking }
+
+    func cancel() {
+        movement?.cancel()
+        check?.cancel()
+        readingNewMessage = false
+    }
+
+    func pause() {
+        cancel()
+        following = false
+    }
+
+    func resumeIfNearEnd() {
+        following = viewport?.nearBottom ?? true
+    }
+
+    func phaseChanged(from old: ScrollPhase, to next: ScrollPhase, geometry: ScrollGeometry) {
+        phase = next
+        if next == .interacting {
+            pause()
+        } else if next == .idle && (old == .interacting || old == .decelerating) {
+            following = ChatViewport(geometry).nearBottom
+        }
+    }
+
+    func revealEnd(_ proxy: ScrollViewProxy, animation: Animation?) {
+        cancel()
+        following = true
+        alignEnd(proxy, animation: animation)
+    }
+
+    func changed(_ new: ChatViewport, proxy: ScrollViewProxy, reduceMotion: Bool) {
+        let old = viewport
+        viewport = new
+        guard following, !isDragging, !readingNewMessage else { return }
+        let resizing = old?.height != new.height
+        guard old?.content != new.content || resizing else { return }
+        let initial = old == nil || (old?.content ?? 0) < 45
+        // 输入框本身已逐帧改变高度，列表随每一帧对齐，避免叠加第二段滚动动画。
+        let inputFrame = resizing && abs((old?.height ?? 0) - new.height) < 120
+        let animation: Animation? = initial || reduceMotion || inputFrame ? nil :
+            .smooth(duration: resizing ? 0.25 : 0.24)
+        alignEnd(proxy, animation: animation)
+    }
+
+    private func alignEnd(_ proxy: ScrollViewProxy, animation: Animation?) {
+        movement?.cancel()
+        check?.cancel()
+        movement = Task { @MainActor [weak self] in
+            // 与消息更新和安全区变化在同一轮布局内合并，不复用上一帧的 y 偏移。
+            await Task.yield()
+            guard let self, !Task.isCancelled, following, !isDragging, !readingNewMessage else { return }
+            withAnimation(animation) { proxy.scrollTo(Self.end, anchor: .bottom) }
+        }
+        check = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(360))
+            guard let self, !Task.isCancelled, following, !isDragging, !readingNewMessage else { return }
+            // LazyVStack 估算高度或键盘动画结束后，按实际末行校正。绝不抢用户的拖动。
+            if abs(viewport?.gap ?? 0) > 2 {
+                proxy.scrollTo(Self.end, anchor: .bottom)
+            }
+        }
+    }
+
+    func showIncoming(_ row: String, proxy: ScrollViewProxy, reduceMotion: Bool) {
+        guard following, !isDragging else { return }
+        cancel()
+        readingNewMessage = true
+        movement = Task { @MainActor [weak self] in
+            await Task.yield()
+            guard let self, !Task.isCancelled, !isDragging else { return }
+            // 短消息自然停在底部；一屏放不下时停在第一条新消息开头，等待用户往下读。
+            withAnimation(reduceMotion ? nil : .smooth(duration: 0.26)) {
+                proxy.scrollTo(row, anchor: .top)
+            }
+            try? await Task.sleep(for: .milliseconds(340))
+            guard !Task.isCancelled else { return }
+            readingNewMessage = false
+            resumeIfNearEnd()
+        }
+    }
+}

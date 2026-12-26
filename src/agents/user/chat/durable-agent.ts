@@ -54,6 +54,7 @@ import {
   type UserAgentBubble,
   type UserAgentCard,
   type UserAgentSseEvent,
+  type UserAgentStateOptions,
   type UserAgentStateResponse,
   type UserBriefingCategory,
   type UserBriefingItem,
@@ -119,6 +120,7 @@ type BriefingRow = {
   ticker: string | null;
   target_json: string;
   thread_item_id: string | null;
+  thread_seq: number | null;
   read_at: string | null;
   dismissed_at: string | null;
   created_at: string;
@@ -140,8 +142,6 @@ type ActiveRunContext = {
   compactions: number;
   portfolioPromise?: Promise<PortfolioDashboardResponse | null>;
   emit?: (event: UserAgentSseEvent) => void;
-  completionPromise?: Promise<UserThreadItem | null>;
-  resolveCompletion?: (item: UserThreadItem | null) => void;
 };
 
 type PiAssistantLike = {
@@ -245,6 +245,11 @@ export class UserAgent extends Agent<Env> {
   private tablesReady = false;
   private extensionInstalled = false;
   private activeRuns = new Map<string, ActiveRunContext>();
+  // Include the guard and queue wait, before a Pi run exists, in cancellation and retry matching.
+  private readonly pendingChats = new Map<string, {
+    controller: AbortController;
+    completionPromise: Promise<UserThreadItem | null>;
+  }>();
   private currentTurnOpId: string | null = null;
   private turnQueue: Promise<void> = Promise.resolve();
   private cachedUserHash: string | null = null;
@@ -368,6 +373,13 @@ export class UserAgent extends Agent<Env> {
     const nowIso = new Date().toISOString();
     const existing = this.readMeta();
     const watchlistJson = JSON.stringify(caller.watchlist);
+    if (
+      existing?.user_sub === caller.userId &&
+      existing.email === caller.email &&
+      existing.display_name === caller.displayName &&
+      existing.has_portfolio_access === Number(caller.hasPortfolioAccess) &&
+      existing.watchlist_json === watchlistJson
+    ) return existing;
     if (!existing) {
       this.db().exec(
         `INSERT INTO user_thread_meta (k, user_sub, email, display_name, has_portfolio_access, watchlist_json, last_seq, updated_at)
@@ -529,6 +541,10 @@ export class UserAgent extends Agent<Env> {
   }
 
   private rowToBriefing(row: BriefingRow): UserBriefingItem {
+    // Older initial risk notices pointed at the generic first greeting. Never treat
+    // seeing that message as reading a risk notice, even on a legacy client.
+    const missingRiskMessage = (row.thread_seq === 1 || row.thread_seq == null)
+      && (row.event_key.startsWith("initial-diagnosis:") || row.event_key.startsWith("initial-broker-disabled:"));
     return {
       briefingId: row.briefing_id,
       eventKey: row.event_key,
@@ -537,8 +553,8 @@ export class UserAgent extends Agent<Env> {
       title: row.title,
       summary: row.summary,
       ticker: row.ticker ?? null,
-      target: parseJsonSafe<UserBriefingTarget>(row.target_json, { kind: "portfolio" }),
-      threadItemId: row.thread_item_id ?? null,
+      target: missingRiskMessage ? { kind: "portfolio" } : parseJsonSafe<UserBriefingTarget>(row.target_json, { kind: "portfolio" }),
+      threadItemId: missingRiskMessage ? null : row.thread_item_id ?? null,
       readAt: row.read_at ?? null,
       dismissedAt: row.dismissed_at ?? null,
       createdAt: row.created_at,
@@ -598,7 +614,9 @@ export class UserAgent extends Agent<Env> {
   private listBriefings(limit = 30): UserBriefingItem[] {
     return this.db()
       .exec<BriefingRow>(
-        "SELECT * FROM user_briefings WHERE dismissed_at IS NULL ORDER BY created_at DESC LIMIT ?",
+        `SELECT b.*, i.seq AS thread_seq FROM user_briefings b
+         LEFT JOIN user_thread_items i ON i.item_id = b.thread_item_id
+         WHERE b.dismissed_at IS NULL ORDER BY b.created_at DESC LIMIT ?`,
         limit,
       )
       .toArray()
@@ -873,7 +891,7 @@ ${macroContextBlock}${proactiveBlock}
             const opId = this.currentTurnOpId ?? this.readMeta()?.active_operation_id ?? null;
             if (!opId) return undefined;
             const active = this.activeRuns.get(opId);
-            if (active?.resolveCompletion) return undefined;
+            if (active?.kind === "user-chat") return undefined;
             if (runSummary.reason !== "answer") return undefined;
             const page = await api.entries(
               { minEntryId: runSummary.answer, maxEntryId: runSummary.last },
@@ -972,7 +990,7 @@ ${macroContextBlock}${proactiveBlock}
           },
         ];
 
-    const welcomeItem = this.insertItem({
+    this.insertItem({
       itemId: `msg_${crypto.randomUUID().slice(0, 12)}`,
       clientMessageId: null,
       role: "assistant",
@@ -993,9 +1011,8 @@ ${macroContextBlock}${proactiveBlock}
         .then((r) => r.dashboard)
         .catch(() => null);
       if (dashboard?.diagnosis) {
-        this.insertBriefingIfNew({
+        this.insertInitialRiskNotice({
           eventKey: `initial-diagnosis:${dashboard.diagnosis.diagnosisId}`,
-          category: "portfolio_risk",
           severity:
             dashboard.diagnosis.riskRating === "high"
               ? "high"
@@ -1004,26 +1021,50 @@ ${macroContextBlock}${proactiveBlock}
                 : "info",
           title: `最新组合风控简报 · ${dashboard.diagnosis.headline}`,
           summary: dashboard.diagnosis.summary.slice(0, 180),
-          ticker: null,
-          target: { kind: "thread_item", threadItemId: welcomeItem.itemId },
-          threadItemId: welcomeItem.itemId,
-          createdAt: dashboard.diagnosis.createdAt || nowIso,
+          openPortfolio: false,
         });
       } else if (dashboard?.connections.some((c) => c.disabled)) {
         const broken = dashboard.connections.find((c) => c.disabled)!;
-        this.insertBriefingIfNew({
+        this.insertInitialRiskNotice({
           eventKey: `initial-broker-disabled:${broken.connectionId}`,
-          category: "portfolio_risk",
           severity: "high",
           title: `${broken.brokerageName} 连接已停用`,
           summary: "券商只读授权已失效，前往持仓页检查并在 SnapTrade 重新连接即可恢复同步。",
-          ticker: null,
-          target: { kind: "portfolio" },
-          threadItemId: welcomeItem.itemId,
-          createdAt: nowIso,
+          openPortfolio: true,
         });
       }
     }
+  }
+
+  private insertInitialRiskNotice(input: {
+    eventKey: string;
+    severity: UserBriefingSeverity;
+    title: string;
+    summary: string;
+    openPortfolio: boolean;
+  }): void {
+    const item = this.insertItem({
+      itemId: `msg_${crypto.randomUUID().slice(0, 12)}`,
+      clientMessageId: null,
+      role: "assistant",
+      origin: "proactive_event",
+      status: "completed",
+      bubbles: [{ bubbleId: `b_${crypto.randomUUID().slice(0, 8)}`, text: `**${input.title}**\n${input.summary}` }],
+      cards: [],
+      toolSteps: [],
+      attachments: [],
+      createdAt: new Date().toISOString(),
+    });
+    this.insertBriefingIfNew({
+      eventKey: input.eventKey,
+      category: "portfolio_risk",
+      severity: input.severity,
+      title: input.title,
+      summary: input.summary,
+      target: input.openPortfolio ? { kind: "portfolio" } : { kind: "thread_item", threadItemId: item.itemId },
+      threadItemId: item.itemId,
+      createdAt: item.createdAt,
+    });
   }
 
   private recentGuardContext(): string[] {
@@ -1104,8 +1145,6 @@ ${macroContextBlock}${proactiveBlock}
     entryData?: Record<string, unknown>;
     emit?: (event: UserAgentSseEvent) => void;
     signal?: AbortSignal;
-    resolveCompletion?: (item: UserThreadItem | null) => void;
-    completionPromise?: Promise<UserThreadItem | null>;
   }): Promise<{
     text: string;
     cards: UserAgentCard[];
@@ -1113,6 +1152,7 @@ ${macroContextBlock}${proactiveBlock}
     status: "completed" | "failed";
     error?: string;
   }> {
+    input.signal?.throwIfAborted();
     const { providerId, model, effort } = await this.configureRootModel(input.kind);
     await this.prewarmUserHash();
     const callerMeta = input.caller ?? (() => {
@@ -1142,8 +1182,6 @@ ${macroContextBlock}${proactiveBlock}
       toolsInvoked: [],
       compactions: 0,
       emit: input.emit,
-      completionPromise: input.completionPromise,
-      resolveCompletion: input.resolveCompletion,
     };
     this.activeRuns.set(input.operationId, runCtx);
     this.currentTurnOpId = input.operationId;
@@ -1166,6 +1204,7 @@ ${macroContextBlock}${proactiveBlock}
     }
 
     try {
+      timeoutCtrl.signal.throwIfAborted();
       await session.submit(fullPrompt, {
         operationId: input.operationId,
         whenBusy: "followUp",
@@ -1173,6 +1212,8 @@ ${macroContextBlock}${proactiveBlock}
           ? { entry: { kind: input.entryKind, data: (input.entryData ?? {}) as never } }
           : {}),
       });
+      // Cancellation may have raced the asynchronous submit itself.
+      if (timeoutCtrl.signal.aborted) await session.abort(input.operationId).catch(() => false);
       const result = await session.wait(input.operationId, timeoutCtrl.signal);
       if (result.status !== "done") {
         return {
@@ -1320,30 +1361,18 @@ ${macroContextBlock}${proactiveBlock}
 
   async readState(
     caller: UserAgentCallerContext,
-    options: { afterSeq?: number; limit?: number } = {},
+    options: UserAgentStateOptions = {},
   ): Promise<UserAgentStateResponse> {
+    const afterSeq = typeof options.afterSeq === "number" && options.afterSeq > 0 ? Math.floor(options.afterSeq) : 0;
+    const beforeSeq = options.beforeSeq;
+    if (beforeSeq !== undefined && (afterSeq > 0 || !Number.isSafeInteger(beforeSeq) || beforeSeq < 1)) {
+      throw new RangeError("Invalid message page cursor");
+    }
     this.syncMeta(caller);
     this.pruneOldRowsIfDue();
     await this.userHashFor(caller.userId);
     await this.seedInitialStateIfNeeded(caller);
-    await this.syncActiveMacroSignalsIfNeeded(caller);
-
-    const afterSeq = typeof options.afterSeq === "number" && options.afterSeq > 0 ? Math.floor(options.afterSeq) : 0;
-    const limit = Math.min(100, Math.max(1, Math.floor(options.limit ?? 60)));
-
-    const rows =
-      afterSeq > 0
-        ? this.db()
-            .exec<ThreadItemRow>(
-              "SELECT * FROM user_thread_items WHERE seq > ? ORDER BY seq ASC LIMIT ?",
-              afterSeq,
-              limit,
-            )
-            .toArray()
-        : this.db()
-            .exec<ThreadItemRow>("SELECT * FROM user_thread_items ORDER BY seq DESC LIMIT ?", limit)
-            .toArray()
-            .reverse();
+    if (beforeSeq === undefined) await this.syncActiveMacroSignalsIfNeeded(caller);
 
     let meta = this.readMeta()!;
     if (meta.active_operation_id && !this.activeRuns.has(meta.active_operation_id)) {
@@ -1353,8 +1382,27 @@ ${macroContextBlock}${proactiveBlock}
           "UPDATE user_thread_meta SET active_operation_id = NULL WHERE k = 1 AND active_operation_id = ?",
           meta.active_operation_id,
         );
-        meta = this.readMeta()!;
       }
+      meta = this.readMeta()!;
+    }
+
+    // Keep the page and lastSeq on one snapshot, with no await between the reads.
+    const limit = Math.min(100, Math.max(1, Math.floor(options.limit ?? 60)));
+    let rows: ThreadItemRow[];
+    if (afterSeq > 0) {
+      rows = this.db()
+        .exec<ThreadItemRow>("SELECT * FROM user_thread_items WHERE seq > ? ORDER BY seq ASC LIMIT ?", afterSeq, limit)
+        .toArray();
+    } else if (beforeSeq !== undefined) {
+      rows = this.db()
+        .exec<ThreadItemRow>("SELECT * FROM user_thread_items WHERE seq < ? ORDER BY seq DESC LIMIT ?", beforeSeq, limit)
+        .toArray()
+        .reverse();
+    } else {
+      rows = this.db()
+        .exec<ThreadItemRow>("SELECT * FROM user_thread_items ORDER BY seq DESC LIMIT ?", limit)
+        .toArray()
+        .reverse();
     }
     const briefings = this.listBriefings(30);
     const unreadBriefingsCount = briefings.filter((b) => !b.readAt).length;
@@ -1375,15 +1423,20 @@ ${macroContextBlock}${proactiveBlock}
   }
 
   async abortTurn(operationId?: string): Promise<{ aborted: boolean; operationId: string | null }> {
-    const meta = this.readMeta();
-    const targetOpId = operationId || this.currentTurnOpId || meta?.active_operation_id || null;
+    const running = this.currentTurnOpId ?? this.readMeta()?.active_operation_id ?? null;
+    const targetOpId = operationId ?? running;
     if (!targetOpId) return { aborted: false, operationId: null };
-    await this.piHarness.session(ROOT_SESSION).abort(targetOpId).catch(() => undefined);
-    this.db().exec(
-      "UPDATE user_thread_meta SET active_operation_id = NULL WHERE k = 1 AND active_operation_id = ?",
-      targetOpId,
-    );
-    return { aborted: true, operationId: targetOpId };
+    const pending = this.pendingChats.get(targetOpId);
+    pending?.controller.abort(new Error("已停止生成。"));
+    if (targetOpId !== running) return { aborted: !!pending, operationId: targetOpId };
+    const aborted = await this.piHarness.session(ROOT_SESSION).abort(targetOpId).catch(() => false);
+    if (aborted) {
+      this.db().exec(
+        "UPDATE user_thread_meta SET active_operation_id = NULL WHERE k = 1 AND active_operation_id = ?",
+        targetOpId,
+      );
+    }
+    return { aborted: aborted || !!pending, operationId: targetOpId };
   }
 
   async updateBriefing(
@@ -1649,13 +1702,14 @@ ${breachSummary}
 
 请立即调用 \`get_portfolio_snapshot\` 核对实盘持仓，并针对触发项调用 \`simulate_position_change\` 给出一套具体可执行（只读建议）的降风险调仓推演方案，最后用 2–3 条 Dots 短气泡简明告知用户风险与可选操作。`;
 
-    const run = await this.runPiTurn({
+    // The prompt uses the same ROOT_SESSION and per-turn hooks as user messages.
+    const run = await this.enqueueTurn(() => this.runPiTurn({
       operationId: opId,
       kind: "user-briefing",
       prompt,
       entryKind: "spontra.guardrail_breach",
       entryData: { eventKey: event.eventKey, breachedRuleIds: newlyBreached.map((b) => b.rule.ruleId) },
-    });
+    }));
 
     const bubbles = run.text
       ? splitIntoDotsBubbles(run.text, `pr_${opId.slice(-6)}`)
@@ -1933,7 +1987,7 @@ ${breachSummary}
   }
 
   private async handleSendMessageStream(request: Request): Promise<Response> {
-    const [{ adaptUserAgentSseEventForLegacyClient }, { sanitizeUserChatAttachments }] = await Promise.all([
+    const [{ adaptUserAgentSseEventForLegacyClient }, { parseUserChatMessage }] = await Promise.all([
       import("./macro-impact.ts"),
       import("./guard.ts"),
     ]);
@@ -1950,13 +2004,14 @@ ${breachSummary}
       return Response.json({ error: "Invalid JSON payload" }, { status: 400 });
     }
 
+    const parsed = parseUserChatMessage(body);
+    if ("error" in parsed) return Response.json(parsed, { status: 400 });
+    const { text, attachments } = parsed;
     const caller = body.caller;
-    const clientMessageId = (body.clientMessageId || "").trim().slice(0, 96);
-    const text = (body.text || "").trim().slice(0, 6000);
-    const attachments = sanitizeUserChatAttachments(body.attachments);
+    const clientMessageId = typeof body.clientMessageId === "string" ? body.clientMessageId.trim().slice(0, 96) : "";
     const supportsMacroSignalCard = body.supportsMacroSignalCard !== false;
-    if (!caller?.userId || !clientMessageId || (!text && attachments.length === 0)) {
-      return Response.json({ error: "Missing caller, clientMessageId, or message content" }, { status: 400 });
+    if (!caller?.userId || !clientMessageId) {
+      return Response.json({ error: "Missing caller or clientMessageId" }, { status: 400 });
     }
 
     this.syncMeta(caller);
@@ -1977,33 +2032,22 @@ ${breachSummary}
           clientMessageId,
         )
         .toArray()[0];
-      if (existingAssistant) {
+      const inFlight = this.pendingChats.get(clientMessageId);
+      if (existingAssistant || inFlight) {
         const userItem = this.rowToItem(existingUser);
-        const assistantItem = this.rowToItem(existingAssistant);
-        const meta = this.readMeta()!;
+        const assistantItem = existingAssistant ? this.rowToItem(existingAssistant) : await inFlight!.completionPromise;
         const formatEvent = (ev: UserAgentSseEvent) =>
           encodeSse(supportsMacroSignalCard ? ev : adaptUserAgentSseEventForLegacyClient(ev));
-        const chunks = [
-          formatEvent({ type: "ack", userItem, operationId: clientMessageId }),
-          ...(assistantItem.origin === "guard_blocked"
-            ? [formatEvent({ type: "guard_blocked", operationId: clientMessageId, category: "off_topic", assistantItem })]
-            : [formatEvent({ type: "done", operationId: clientMessageId, assistantItem, lastSeq: meta.last_seq })]),
-        ];
-        return new Response(chunks.join(""), { status: 200, headers: SSE_HEADERS });
-      }
-      const inFlight = this.activeRuns.get(clientMessageId);
-      if (inFlight?.completionPromise) {
-        const userItem = this.rowToItem(existingUser);
-        const completed = await inFlight.completionPromise;
-        const meta = this.readMeta()!;
-        const formatEvent = (ev: UserAgentSseEvent) =>
-          encodeSse(supportsMacroSignalCard ? ev : adaptUserAgentSseEventForLegacyClient(ev));
-        const chunks = [
-          formatEvent({ type: "ack", userItem, operationId: clientMessageId }),
-          ...(completed
-            ? [formatEvent({ type: "done", operationId: clientMessageId, assistantItem: completed, lastSeq: meta.last_seq })]
-            : [formatEvent({ type: "error", operationId: clientMessageId, message: "处理已结束，请刷新会话获取最新消息。" })]),
-        ];
+        const chunks = [formatEvent({ type: "ack", userItem, operationId: clientMessageId })];
+        if (!assistantItem) {
+          chunks.push(formatEvent({ type: "error", operationId: clientMessageId, message: "处理已结束，请刷新会话获取最新消息。" }));
+        } else if (assistantItem.origin === "guard_blocked") {
+          chunks.push(formatEvent({ type: "guard_blocked", operationId: clientMessageId, category: "off_topic", assistantItem }));
+        } else if (assistantItem.status === "failed") {
+          chunks.push(formatEvent({ type: "error", operationId: clientMessageId, message: "回复生成失败", assistantItem }));
+        } else {
+          chunks.push(formatEvent({ type: "done", operationId: clientMessageId, assistantItem, lastSeq: assistantItem.seq }));
+        }
         return new Response(chunks.join(""), { status: 200, headers: SSE_HEADERS });
       }
     }
@@ -2029,7 +2073,6 @@ ${breachSummary}
 
     const nowIso = new Date().toISOString();
     const displayText = text || attachments.map((a) => a.label).join(" · ");
-    const insertedUserHere = !existingUser;
     const userItem =
       existingUser
         ? this.rowToItem(existingUser)
@@ -2050,6 +2093,8 @@ ${breachSummary}
     const completionPromise = new Promise<UserThreadItem | null>((res) => {
       resolveCompletion = res;
     });
+    const controller = new AbortController();
+    this.pendingChats.set(clientMessageId, { controller, completionPromise });
 
     const work = (async () => {
       try {
@@ -2061,6 +2106,7 @@ ${breachSummary}
           step: { toolName: "financial_guard", label: "正在核验金融领域上下文…", status: "running" },
         });
         const { evaluateFinancialDomainGuard, GUARD_BLOCKED_REFUSAL } = await import("./guard.ts");
+        controller.signal.throwIfAborted();
         const verdict = await evaluateFinancialDomainGuard({
           env: this.analysisEnv,
           text,
@@ -2069,6 +2115,7 @@ ${breachSummary}
           userHash,
           conversationId: clientMessageId,
         });
+        controller.signal.throwIfAborted();
         sendEvent({
           type: "tool_status",
           operationId: clientMessageId,
@@ -2085,9 +2132,7 @@ ${breachSummary}
 
         if (!verdict.allowed) {
           if (verdict.transient) {
-            if (insertedUserHere) {
-              this.db().exec("DELETE FROM user_thread_items WHERE item_id = ?", userItem.itemId);
-            }
+            // The user row was acknowledged. Keep it so a retry reuses the same message and sequence.
             sendEvent({
               type: "error",
               operationId: clientMessageId,
@@ -2132,10 +2177,10 @@ ${breachSummary}
             kind: "user-chat",
             prompt,
             emit: sendEvent,
-            resolveCompletion,
-            completionPromise,
+            signal: controller.signal,
           }),
         );
+        controller.signal.throwIfAborted();
 
         const assistantItem = this.persistAssistantTurnIdempotent({
           clientMessageId,
@@ -2180,6 +2225,7 @@ ${breachSummary}
           message: message.slice(0, 300),
         });
       } finally {
+        this.pendingChats.delete(clientMessageId);
         resolveCompletion(null);
         await closeStream();
       }

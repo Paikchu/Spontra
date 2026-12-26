@@ -105,7 +105,16 @@ final class SpontraStore {
     static let portfolioCacheKey = "portfolio_dashboard_v1"
     static let agentStateCacheKey = "user_agent_state_v1"
 
-    var agentItems: [UserThreadItemDTO] = []
+    var agentItems: [UserThreadItemDTO] = [] {
+        didSet {
+            if agentItems != oldValue { refreshAgentTimeline() }
+        }
+    }
+    private(set) var agentTimeline = HomeChatTimeline(items: [])
+
+    func refreshAgentTimeline() {
+        agentTimeline = HomeChatTimeline(items: agentItems)
+    }
     var agentBriefings: [UserBriefingItemDTO] = []
     var agentGuardrails: [UserRiskGuardrailDTO] = []
     var agentLastSeq: Int = 0
@@ -124,10 +133,18 @@ final class SpontraStore {
     var pendingOpenAccession: PendingFilingTarget?
     var guardrailCardDecisions: [String: String] = [:]
     var activeAgentStreamTask: Task<Void, Never>?
+    var agentSendQueue = AgentOutbox()
+    var agentOutboxGeneration: Int?
+    var agentOutbox: [AgentOutgoingMessage] {
+        agentOutboxGeneration == account.sessionGeneration ? agentSendQueue.messages : []
+    }
     var activeOperationId: String?
     var inFlightAgentSyncTask: Task<Void, Never>?
     var inFlightAgentSyncIncremental: Bool = true
-    var briefingMutationRevision: Int = 0
+    var agentSyncToken: UUID?
+    var restoredAgentOutboxOwner: String?
+    var briefingChanges = AgentBriefingChanges()
+    var briefingWriter: Task<Void, Never>?
 
     var unreadAgentBriefings: [UserBriefingItemDTO] {
         agentBriefings.filter { $0.isUnread && $0.dismissedAt == nil }
@@ -657,6 +674,7 @@ final class SpontraStore {
             hydrateCompanyFromDisk(ticker: selectedTicker)
         }
         if !account.isSignedIn {
+            resetAgentOutbox()
             privateCache.remove(forKey: Self.portfolioCacheKey)
             privateCache.remove(forKey: Self.agentStateCacheKey)
         } else {
@@ -672,13 +690,17 @@ final class SpontraStore {
                     TickerIconCache.shared.prefetch(tickers: tickers)
                 }
             }
-            if let cachedAgent = loadPrivateCache(UserAgentStateResponseDTO.self, forKey: Self.agentStateCacheKey) {
+            if let cachedAgent = loadPrivateCache(UserAgentStateResponseDTO.self, forKey: Self.agentStateCacheKey),
+               let owner = normalizedAccountOwner, cachedAgent.meta.owner == owner {
                 agentItems = cachedAgent.value.items.filter { !$0.itemId.hasPrefix("pending_") }
                 agentBriefings = cachedAgent.value.briefings
                 agentGuardrails = cachedAgent.value.guardrails
-                agentLastSeq = cachedAgent.value.lastSeq
+                // 兼容早期缓存将服务端最新序号当作已同步进度的情况。
+                agentLastSeq = min(cachedAgent.value.lastSeq, agentItems.last?.seq ?? 0)
                 agentHasPortfolioAccess = cachedAgent.value.hasPortfolioAccess
             }
+            restoreAgentOutbox()
+            restoredAgentOutboxOwner = normalizedAccountOwner
         }
     }
 

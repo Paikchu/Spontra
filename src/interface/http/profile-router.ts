@@ -3,7 +3,7 @@ import {
   adaptUserBriefingsForLegacyClient,
   getUserAgentStub,
   registerUserAgentSubscriber,
-  sanitizeUserChatAttachments,
+  parseUserChatMessage,
   type RebalanceActionInput,
   type UserAgentCallerContext,
   type UserRiskGuardrailInput,
@@ -221,7 +221,8 @@ async function handleAgentRoute(input: {
     hasPortfolioAccess,
   };
 
-  const registerPromise = registerUserAgentSubscriber(input.db, caller);
+  const incremental = input.isAgentState && Number(input.url.searchParams.get("afterSeq")) > 0;
+  const registerPromise = registerUserAgentSubscriber(input.db, caller, new Date().toISOString(), incremental);
   if (input.ctx) input.ctx.waitUntil(registerPromise);
   else await registerPromise;
 
@@ -231,10 +232,14 @@ async function handleAgentRoute(input: {
   try {
     if (input.isAgentState) {
       const afterSeqRaw = Number(input.url.searchParams.get("afterSeq") ?? "0");
+      const beforeSeq = input.url.searchParams.has("beforeSeq") ? Number(input.url.searchParams.get("beforeSeq")) : undefined;
       const limitRaw = Number(input.url.searchParams.get("limit") ?? "60");
       const afterSeq = Number.isFinite(afterSeqRaw) && afterSeqRaw > 0 ? Math.floor(afterSeqRaw) : 0;
+      if (beforeSeq !== undefined && (afterSeq > 0 || !Number.isSafeInteger(beforeSeq) || beforeSeq < 1)) {
+        return json({ error: "beforeSeq 必须为正整数，不能与 afterSeq 同时使用。" }, 400);
+      }
       const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(100, Math.floor(limitRaw)) : 60;
-      const state = await stub.readState(caller, { afterSeq, limit });
+      const state = await stub.readState(caller, beforeSeq === undefined ? { afterSeq, limit } : { beforeSeq, limit });
       return json(supportsMacroSignalCard ? state : adaptUserAgentStateForLegacyClient(state));
     }
 
@@ -252,15 +257,13 @@ async function handleAgentRoute(input: {
       } catch {
         return json({ error: "请求格式无效。" }, 400);
       }
+      const parsed = parseUserChatMessage(body);
+      if ("error" in parsed) return json(parsed, 400);
+      const { text, attachments } = parsed;
       const clientMessageId =
         typeof body.clientMessageId === "string" && body.clientMessageId.trim()
           ? body.clientMessageId.trim().slice(0, 96)
           : `msg_${crypto.randomUUID()}`;
-      const text = typeof body.text === "string" ? body.text.trim().slice(0, 6000) : "";
-      const attachments = sanitizeUserChatAttachments(body.attachments);
-      if (!text && attachments.length === 0) {
-        return json({ error: "请输入消息内容或选择快捷上下文。" }, 400);
-      }
 
       const doReq = new Request("https://user-agent.internal/messages", {
         method: "POST",
@@ -271,8 +274,9 @@ async function handleAgentRoute(input: {
     }
 
     if (input.isAgentAbort) {
-      const body = (await input.request.json().catch(() => ({}))) as { operationId?: unknown };
-      const operationId = typeof body.operationId === "string" && body.operationId.trim() ? body.operationId.trim().slice(0, 96) : undefined;
+      const body = (await input.request.json().catch(() => null)) as { operationId?: unknown } | null;
+      const operationId = typeof body?.operationId === "string" ? body.operationId.trim() : "";
+      if (!operationId || operationId.length > 96) return json({ error: "请提供要停止的请求编号。" }, 400);
       return json(await stub.abortTurn(operationId));
     }
 

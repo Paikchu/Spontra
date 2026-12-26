@@ -298,6 +298,12 @@ export type UserThreadItem = {
   createdAt: string;
 };
 
+export type UserAgentStateOptions = {
+  afterSeq?: number;
+  beforeSeq?: number;
+  limit?: number;
+};
+
 export type UserAgentStateResponse = {
   schemaVersion: typeof USER_AGENT_STATE_SCHEMA_VERSION;
   userId: string;

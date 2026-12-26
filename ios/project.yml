@@ -16,8 +16,6 @@ targets:
       properties:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
-        NSMicrophoneUsageDescription: "用于通过语音听写向 Spontra 金融智能体输入问题。"
-        NSSpeechRecognitionUsageDescription: "用于将你的语音实时转为文字并发送给 Spontra 金融智能体。"
         CFBundleURLTypes:
           - CFBundleURLName: com.spontra.ios.account
             CFBundleURLSchemes: [com.spontra.ios]
@@ -44,6 +42,18 @@ targets:
         SWIFT_VERSION: "6.0"
         TARGETED_DEVICE_FAMILY: "1,2"
 
+  SpontraAppTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [SpontraAppTests]
+    dependencies:
+      - target: SpontraApp
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Spontra.app/Spontra"
+        SWIFT_VERSION: "6.0"
+
 schemes:
   SpontraApp:
     build:
@@ -51,6 +61,8 @@ schemes:
         SpontraApp: all
     run:
       config: Debug
+    test:
+      targets: [SpontraAppTests]
     profile:
       config: Release
     analyze:

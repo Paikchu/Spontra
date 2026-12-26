@@ -1,57 +1,37 @@
 import SwiftUI
 
-struct HomeStageView: View {
+/// 主页舞台：ChatGPT Dots 风格单用户唯一持久 Agent 对话流 + 最新未读消息入口 + 底部悬浮输入条。
+struct HomeStageView<Header: View>: View {
+    let header: Header
+
     @Environment(SpontraStore.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var draftText: String = ""
-    @State private var pendingAttachments: [UserChatAttachmentDTO] = []
-    @State private var isBriefingCollapsed: Bool = false
-    @State private var activeBriefingIndex: Int = 0
-    @State private var dictation = SpeechDictationController()
+    @State private var draft = HomeChatDraft()
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var pendingSheetJump: UserBriefingItemDTO?
+    @State private var jump: MessageJump?
+    @State private var visibleJumpRow: String?
+    @State private var unavailableBriefingId: String?
+
+    private struct MessageJump: Equatable {
+        let itemId: String
+        let briefingId: String?
+    }
+
+    private struct JumpLocation: Equatable {
+        let request: MessageJump
+        let rowId: String?
+    }
+
     @FocusState private var isComposerFocused: Bool
-    @State private var chatScrollPosition = ScrollPosition()
-    @State private var chatBottomTargetY: CGFloat = 0
-    @State private var followBottomTask: Task<Void, Never>?
-    @State private var chatScrollPhase: ScrollPhase = .idle
-    @State private var isFollowingBottom = true
+    @State private var scrolling = HomeChatScroll()
+    @State private var sendRevision = 0
+    @State private var lastSequence: Int?
 
-    private struct ChatViewportMetrics: Equatable {
-        let contentHeight: CGFloat
-        let visibleHeight: CGFloat
-        let bottomTargetY: CGFloat
-    }
-
-    private func scheduleFollowBottom(_ animation: Animation?) {
-        followBottomTask?.cancel()
-        followBottomTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(20))
-            guard !Task.isCancelled else { return }
-            guard isFollowingBottom,
-                  chatScrollPhase != .interacting,
-                  chatScrollPhase != .decelerating else { return }
-            scrollChatToBottom(animation)
-        }
-    }
-
-    private func scrollChatToBottom(_ animation: Animation?) {
-        withAnimation(animation) {
-            chatScrollPosition.scrollTo(y: chatBottomTargetY)
-        }
-    }
-
-    private static func bottomScrollTargetY(_ geo: ScrollGeometry) -> CGFloat {
-        max(0, geo.contentSize.height - geo.containerSize.height)
-    }
-
-    private static func distanceFromBottom(_ geo: ScrollGeometry) -> CGFloat {
-        (bottomScrollTargetY(geo) - geo.contentInsets.top) - geo.contentOffset.y
-    }
-
-    private static let dotsHeaderClearance: CGFloat = 94
-
-    private var unreadBriefings: [UserBriefingItemDTO] {
-        store.unreadAgentBriefings
+    private func resumeConversation() {
+        cancelJump()
+        sendRevision += 1
     }
 
     var body: some View {
@@ -65,24 +45,20 @@ struct HomeStageView: View {
             } else {
                 chatStreamStage
             }
-
-            if store.account.isSignedIn, !unreadBriefings.isEmpty {
-                topOfflineBriefingWindow
-                    .padding(.top, Self.dotsHeaderClearance)
-                    .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if store.account.isSignedIn {
-                composerArea
+                HomeMessageComposer(draft: draft, isComposerFocused: $isComposerFocused, submit: submitDraft)
+                    .id(store.account.sessionGeneration)
             }
         }
-        .sheet(isPresented: $bindableStore.isHomeBriefingSheetPresented) {
-            HomeBriefingSheetView()
-                .environment(store)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
+        .sheet(isPresented: $bindableStore.isHomeBriefingSheetPresented, onDismiss: finishSheetDismissal) {
+            HomeBriefingSheetView(unavailableBriefingId: unavailableBriefingId) { item in
+                pendingSheetJump = item
+            }
+            .environment(store)
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
         .task {
             if store.account.isSignedIn {
@@ -92,15 +68,40 @@ struct HomeStageView: View {
             await runAgentPreviewScript()
             #endif
         }
-        .onChange(of: isComposerFocused) { _, focused in
-            if focused, !unreadBriefings.isEmpty {
-                withAnimation(DesignTokens.Motion.transitionSpring) {
-                    isBriefingCollapsed = true
+        .task(id: scenePhase == .active && store.account.isSignedIn) {
+            guard scenePhase == .active, store.account.isSignedIn else { return }
+            #if DEBUG
+            if SpontraAccount.isAgentPreview { return }
+            #endif
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(25)) } catch { return }
+                guard !Task.isCancelled, scenePhase == .active, store.account.isSignedIn else { return }
+                if !store.isAgentStreaming, !store.isMenuOpen {
+                    await store.loadAgentState(incremental: true)
                 }
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+            store.refreshAgentTimeline()
+        }
+        .onChange(of: store.normalizedAccountOwner) { _, owner in
+            if owner != nil, store.account.isSignedIn {
+                Task { await store.loadAgentState(incremental: true) }
+            }
+        }
+        .onChange(of: store.account.sessionGeneration) { _, _ in
+            draft = HomeChatDraft()
+            isComposerFocused = false
+            cancelJump()
+            scrolling.cancel()
+            scrolling = HomeChatScroll()
+            lastSequence = nil
+            pendingSheetJump = nil
+            unavailableBriefingId = nil
+        }
         .onDisappear {
-            dictation.stopRecording()
+            cancelJump()
+            scrolling.cancel()
         }
     }
 
@@ -160,318 +161,97 @@ struct HomeStageView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
-            .padding(.top, Self.dotsHeaderClearance + 8)
+            .padding(.top, 16)
             .padding(.bottom, 40)
         }
+        .homeTopBar { header }
+    }
+
+    // MARK: - 跳到最新未读消息
+
+    private func finishSheetDismissal() {
+        unavailableBriefingId = nil
+        defer { pendingSheetJump = nil }
+        guard let pendingSheetJump, store.account.isSignedIn,
+              let item = store.agentBriefings.first(where: { $0.id == pendingSheetJump.id }),
+              let itemId = item.conversationItemId else { return }
+        beginJump(to: itemId, briefingId: item.id)
+    }
+
+    private func unrelatedWelcome(_ request: MessageJump) -> Bool {
+        guard let id = request.briefingId,
+              let briefing = store.agentBriefings.first(where: { $0.id == id }) else { return false }
+        return briefing.isUnrelatedWelcome(store.agentItems.first { $0.itemId == request.itemId })
     }
 
     @ViewBuilder
-    private var topOfflineBriefingWindow: some View {
-        let items = unreadBriefings
-        let safeIndex = min(max(activeBriefingIndex, 0), max(0, items.count - 1))
-        let current = items[safeIndex]
-
-        if isBriefingCollapsed {
-            Button {
-                withAnimation(DesignTokens.Motion.transitionSpring) {
-                    isBriefingCollapsed = false
-                }
-                DesignTokens.selectionTick()
-            } label: {
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(current.severity == "high" ? DesignTokens.Colors.financialDown : DesignTokens.Colors.techCyan)
-                        .frame(width: 7, height: 7)
-
-                    Text("\(items.count) 条未读简报 · \(current.title)")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        .lineLimit(1)
-
-                    Spacer(minLength: 4)
-
-                    Image(systemName: "chevron.down")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                }
-                .padding(.horizontal, 14)
-                .frame(maxWidth: .infinity)
-                .frame(height: 36)
-                .liquidGlass(Capsule())
+    private func unreadShortcut(isLoading: Bool) -> some View {
+        let count = store.unreadAgentBriefings.count { $0.conversationItemId != nil }
+        if count > 0 {
+            UnreadMessageButton(count: count, isLoading: isLoading) {
+                guard jump == nil,
+                      let latest = HomeUnread.latest(in: store.agentBriefings, items: store.agentItems),
+                      let itemId = latest.conversationItemId else { return }
+                beginJump(to: itemId, briefingId: latest.id)
             }
-            .buttonStyle(LiquidGlassPressStyle())
+            .disabled(jump != nil)
         } else {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    let accent = current.accentColor
-                    Text(current.categoryLabel)
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(accent)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(accent.opacity(0.15), in: Capsule())
-
-                    if let ticker = current.ticker, !ticker.isEmpty {
-                        Text(ticker)
-                            .font(.caption2.weight(.bold).monospacedDigit())
-                            .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    }
-
-                    if items.count > 1 {
-                        Text("\(safeIndex + 1)/\(items.count)")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(DesignTokens.Colors.textTertiary)
-                    }
-
-                    Spacer()
-
-                    if items.count > 1 {
-                        Button {
-                            withAnimation(.easeOut(duration: 0.18)) {
-                                activeBriefingIndex = (safeIndex + 1) % items.count
-                            }
-                            DesignTokens.selectionTick()
-                        } label: {
-                            Image(systemName: "chevron.right.circle.fill")
-                                .font(.callout)
-                                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("下一条未读简报")
-                    }
-
-                    Button {
-                        withAnimation(DesignTokens.Motion.transitionSpring) {
-                            isBriefingCollapsed = true
-                        }
-                    } label: {
-                        Image(systemName: "chevron.up")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                            .frame(width: 28, height: 28)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("收起简报窗")
-                }
-
-                Button {
-                    store.markBriefingRead(current)
-                    store.openBriefingTarget(current.target)
-                } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(current.title)
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(DesignTokens.Colors.textPrimary)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-
-                        Text(current.summary)
-                            .font(.caption)
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-
-                HStack(spacing: 8) {
-                    Button {
-                        store.markBriefingRead(current)
-                        store.openBriefingTarget(current.target)
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(briefingActionTitle(for: current))
-                                .font(.caption.weight(.semibold))
-                            Image(systemName: "arrow.up.right")
-                                .font(.caption2.weight(.bold))
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(DesignTokens.Colors.techBlue, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        withAnimation(.easeOut(duration: 0.2)) {
-                            store.markBriefingRead(current)
-                            activeBriefingIndex = 0
-                        }
-                    } label: {
-                        Text("知道了")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(DesignTokens.Colors.elevated, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-
-                    Spacer()
-
-                    Button {
-                        store.isHomeBriefingSheetPresented = true
-                    } label: {
-                        Text("全部简报")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .liquidGlass(RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .shadow(color: DesignTokens.Colors.ambientShadow, radius: 14, x: 0, y: 6)
+            Color.clear.frame(height: 44).allowsHitTesting(false)
         }
     }
 
-    private func briefingActionTitle(for item: UserBriefingItemDTO) -> String {
-        switch item.target {
-        case .researchPublication: "打开研究报告"
-        case .filing: "查看申报详情"
-        case .marketReport: "查看历史报告说明"
-        case .valuation, .companyStream: "查看个股动态"
-        case .macroStage: "查看宏观信号"
-        case .portfolio: "前往持仓页"
-        case .threadItem(let id): id.hasPrefix("news_") ? "查看新闻详情" : "定位到对话"
-        }
+    private func beginJump(to itemId: String, briefingId: String? = nil) {
+        isComposerFocused = false
+        scrolling.pause()
+        visibleJumpRow = nil
+        let request = MessageJump(itemId: itemId, briefingId: briefingId)
+        jump = request
+        if unrelatedWelcome(request) { showBriefingsIfUnavailable(request) }
     }
 
-    fileprivate enum ChatRow: Identifiable {
-        case timestamp(id: String, label: String)
-        case user(id: String, item: UserThreadItemDTO, showsStatus: Bool)
-        case agentBubble(id: String, bubble: UserAgentBubbleDTO, isLive: Bool)
-        case agentCard(id: String, card: UserAgentCardDTO, isLive: Bool)
-        case liveStatus(String)
-
-        var id: String {
-            switch self {
-            case .timestamp(let id, _), .user(let id, _, _), .agentBubble(let id, _, _), .agentCard(let id, _, _):
-                id
-            case .liveStatus:
-                "live_status"
-            }
-        }
+    private func cancelJump() {
+        guard jump != nil else { return }
+        jump = nil
+        visibleJumpRow = nil
+        scrolling.resumeIfNearEnd()
     }
 
-    private enum TimelineEntry {
-        case thread(UserThreadItemDTO, Date?)
-
-        var date: Date? {
-            switch self {
-            case .thread(_, let date): date
-            }
-        }
+    private func showBriefingsIfUnavailable(_ request: MessageJump) {
+        guard jump == request, store.account.isSignedIn else { return }
+        cancelJump()
+        unavailableBriefingId = request.briefingId
+            ?? store.agentBriefings.first(where: { $0.conversationItemId == request.itemId })?.id
+        store.isHomeBriefingSheetPresented = true
     }
 
-    private static func turnKey(_ item: UserThreadItemDTO) -> String {
-        if let clientId = item.clientMessageId, !clientId.isEmpty { return clientId }
-        return item.itemId
+    private func finishJump(_ request: MessageJump) {
+        guard jump == request else { return }
+        guard !unrelatedWelcome(request) else { return showBriefingsIfUnavailable(request) }
+        cancelJump()
+        guard let id = request.briefingId,
+              let briefing = store.unreadAgentBriefings.first(where: {
+                  $0.id == id && $0.conversationItemId == request.itemId
+              }) else { return }
+        store.markBriefingRead(briefing)
     }
 
-    private func timelineEntries() -> [TimelineEntry] {
-        store.agentItems.map { TimelineEntry.thread($0, FinanceFormat.parseISO($0.createdAt)) }
-    }
+    // MARK: - 对话流与贴底跟随
 
-    private func buildChatRows() -> [ChatRow] {
-        var rows: [ChatRow] = []
-        var usedIds = Set<String>()
-        func uniqueId(_ preferred: String, fallback: String) -> String {
-            let id = usedIds.contains(preferred) ? fallback : preferred
-            usedIds.insert(id)
-            return id
-        }
-
-        let items = store.agentItems
-        let lastItemId = items.last(where: \.isUser)?.itemId
-        var previousDate: Date?
-        var isFirstEntry = true
-
-        for entry in timelineEntries() {
-            let date = entry.date
-            let showsTimestamp: Bool = {
-                if isFirstEntry { return true }
-                guard let date, let previousDate else { return false }
-                return date.timeIntervalSince(previousDate) >= 15 * 60
-            }()
-
-            switch entry {
-            case .thread(let item, _):
-                let key = Self.turnKey(item)
-                if showsTimestamp {
-                    rows.append(.timestamp(
-                        id: uniqueId("ts_\(item.isUser ? "u" : "a")_\(key)", fallback: "ts_\(item.itemId)"),
-                        label: date.map(FinanceFormat.relativeTimestamp) ?? String(item.createdAt.prefix(16))
-                    ))
-                }
-                if item.isUser {
-                    rows.append(.user(
-                        id: uniqueId("user_\(key)", fallback: "user_\(item.itemId)"),
-                        item: item,
-                        showsStatus: item.itemId == lastItemId || item.status == "streaming"
-                    ))
-                } else {
-                    for (idx, bubble) in item.bubbles.enumerated() {
-                        rows.append(.agentBubble(
-                            id: uniqueId("agent_\(key)_\(idx)", fallback: "agent_\(item.itemId)_\(bubble.bubbleId)"),
-                            bubble: bubble,
-                            isLive: false
-                        ))
-                    }
-                    for card in item.cards {
-                        rows.append(.agentCard(
-                            id: uniqueId("card_\(card.id)", fallback: "card_\(item.itemId)_\(card.id)"),
-                            card: card,
-                            isLive: false
-                        ))
-                    }
-                }
-            }
-
-            if let date { previousDate = date }
-            isFirstEntry = false
-        }
-
-        if store.isAgentStreaming {
-            let key = store.streamingClientMessageId ?? "live"
-            for (idx, bubble) in store.streamingBubbles.enumerated() {
-                rows.append(.agentBubble(
-                    id: uniqueId("agent_\(key)_\(idx)", fallback: "agent_live_\(bubble.bubbleId)"),
-                    bubble: bubble,
-                    isLive: true
-                ))
-            }
-            for card in store.streamingCards {
-                rows.append(.agentCard(
-                    id: uniqueId("card_\(card.id)", fallback: "card_live_\(card.id)"),
-                    card: card,
-                    isLive: true
-                ))
-            }
-            if let toolStatus = store.agentActiveToolStatus {
-                rows.append(.liveStatus(toolStatus))
-            } else if store.streamingBubbles.isEmpty {
-                rows.append(.liveStatus("Spontra 正在思考…"))
-            }
-        }
-        return rows
-    }
-
-    private func rowId(forThreadItem itemId: String) -> String? {
-        guard let item = store.agentItems.first(where: { $0.itemId == itemId }) else { return nil }
-        let key = Self.turnKey(item)
-        return item.isUser ? "user_\(key)" : "agent_\(key)_0"
+    private func buildChatRows() -> HomeChatTimeline {
+        store.agentTimeline.appendingTail(
+            streamingKey: store.isAgentStreaming ? (store.streamingClientMessageId ?? "live") : nil,
+            streamingBubbles: store.streamingBubbles,
+            streamingCards: store.streamingCards,
+            toolStatus: store.agentActiveToolStatus,
+            outgoing: store.agentOutbox
+        )
     }
 
     private var chatStreamStage: some View {
-        let topBriefingOffset: CGFloat = unreadBriefings.isEmpty
-            ? 0
-            : (isBriefingCollapsed ? 46 : 158)
-        let rows = buildChatRows()
+        let timeline = buildChatRows()
+        let location = jump.map { JumpLocation(request: $0, rowId: timeline.firstRowIDs[$0.itemId]) }
+        let targetRow = location?.rowId
+        let incoming = lastSequence.map { timeline.arrivals(after: $0) } ?? []
 
         return ScrollViewReader { proxy in
             ScrollView(showsIndicators: false) {
@@ -480,94 +260,122 @@ struct HomeStageView: View {
                         StageLoadingRow("正在同步你的专属金融对话流…")
                     }
 
-                    if let error = store.agentError {
+                    ForEach(timeline.rows) { row in
+                        let index = incoming.firstIndex(of: row.id)
+                        chatRowView(row, highlighted: targetRow == row.id)
+                            .modifier(ChatRowAppearModifier(
+                                shouldAnimate: scrolling.following && (index != nil || timeline.streamingRowID == row.id),
+                                delay: Double(index ?? 0) * 0.035
+                            ))
+                            .background {
+                                if !row.isAgentMessage {
+                                    RoundedRectangle(cornerRadius: 10)
+                                        .fill(DesignTokens.Colors.techBlue.opacity(targetRow == row.id ? 0.14 : 0))
+                                        .padding(-5)
+                                        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: targetRow == row.id)
+                                }
+                            }
+                            .overlay(alignment: .top) {
+                                if targetRow == row.id {
+                                    // 长卡片可能高于整屏，只检查消息开头是否进入视口。
+                                    Color.clear
+                                        .frame(height: 16)
+                                        .allowsHitTesting(false)
+                                        .onScrollVisibilityChange { visible in
+                                            visibleJumpRow = visible ? row.id : nil
+                                        }
+                                }
+                            }
+                    }
+
+                    if let error = store.agentError, !store.agentOutbox.contains(where: { $0.failure != nil }) {
                         agentErrorBanner(error)
                     }
 
-                    ForEach(rows) { row in
-                        chatRowView(row)
-                    }
-
                     Color.clear
-                        .frame(height: 8)
+                        .frame(height: 24)
+                        .id(HomeChatScroll.end)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
-                .padding(.top, Self.dotsHeaderClearance + topBriefingOffset + 8)
-                .padding(.bottom, 16)
+                .padding(.top, 8)
             }
             .defaultScrollAnchor(.bottom, for: .initialOffset)
-            .scrollPosition($chatScrollPosition)
+            .homeTopBar {
+                VStack(spacing: 0) {
+                    header
+                    unreadShortcut(isLoading: jump?.briefingId != nil && targetRow == nil)
+                }
+            }
             .scrollDismissesKeyboard(.interactively)
             .refreshable {
                 await store.loadAgentState(incremental: true)
             }
             .onScrollPhaseChange { old, next, context in
-                chatScrollPhase = next
-                if next == .interacting {
-                    followBottomTask?.cancel()
-                }
-                let userDriven = old == .interacting || old == .decelerating
-                if next == .decelerating || (next == .idle && userDriven) {
-                    isFollowingBottom = Self.distanceFromBottom(context.geometry) < 56
-                }
-                if next == .interacting, !isBriefingCollapsed, !unreadBriefings.isEmpty {
-                    withAnimation(DesignTokens.Motion.transitionSpring) {
-                        isBriefingCollapsed = true
-                    }
-                }
+                if next == .interacting { cancelJump() }
+                scrolling.phaseChanged(from: old, to: next, geometry: context.geometry)
             }
-            .onScrollGeometryChange(for: Bool.self) { geo in
-                Self.distanceFromBottom(geo) < 56
-            } action: { _, isNearBottom in
-                if isNearBottom {
-                    isFollowingBottom = true
-                } else if chatScrollPhase == .interacting || chatScrollPhase == .decelerating {
-                    isFollowingBottom = false
-                }
+            .onScrollGeometryChange(for: ChatViewport.self) { ChatViewport($0) } action: { _, new in
+                scrolling.changed(new, proxy: proxy, reduceMotion: reduceMotion)
             }
-            .onScrollGeometryChange(for: ChatViewportMetrics.self) { geo in
-                ChatViewportMetrics(
-                    contentHeight: geo.contentSize.height.rounded(),
-                    visibleHeight: geo.containerSize.height.rounded(),
-                    bottomTargetY: Self.bottomScrollTargetY(geo).rounded()
-                )
-            } action: { old, new in
-                chatBottomTargetY = new.bottomTargetY
-                guard isFollowingBottom,
-                      chatScrollPhase != .interacting,
-                      chatScrollPhase != .decelerating else { return }
-                let viewportShrank = new.visibleHeight < old.visibleHeight
-                let growth = new.contentHeight - old.contentHeight
-                guard growth > 0 || viewportShrank else { return }
-                if reduceMotion || growth > new.visibleHeight * 0.6 {
-                    followBottomTask?.cancel()
-                    scrollChatToBottom(nil)
-                } else if viewportShrank {
-                    followBottomTask?.cancel()
-                    scrollChatToBottom(.interpolatingSpring(mass: 3, stiffness: 1000, damping: 500))
-                } else {
-                    scheduleFollowBottom(.smooth(duration: 0.28))
+            .onChange(of: timeline.latestSequence, initial: true) { old, new in
+                lastSequence = new
+                if let old, let row = timeline.arrivals(after: old).first, jump == nil {
+                    scrolling.showIncoming(row, proxy: proxy, reduceMotion: reduceMotion)
                 }
             }
             .onChange(of: isComposerFocused) { _, focused in
-                guard focused else { return }
-                isFollowingBottom = true
-                scrollChatToBottom(reduceMotion ? nil : DesignTokens.Motion.chatInsert)
+                guard focused, jump == nil, scrolling.following else { return }
+                scrolling.revealEnd(proxy, animation: reduceMotion ? nil : .smooth(duration: 0.22))
             }
-            .onChange(of: store.streamingClientMessageId) { _, newId in
-                guard newId != nil else { return }
-                isFollowingBottom = true
-                scrollChatToBottom(reduceMotion ? nil : DesignTokens.Motion.chatInsert)
+            .onChange(of: sendRevision) { _, _ in
+                scrolling.revealEnd(proxy, animation: reduceMotion ? nil : DesignTokens.Motion.chatInsert)
             }
-            .onChange(of: store.scrollToThreadItemId) { _, targetId in
-                guard let targetId else { return }
-                if let rowId = rowId(forThreadItem: targetId) {
-                    withAnimation(DesignTokens.Motion.transitionSpring) {
-                        proxy.scrollTo(rowId, anchor: .center)
-                    }
-                }
+            .onChange(of: store.scrollToThreadItemId, initial: true) { _, itemId in
+                guard let itemId else { return }
                 store.scrollToThreadItemId = nil
+                beginJump(to: itemId)
+            }
+            .onChange(of: store.isHomeBriefingSheetPresented) { _, presented in
+                if presented { cancelJump() }
+            }
+            .onChange(of: store.agentBriefings) { _, briefings in
+                guard let jump, let id = jump.briefingId else { return }
+                if !briefings.contains(where: {
+                    $0.id == id && $0.isUnread && $0.dismissedAt == nil && $0.conversationItemId == jump.itemId
+                }) {
+                    cancelJump()
+                }
+            }
+            .task(id: location) {
+                guard let location else { return }
+                let request = location.request
+                guard let targetRow = location.rowId else {
+                    // 同步替换缓存窗口时，原本存在的行也可能消失。
+                    visibleJumpRow = nil
+                    await store.inFlightAgentSyncTask?.value
+                    guard !Task.isCancelled else { return }
+                    await store.loadMissingConversationItem(request.itemId)
+                    guard !Task.isCancelled else { return }
+                    if store.agentTimeline.firstRowIDs[request.itemId] == nil {
+                        showBriefingsIfUnavailable(request)
+                    }
+                    return
+                }
+                guard !unrelatedWelcome(request) else { return showBriefingsIfUnavailable(request) }
+                withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) {
+                    proxy.scrollTo(targetRow, anchor: .top)
+                }
+                // 滚动可能被布局变化打断，超时只展示简报，不确认已读。
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled, visibleJumpRow != targetRow else { return }
+                showBriefingsIfUnavailable(request)
+            }
+            .task(id: visibleJumpRow) {
+                guard let jump, let targetRow, visibleJumpRow == targetRow else { return }
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled, visibleJumpRow == targetRow else { return }
+                finishJump(jump)
             }
         }
     }
@@ -593,18 +401,24 @@ struct HomeStageView: View {
     }
 
     @ViewBuilder
-    private func chatRowView(_ row: ChatRow) -> some View {
+    private func chatRowView(_ row: HomeChatTimeline.Row, highlighted: Bool) -> some View {
         switch row {
         case .timestamp(_, let label):
             timestampDivider(label)
-        case .user(_, let item, let showsStatus):
-            ChatUserMessageRow(item: item, showsStatus: showsStatus)
-                .modifier(ChatRowAppearModifier(shouldAnimate: item.status == "streaming"))
-        case .agentBubble(_, let bubble, _):
-            StreamingMarkdownBubble(text: bubble.text, isMuted: bubble.isMuted)
+        case .user(_, let item):
+            if let id = item.clientMessageId, let outgoing = store.agentOutbox.first(where: { $0.id == id }) {
+                OutgoingMessageRow(message: outgoing, retry: resumeConversation)
+            } else {
+                ChatUserMessageRow(item: item)
+                    .modifier(ChatRowAppearModifier(shouldAnimate: item.status == "streaming"))
+            }
+        case .outgoing(let outgoing):
+            OutgoingMessageRow(message: outgoing, retry: resumeConversation)
+        case .agentMessage(_, let paragraphs):
+            ChatAgentMessageBubble(paragraphs: paragraphs, highlighted: highlighted)
         case .agentCard(_, let card, let isLive):
             HomeAgentCardView(card: card) { followUp in
-                store.sendAgentMessage(text: followUp)
+                if store.sendAgentMessage(text: followUp) { resumeConversation() }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 2)
@@ -626,211 +440,13 @@ struct HomeStageView: View {
     }
 
     private func dotsAgentBubble(_ bubble: UserAgentBubbleDTO) -> some View {
-        StreamingMarkdownBubble(text: bubble.text, isMuted: bubble.isMuted)
-    }
-
-    private var composerArea: some View {
-        VStack(spacing: 8) {
-            if let speechErr = dictation.errorMessage {
-                Text(speechErr)
-                    .font(.caption2)
-                    .foregroundStyle(DesignTokens.Colors.financialDown)
-                    .padding(.horizontal, 18)
-            }
-
-            if !pendingAttachments.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(pendingAttachments) { att in
-                            HStack(spacing: 5) {
-                                Text(att.label)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                                Button {
-                                    pendingAttachments.removeAll { $0.id == att.id }
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .font(.caption)
-                                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .liquidGlass(Capsule(), tint: DesignTokens.Colors.techBlue.opacity(0.18))
-                        }
-                    }
-                    .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
-                }
-            }
-
-            HStack(alignment: .bottom, spacing: 8) {
-                Menu {
-                    Button {
-                        appendAttachment(
-                            UserChatAttachmentDTO(kind: "macro_monitor", ticker: nil, label: "当前宏观市场状态")
-                        )
-                    } label: {
-                        Label("附加宏观监控上下文", systemImage: "waveform.path.ecg")
-                    }
-
-                    if store.agentHasPortfolioAccess {
-                        Button {
-                            appendAttachment(
-                                UserChatAttachmentDTO(kind: "portfolio_snapshot", ticker: nil, label: "当前持仓快照")
-                            )
-                        } label: {
-                            Label("附加当前持仓快照", systemImage: "briefcase.fill")
-                        }
-
-                        Button {
-                            appendAttachment(
-                                UserChatAttachmentDTO(kind: "rebalance_request", ticker: nil, label: "调仓压测推演")
-                            )
-                        } label: {
-                            Label("发起调仓压测推演", systemImage: "slider.horizontal.3")
-                        }
-
-                        Button {
-                            appendAttachment(
-                                UserChatAttachmentDTO(kind: "guardrail_review", ticker: nil, label: "审查风控红线")
-                            )
-                        } label: {
-                            Label("审查 / 设定风控红线", systemImage: "shield.lefthalf.filled")
-                        }
-                    }
-
-                    let quickTickers = Array(store.sidebarCompanies.prefix(8))
-                    if !quickTickers.isEmpty {
-                        Menu("附加持仓 / 自选个股") {
-                            ForEach(quickTickers) { item in
-                                Button("\(item.company.ticker) · \(item.company.displayName)") {
-                                    appendAttachment(
-                                        UserChatAttachmentDTO(
-                                            kind: "ticker",
-                                            ticker: item.company.ticker,
-                                            label: item.company.ticker
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                    }
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 19, weight: .medium))
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        .frame(width: 36, height: 36)
-                        .contentShape(Circle())
-                }
-                .accessibilityLabel("附加金融上下文")
-
-                TextField(
-                    dictation.isRecording ? "正在聆听，请说话…" : "给 Spontra 发消息",
-                    text: $draftText,
-                    axis: .vertical
-                )
-                .font(.body)
-                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                .lineLimit(1...5)
-                .focused($isComposerFocused)
-                .submitLabel(.send)
-                .onSubmit {
-                    submitDraft()
-                }
-                .padding(.vertical, 7)
-
-                trailingComposerButton
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .frame(maxWidth: .infinity)
-            .frame(minHeight: 48)
-            .liquidGlass(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .padding(.horizontal, 14)
-            .padding(.bottom, 8)
-            .padding(.top, 4)
-        }
-        .background(
-            LinearGradient(
-                stops: [
-                    .init(color: DesignTokens.Colors.canvas.opacity(0), location: 0),
-                    .init(color: DesignTokens.Colors.canvas.opacity(0.85), location: 0.45),
-                    .init(color: DesignTokens.Colors.canvas, location: 1)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea(edges: .bottom)
-            .allowsHitTesting(false)
-        )
-    }
-
-    @ViewBuilder
-    private var trailingComposerButton: some View {
-        let hasPayload = !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pendingAttachments.isEmpty
-
-        if store.isAgentStreaming {
-            Button {
-                store.cancelAgentStream()
-                DesignTokens.lightImpact()
-            } label: {
-                Image(systemName: "stop.fill")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 34, height: 34)
-                    .background(DesignTokens.Colors.financialDown, in: Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("停止生成")
-        } else if hasPayload {
-            Button {
-                submitDraft()
-            } label: {
-                Image(systemName: "arrow.up")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 34, height: 34)
-                    .background(DesignTokens.Colors.techBlue, in: Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("发送消息")
-        } else {
-            Button {
-                dictation.toggleRecording(existingText: draftText) { transcript in
-                    draftText = transcript
-                }
-            } label: {
-                Image(systemName: dictation.isRecording ? "waveform.circle.fill" : "mic")
-                    .font(.system(size: dictation.isRecording ? 24 : 18, weight: .medium))
-                    .foregroundStyle(
-                        dictation.isRecording
-                            ? DesignTokens.Colors.financialDown
-                            : DesignTokens.Colors.textPrimary
-                    )
-                    .frame(width: 36, height: 36)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(dictation.isRecording ? "停止语音听写" : "语音听写输入")
-        }
-    }
-
-    private func appendAttachment(_ attachment: UserChatAttachmentDTO) {
-        if !pendingAttachments.contains(where: { $0.id == attachment.id }) {
-            pendingAttachments.append(attachment)
-            DesignTokens.selectionTick()
-        }
+        ChatAgentMessageBubble(paragraphs: [bubble])
     }
 
     private func submitDraft() {
-        dictation.stopRecording()
-        let text = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let attachments = pendingAttachments
-        guard !text.isEmpty || !attachments.isEmpty else { return }
-        draftText = ""
-        pendingAttachments = []
-        store.sendAgentMessage(text: text, attachments: attachments)
+        if draft.submit({ store.sendAgentMessage(text: $0, attachments: $1) }) {
+            resumeConversation()
+        }
     }
 
     #if DEBUG
@@ -843,7 +459,7 @@ struct HomeStageView: View {
         }
         if let idx = args.firstIndex(of: "-agentAutoSend"), idx + 1 < args.count {
             try? await Task.sleep(for: .seconds(3))
-            draftText = args[idx + 1]
+            draft.text = args[idx + 1]
             try? await Task.sleep(for: .milliseconds(600))
             submitDraft()
         }
@@ -859,9 +475,154 @@ struct HomeStageView: View {
     }
 }
 
+// MARK: - 未读入口
+
+private extension View {
+    @ViewBuilder
+    func homeTopBar<Bar: View>(@ViewBuilder content: () -> Bar) -> some View {
+        let bar = content().background {
+            GeometryReader { proxy in
+                ProgressiveEdgeBlurView(height: proxy.size.height)
+            }
+            .ignoresSafeArea(edges: .top)
+        }
+        if #available(iOS 26.0, *) {
+            self.safeAreaBar(edge: .top, spacing: 0) { bar }
+                .scrollEdgeEffectStyle(.soft, for: .top)
+        } else {
+            self.safeAreaInset(edge: .top, spacing: 0) { bar }
+        }
+    }
+}
+
+private struct UnreadMessageButton: View {
+    let count: Int
+    let isLoading: Bool
+    let action: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var appeared = false
+    @State private var bounce = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Group {
+                    if isLoading {
+                        ProgressView().controlSize(.small).tint(DesignTokens.Colors.techBlue)
+                    } else {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 16, weight: .heavy))
+                            .foregroundStyle(DesignTokens.Colors.techBlue)
+                            .symbolEffect(.bounce.up, value: bounce)
+                    }
+                }
+                .frame(width: 17, height: 17)
+                Text("跳到最新未读消息")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    .lineLimit(1)
+            }
+            .padding(.leading, 10)
+            .padding(.trailing, 12)
+            .padding(.vertical, 6)
+            .liquidGlass(Capsule())
+            .padding(.horizontal, 12)
+            .frame(minHeight: 44)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(LiquidGlassPressStyle())
+        .accessibilityLabel("跳到最新未读消息")
+        .accessibilityValue("\(count) 条未读")
+        .scaleEffect(appeared || reduceMotion ? 1 : 0.72)
+        .offset(y: appeared || reduceMotion ? 0 : 10)
+        .opacity(appeared ? 1 : 0)
+        .onAppear {
+            withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.42, bounce: 0.32)) {
+                appeared = true
+            }
+        }
+        .onChange(of: count) { old, new in
+            if new > old && !reduceMotion { bounce.toggle() }
+        }
+    }
+}
+
+// MARK: - Agent 消息气泡
+
+private struct ChatAgentMessageBubble: View {
+    let paragraphs: [UserAgentBubbleDTO]
+    var highlighted = false
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // 流式段落和最终段落的 bubbleId 不同，同一气泡内按位置复用文本视图。
+            ForEach(paragraphs.indices, id: \.self) { index in
+                let paragraph = paragraphs[index]
+                AgentMarkdownParagraph(text: paragraph.text, isMuted: paragraph.isMuted)
+                    .equatable()
+            }
+        }
+        .padding(.horizontal, 15)
+        .padding(.vertical, 11)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+            shape.fill(Color(uiColor: .systemGray5))
+                .overlay {
+                    shape.fill(DesignTokens.Colors.techBlue.opacity(highlighted ? 0.18 : 0))
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: highlighted)
+                }
+        }
+        .padding(.trailing, typeSize.isAccessibilitySize ? 12 : 38)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+// MARK: - 待发送与失败的消息
+
+private struct OutgoingMessageRow: View {
+    @Environment(SpontraStore.self) private var store
+    let message: AgentOutgoingMessage
+    let retry: () -> Void
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 2) {
+            ChatUserMessageRow(item: message.item)
+            HStack(spacing: 6) {
+                Text(message.failure ?? "等待发送")
+                    .font(.caption)
+                    .foregroundStyle(message.failure == nil ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.financialDown)
+                    .lineLimit(2)
+                if message.failure != nil && store.agentSendQueue.stoppingMessageId != message.id {
+                    Button {
+                        store.retryAgentMessage(message.id)
+                        retry()
+                    } label: {
+                        Text("重试").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    }
+                    .fixedSize()
+                }
+                Button {
+                    store.discardAgentMessage(message.id)
+                } label: {
+                    Text(message.failure == nil ? "撤回" : "移除")
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }
+                .fixedSize()
+            }
+            .font(.caption.weight(.semibold))
+            .buttonStyle(.plain)
+            .foregroundStyle(DesignTokens.Colors.techBlue)
+            .padding(.trailing, 4)
+        }
+    }
+}
+
 private struct ChatUserMessageRow: View, Equatable {
     let item: UserThreadItemDTO
-    let showsStatus: Bool
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 5) {
@@ -880,7 +641,20 @@ private struct ChatUserMessageRow: View, Equatable {
 
             ForEach(item.bubbles) { bubble in
                 HStack {
+                    // 借用气泡左侧留白，发送完成时不改变消息行高度。
                     Spacer(minLength: 56)
+                        .overlay(alignment: .trailing) {
+                            if item.status == "streaming", bubble.id == item.bubbles.last?.id {
+                                Text("发送中")
+                                    .font(.caption2)
+                                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.6)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(.trailing, 8)
+                            }
+                        }
+                        .layoutPriority(-1)
                     Text(bubble.text)
                         .font(.body)
                         .foregroundStyle(.white)
@@ -893,15 +667,6 @@ private struct ChatUserMessageRow: View, Equatable {
                         .textSelection(.enabled)
                 }
             }
-
-            if showsStatus {
-                Text(item.status == "streaming" ? "发送中" : "已读")
-                    .font(.caption2)
-                    .foregroundStyle(DesignTokens.Colors.textTertiary)
-                    .padding(.trailing, 4)
-                    .contentTransition(.opacity)
-                    .transition(.opacity)
-            }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.vertical, 2)
@@ -909,12 +674,12 @@ private struct ChatUserMessageRow: View, Equatable {
 }
 
 private struct ChatRowAppearModifier: ViewModifier {
-    let shouldAnimate: Bool
+    let delay: Double
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var appeared: Bool
 
-    init(shouldAnimate: Bool) {
-        self.shouldAnimate = shouldAnimate
+    init(shouldAnimate: Bool, delay: Double = 0) {
+        self.delay = delay
         _appeared = State(initialValue: !shouldAnimate)
     }
 
@@ -927,7 +692,7 @@ private struct ChatRowAppearModifier: ViewModifier {
                 if reduceMotion {
                     appeared = true
                 } else {
-                    withAnimation(DesignTokens.Motion.chatInsert) {
+                    withAnimation(DesignTokens.Motion.chatInsert.delay(delay)) {
                         appeared = true
                     }
                 }
@@ -935,33 +700,18 @@ private struct ChatRowAppearModifier: ViewModifier {
     }
 }
 
-private struct StreamingMarkdownBubble: View {
+// 仅重新解析内容变化的段落，保留 Markdown 强调、次要文字和长按选取。
+private struct AgentMarkdownParagraph: View, Equatable {
     let text: String
     let isMuted: Bool
 
-    @State private var cachedAttributed: AttributedString
-
-    init(text: String, isMuted: Bool) {
-        self.text = text
-        self.isMuted = isMuted
-        _cachedAttributed = State(initialValue: Self.attributed(text))
-    }
-
-    private var baseTextColor: Color {
-        isMuted ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.textPrimary
-    }
-
     var body: some View {
-        Text(cachedAttributed)
+        Text(Self.attributed(text))
             .font(.body)
             .lineSpacing(4.5)
-            .foregroundStyle(baseTextColor)
-            .frame(maxWidth: .infinity, minHeight: 22, alignment: .topLeading)
+            .foregroundStyle(isMuted ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.textPrimary)
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
-            .onChange(of: text) { _, newValue in
-                cachedAttributed = Self.attributed(newValue)
-            }
     }
 
     private static func attributed(_ raw: String) -> AttributedString {

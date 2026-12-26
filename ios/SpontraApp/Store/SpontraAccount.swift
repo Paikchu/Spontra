@@ -12,7 +12,7 @@ final class SpontraAccount {
 
     private let client = SpontraProfileClient()
     private var session: ProfileSession?
-    private var sessionGeneration = 0
+    private(set) var sessionGeneration = 0
     private var inFlightRefresh: Task<ProfileSession, Error>?
     private var inFlightReload: Task<Void, Never>?
 
@@ -64,12 +64,15 @@ final class SpontraAccount {
     func signIn() async {
         await performMutation { _ in
             let authenticated = try await client.signIn()
+            try persistSession(authenticated)
+            profile = nil
             sessionGeneration += 1
             inFlightRefresh = nil
             inFlightReload = nil
             isReloading = false
-            try persistSession(authenticated)
+            let generation = sessionGeneration
             let loaded = try await client.profile(session: authenticated)
+            try checkSession(generation)
             updateProfile(loaded)
         }
     }
@@ -77,13 +80,16 @@ final class SpontraAccount {
     func signOut() {
         guard !isMutating else { return }
         do {
+            try ProfileKeychain.clear()
             sessionGeneration += 1
             inFlightRefresh = nil
             inFlightReload = nil
             isReloading = false
             LocalDiskCache.privateAccount.remove(forKey: SpontraStore.portfolioCacheKey)
             LocalDiskCache.privateAccount.remove(forKey: SpontraStore.agentStateCacheKey)
-            try ProfileKeychain.clear()
+            if let email = profile?.email {
+                LocalDiskCache.privateAccount.remove(forKey: AgentOutbox.cacheKey(owner: email))
+            }
             session = nil
             profile = nil
             error = nil
@@ -102,16 +108,18 @@ final class SpontraAccount {
             return
         }
 
+        let generation = sessionGeneration
         let task = Task<Void, Never> { @MainActor [weak self] in
-            guard let self else { return }
-            let generation = self.sessionGeneration
+            guard let self, generation == self.sessionGeneration else { return }
             self.isReloading = true
             if userInitiated {
                 self.error = nil
             }
             defer {
-                self.isReloading = false
-                self.inFlightReload = nil
+                if generation == self.sessionGeneration {
+                    self.isReloading = false
+                    self.inFlightReload = nil
+                }
             }
 
             do {
@@ -187,9 +195,9 @@ final class SpontraAccount {
         }
     }
 
-    func fetchAgentState(afterSeq: Int = 0, limit: Int = 60) async throws -> UserAgentStateResponseDTO {
+    func fetchAgentState(afterSeq: Int = 0, beforeSeq: Int? = nil, limit: Int = 60) async throws -> UserAgentStateResponseDTO {
         try await withAuthorizedSession { session in
-            try await client.fetchAgentState(session: session, afterSeq: afterSeq, limit: limit)
+            try await client.fetchAgentState(session: session, afterSeq: afterSeq, beforeSeq: beforeSeq, limit: limit)
         }
     }
 
@@ -200,6 +208,7 @@ final class SpontraAccount {
     ) async throws -> AsyncThrowingStream<UserAgentSseEventDTO, Error> {
         let generation = sessionGeneration
         guard var current = session else { throw ProfileLoginError.expired }
+        try Task.checkCancellation()
         if current.expiresAt.timeIntervalSinceNow < 30 {
             do {
                 current = try await refreshSession(basedOn: current, generation: generation)
@@ -211,6 +220,7 @@ final class SpontraAccount {
             }
         }
 
+        try checkSession(generation)
         let client = self.client
         return AsyncThrowingStream { continuation in
             let task = Task { @MainActor [weak self] in
@@ -218,8 +228,10 @@ final class SpontraAccount {
                     continuation.finish(throwing: CancellationError())
                     return
                 }
+                var yieldedAny = false
                 @MainActor
                 func consume(_ activeSession: ProfileSession) async throws {
+                    try self.checkSession(generation)
                     let stream = client.streamAgentMessage(
                         session: activeSession,
                         clientMessageId: clientMessageId,
@@ -227,26 +239,14 @@ final class SpontraAccount {
                         attachments: attachments
                     )
                     for try await event in stream {
-                        if Task.isCancelled { throw CancellationError() }
-                        if self.sessionGeneration != generation { throw CancellationError() }
+                        try self.checkSession(generation)
+                        yieldedAny = true
                         continuation.yield(event)
                     }
                 }
 
-                var yieldedAny = false
                 do {
-                    let stream = client.streamAgentMessage(
-                        session: current,
-                        clientMessageId: clientMessageId,
-                        text: text,
-                        attachments: attachments
-                    )
-                    for try await event in stream {
-                        if Task.isCancelled { throw CancellationError() }
-                        if self.sessionGeneration != generation { throw CancellationError() }
-                        yieldedAny = true
-                        continuation.yield(event)
-                    }
+                    try await consume(current)
                     continuation.finish()
                 } catch ProfileLoginError.expired where !yieldedAny {
                     do {
@@ -275,10 +275,10 @@ final class SpontraAccount {
         }
     }
 
-    func abortAgentTurn(operationId: String) async {
-        _ = try? await withAuthorizedSession { session in
+    func abortAgentTurn(operationId: String) async -> Bool {
+        (try? await withAuthorizedSession { session in
             try await client.abortAgentTurn(session: session, operationId: operationId)
-        }
+        }) ?? false
     }
 
     func updateAgentBriefing(
@@ -315,6 +315,11 @@ final class SpontraAccount {
         }
     }
 
+    private func checkSession(_ generation: Int) throws {
+        try Task.checkCancellation()
+        guard sessionGeneration == generation, isSignedIn else { throw CancellationError() }
+    }
+
     private func withAuthorizedSession<T>(
         _ operation: (ProfileSession) async throws -> T
     ) async throws -> T {
@@ -324,11 +329,17 @@ final class SpontraAccount {
             if current.expiresAt.timeIntervalSinceNow < 30 {
                 current = try await refreshSession(basedOn: current, generation: generation)
             }
-            return try await operation(current)
+            try checkSession(generation)
+            let result = try await operation(current)
+            try checkSession(generation)
+            return result
         } catch ProfileLoginError.expired {
             do {
                 let renewed = try await refreshSession(basedOn: current, generation: generation)
-                return try await operation(renewed)
+                try checkSession(generation)
+                let result = try await operation(renewed)
+                try checkSession(generation)
+                return result
             } catch ProfileLoginError.expired {
                 if generation == sessionGeneration {
                     expireSession()
@@ -339,13 +350,16 @@ final class SpontraAccount {
     }
 
     private func refreshSession(basedOn current: ProfileSession, generation: Int) async throws -> ProfileSession {
+        try checkSession(generation)
         if let existing = inFlightRefresh {
             return try await existing.value
         }
 
         let task = Task<ProfileSession, Error> { @MainActor [weak self] in
-            guard let self else { throw CancellationError() }
-            defer { self.inFlightRefresh = nil }
+            guard let self, self.sessionGeneration == generation else { throw CancellationError() }
+            defer {
+                if self.sessionGeneration == generation { self.inFlightRefresh = nil }
+            }
             let renewed = try await self.client.refresh(current)
             guard self.sessionGeneration == generation else { throw CancellationError() }
             try self.persistSession(renewed)
@@ -369,7 +383,10 @@ final class SpontraAccount {
         #if DEBUG
         if Self.isAgentPreview { return }
         #endif
+        sessionGeneration += 1
         inFlightRefresh = nil
+        inFlightReload = nil
+        isReloading = false
         LocalDiskCache.privateAccount.remove(forKey: SpontraStore.portfolioCacheKey)
         LocalDiskCache.privateAccount.remove(forKey: SpontraStore.agentStateCacheKey)
         try? ProfileKeychain.clear()

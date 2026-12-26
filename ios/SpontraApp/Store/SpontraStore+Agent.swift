@@ -1,11 +1,76 @@
 import Foundation
 import SwiftUI
 
+@MainActor
+enum HomeUnread {
+    static func latest(in briefings: [UserBriefingItemDTO], items: [UserThreadItemDTO]) -> UserBriefingItemDTO? {
+        var latest: UserBriefingItemDTO?
+        var latestKey: (Date, Int) = (.distantPast, -1)
+        for briefing in briefings where briefing.isUnread && briefing.dismissedAt == nil {
+            guard let id = briefing.conversationItemId else { continue }
+            let date = FinanceFormat.parseISO(briefing.createdAt) ?? .distantPast
+            let seq = items.last(where: { $0.itemId == id })?.seq ?? 0
+            if (date, seq) > latestKey {
+                latest = briefing
+                latestKey = (date, seq)
+            }
+        }
+        return latest
+    }
+
+    // 从最新窗口往前查找。旧服务端忽略 beforeSeq 时退回 afterSeq，并用严格递减的边界防止重复翻页。
+    static func history(
+        containing itemId: String,
+        fetch: (_ afterSeq: Int, _ beforeSeq: Int?, _ limit: Int) async throws -> [UserThreadItemDTO]
+    ) async throws -> [UserThreadItemDTO] {
+        let limit = 100
+        var before: Int?
+        var legacy = false
+        var history: [UserThreadItemDTO] = []
+        while true {
+            try Task.checkCancellation()
+            var page: [UserThreadItemDTO]
+            if let before, legacy {
+                guard before > 2 else { return [] }
+                page = try await fetch(max(1, before - limit - 1), nil, limit)
+            } else {
+                page = try await fetch(0, before, limit)
+                if let before, let last = page.last, last.seq >= before {
+                    legacy = true
+                    continue
+                }
+            }
+            try Task.checkCancellation()
+            let older = page.prefix { item in before.map { item.seq < $0 } ?? true }
+            guard let first = older.first else { return [] }
+            history.append(contentsOf: older)
+            if older.contains(where: { $0.itemId == itemId }) { return history }
+            guard first.seq > 1, page.count == limit else { return [] }
+            before = first.seq
+        }
+    }
+
+    // 补页可能抢在发送回执前到达。与增量同步一样，正式消息和本地占位只能留一条。
+    static func mergingItems(_ incoming: [UserThreadItemDTO], local: [UserThreadItemDTO]) -> [UserThreadItemDTO] {
+        var byId = Dictionary(local.map { ($0.itemId, $0) }, uniquingKeysWith: { _, last in last })
+        for item in incoming {
+            if item.isUser, let clientId = item.clientMessageId, !clientId.isEmpty {
+                byId.removeValue(forKey: "pending_\(clientId)")
+            }
+            byId[item.itemId] = item
+        }
+        return byId.values.sorted {
+            $0.seq != $1.seq ? $0.seq < $1.seq : $0.createdAt < $1.createdAt
+        }
+    }
+}
+
 extension SpontraStore {
     func clearAgentState() {
-        activeAgentStreamTask?.cancel()
-        activeAgentStreamTask = nil
+        resetAgentOutbox()
+        restoredAgentOutboxOwner = nil
         activeOperationId = nil
+        agentSyncToken = nil
         inFlightAgentSyncTask?.cancel()
         inFlightAgentSyncTask = nil
         isLoadingAgentState = false
@@ -17,6 +82,11 @@ extension SpontraStore {
         streamingClientMessageId = nil
         agentItems = []
         agentBriefings = []
+        briefingWriter?.cancel()
+        briefingWriter = nil
+        briefingChanges = AgentBriefingChanges()
+        scrollToThreadItemId = nil
+        isHomeBriefingSheetPresented = false
         agentGuardrails = []
         agentLastSeq = 0
         agentHasPortfolioAccess = false
@@ -25,33 +95,49 @@ extension SpontraStore {
     }
 
     func persistAgentStateToDisk() {
-        guard account.isSignedIn else { return }
+        guard account.isSignedIn, let owner = normalizedAccountOwner else { return }
+        #if DEBUG
+        if SpontraAccount.isAgentPreview { return }
+        #endif
         let snapshot = UserAgentStateResponseDTO(
             hasPortfolioAccess: agentHasPortfolioAccess,
             lastSeq: agentLastSeq,
             items: Array(agentItems.filter { !$0.itemId.hasPrefix("pending_") }.suffix(80)),
-            briefings: agentBriefings,
+            briefings: briefingChanges.confirmed ?? agentBriefings,
             guardrails: agentGuardrails
         )
         privateCache.saveValue(
             snapshot,
             forKey: Self.agentStateCacheKey,
             etag: nil,
-            owner: normalizedAccountOwner
+            owner: owner
         )
     }
 
-    func loadAgentState(incremental: Bool = true) async {
+    func loadMissingConversationItem(_ itemId: String) async {
+        guard account.isSignedIn, !agentItems.contains(where: { $0.itemId == itemId }) else { return }
+        #if DEBUG
+        if SpontraAccount.isAgentPreview { return }
+        #endif
+        let generation = account.sessionGeneration
+        guard let history = try? await HomeUnread.history(containing: itemId, fetch: { afterSeq, beforeSeq, limit in
+            guard self.account.sessionGeneration == generation else { throw CancellationError() }
+            return try await self.account.fetchAgentState(afterSeq: afterSeq, beforeSeq: beforeSeq, limit: limit).items
+        }), !history.isEmpty, !Task.isCancelled, account.isSignedIn, generation == account.sessionGeneration else { return }
+        // 补历史不能覆盖较新的本地消息，也不能推进正常增量同步的游标。
+        let existing = Set(agentItems.map(\.itemId))
+        agentItems = HomeUnread.mergingItems(history.filter { !existing.contains($0.itemId) }, local: agentItems)
+        reconcileAgentOutbox()
+    }
+
+    func loadAgentState(incremental: Bool = true, requireFresh: Bool = false) async {
         guard account.isSignedIn else {
             clearAgentState()
             return
         }
-        if let existing = inFlightAgentSyncTask {
-            if incremental || !inFlightAgentSyncIncremental {
-                await existing.value
-                return
-            }
-            existing.cancel()
+        if let owner = normalizedAccountOwner, owner != restoredAgentOutboxOwner {
+            restoreAgentOutbox()
+            restoredAgentOutboxOwner = owner
         }
         #if DEBUG
         if SpontraAccount.isAgentPreview {
@@ -63,66 +149,61 @@ extension SpontraStore {
             return
         }
         #endif
-        let afterSeq = incremental ? agentLastSeq : 0
+        let generation = account.sessionGeneration
+        if let existing = inFlightAgentSyncTask {
+            // 完成一轮发送后必须让至少一个请求在完成事件之后开始。
+            let followUp = requireFresh || (!incremental && inFlightAgentSyncIncremental)
+            await existing.value
+            guard followUp, !Task.isCancelled, account.sessionGeneration == generation else { return }
+            if let successor = inFlightAgentSyncTask {
+                await successor.value
+                return
+            }
+        }
+        let token = UUID()
+        agentSyncToken = token
         inFlightAgentSyncIncremental = incremental
         let task = Task<Void, Never> { @MainActor [weak self] in
             guard let self else { return }
-            if self.agentItems.isEmpty {
-                self.isLoadingAgentState = true
-            }
             defer {
-                self.isLoadingAgentState = false
-                self.inFlightAgentSyncTask = nil
-            }
-            do {
-                let pageSize = 60
-                let firstPage = try await self.account.fetchAgentState(afterSeq: afterSeq, limit: pageSize)
-                guard !Task.isCancelled else { return }
-                var latestState = firstPage
-                var collectedItems = firstPage.items
-                if afterSeq > 0 {
-                    var cursor = firstPage.items.map(\.seq).max() ?? afterSeq
-                    var pages = 1
-                    while latestState.items.count == pageSize && cursor < latestState.lastSeq && pages < 6 {
-                        let nextPage = try await self.account.fetchAgentState(afterSeq: cursor, limit: pageSize)
-                        guard !Task.isCancelled else { return }
-                        latestState = nextPage
-                        guard !nextPage.items.isEmpty else { break }
-                        collectedItems.append(contentsOf: nextPage.items)
-                        let nextCursor = nextPage.items.map(\.seq).max() ?? cursor
-                        guard nextCursor > cursor else { break }
-                        cursor = nextCursor
-                        pages += 1
-                    }
-                    var byId = Dictionary(uniqueKeysWithValues: self.agentItems.map { ($0.itemId, $0) })
-                    for item in collectedItems {
-                        if item.role == "user", let clientId = item.clientMessageId, !clientId.isEmpty {
-                            byId.removeValue(forKey: "pending_\(clientId)")
-                        }
-                        byId[item.itemId] = item
-                    }
-                    self.agentItems = byId.values.sorted { lhs, rhs in
-                        if lhs.seq != rhs.seq { return lhs.seq < rhs.seq }
-                        return lhs.createdAt < rhs.createdAt
-                    }
-                } else {
-                    self.agentItems = collectedItems.sorted { lhs, rhs in
-                        if lhs.seq != rhs.seq { return lhs.seq < rhs.seq }
-                        return lhs.createdAt < rhs.createdAt
-                    }
+                if self.agentSyncToken == token {
+                    self.agentSyncToken = nil
+                    self.isLoadingAgentState = false
+                    self.inFlightAgentSyncTask = nil
                 }
-                self.agentLastSeq = max(self.agentLastSeq, latestState.lastSeq)
-                self.agentBriefings = latestState.briefings
-                self.agentGuardrails = latestState.guardrails
-                self.agentHasPortfolioAccess = latestState.hasPortfolioAccess
-                self.agentError = nil
+            }
+            guard !Task.isCancelled, self.account.sessionGeneration == generation else { return }
+            if self.agentItems.isEmpty { self.isLoadingAgentState = true }
+            do {
+                let revision = self.briefingChanges.revision
+                let window = try await AgentSyncWindow.read(after: self.agentLastSeq, refresh: !incremental) { cursor, limit in
+                    guard self.account.sessionGeneration == generation else { throw CancellationError() }
+                    return try await self.account.fetchAgentState(afterSeq: cursor, limit: limit)
+                }
+                guard !Task.isCancelled, self.account.sessionGeneration == generation else { return }
+                let state = window.state
+                let briefings = self.briefingChanges.acceptsSnapshot(startedAt: revision) ? state.briefings : self.agentBriefings
+                // 刷新期间可能收到本轮 SSE 回执。合并到最新内存状态，绝不以旧的窗口覆盖它。
+                let merged = window.items.isEmpty ? self.agentItems
+                    : HomeUnread.mergingItems(window.items, local: self.agentItems)
+                if self.agentError != nil { self.agentError = nil }
+                let itemsChanged = self.agentItems != merged
+                guard itemsChanged || self.agentLastSeq != window.cursor || self.agentBriefings != briefings
+                    || self.agentGuardrails != state.guardrails || self.agentHasPortfolioAccess != state.hasPortfolioAccess
+                else { return }
+                if itemsChanged { self.agentItems = merged }
+                self.agentLastSeq = window.cursor
+                if self.agentBriefings != briefings { self.agentBriefings = briefings }
+                if self.agentGuardrails != state.guardrails { self.agentGuardrails = state.guardrails }
+                self.agentHasPortfolioAccess = state.hasPortfolioAccess
+                self.reconcileAgentOutbox()
                 self.persistAgentStateToDisk()
             } catch is CancellationError {
                 return
             } catch let error as URLError where error.code == .cancelled {
                 return
             } catch {
-                if self.agentItems.isEmpty {
+                if self.account.sessionGeneration == generation, self.agentItems.isEmpty, !Task.isCancelled {
                     self.agentError = error.localizedDescription
                 }
             }
@@ -131,20 +212,232 @@ extension SpontraStore {
         await task.value
     }
 
-    func cancelAgentStream() {
-        let opId = activeOperationId ?? streamingClientMessageId
+    func resetAgentOutbox() {
         activeAgentStreamTask?.cancel()
         activeAgentStreamTask = nil
-        resetAgentStreamingState()
-        Task {
-            if let opId, !opId.isEmpty {
-                await account.abortAgentTurn(operationId: opId)
-            }
-            await loadAgentState(incremental: true)
+        agentSendQueue = AgentOutbox()
+        agentOutboxGeneration = nil
+    }
+
+    func restoreAgentOutbox() {
+        #if DEBUG
+        if SpontraAccount.isAgentPreview { return }
+        #endif
+        guard account.isSignedIn, let owner = normalizedAccountOwner else { return }
+        if let agentOutboxGeneration, agentOutboxGeneration != account.sessionGeneration { return }
+        agentOutboxGeneration = account.sessionGeneration
+        if let cached = privateCache.load(AgentOutbox.Snapshot.self, forKey: AgentOutbox.cacheKey(owner: owner)) {
+            agentSendQueue.restore(cached.value, owner: owner, items: agentItems)
+        }
+        // 账号资料迟于输入到达时，把同一登录会话的内存队列一并保存。
+        persistAgentOutbox()
+    }
+
+    private func persistAgentOutbox() {
+        #if DEBUG
+        if SpontraAccount.isAgentPreview { return }
+        #endif
+        guard account.isSignedIn, agentOutboxGeneration == account.sessionGeneration,
+              let owner = normalizedAccountOwner else { return }
+        let snapshot = agentSendQueue.snapshot(owner: owner)
+        let key = AgentOutbox.cacheKey(owner: owner)
+        if snapshot.messages.isEmpty {
+            privateCache.remove(forKey: key)
+        } else {
+            privateCache.saveValue(snapshot, forKey: key, owner: owner)
         }
     }
 
-    func resetAgentStreamingState() {
+    func reconcileAgentOutbox() {
+        guard !agentOutbox.isEmpty else { return }
+        let oldCount = agentOutbox.count
+        agentSendQueue.reconcile(agentItems)
+        if oldCount != agentOutbox.count { persistAgentOutbox() }
+    }
+
+    @discardableResult
+    func sendAgentMessage(text: String, attachments: [UserChatAttachmentDTO] = []) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty || !attachments.isEmpty else { return false }
+        guard account.isSignedIn else {
+            companyLookupSheet = .profile
+            return false
+        }
+        if let error = AgentOutgoingMessage.validationError(text: trimmed, attachments: attachments) {
+            agentError = error
+            return false
+        }
+
+        if let agentOutboxGeneration, agentOutboxGeneration != account.sessionGeneration { return false }
+        agentOutboxGeneration = account.sessionGeneration
+        let message = AgentOutgoingMessage(text: trimmed, attachments: attachments, createdAt: FinanceFormat.isoNow())
+        agentSendQueue.enqueue(message)
+        persistAgentOutbox()
+        startNextAgentMessage()
+        DesignTokens.lightImpact()
+        return true
+    }
+
+    func retryAgentMessage(_ id: String) {
+        guard account.isSignedIn, agentOutboxGeneration == account.sessionGeneration else { return }
+        agentSendQueue.retry(id)
+        persistAgentOutbox()
+        startNextAgentMessage()
+    }
+
+    func discardAgentMessage(_ id: String) {
+        guard agentOutboxGeneration == account.sessionGeneration else { return }
+        agentSendQueue.discard(id)
+        persistAgentOutbox()
+    }
+
+    private func startNextAgentMessage() {
+        guard account.isSignedIn, let attempt = agentSendQueue.startNext() else { return }
+        let generation = account.sessionGeneration
+        let message = attempt.message
+        let lastSeq = max(agentLastSeq, agentItems.last?.seq ?? 0)
+        if !agentItems.contains(where: { $0.isUser && $0.clientMessageId == message.id }) {
+            agentItems.append(message.makeItem(seq: lastSeq + 1, status: "streaming"))
+        }
+        isAgentStreaming = true
+        streamingClientMessageId = message.id
+        agentActiveToolStatus = "正在连接 Spontra…"
+        agentError = nil
+
+        activeAgentStreamTask = Task { @MainActor [weak self] in
+            guard let self, !Task.isCancelled, self.account.sessionGeneration == generation else { return }
+            do {
+                let stream = try await self.openAgentStream(message, lastSeq: lastSeq)
+                for try await event in stream {
+                    guard !Task.isCancelled, self.account.sessionGeneration == generation,
+                          self.agentSendQueue.active?.token == attempt.token else { return }
+                    switch event {
+                    case .ack(let item, let operationId):
+                        self.activeOperationId = operationId
+                        self.replaceOrAppendThreadItem(item, replacingPendingId: message.pendingId)
+                        self.persistAgentStateToDisk()
+                    case .toolStatus(let step):
+                        self.agentActiveToolStatus = step.status == "running" ? step.label : nil
+                    case .bubbleDelta(let index, let bubbleId, let text):
+                        self.agentActiveToolStatus = nil
+                        let next = UserAgentBubbleDTO(bubbleId: bubbleId, text: text, emphasis: "normal")
+                        self.setStreamingBubble(next, index: index)
+                        if index == 0, self.streamingBubbles.count > 1 {
+                            self.streamingBubbles.removeSubrange(1...)
+                        }
+                    case .bubbleDone(let index, let bubble):
+                        self.setStreamingBubble(bubble, index: index)
+                    case .card(let card):
+                        if !self.streamingCards.contains(where: { $0.id == card.id }) {
+                            self.streamingCards.append(card)
+                        }
+                    case .guardBlocked(let assistantItem), .done(let assistantItem, _):
+                        self.replaceOrAppendThreadItem(assistantItem)
+                        self.finishAgentMessage(attempt, generation: generation)
+                        DesignTokens.selectionTick()
+                        return
+                    case .error(let error, let assistantItem):
+                        if let assistantItem { self.replaceOrAppendThreadItem(assistantItem) }
+                        self.finishAgentMessage(attempt, generation: generation, failure: assistantItem == nil ? error : nil)
+                        return
+                    }
+                }
+                self.finishAgentMessage(attempt, generation: generation, failure: "连接已中断，请重试")
+            } catch is URLError {
+                self.finishAgentMessage(attempt, generation: generation, failure: "网络连接失败，请重试")
+            } catch {
+                self.finishAgentMessage(attempt, generation: generation, failure: error.localizedDescription)
+            }
+        }
+    }
+
+    private func openAgentStream(
+        _ message: AgentOutgoingMessage,
+        lastSeq: Int
+    ) async throws -> AsyncThrowingStream<UserAgentSseEventDTO, Error> {
+        #if DEBUG
+        if SpontraAccount.isAgentPreview {
+            return AgentPreviewFixtures.stream(
+                clientMessageId: message.id, text: message.displayText, lastSeq: lastSeq, attachments: message.attachments
+            )
+        }
+        #endif
+        return try await account.streamAgentMessage(
+            clientMessageId: message.id, text: message.text, attachments: message.attachments
+        )
+    }
+
+    private func setStreamingBubble(_ bubble: UserAgentBubbleDTO, index: Int) {
+        let slot = streamingBubbles.firstIndex(where: { $0.bubbleId == bubble.bubbleId }) ?? index
+        if streamingBubbles.indices.contains(slot) {
+            streamingBubbles[slot] = bubble
+        } else {
+            streamingBubbles.append(bubble)
+        }
+    }
+
+    // 旧任务晚到的回调（包括 catch）不得清除新任务句柄或重启队列。
+    private func finishAgentMessage(_ attempt: AgentOutbox.Attempt, generation: Int, failure: String? = nil) {
+        guard account.sessionGeneration == generation, agentSendQueue.active?.token == attempt.token else { return }
+        let message = attempt.message
+        let answered = failure != nil && agentItems.contains { !$0.isUser && $0.clientMessageId == message.id }
+        let pending = agentItems.contains { $0.itemId == message.pendingId }
+        agentSendQueue.finish(attempt.token, failure: answered ? nil : failure, needsReply: !pending)
+        if pending { agentItems.removeAll { $0.itemId == message.pendingId } }
+        activeAgentStreamTask = nil
+        resetAgentStreamingState()
+        persistAgentStateToDisk()
+        persistAgentOutbox()
+        startNextAgentMessage()
+        syncAfterAgentTurn(generation: generation)
+    }
+
+    func cancelAgentStream() {
+        guard agentOutboxGeneration == account.sessionGeneration, let attempt = agentSendQueue.active else { return }
+        let generation = account.sessionGeneration
+        let message = attempt.message
+        let operationId = activeOperationId.flatMap { $0.isEmpty ? nil : $0 } ?? message.id
+        let pending = agentItems.contains { $0.itemId == message.pendingId }
+        agentSendQueue.finish(attempt.token, failure: pending ? "已停止，送达待确认" : nil, cancelled: true)
+        if pending { agentItems.removeAll { $0.itemId == message.pendingId } }
+        activeAgentStreamTask?.cancel()
+        resetAgentStreamingState()
+        persistAgentOutbox()
+
+        // 在取消确认前仍接受后续输入，但不会启动另一轮网络请求。
+        activeAgentStreamTask = Task { @MainActor [weak self] in
+            guard let self, !Task.isCancelled, self.account.sessionGeneration == generation else { return }
+            let confirmed: Bool
+            #if DEBUG
+            if SpontraAccount.isAgentPreview {
+                confirmed = true
+            } else {
+                confirmed = await self.account.abortAgentTurn(operationId: operationId)
+            }
+            #else
+            confirmed = await self.account.abortAgentTurn(operationId: operationId)
+            #endif
+            guard !Task.isCancelled, self.account.sessionGeneration == generation,
+                  self.agentSendQueue.finishAbort(attempt.token, confirmed: confirmed) else { return }
+            self.activeAgentStreamTask = nil
+            self.persistAgentOutbox()
+            self.startNextAgentMessage()
+            self.syncAfterAgentTurn(generation: generation)
+        }
+    }
+
+    private func syncAfterAgentTurn(generation: Int) {
+        #if DEBUG
+        if SpontraAccount.isAgentPreview { return }
+        #endif
+        // SSE 只包含当前轮次，不能推进完整同步游标。独立补拉不会阻塞下一条消息。
+        Task { @MainActor [weak self] in
+            guard let self, self.account.isSignedIn, self.account.sessionGeneration == generation else { return }
+            await self.loadAgentState(incremental: true, requireFresh: true)
+        }
+    }
+
+    private func resetAgentStreamingState() {
         isAgentStreaming = false
         activeOperationId = nil
         agentActiveToolStatus = nil
@@ -153,204 +446,63 @@ extension SpontraStore {
         streamingClientMessageId = nil
     }
 
-    func sendAgentMessage(text: String, attachments: [UserChatAttachmentDTO] = []) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || !attachments.isEmpty else { return }
-        guard account.isSignedIn else {
-            companyLookupSheet = .profile
-            return
-        }
-        guard !isAgentStreaming else { return }
-
-        let clientMessageId = "ios_\(UUID().uuidString.lowercased())"
-        let nowIso = FinanceFormat.isoNow()
-        let displayText = trimmed.isEmpty ? attachments.map(\.label).joined(separator: " · ") : trimmed
-        let optimisticUser = UserThreadItemDTO(
-            seq: agentLastSeq + 1,
-            itemId: "pending_\(clientMessageId)",
-            clientMessageId: clientMessageId,
-            role: "user",
-            status: "streaming",
-            bubbles: [UserAgentBubbleDTO(bubbleId: "ub_\(clientMessageId)", text: displayText, emphasis: "normal")],
-            cards: [],
-            attachments: attachments,
-            createdAt: nowIso
-        )
-
-        agentItems.append(optimisticUser)
-        isAgentStreaming = true
-        activeOperationId = nil
-        agentActiveToolStatus = "正在连接 Spontra…"
-        streamingBubbles = []
-        streamingCards = []
-        streamingClientMessageId = clientMessageId
-        agentError = nil
-        DesignTokens.lightImpact()
-
-        activeAgentStreamTask = Task<Void, Never> { @MainActor [weak self] in
-            guard let self else { return }
-            defer {
-                if self.streamingClientMessageId == clientMessageId {
-                    self.resetAgentStreamingState()
-                }
-                self.activeAgentStreamTask = nil
-            }
-            do {
-                let stream: AsyncThrowingStream<UserAgentSseEventDTO, Error>
-                #if DEBUG
-                if SpontraAccount.isAgentPreview {
-                    stream = AgentPreviewFixtures.stream(clientMessageId: clientMessageId, text: displayText, lastSeq: self.agentLastSeq)
-                } else {
-                    stream = try await self.account.streamAgentMessage(
-                        clientMessageId: clientMessageId,
-                        text: trimmed,
-                        attachments: attachments
-                    )
-                }
-                #else
-                stream = try await self.account.streamAgentMessage(
-                    clientMessageId: clientMessageId,
-                    text: trimmed,
-                    attachments: attachments
-                )
-                #endif
-                var receivedTerminal = false
-                for try await event in stream {
-                    switch event {
-                    case .ack(let userItem, let opId):
-                        if let opId, !opId.isEmpty { self.activeOperationId = opId }
-                        self.replaceOrAppendThreadItem(userItem, replacingPendingId: optimisticUser.itemId)
-                        self.agentLastSeq = max(self.agentLastSeq, userItem.seq)
-                    case .toolStatus(let step):
-                        self.agentActiveToolStatus = step.status == "running" ? step.label : nil
-                    case .bubbleDelta(let index, let bubbleId, let text):
-                        if self.agentActiveToolStatus != nil {
-                            self.agentActiveToolStatus = nil
-                        }
-                        let nextBubble = UserAgentBubbleDTO(bubbleId: bubbleId, text: text, emphasis: "normal")
-                        if let existingIdx = self.streamingBubbles.firstIndex(where: { $0.bubbleId == bubbleId }) {
-                            self.streamingBubbles[existingIdx] = nextBubble
-                            if index == 0, self.streamingBubbles.count > 1, existingIdx == 0 {
-                                self.streamingBubbles.removeSubrange(1...)
-                            }
-                        } else if index < self.streamingBubbles.count {
-                            self.streamingBubbles[index] = nextBubble
-                            if index == 0, self.streamingBubbles.count > 1 {
-                                self.streamingBubbles.removeSubrange(1...)
-                            }
-                        } else {
-                            self.streamingBubbles.append(nextBubble)
-                        }
-                    case .bubbleDone(let index, let bubble):
-                        if let existingIdx = self.streamingBubbles.firstIndex(where: { $0.bubbleId == bubble.bubbleId }) {
-                            self.streamingBubbles[existingIdx] = bubble
-                        } else if index < self.streamingBubbles.count {
-                            self.streamingBubbles[index] = bubble
-                        } else {
-                            self.streamingBubbles.append(bubble)
-                        }
-                    case .card(let card):
-                        if !self.streamingCards.contains(where: { $0.id == card.id }) {
-                            self.streamingCards.append(card)
-                        }
-                    case .guardBlocked(let assistantItem):
-                        receivedTerminal = true
-                        self.replaceOrAppendThreadItem(assistantItem)
-                        self.resetAgentStreamingState()
-                        self.agentLastSeq = max(self.agentLastSeq, assistantItem.seq)
-                        self.persistAgentStateToDisk()
-                    case .done(let assistantItem, let lastSeq):
-                        receivedTerminal = true
-                        self.replaceOrAppendThreadItem(assistantItem)
-                        self.resetAgentStreamingState()
-                        self.agentLastSeq = max(self.agentLastSeq, lastSeq)
-                        self.persistAgentStateToDisk()
-                        DesignTokens.selectionTick()
-                    case .error(let message, let assistantItem):
-                        receivedTerminal = true
-                        if let assistantItem {
-                            self.replaceOrAppendThreadItem(assistantItem)
-                            self.agentLastSeq = max(self.agentLastSeq, assistantItem.seq)
-                        } else {
-                            self.agentError = message
-                        }
-                        self.resetAgentStreamingState()
-                    }
-                }
-                if !receivedTerminal {
-                    await self.loadAgentState(incremental: true)
-                }
-            } catch is CancellationError {
-                return
-            } catch {
-                self.agentError = error.localizedDescription
-                await self.loadAgentState(incremental: true)
-                if self.activeOperationId == nil {
-                    self.agentItems.removeAll { $0.itemId == optimisticUser.itemId }
-                }
-            }
-        }
-    }
-
     func replaceOrAppendThreadItem(_ item: UserThreadItemDTO, replacingPendingId: String? = nil) {
-        if let pendingId = replacingPendingId,
-           let idx = agentItems.firstIndex(where: { $0.itemId == pendingId }) {
-            agentItems[idx] = item
-            return
-        }
-        if item.role == "user",
-           let clientId = item.clientMessageId, !clientId.isEmpty,
-           let pendingIdx = agentItems.firstIndex(where: { $0.itemId == "pending_\(clientId)" }) {
-            agentItems[pendingIdx] = item
-            return
-        }
-        if let idx = agentItems.firstIndex(where: { $0.itemId == item.itemId }) {
-            agentItems[idx] = item
+        // 每次回执一次性替换占位，避免先删除再追加触发两次历史行重建。
+        var updated = agentItems
+        if let replacingPendingId { updated.removeAll { $0.itemId == replacingPendingId } }
+        if let index = updated.firstIndex(where: { $0.itemId == item.itemId }) {
+            updated[index] = item
+        } else if item.seq >= (updated.last?.seq ?? 0) {
+            updated.append(item)
         } else {
-            agentItems.append(item)
-            agentItems.sort { lhs, rhs in
-                if lhs.seq != rhs.seq { return lhs.seq < rhs.seq }
-                return lhs.createdAt < rhs.createdAt
-            }
+            updated = HomeUnread.mergingItems([item], local: updated)
         }
+        agentItems = updated
+        #if DEBUG
+        if SpontraAccount.isAgentPreview { agentLastSeq = max(agentLastSeq, item.seq) }
+        #endif
     }
 
     func markBriefingRead(_ briefing: UserBriefingItemDTO, dismiss: Bool = false) {
-        guard account.isSignedIn else { return }
-        briefingMutationRevision += 1
-        let rev = briefingMutationRevision
-        if dismiss {
-            agentBriefings.removeAll { $0.briefingId == briefing.briefingId }
-        } else if let idx = agentBriefings.firstIndex(where: { $0.briefingId == briefing.briefingId }) {
-            agentBriefings[idx].readAt = FinanceFormat.isoNow()
-        }
-        persistAgentStateToDisk()
-        Task {
-            if let res = try? await account.updateAgentBriefing(
-                briefingId: briefing.briefingId,
-                read: true,
-                dismiss: dismiss
-            ), self.briefingMutationRevision == rev {
-                agentBriefings = res.briefings
-                persistAgentStateToDisk()
-            }
-        }
+        guard let item = agentBriefings.first(where: { $0.id == briefing.id }),
+              dismiss || item.isUnread else { return }
+        submitBriefingChange(dismiss ? .dismiss(item.id) : .read(item.id))
     }
 
     func markAllBriefingsRead() {
+        guard !unreadAgentBriefings.isEmpty else { return }
+        submitBriefingChange(.readAll)
+    }
+
+    private func submitBriefingChange(_ action: AgentBriefingChanges.Action) {
         guard account.isSignedIn else { return }
-        briefingMutationRevision += 1
-        let rev = briefingMutationRevision
-        let nowIso = FinanceFormat.isoNow()
-        for idx in agentBriefings.indices where agentBriefings[idx].readAt == nil {
-            agentBriefings[idx].readAt = nowIso
+        let now = FinanceFormat.isoNow()
+        #if DEBUG
+        if SpontraAccount.isAgentPreview {
+            agentBriefings = action.applying(to: agentBriefings, at: now)
+            return
         }
-        persistAgentStateToDisk()
-        Task {
-            if let res = try? await account.markAllAgentBriefingsRead(),
-               self.briefingMutationRevision == rev {
-                agentBriefings = res.briefings
-                persistAgentStateToDisk()
+        #endif
+        agentBriefings = briefingChanges.enqueue(action, current: agentBriefings, at: now)
+        guard briefingWriter == nil else { return }
+        let generation = account.sessionGeneration
+        briefingWriter = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if !Task.isCancelled { self.briefingWriter = nil }
+            }
+            while let change = self.briefingChanges.next {
+                guard !Task.isCancelled, self.account.sessionGeneration == generation else { return }
+                let response: UserAgentBriefingsResponseDTO?
+                switch change {
+                case .read(let id), .dismiss(let id):
+                    response = try? await self.account.updateAgentBriefing(briefingId: id, dismiss: change == .dismiss(id))
+                case .readAll:
+                    response = try? await self.account.markAllAgentBriefingsRead()
+                }
+                guard !Task.isCancelled, self.account.sessionGeneration == generation else { return }
+                self.agentBriefings = self.briefingChanges.finish(response: response?.briefings)
+                self.persistAgentStateToDisk()
             }
         }
     }

@@ -235,10 +235,13 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
     func fetchAgentState(
         session: ProfileSession,
         afterSeq: Int = 0,
+        beforeSeq: Int? = nil,
         limit: Int = 60
     ) async throws -> UserAgentStateResponseDTO {
         var items: [URLQueryItem] = [.init(name: "limit", value: String(limit))]
-        if afterSeq > 0 {
+        if let beforeSeq, beforeSeq > 0 {
+            items.append(.init(name: "beforeSeq", value: String(beforeSeq)))
+        } else if afterSeq > 0 {
             items.append(.init(name: "afterSeq", value: String(afterSeq)))
         }
         return try await authenticatedJSON(
@@ -358,17 +361,16 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         }
     }
 
-    func abortAgentTurn(session: ProfileSession, operationId: String) async throws {
-        struct Body: Encodable { let operationId: String }
-        let endpoint = URL(string: "\(Self.profilePath)/agent/abort", relativeTo: Self.origin)!.absoluteURL
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "POST"
-        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(Self.agentCapabilities, forHTTPHeaderField: "X-Spontra-Agent-Capabilities")
-        request.httpBody = try JSONEncoder().encode(Body(operationId: operationId))
-        let (_, status) = try await response(to: request, timeout: 10)
-        if status == 401 { throw ProfileLoginError.expired }
+    func abortAgentTurn(session: ProfileSession, operationId: String) async throws -> Bool {
+        struct Result: Decodable {
+            let aborted: Bool
+            let operationId: String?
+        }
+        let result: Result = try await authenticatedJSON(
+            session: session, method: "POST", subpath: "agent/abort",
+            body: ["operationId": operationId], timeout: 10, decodeContext: "停止生成"
+        )
+        return result.aborted && result.operationId == operationId
     }
 
     func updateAgentBriefing(

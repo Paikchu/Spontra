@@ -7,6 +7,9 @@ enum HomeSheetSegment: String, CaseIterable, Identifiable {
 }
 
 struct HomeBriefingSheetView: View {
+    var unavailableBriefingId: String? = nil
+    let locateInConversation: (UserBriefingItemDTO) -> Void
+
     @Environment(SpontraStore.self) private var store
     @Environment(\.dismiss) private var dismiss
 
@@ -51,7 +54,13 @@ struct HomeBriefingSheetView: View {
                 .padding(.vertical, 10)
 
                 if segment == .briefings {
-                    briefingsList
+                    ScrollViewReader { proxy in
+                        briefingsList.onAppear {
+                            if let unavailableBriefingId {
+                                proxy.scrollTo(unavailableBriefingId, anchor: .top)
+                            }
+                        }
+                    }
                 } else {
                     guardrailsList
                 }
@@ -100,7 +109,17 @@ struct HomeBriefingSheetView: View {
                 .listRowBackground(Color.clear)
             } else {
                 ForEach(store.agentBriefings) { item in
+                    let unavailable = item.id == unavailableBriefingId
                     Button {
+                        if case .threadItem = item.target {
+                            if unavailable {
+                                store.markBriefingRead(item)
+                            } else {
+                                locateInConversation(item)
+                            }
+                            dismiss()
+                            return
+                        }
                         store.markBriefingRead(item)
                         store.openBriefingTarget(item.target)
                         dismiss()
@@ -140,8 +159,18 @@ struct HomeBriefingSheetView: View {
                             Text(item.summary)
                                 .font(.footnote)
                                 .foregroundStyle(DesignTokens.Colors.textSecondary)
-                                .lineLimit(2)
+                                .lineLimit(unavailable ? nil : 2)
                                 .multilineTextAlignment(.leading)
+                            if unavailable {
+                                Text("暂时无法定位到原消息")
+                                    .font(.caption)
+                                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                                if item.isUnread, case .threadItem = item.target {
+                                    Text("点按标为已读")
+                                        .font(.caption)
+                                        .foregroundStyle(DesignTokens.Colors.techBlue)
+                                }
+                            }
                         }
                         .padding(.vertical, 4)
                     }

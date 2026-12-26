@@ -19,7 +19,7 @@ export {
   formatCompactMacroSystemContext,
   type PersonalizedMacroDelivery,
 } from "./macro-impact.ts";
-export { sanitizeUserChatAttachments } from "./guard.ts";
+export { parseUserChatMessage, sanitizeUserChatAttachments } from "./guard.ts";
 export {
   getUserAgentStub,
   type UserAgentNamespace,
