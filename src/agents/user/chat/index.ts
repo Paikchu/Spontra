@@ -33,3 +33,6 @@ export {
   type UserAgentEventEnv,
 } from "./events.ts";
 export type { UserAgentCallerContext } from "./durable-agent.ts";
+
+export { updateMacroPushDevice } from "./macro-push.ts";
+export { runScheduledOwnerCheck } from "./macro-owner-test.ts";

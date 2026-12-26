@@ -11,6 +11,7 @@ final class SpontraAccount {
     var error: String?
 
     private let client = SpontraProfileClient()
+    let macroPush = MacroPushSettings()
     private var session: ProfileSession?
     private(set) var sessionGeneration = 0
     private var inFlightRefresh: Task<ProfileSession, Error>?
@@ -79,6 +80,7 @@ final class SpontraAccount {
 
     func signOut() {
         guard !isMutating else { return }
+        disableMacroPush()
         do {
             try ProfileKeychain.clear()
             sessionGeneration += 1
@@ -199,6 +201,25 @@ final class SpontraAccount {
         try await withAuthorizedSession { session in
             try await client.fetchAgentState(session: session, afterSeq: afterSeq, beforeSeq: beforeSeq, limit: limit)
         }
+    }
+
+    func fetchThreadItem(id: String) async throws -> UserThreadItemDTO? {
+        let generation = sessionGeneration
+        let state = try await withAuthorizedSession { session in
+            try await client.fetchAgentState(session: session, limit: 100, threadItemId: id)
+        }
+        guard generation == sessionGeneration, isSignedIn else { throw CancellationError() }
+        return state.items.first { $0.itemId == id }
+    }
+
+    func registerMacroPush(token: String, installationId: String) async throws -> MacroPushReceipt {
+        try await withAuthorizedSession { session in
+            try await client.updateMacroPush(session: session, installationId: installationId, deviceToken: token)
+        }
+    }
+
+    func disableMacroPush() {
+        macroPush.disable(client: client, session: session)
     }
 
     func streamAgentMessage(
@@ -375,6 +396,9 @@ final class SpontraAccount {
     }
 
     private func updateProfile(_ profile: SpontraProfile) {
+        if let prior = self.profile, prior.email.lowercased() != profile.email.lowercased() {
+            disableMacroPush()
+        }
         self.profile = profile
         try? ProfileKeychain.saveProfile(profile)
     }
@@ -383,6 +407,7 @@ final class SpontraAccount {
         #if DEBUG
         if Self.isAgentPreview { return }
         #endif
+        disableMacroPush()
         sessionGeneration += 1
         inFlightRefresh = nil
         inFlightReload = nil

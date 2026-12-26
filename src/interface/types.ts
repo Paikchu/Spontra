@@ -1,8 +1,8 @@
-import type { AnalysisReadEnv } from "../operations.ts";
+import type { AnalysisReadEnv, MacroPushEnv } from "../operations.ts";
 
 export type { AnalysisReadEnv };
 
-export type InterfaceReadEnv = AnalysisReadEnv & {
+export type InterfaceReadEnv = AnalysisReadEnv & MacroPushEnv & {
   ACCESS_TEAM_DOMAIN?: string;
   PROFILE_ACCESS_AUD?: string;
   REPORT_ADMIN_PASSWORD?: string;

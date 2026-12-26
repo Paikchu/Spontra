@@ -87,6 +87,6 @@
   "observability": {
     "enabled": true,
     "logs": { "head_sampling_rate": 1 },
-    "traces": { "enabled": true, "head_sampling_rate": 1 }
+    "traces": { "enabled": false, "head_sampling_rate": 1 }
   }
 }

@@ -255,7 +255,27 @@ export type MacroSignalCardHoldingImpact = {
   pricePosition: "below" | "within" | "above" | null;
   gapToBasePct: number | null;
   stressDrawdownPct: number | null;
+  /** Signed contribution to the portfolio return under the stated scenario. */
+  contributionPctPoints?: number;
   note: string;
+};
+
+export type MacroCompanyImpact = {
+  ticker: string;
+  weightPct: number | null;
+  status: "analyzed" | "unavailable";
+  sourceLabel: string;
+  sourceUrl?: string | null;
+  evidence?: string;
+  earnings: string;
+  valuation: string;
+  thesis: string;
+  watch: string;
+};
+
+export type MacroCompanyAnalysis = {
+  summary: string;
+  companies: MacroCompanyImpact[];
 };
 
 export type MacroSignalCard = {
@@ -267,12 +287,14 @@ export type MacroSignalCard = {
   transition: MacroSignalTransition;
   badge: string;
   title: string;
+  nominal10yShock?: MacroSignal["nominal10yShock"];
   asOf: string;
   metrics: MacroSignalMetric[];
   whatItMeans: string;
   portfolioImpact: string;
   valuationImpact: string;
   affectedHoldings: MacroSignalCardHoldingImpact[];
+  companyAnalysis?: MacroCompanyAnalysis;
   suggestedFollowUps: string[];
   target: UserBriefingTarget;
 };
@@ -299,6 +321,7 @@ export type UserThreadItem = {
 };
 
 export type UserAgentStateOptions = {
+  threadItemId?: string;
   afterSeq?: number;
   beforeSeq?: number;
   limit?: number;
@@ -413,6 +436,7 @@ export type UserProactiveEventInput =
       snapshotId: string;
       asOf: string;
       signal: MacroSignal;
+      relatedSignals?: MacroSignal[];
       yieldCurveAnalysis?: MacroYieldCurveAnalysis | null;
       valuationPack?: MacroValuationPack | null;
     }

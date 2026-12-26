@@ -128,6 +128,7 @@ struct UserBriefingItemDTO: Codable, Equatable, Sendable, Identifiable {
 
     var id: String { briefingId }
     var isUnread: Bool { readAt == nil }
+    var isRiskBriefing: Bool { category == "macro_signal" || category == "guardrail_breach" }
 
     // target 是简报详情的入口（如宏观页），对话定位使用独立的消息 ID。旧缓存只有 target。
     var conversationItemId: String? {
@@ -266,11 +267,37 @@ struct MacroSignalCardMetricDTO: Codable, Equatable, Sendable {
 struct MacroSignalCardHoldingImpactDTO: Codable, Equatable, Sendable, Identifiable {
     let ticker: String
     let weightPct: Double?
+    let contributionPctPoints: Double?
     let pricePosition: String?
     let gapToBasePct: Double?
     let note: String
 
     var id: String { ticker }
+}
+
+struct MacroCompanyAnalysisDTO: Codable, Equatable, Sendable {
+    struct Company: Codable, Equatable, Sendable, Identifiable {
+        let ticker: String
+        let weightPct: Double?
+        let status: String
+        let sourceLabel: String
+        let sourceUrl: String?
+        let earnings: String
+        let valuation: String
+        let thesis: String
+        let watch: String
+        let evidence: String?
+
+        var id: String { ticker }
+        var sourceLink: URL? {
+            guard let sourceUrl, let url = URL(string: sourceUrl), url.scheme?.lowercased() == "https",
+                  let host = url.host, !host.isEmpty, url.user == nil, url.password == nil else { return nil }
+            return url
+        }
+    }
+
+    let summary: String
+    let companies: [Company]
 }
 
 struct MacroSignalCardDTO: Codable, Equatable, Sendable {
@@ -285,6 +312,8 @@ struct MacroSignalCardDTO: Codable, Equatable, Sendable {
     let metrics: [MacroSignalCardMetricDTO]
     let whatItMeans: String
     let portfolioImpact: String
+    let valuationImpact: String?
+    let companyAnalysis: MacroCompanyAnalysisDTO?
     let affectedHoldings: [MacroSignalCardHoldingImpactDTO]
     let suggestedFollowUps: [String]
     let target: UserBriefingTargetDTO

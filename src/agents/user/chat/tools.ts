@@ -563,6 +563,7 @@ async function readMacroMonitor(ctx: UserAgentToolContext, args: z.output<typeof
       signal: targetSignal,
       yieldCurveAnalysis: curveAnalysis,
       portfolioDashboard: dashboard,
+      hasPortfolioAccess: ctx.hasPortfolioAccess,
       watchlist: ctx.watchlist,
     });
     ctx.emitCard(delivery.card);

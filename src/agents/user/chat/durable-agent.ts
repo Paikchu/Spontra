@@ -74,6 +74,7 @@ import {
   normalizeGuardrailInput,
   simulatePortfolioRebalance,
 } from "./simulator.ts";
+import type { PendingMacroSignalDelivery } from "./macro-impact.ts";
 import type { UserAgentToolDef } from "./tools.ts";
 
 export type UserAgentCallerContext = {
@@ -128,6 +129,17 @@ type BriefingRow = {
 
 import { evaluateAndPersistGuardrails, loadPersonalizedMacroContext } from "./guardrails.ts";
 import { UserAgentStore } from "./store.ts";
+import { ensureInvestmentTheses, handleThesisCommand } from "./investment-thesis.ts";
+import { companyPositions } from "./macro-company.ts";
+import { sendMacroPush } from "./macro-push.ts";
+import {
+  claimOwnerBatch, OWNER_TEST_EVENT, pushOwnerTest, recordOwnerTestOpen, resolveMacroOwner,
+  runOwnerTest, saveOwnerCheck, type OwnerTestAction,
+} from "./macro-owner-test.ts";
+import {
+  discardReview, enqueueReview, ensureReviews, finishReview, loadReview, reviewNextBatch,
+  stalledReviews, type MacroDraft, type ReviewCursor,
+} from "./macro-review.ts";
 
 type ActiveRunContext = {
   operationId: string;
@@ -359,6 +371,8 @@ export class UserAgent extends Agent<Env> {
         category TEXT NOT NULL,
         last_fired_at TEXT NOT NULL
       )`);
+      ensureInvestmentTheses(sql);
+      ensureReviews(sql);
       initializeRequestMeter(sql);
       this.tablesReady = true;
     }
@@ -696,6 +710,7 @@ export class UserAgent extends Agent<Env> {
 - 涉及个股基本面、商业模式或财报时，优先用 \`read_company_research\` 获取已发布的报告摘要和目录，用 \`read_research_report\` 读取全文或指定章节，再用 \`attach_report_card(kind="research_publication")\` 挂载直达报告的卡片。
 - 查询某只股票的市场预期、股价隐含条件或预期差时，优先在 \`read_company_research\` 中指定 \`sections=["expectations"]\`。说明数据日期和关键假设，区分已披露数据、股价反推结果与独立判断。若未找到市场预期报告，说明缺口，不要把公司业务或财报分析当作市场预期报告。
 - 需要最新市场动态、新闻或外部信息时，使用 DeepSeek 官方 \`web_search\` / \`web_fetch\`。估值模块当前暂未开放。
+- 用户可发送「记录投资逻辑 股票代码 持有理由」「查看投资逻辑 股票代码」或「删除投资逻辑 股票代码」管理个人判断。只有系统明确确认后才可称已保存，不能从持仓反推个人理由。
 - 长对话压缩摘要时，必须完整保留已确认的持仓 ticker 与成本基线、生效中的风控红线阈值、调仓推演结论以及最新宏观估值锚（10Y Rf / ERP / HY OAS）。`;
   }
 
@@ -1280,63 +1295,217 @@ ${macroContextBlock}${proactiveBlock}
     return `${hints.join("\n")}\n\n${text || "请基于上述上下文给出核心建议。"}`;
   }
 
-  private evaluateAndNotifyMacroGuardrails(
-    macroPack: MacroValuationPack | null,
-    nowIso: string,
-  ): { triggered: boolean; briefingId?: string; threadItemId?: string } {
-    if (!macroPack) return { triggered: false };
-    const guardrails = this.listGuardrails();
-    const newlyBreached = evaluateAndPersistGuardrails(
-      this.store,
-      guardrails,
-      evaluateMacroGuardrails(macroPack, guardrails),
-      GUARDRAIL_COOLDOWN_MS,
-      nowIso,
-    );
+  private publishMacroDraft(draft: MacroDraft, cursor?: ReviewCursor): BriefingDelivery {
+    const createdAt = new Date().toISOString();
+    return this.ctx.storage.transactionSync(() => {
+      const db = this.db();
+      if (cursor) discardReview(db, cursor);
+      if (db.exec("SELECT 1 FROM user_briefings WHERE event_key = ?", draft.eventKey).toArray().length) {
+        return { accepted: false };
+      }
+      const { cards, bubbles, ...brief } = draft;
+      const item = this.insertItem({
+        itemId: `msg_${crypto.randomUUID().slice(0, 12)}`,
+        clientMessageId: null, role: "assistant", origin: "proactive_event", status: "completed",
+        bubbles, cards, toolSteps: [], attachments: [], createdAt,
+      });
+      const briefing = this.insertBriefingIfNew({
+        ...brief, target: { kind: "thread_item", threadItemId: item.itemId }, threadItemId: item.itemId, createdAt,
+      });
+      return { accepted: true, briefingId: briefing!.briefingId, threadItemId: item.itemId };
+    });
+  }
 
-    if (!newlyBreached.length) return { triggered: false };
-    const first = newlyBreached[0]!;
-    const lines = newlyBreached.map((b) => `- **${b.rule.label}**：${b.detail}`).join("\n");
-    const item = this.insertItem({
-      itemId: `msg_${crypto.randomUUID().slice(0, 12)}`,
-      clientMessageId: null,
-      role: "assistant",
-      origin: "proactive_event",
-      status: "completed",
-      bubbles: [
-        {
-          bubbleId: `mg_${crypto.randomUUID().slice(0, 8)}`,
-          text: `**宏观风控红线已触发**\n${lines}\n\n你可以直接让我结合当前实盘仓位或自选股估值推演应对方案。`,
-        },
-      ],
-      cards: [],
-      toolSteps: [],
-      attachments: [],
-      createdAt: nowIso,
+  private async pushMacroDraft(userId: string, draft: MacroDraft, delivery: BriefingDelivery) {
+    if (!delivery.briefingId || !delivery.threadItemId) return;
+    const result = await sendMacroPush(this.analysisEnv, {
+      userId, briefingId: delivery.briefingId, threadItemId: delivery.threadItemId, category: draft.cards[0]!.category,
     });
-    const briefing = this.insertBriefingIfNew({
-      eventKey: `macro-guardrail:${first.rule.ruleId}:${nowIso.slice(0, 10)}`,
-      category: "guardrail_breach",
-      severity: "high",
-      title: `宏观红线触发 · ${first.rule.label}`,
-      summary: newlyBreached.map((b) => b.detail).join("；").slice(0, 220),
-      ticker: null,
-      target: { kind: "thread_item", threadItemId: item.itemId },
-      threadItemId: item.itemId,
-      createdAt: nowIso,
+    console.log(JSON.stringify({ event: "macro-apple-push", ...result }));
+  }
+
+  private async scheduleMacroReview(cursor: ReviewCursor) {
+    await this.schedule(1, "processMacroReview", cursor, { idempotent: true, retry: { maxAttempts: 2 } });
+  }
+
+  private readonly activeMacroReviews = new Set<string>();
+
+  async macroOwnerTest(action: OwnerTestAction) {
+    const { assertPortfolioOwnerAccess } = await import("../portfolio-risk/index.ts");
+    const userId = this.readMeta()?.user_sub;
+    if (!userId) return { phase: "forbidden" };
+    const authorized = () => {
+      const meta = this.readMeta();
+      return meta?.user_sub === userId && meta.has_portfolio_access === 1
+        && assertPortfolioOwnerAccess(this.analysisEnv, meta.email).allowed;
+    };
+    return runOwnerTest(this.analysisEnv, this.ctx.storage, userId, action, authorized, async (cursor) => {
+      await this.scheduleMacroReview(cursor).catch(() => this.processMacroReview(cursor));
     });
-    return { triggered: true, briefingId: briefing?.briefingId, threadItemId: item.itemId };
+  }
+
+  async processMacroReview(cursor: ReviewCursor): Promise<void> {
+    if (this.activeMacroReviews.has(cursor.id)) return;
+    const db = this.db();
+    const job = loadReview(db, cursor);
+    if (!job) return;
+    this.activeMacroReviews.add(cursor.id);
+    try {
+      const { assertPortfolioOwnerAccess } = await import("../portfolio-risk/index.ts");
+      const authorized = () => {
+        const meta = this.readMeta();
+        return meta?.user_sub === job.userId && meta.has_portfolio_access === 1 &&
+          assertPortfolioOwnerAccess(this.analysisEnv, meta.email).allowed;
+      };
+      const test = job.draft.eventKey === OWNER_TEST_EVENT;
+      if ((test && await resolveMacroOwner(this.analysisEnv) !== job.userId) || !authorized()) {
+        discardReview(db, cursor);
+        return;
+      }
+      let next: ReviewCursor | null = cursor;
+      if (cursor.offset < job.holdings.length && this.analysisEnv.SEC_AI_ENABLED !== "false") {
+        const interrupted = test && !claimOwnerBatch(db, cursor);
+        next = await reviewNextBatch(db, cursor, job, this.analysisEnv, await this.userHashFor(job.userId),
+          interrupted ? async () => { throw new Error("Owner test batch already claimed"); } : undefined, authorized);
+        if (!next) return;
+        if ((test && await resolveMacroOwner(this.analysisEnv) !== job.userId) || !authorized()) {
+          discardReview(db, next);
+          return;
+        }
+        if (next.offset < job.holdings.length) {
+          await this.scheduleMacroReview(next);
+          return;
+        }
+      }
+      const draft = finishReview(job);
+      if (test) {
+        draft.summary = "【测试】" + draft.summary;
+        draft.bubbles[0]!.text = "【测试】" + draft.bubbles[0]!.text;
+      }
+      const delivery = this.publishMacroDraft(draft, next);
+      if (test) await pushOwnerTest(this.analysisEnv, db, job.userId);
+      else await this.pushMacroDraft(job.userId, draft, delivery);
+    } finally {
+      this.activeMacroReviews.delete(cursor.id);
+      if (job.draft.eventKey === OWNER_TEST_EVENT) {
+        await this.macroOwnerTest("status").then((status) => saveOwnerCheck(this.analysisEnv, status)).catch(() => undefined);
+      }
+    }
+  }
+
+  private async deliverMacroNotifications(
+    caller: UserAgentCallerContext,
+    pack: MacroValuationPack | null,
+    nowIso: string,
+    candidates: PendingMacroSignalDelivery[],
+  ): Promise<BriefingDelivery> {
+    const { buildPersonalizedMacroSignalDelivery, buildMacroGuardrailDelivery, buildMacroSignalDedupKeys } = await import("./macro-impact.ts");
+    for (const cursor of stalledReviews(this.db())) {
+      await this.scheduleMacroReview(cursor).catch(() => undefined);
+    }
+    const pending = () => candidates.filter(({ dedup }) =>
+      !this.hasCooldownRecord(dedup.asOfDeliveryKey)
+      && !this.hasCooldownRecord(dedup.eventKey)
+      && (dedup.isFreshTransition || !this.isOnCooldown(dedup.cooldownKey, MACRO_SIGNAL_PERSIST_COOLDOWN_MS)),
+    );
+    const evaluate = () => {
+      const rules = this.listGuardrails();
+      return { rules, evaluations: evaluateMacroGuardrails(pack, rules) };
+    };
+    let checks = evaluate();
+    let portfolioDashboard: PortfolioDashboardResponse | null = null;
+    if (caller.hasPortfolioAccess && (pending().length || checks.evaluations.some((e) => e.newlyBreached))) {
+      const { assertPortfolioOwnerAccess, readPortfolioDashboard } = await import("../portfolio-risk/index.ts");
+      if (assertPortfolioOwnerAccess(this.analysisEnv, caller.email).allowed) {
+        portfolioDashboard = await readPortfolioDashboard(this.analysisEnv, { refreshIfStale: true })
+          .then((res) => res.dashboard)
+          .catch(() => null);
+      }
+      // A simultaneous foreground sync can have delivered the same signal during the broker read.
+      checks = evaluate();
+    }
+
+    const context = { portfolioDashboard, hasPortfolioAccess: caller.hasPortfolioAccess, watchlist: caller.watchlist };
+    const signals = pending();
+    const breaches = evaluateAndPersistGuardrails(
+      this.store, checks.rules, checks.evaluations, GUARDRAIL_COOLDOWN_MS, nowIso,
+    );
+    const drafts: MacroDraft[] = [];
+    const markDelivered = (dedup: PendingMacroSignalDelivery["dedup"]) => {
+      this.markCooldown(dedup.asOfDeliveryKey, "macro_signal", nowIso);
+      this.markCooldown(dedup.eventKey, "macro_signal", nowIso);
+      this.markCooldown(dedup.cooldownKey, "macro_signal", nowIso);
+    };
+    if (breaches.length && pack) {
+      const first = breaches[0]!.rule;
+      const delivery = buildMacroGuardrailDelivery(breaches, pack, context, signals.map((c) => c.signal));
+      drafts.push({
+        eventKey: `macro-guardrail:${first.ruleId}:${pack.snapshotId}`,
+        category: "guardrail_breach",
+        severity: "high",
+        title: `宏观红线触发 · ${first.label}`,
+        summary: delivery.summary,
+        bubbles: [{ bubbleId: `mg_${crypto.randomUUID().slice(0, 8)}`, text: delivery.text }],
+        cards: delivery.cards,
+      });
+      for (const card of delivery.cards) {
+        if (pack.activeSignals?.some((s) => s.signalId === card.signalId)
+          || signals.some(({ signal }) => signal.signalId === card.signalId)) {
+          markDelivered(buildMacroSignalDedupKeys(card, pack.asOf));
+        }
+      }
+    }
+
+    let result: BriefingDelivery = { accepted: false };
+    for (const { signal, dedup } of signals) {
+      if (this.hasCooldownRecord(dedup.asOfDeliveryKey)) continue;
+      const delivery = buildPersonalizedMacroSignalDelivery({ signal, ...context });
+      const draft: MacroDraft = {
+        eventKey: dedup.eventKey, category: "macro_signal", severity: delivery.severity,
+        title: delivery.briefingTitle, summary: delivery.briefingSummary,
+        bubbles: delivery.bubbles, cards: [delivery.card],
+      };
+      if (dedup.isFreshTransition) drafts.push(draft);
+      else result = this.publishMacroDraft(draft);
+      markDelivered(dedup);
+    }
+
+    const draft = drafts[0];
+    if (!draft) return result;
+    for (const additional of drafts.slice(1)) {
+      draft.cards.push(...additional.cards);
+      if (additional.severity === "high") draft.severity = "high";
+    }
+    if (draft.cards.length > 1) draft.title = `${draft.cards.length} 项宏观变化 · ${draft.title}`;
+
+    const holdings = companyPositions(portfolioDashboard);
+    if (holdings.length) {
+      const cursor = enqueueReview(this.db(), { draft, asOf: nowIso, userId: caller.userId, holdings });
+      if (!cursor) return result;
+      try {
+        await this.scheduleMacroReview(cursor);
+        return { accepted: true };
+      } catch {
+        // The draft is durable. If the scheduler is unavailable, attempt this batch
+        // immediately. Future syncs also recover interrupted checkpoints.
+        await this.processMacroReview(cursor);
+        return { accepted: true };
+      }
+    }
+    result = this.publishMacroDraft(draft);
+    await this.pushMacroDraft(caller.userId, draft, result);
+    return result;
   }
 
   private async syncActiveMacroSignalsIfNeeded(caller: UserAgentCallerContext): Promise<void> {
     const macroCtx = await loadPersonalizedMacroContext(this.analysisEnv.DB);
     if (!macroCtx) return;
     const nowIso = new Date().toISOString();
-    this.evaluateAndNotifyMacroGuardrails(macroCtx.valuationPack, nowIso);
 
     const { selectPendingMacroSignalsForSync } = await import("./macro-impact.ts");
     const pending = selectPendingMacroSignalsForSync({
       signals: macroCtx.signals,
+      maxCandidates: macroCtx.signals.length,
       asOf: macroCtx.asOf,
       isDelivered: (dedup) =>
         this.hasCooldownRecord(dedup.asOfDeliveryKey)
@@ -1346,17 +1515,7 @@ ${macroContextBlock}${proactiveBlock}
         this.isOnCooldown(dedup.cooldownKey, MACRO_SIGNAL_PERSIST_COOLDOWN_MS),
     });
 
-    for (const { signal, dedup } of pending) {
-      await this.ingestProactiveEvent(caller, {
-        kind: "macro_signal",
-        eventKey: dedup.eventKey,
-        snapshotId: macroCtx.snapshotId,
-        asOf: macroCtx.asOf,
-        signal,
-        yieldCurveAnalysis: macroCtx.yieldCurveAnalysis,
-        valuationPack: macroCtx.valuationPack,
-      }).catch(() => undefined);
-    }
+    await this.deliverMacroNotifications(caller, macroCtx.valuationPack, nowIso, pending);
   }
 
   async readState(
@@ -1371,8 +1530,10 @@ ${macroContextBlock}${proactiveBlock}
     this.syncMeta(caller);
     this.pruneOldRowsIfDue();
     await this.userHashFor(caller.userId);
-    await this.seedInitialStateIfNeeded(caller);
-    if (beforeSeq === undefined) await this.syncActiveMacroSignalsIfNeeded(caller);
+    if (!options.threadItemId) {
+      await this.seedInitialStateIfNeeded(caller);
+      if (beforeSeq === undefined) await this.syncActiveMacroSignalsIfNeeded(caller);
+    }
 
     let meta = this.readMeta()!;
     if (meta.active_operation_id && !this.activeRuns.has(meta.active_operation_id)) {
@@ -1389,7 +1550,9 @@ ${macroContextBlock}${proactiveBlock}
     // Keep the page and lastSeq on one snapshot, with no await between the reads.
     const limit = Math.min(100, Math.max(1, Math.floor(options.limit ?? 60)));
     let rows: ThreadItemRow[];
-    if (afterSeq > 0) {
+    if (options.threadItemId) {
+      rows = this.db().exec<ThreadItemRow>("SELECT * FROM user_thread_items WHERE item_id = ? LIMIT 1", options.threadItemId).toArray();
+    } else if (afterSeq > 0) {
       rows = this.db()
         .exec<ThreadItemRow>("SELECT * FROM user_thread_items WHERE seq > ? ORDER BY seq ASC LIMIT ?", afterSeq, limit)
         .toArray();
@@ -1452,11 +1615,12 @@ ${macroContextBlock}${proactiveBlock}
         briefingId,
       );
     } else if (action.read) {
-      this.db().exec(
-        "UPDATE user_briefings SET read_at = COALESCE(read_at, ?) WHERE briefing_id = ?",
+      const opened = this.db().exec<{ event_key: string }>(
+        "UPDATE user_briefings SET read_at = COALESCE(read_at, ?) WHERE briefing_id = ? RETURNING event_key",
         nowIso,
         briefingId,
-      );
+      ).toArray()[0];
+      if (opened?.event_key === OWNER_TEST_EVENT) await recordOwnerTestOpen(this.analysisEnv, this.db(), nowIso).catch(() => undefined);
     }
     const briefings = this.listBriefings(30);
     return {
@@ -1553,7 +1717,7 @@ ${macroContextBlock}${proactiveBlock}
       case "portfolio_sync":
         return this.handlePortfolioSync(caller, event, nowIso);
       case "macro_sync":
-        return this.handleMacroSync(event, nowIso);
+        return this.handleMacroSync(caller, event, nowIso);
       case "macro_signal":
         return this.handleMacroSignal(caller, event, nowIso);
       case "research_published":
@@ -1749,17 +1913,13 @@ ${breachSummary}
     return { accepted: true, briefingId: briefing?.briefingId, threadItemId: item.itemId };
   }
 
-  private handleMacroSync(event: ProactiveEvent<"macro_sync">, nowIso: string): BriefingDelivery {
-    if (this.hasCooldownRecord(event.eventKey)) {
-      return { accepted: false };
-    }
+  private async handleMacroSync(
+    caller: UserAgentCallerContext, event: ProactiveEvent<"macro_sync">, nowIso: string,
+  ): Promise<BriefingDelivery> {
+    if (this.hasCooldownRecord(event.eventKey)) return { accepted: false };
+    const result = await this.deliverMacroNotifications(caller, event.valuationPack, nowIso, []);
     this.markCooldown(event.eventKey, "macro_sync", nowIso);
-    const notifications = this.evaluateAndNotifyMacroGuardrails(event.valuationPack, nowIso);
-    return {
-      accepted: notifications.triggered,
-      ...(notifications.briefingId ? { briefingId: notifications.briefingId } : {}),
-      ...(notifications.threadItemId ? { threadItemId: notifications.threadItemId } : {}),
-    };
+    return result;
   }
 
   private async handleMacroSignal(
@@ -1772,8 +1932,10 @@ ${breachSummary}
       hydrateMacroValuationPack,
       readLatestMacroSnapshotRecord,
     } = await import("../../../foundation/macro/index.ts");
-    const { buildMacroSignalDedupKeys, buildPersonalizedMacroSignalDelivery } = await import("./macro-impact.ts");
-    const dedup = buildMacroSignalDedupKeys(signal, event.asOf);
+    const { buildMacroSignalDedupKeys } = await import("./macro-impact.ts");
+    const candidates = [signal, ...(event.relatedSignals ?? [])].map((s) => ({
+      signal: s, dedup: buildMacroSignalDedupKeys(s, event.asOf),
+    }));
     let resolvedPack = event.valuationPack
       ? hydrateMacroValuationPack({ pack: event.valuationPack, asOf: event.asOf })
       : null;
@@ -1788,76 +1950,7 @@ ${breachSummary}
       }
     }
 
-    const grResult = this.evaluateAndNotifyMacroGuardrails(resolvedPack, nowIso);
-
-    if (
-      this.hasCooldownRecord(dedup.asOfDeliveryKey)
-      || this.hasCooldownRecord(event.eventKey)
-      || this.isOnCooldown(dedup.eventKey, PROACTIVE_REPORT_COOLDOWN_MS)
-    ) {
-      return {
-        accepted: grResult.triggered,
-        ...(grResult.briefingId ? { briefingId: grResult.briefingId } : {}),
-        ...(grResult.threadItemId ? { threadItemId: grResult.threadItemId } : {}),
-      };
-    }
-    if (!dedup.isFreshTransition && this.isOnCooldown(dedup.cooldownKey, MACRO_SIGNAL_PERSIST_COOLDOWN_MS)) {
-      return {
-        accepted: grResult.triggered,
-        ...(grResult.briefingId ? { briefingId: grResult.briefingId } : {}),
-        ...(grResult.threadItemId ? { threadItemId: grResult.threadItemId } : {}),
-      };
-    }
-
-    this.markCooldown(dedup.asOfDeliveryKey, "macro_signal", nowIso);
-    this.markCooldown(dedup.eventKey, "macro_signal", nowIso);
-    if (event.eventKey !== dedup.eventKey) {
-      this.markCooldown(event.eventKey, "macro_signal", nowIso);
-    }
-    this.markCooldown(dedup.cooldownKey, "macro_signal", nowIso);
-
-    const { readPortfolioDashboard } = await import("../portfolio-risk/index.ts");
-    const dashboard = caller.hasPortfolioAccess
-      ? await readPortfolioDashboard(this.analysisEnv, {
-          waitUntil: (p) => this.ctx.waitUntil(p),
-        })
-          .then((r) => r.dashboard)
-          .catch(() => null)
-      : null;
-
-    const delivery = buildPersonalizedMacroSignalDelivery({
-      signal,
-      yieldCurveAnalysis: event.yieldCurveAnalysis ?? resolvedPack?.discountAnchors.yieldCurveAnalysis ?? null,
-      portfolioDashboard: dashboard,
-      watchlist: caller.watchlist,
-    });
-
-    const threadItem = this.insertItem({
-      itemId: `msg_${crypto.randomUUID().slice(0, 12)}`,
-      clientMessageId: null,
-      role: "assistant",
-      origin: "proactive_event",
-      status: "completed",
-      bubbles: delivery.bubbles,
-      cards: [delivery.card],
-      toolSteps: [],
-      attachments: [],
-      createdAt: nowIso,
-    });
-
-    const briefing = this.insertBriefingIfNew({
-      eventKey: dedup.eventKey,
-      category: "macro_signal",
-      severity: delivery.severity,
-      title: delivery.briefingTitle,
-      summary: delivery.briefingSummary,
-      ticker: null,
-      target: delivery.card.target,
-      threadItemId: threadItem.itemId,
-      createdAt: nowIso,
-    });
-
-    return { accepted: true, briefingId: briefing?.briefingId, threadItemId: threadItem.itemId };
+    return this.deliverMacroNotifications(caller, resolvedPack, nowIso, candidates);
   }
 
   private async handlePublishedReport(
@@ -2169,6 +2262,15 @@ ${breachSummary}
           return;
         }
 
+        const thesisReply = handleThesisCommand(this.db(), text, new Date().toISOString());
+        if (thesisReply !== null) {
+          const assistantItem = this.persistAssistantTurnIdempotent({
+            clientMessageId, status: "completed", text: thesisReply, cards: [], toolSteps: [],
+          });
+          resolveCompletion(assistantItem);
+          sendEvent({ type: "done", operationId: clientMessageId, assistantItem, lastSeq: assistantItem.seq });
+          return;
+        }
         const prompt = this.formatUserPromptWithAttachments(text, attachments);
         const run = await this.enqueueTurn(() =>
           this.runPiTurn({

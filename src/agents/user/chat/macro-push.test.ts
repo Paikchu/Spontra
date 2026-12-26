@@ -1,0 +1,158 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import test, { type TestContext } from "node:test";
+import { sha256 } from "../../../lib/sha256.ts";
+import type { AnalysisEnv } from "../../../operations.ts";
+import { sendMacroPush, updateMacroPushDevice } from "./macro-push.ts";
+
+const alert = {
+  userId: "owner",
+  briefingId: "brf_001",
+  threadItemId: "msg_001",
+  category: "inflation",
+} as const;
+
+function device(token: string, environment = "sandbox") {
+  return { installationId: crypto.randomUUID(), deviceToken: token.repeat(32), environment };
+}
+
+function database(t: TestContext) {
+  const sql = new DatabaseSync(":memory:");
+  t.after(() => sql.close());
+  sql.exec(readFileSync(new URL("../../../../migrations/0094_macro_push_devices.sql", import.meta.url), "utf8"));
+  const db = {
+    prepare(query: string) {
+      const stmt = sql.prepare(query);
+      return {
+        bind: (...params: SQLInputValue[]) => ({
+          run: async () => ({ meta: stmt.run(...params) }),
+          all: async () => ({ results: stmt.all(...params) }),
+        }),
+      };
+    },
+  } as unknown as D1Database;
+  return { db, sql };
+}
+
+async function credentials(db: D1Database) {
+  const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const key = Buffer.from(await crypto.subtle.exportKey("pkcs8", pair.privateKey)).toString("base64");
+  const pem = ["-----BEGIN", "PRIVATE KEY-----", "\n" + key + "\n-----END", "PRIVATE KEY-----"].join(" ");
+  const env = {
+    DB: db, APNS_TEAM_ID: "TESTTEAM01",
+    APNS_KEY_ID: "TESTPROD01", APNS_PRIVATE_KEY: pem,
+    APNS_SANDBOX_KEY_ID: "TESTSAND01", APNS_SANDBOX_PRIVATE_KEY: pem.replaceAll("\n", "\\n"),
+  } as AnalysisEnv;
+  return { env, publicKey: pair.publicKey };
+}
+
+test("device rotations and account switches replace the previous binding without revoking other installations", async (t) => {
+  const { db, sql } = database(t);
+  const first = device("AA");
+  const other = device("bb");
+  const put = (user: string, data: unknown) => updateMacroPushDevice({}, db, user, "PUT", data);
+  assert.equal(await put("", first), null);
+  assert.equal(await put("owner", { ...first, deviceToken: "abc" }), null);
+  assert.equal(await put("owner", { ...first, deviceToken: "aa/bb" }), null);
+  assert.equal(await put("owner", { ...first, environment: "dev" }), null);
+  assert.equal(await put("owner", { ...first, installationId: "" }), null);
+  assert.deepEqual(await put("owner", first), { ok: true, accountTag: await sha256("owner"), configured: false });
+  await put("owner", other);
+  const rotated = { ...first, deviceToken: "cc".repeat(48) };
+  await put("owner", rotated);
+  await put("owner", rotated);
+  const rows = () => sql.prepare("SELECT device_token, user_sub FROM macro_push_devices ORDER BY device_token").all()
+    .map((r) => [r.device_token, r.user_sub]);
+  assert.deepEqual(rows(), [[other.deviceToken, "owner"], [rotated.deviceToken, "owner"]]);
+  await put("next", { ...rotated, installationId: other.installationId });
+  await updateMacroPushDevice({}, db, "owner", "DELETE", { installationId: other.installationId });
+  assert.deepEqual(rows(), [[rotated.deviceToken, "next"]]);
+  await updateMacroPushDevice({}, db, "next", "DELETE", { installationId: other.installationId });
+  assert.deepEqual(rows(), []);
+});
+
+test("APNs uses the right environment, valid ES256 signatures and only non-sensitive lock screen fields", async (t) => {
+  const { db } = database(t);
+  const { env, publicKey } = await credentials(db);
+  const sandbox = device("a1");
+  const production = device("b2", "production");
+  const receipt = await updateMacroPushDevice(env, db, alert.userId, "PUT", sandbox);
+  assert.ok(receipt?.configured);
+  await updateMacroPushDevice(env, db, alert.userId, "PUT", production);
+  await updateMacroPushDevice(env, db, "another", "PUT", device("c3"));
+  const requests: Request[] = [];
+  const fetcher: typeof fetch = async (url, init) => {
+    requests.push(new Request(String(url), init));
+    return new Response(null, { status: 200 });
+  };
+  const input = { ...alert, title: "personal holding", amount: 1234567 };
+  assert.deepEqual(await sendMacroPush(env, input, fetcher), { accepted: 2, failed: 0, removed: 0, skipped: 0 });
+  assert.equal(requests.length, 2);
+  const urls = new Map([
+    [`https://api.sandbox.push.apple.com/3/device/${sandbox.deviceToken}`, env.APNS_SANDBOX_KEY_ID],
+    [`https://api.push.apple.com/3/device/${production.deviceToken}`, env.APNS_KEY_ID],
+  ]);
+  for (const request of requests) {
+    assert.equal(request.method, "POST");
+    assert.equal(request.redirect, "manual");
+    assert.equal(request.headers.get("apns-topic"), "com.spontra.ios");
+    assert.equal(request.headers.get("apns-push-type"), "alert");
+    assert.equal(request.headers.get("apns-collapse-id"), alert.briefingId);
+    assert.equal(request.headers.get("apns-expiration"), "0");
+    assert.ok(urls.has(request.url));
+    const [header, claims, signature] = request.headers.get("authorization")!.replace(/^bearer /, "").split(".");
+    assert.deepEqual(JSON.parse(Buffer.from(header!, "base64url").toString()), { alg: "ES256", kid: urls.get(request.url) });
+    const token = JSON.parse(Buffer.from(claims!, "base64url").toString());
+    assert.equal(token.iss, env.APNS_TEAM_ID);
+    assert.ok(Math.abs(Date.now() / 1000 - token.iat) < 60);
+    assert.ok(await crypto.subtle.verify(
+      { name: "ECDSA", hash: "SHA-256" }, publicKey, Buffer.from(signature!, "base64url"),
+      new TextEncoder().encode(`${header}.${claims}`),
+    ));
+    assert.deepEqual(await request.json(), {
+      aps: { alert: { title: "通胀", body: "宏观提醒已更新，点开查看分析。" }, sound: "default", "thread-id": "macro" },
+      kind: "macro_signal", accountTag: receipt.accountTag, briefingId: alert.briefingId, threadItemId: alert.threadItemId,
+    });
+  }
+  await sendMacroPush({ ...env, APNS_KEY_ID: undefined }, input, fetcher);
+  const previous = requests.find((r) => r.url.includes(".sandbox."))!;
+  assert.equal(requests.length, 3);
+  assert.equal(requests[2]!.headers.get("authorization"), previous.headers.get("authorization"));
+});
+
+test("push failures stay local and remove only currently invalid bindings", async (t) => {
+  const { db, sql } = database(t);
+  const { env } = await credentials(db);
+  const entries = ["aa", "bb", "cc", "dd", "ee", "ff"].map((token) => device(token));
+  for (const d of entries) await updateMacroPushDevice(env, db, "owner", "PUT", d);
+  const result = await sendMacroPush(env, alert, async (url) => {
+    const i = entries.findIndex((d) => String(url).endsWith(d.deviceToken));
+    if (i === 0) return Response.json({ reason: "BadDeviceToken" }, { status: 400 });
+    if (i === 1) return Response.json({ reason: "Unregistered", timestamp: Date.now() }, { status: 410 });
+    if (i === 2) return Response.json({ reason: "Unregistered", timestamp: 1 }, { status: 410 });
+    if (i === 3) {
+      await updateMacroPushDevice(env, db, "owner", "PUT", entries[i]);
+      return Response.json({ reason: "Unregistered", timestamp: Date.now() }, { status: 410 });
+    }
+    if (i === 4) throw new Error("timeout");
+    return Response.json({ reason: "ServiceUnavailable" }, { status: 503 });
+  });
+  assert.deepEqual(result, { accepted: 0, failed: 4, removed: 2, skipped: 0 });
+  assert.deepEqual(sql.prepare("SELECT device_token FROM macro_push_devices ORDER BY device_token").all().map((r) => r.device_token),
+    entries.slice(2).map((d) => d.deviceToken));
+});
+
+test("missing credentials, migrations or keys never expose tokens or interrupt the in-app briefing", async (t) => {
+  const { db, sql } = database(t);
+  const { env } = await credentials(db);
+  await updateMacroPushDevice({}, db, "owner", "PUT", device("ab"));
+  let attempts = 0;
+  const fetcher: typeof fetch = async () => { attempts++; return new Response(null); };
+  assert.equal((await sendMacroPush({ DB: db } as AnalysisEnv, alert, fetcher)).skipped, 1);
+  assert.equal((await sendMacroPush({ ...env, APNS_SANDBOX_PRIVATE_KEY: undefined }, alert, fetcher)).skipped, 1);
+  assert.equal((await sendMacroPush({ ...env, APNS_SANDBOX_PRIVATE_KEY: "invalid" }, alert, fetcher)).failed, 1);
+  sql.exec("DROP TABLE macro_push_devices");
+  assert.equal((await sendMacroPush(env, alert, fetcher)).failed, 1);
+  assert.equal(attempts, 0);
+});

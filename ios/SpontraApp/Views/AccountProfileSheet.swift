@@ -33,6 +33,9 @@ struct AccountProfileSheet: View {
             Form {
                 accountSection
                 if store.account.isSignedIn {
+                    Section("提醒") {
+                        MacroPushControls()
+                    }
                     watchlistSection
                 }
                 appearanceSection
@@ -159,5 +162,40 @@ struct AccountProfileSheet: View {
                 Label("隐私政策与支持", systemImage: "info.circle")
             }
         }
+    }
+}
+
+struct MacroPushControls: View {
+    @Environment(SpontraStore.self) private var store
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        let push = store.account.macroPush
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle("宏观预警推送", isOn: Binding(
+                get: { push.enabled },
+                set: { value in
+                    if value {
+                        Task { await push.enable(account: store.account) }
+                    } else {
+                        store.account.disableMacroPush()
+                    }
+                }
+            ))
+            .disabled(push.isRequesting || store.account.profile == nil)
+            .accessibilityIdentifier("macro-push-toggle")
+            Text(push.status)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if push.denied, let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                Button("打开系统通知设置") { openURL(url) }
+                    .buttonStyle(.borderless)
+            } else if push.error != nil {
+                Button("重试") { Task { await push.enable(account: store.account) } }
+                    .buttonStyle(.borderless)
+            }
+        }
+        .task { await push.refresh(account: store.account) }
     }
 }

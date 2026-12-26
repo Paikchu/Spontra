@@ -4,6 +4,7 @@ import {
   getUserAgentStub,
   registerUserAgentSubscriber,
   parseUserChatMessage,
+  updateMacroPushDevice,
   type RebalanceActionInput,
   type UserAgentCallerContext,
   type UserRiskGuardrailInput,
@@ -62,6 +63,7 @@ export async function handleProfileRequest(
   const isPortfolioGet = pathname === `${root}/portfolio`;
   const isPortfolioDiagnose = pathname === `${root}/portfolio/diagnose`;
   const isAgentState = pathname === `${root}/agent/state`;
+  const isMacroPush = pathname === `${root}/agent/macro-push`;
   const isAgentMessages = pathname === `${root}/agent/messages`;
   const isAgentAbort = pathname === `${root}/agent/abort`;
   const isAgentBriefingsReadAll = pathname === `${root}/agent/briefings/read-all`;
@@ -80,7 +82,7 @@ export async function handleProfileRequest(
     Boolean(agentGuardrailItem) ||
     isAgentSimulate;
 
-  if (pathname !== root && !item && !isPortfolioGet && !isPortfolioDiagnose && !isAgentRoute) {
+  if (pathname !== root && !item && !isPortfolioGet && !isPortfolioDiagnose && !isAgentRoute && !isMacroPush) {
     return json({ error: "Not found" }, 404);
   }
 
@@ -95,7 +97,7 @@ export async function handleProfileRequest(
     if (method !== "PUT") return json({ error: "Method not allowed" }, 405);
   } else if (agentGuardrailItem) {
     if (method !== "DELETE") return json({ error: "Method not allowed" }, 405);
-  } else if (item ? method !== "PUT" && method !== "DELETE" : method !== "GET" && method !== "PATCH") {
+  } else if ((item || isMacroPush) ? method !== "PUT" && method !== "DELETE" : method !== "GET" && method !== "PATCH") {
     return json({ error: "Method not allowed" }, 405);
   }
 
@@ -112,6 +114,35 @@ export async function handleProfileRequest(
   }
 
   const identity = { id: sub, email };
+
+  if (isMacroPush) {
+    if (method === "PUT" && env.PUBLIC_READ_LIMIT &&
+      !(await env.PUBLIC_READ_LIMIT.limit({ key: `profile:macro-push:${identity.id}` })).success) {
+      return json({ error: "请求过于频繁，请稍后重试。" }, 429);
+    }
+    if (Number(request.headers.get("content-length") ?? 0) > 4096) return json({ error: "请求体过大。" }, 413);
+    const raw = await request.arrayBuffer();
+    if (raw.byteLength > 4096) return json({ error: "请求体过大。" }, 413);
+    let body: unknown;
+    try { body = JSON.parse(new TextDecoder().decode(raw)); } catch { return json({ error: "请求格式无效。" }, 400); }
+    try {
+      const caller = method === "PUT" ? await readAgentCaller(db, env, identity) : null;
+      const result = await updateMacroPushDevice(env, db, identity.id, method, body);
+      if (!result) return json({ error: "推送设备参数无效。" }, 400);
+      if (caller) await registerUserAgentSubscriber(db, caller);
+      if (caller?.hasPortfolioAccess && result.configured && env.USER_AGENTS &&
+          (body as { environment?: string }).environment === "production") {
+        // Only an already-authorized, completed owner check may be resumed.
+        // Registration cannot initiate a review or select a different recipient.
+        const resume = resumePendingOwnerPush(db, env, identity.id).catch(() => undefined);
+        if (ctx) ctx.waitUntil(resume);
+        else await resume;
+      }
+      return json(result);
+    } catch {
+      return json({ error: "推送设备服务暂不可用。" }, 503);
+    }
+  }
 
   if (isAgentRoute) {
     return handleAgentRoute({
@@ -190,6 +221,21 @@ export async function handleProfileRequest(
   return json(await readUserProfile(db, identity));
 }
 
+async function readAgentCaller(
+  db: D1Database,
+  env: InterfaceReadEnv,
+  identity: { id: string; email: string },
+): Promise<UserAgentCallerContext> {
+  const profile = await readUserProfile(db, identity);
+  return {
+    userId: identity.id,
+    email: identity.email,
+    displayName: profile.displayName || identity.email.split("@")[0] || "",
+    watchlist: profile.watchlist,
+    hasPortfolioAccess: assertPortfolioOwnerAccess(env, identity.email).allowed,
+  };
+}
+
 async function handleAgentRoute(input: {
   request: Request;
   url: URL;
@@ -211,16 +257,7 @@ async function handleAgentRoute(input: {
     return json({ error: "主页 Agent 服务暂未启用。" }, 503);
   }
 
-  const profile = await readUserProfile(input.db, input.identity);
-  const hasPortfolioAccess = assertPortfolioOwnerAccess(input.env, input.identity.email).allowed;
-  const caller: UserAgentCallerContext = {
-    userId: input.identity.id,
-    email: input.identity.email,
-    displayName: profile.displayName || input.identity.email.split("@")[0] || "",
-    watchlist: profile.watchlist,
-    hasPortfolioAccess,
-  };
-
+  const caller = await readAgentCaller(input.db, input.env, input.identity);
   const incremental = input.isAgentState && Number(input.url.searchParams.get("afterSeq")) > 0;
   const registerPromise = registerUserAgentSubscriber(input.db, caller, new Date().toISOString(), incremental);
   if (input.ctx) input.ctx.waitUntil(registerPromise);
@@ -239,7 +276,12 @@ async function handleAgentRoute(input: {
         return json({ error: "beforeSeq 必须为正整数，不能与 afterSeq 同时使用。" }, 400);
       }
       const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(100, Math.floor(limitRaw)) : 60;
-      const state = await stub.readState(caller, beforeSeq === undefined ? { afterSeq, limit } : { beforeSeq, limit });
+      const threadItemId = input.url.searchParams.get("threadItemId");
+      if (threadItemId !== null && !/^[A-Za-z0-9_-]{4,96}$/.test(threadItemId)) {
+        return json({ error: "Invalid thread item ID" }, 400);
+      }
+      const state = await stub.readState(caller, threadItemId ? { threadItemId }
+        : beforeSeq === undefined ? { afterSeq, limit } : { beforeSeq, limit });
       return json(supportsMacroSignalCard ? state : adaptUserAgentStateForLegacyClient(state));
     }
 
@@ -355,5 +397,22 @@ async function handleAgentRoute(input: {
     const message = error instanceof Error ? error.message : String(error);
     const isClientErr = /未接入|没有可供|Invalid|参数无效/.test(message);
     return json({ error: message }, isClientErr ? 400 : 502);
+  }
+}
+
+
+async function resumePendingOwnerPush(db: D1Database, env: InterfaceReadEnv, userId: string) {
+  const advanced = await db.prepare(`UPDATE macro_owner_check SET action='push'
+    WHERE id=1 AND action='done'
+      AND json_extract(status_json, '$.phase')='completed'
+      AND json_extract(status_json, '$.pushState')='waiting'
+      AND julianday(json_extract(status_json, '$.startedAt')) >= julianday('now', '-24 hours')`).run();
+  if (!advanced.meta.changes) return;
+  const stub = await getUserAgentStub(env, userId);
+  if (!stub) return;
+  const status = await stub.macroOwnerTest("push");
+  if (status.phase === "completed" && "pushState" in status && status.pushState !== "sending") {
+    await db.prepare("UPDATE macro_owner_check SET action='done',status_json=?,updated_at=? WHERE id=1 AND action='push'")
+      .bind(JSON.stringify(status), new Date().toISOString()).run();
   }
 }

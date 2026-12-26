@@ -32,10 +32,11 @@ extension SpontraStore {
     }
 
     func handleSceneDidBecomeActive() async {
+        async let push: Void = account.macroPush.refresh(account: account)
         async let reloadAccount: Void = account.reload()
         async let refreshPortfolio: Void = account.isSignedIn ? loadPortfolio(force: false) : ()
         async let syncAgent: Void = refreshAgentIfSignedIn()
-        _ = await (reloadAccount, refreshPortfolio, syncAgent)
+        _ = await (reloadAccount, refreshPortfolio, syncAgent, push)
     }
 
     func refreshAgentIfSignedIn() async {

@@ -145,6 +145,10 @@ export type MacroSignal = {
   active: boolean;
   transition: MacroSignalTransition;
   asOf: string;
+  /** Signed five-day change in the nominal 10Y Treasury yield, in basis points. */
+  nominal10yChangeBps?: number | null;
+  /** Direction only when the five-day change reaches the configured threshold. */
+  nominal10yShock?: "up" | "down" | null;
   titleZh: string;
   titleEn: string;
   summaryZh: string;
@@ -171,6 +175,8 @@ export type MacroSignalSummary = Pick<
   | "pillar"
   | "severity"
   | "transition"
+  | "nominal10yChangeBps"
+  | "nominal10yShock"
   | "titleZh"
   | "titleEn"
   | "summaryZh"

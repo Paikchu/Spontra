@@ -3,6 +3,8 @@ export {
   computeExposureBreakdown,
   computeMarginBuffer,
   computePortfolioMacroStressTests,
+  computePortfolioStressAttribution,
+  type AttributedStressScenarioId,
   computeStressTests,
   normalizeSymbolTicker,
 } from "./engine.ts";

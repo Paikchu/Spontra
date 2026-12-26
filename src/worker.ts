@@ -181,6 +181,9 @@ const worker = {
   },
 
   async scheduled(_controller: ScheduledController, env: AnalysisEnv) {
+    await import("./agents/user/chat/macro-owner-test.ts")
+      .then(({ runScheduledOwnerCheck }) => runScheduledOwnerCheck(env))
+      .catch(() => console.error(JSON.stringify({ event: "macro-owner-check-unavailable" })));
     const [
       { companyPolicyEnvironment },
       { pipelineEntry },

@@ -37,6 +37,7 @@ export type NormalizePersonalPortfolioInput = {
   fetched: SnapTradeFetchedPortfolio;
   baseCurrency: string;
   fxRatesToBase: Record<string, number>;
+  fxFallbackCurrencies?: ReadonlySet<string>;
   enrichments?: Record<string, TickerEnrichment>;
   dailyQuotes?: Record<string, DailyQuoteSnapshot>;
   staleAfterHours?: number;
@@ -75,13 +76,6 @@ function roundMoney(value: number): number {
 
 function roundPct(value: number): number {
   return Math.round(value * 100) / 100;
-}
-
-function fxRate(currency: string | null | undefined, baseCurrency: string, rates: Record<string, number>): number {
-  const code = (currency || baseCurrency).trim().toUpperCase();
-  if (code === baseCurrency.toUpperCase()) return 1;
-  const candidate = rates[code];
-  return typeof candidate === "number" && Number.isFinite(candidate) && candidate > 0 ? candidate : 1;
 }
 
 function mapAssetType(instrument: Instrument): PortfolioAssetType {
@@ -271,6 +265,17 @@ function normalizeTransaction(
 
 export function normalizePersonalPortfolio(input: NormalizePersonalPortfolioInput): NormalizedPersonalPortfolioResult {
   const baseCurrency = input.baseCurrency.trim().toUpperCase() || "USD";
+  const usedFallbacks = new Set<string>();
+  function fxRate(currency: string): number {
+    const code = (currency || baseCurrency).trim().toUpperCase();
+    if (!code || code === baseCurrency) return 1;
+    const rate = input.fxRatesToBase[code];
+    const valid = Number.isFinite(rate) && rate > 0;
+    // Account-level values and margin loans may use a currency missing from the requested pairs.
+    if (!valid || input.fxFallbackCurrencies?.has(code)) usedFallbacks.add(code);
+    return valid ? rate : 1;
+  }
+
   const enrichments = input.enrichments ?? {};
   const staleAfterHours = input.staleAfterHours ?? 24;
   const retrievedAtMs = Date.parse(input.fetched.retrievedAt);
@@ -294,7 +299,7 @@ export function normalizePersonalPortfolio(input: NormalizePersonalPortfolioInpu
         const price = parseDecimal(pos.price);
         if (ticker && price !== null && price > 0) {
           const cur = pos.currency ?? extractCurrencyFromInstrument(pos.instrument) ?? baseCurrency;
-          underlyingPriceBaseMap.set(ticker, price * fxRate(cur, baseCurrency, input.fxRatesToBase));
+          underlyingPriceBaseMap.set(ticker, price * fxRate(cur));
         }
       }
     }
@@ -331,7 +336,6 @@ export function normalizePersonalPortfolio(input: NormalizePersonalPortfolioInpu
     const reportedNetRaw = balances?.net_value ?? ("net_value" in account ? account.net_value : null) ?? null;
     const reportedNetAmount = parseDecimal(reportedNetRaw?.amount);
     const primaryCurrency = (reportedNetRaw?.currency ?? baseCurrency).toUpperCase();
-    const primaryRate = fxRate(primaryCurrency, baseCurrency, input.fxRatesToBase);
     const reportedNetValue: PortfolioCurrencyAmount | null =
       reportedNetAmount !== null ? { currency: primaryCurrency, amount: roundMoney(reportedNetAmount) } : null;
 
@@ -342,7 +346,7 @@ export function normalizePersonalPortfolio(input: NormalizePersonalPortfolioInpu
       if (amt === null) continue;
       const cur = (entry.currency || primaryCurrency).toUpperCase();
       cashBalances.push({ currency: cur, amount: roundMoney(amt) });
-      accountCashBase += amt * fxRate(cur, baseCurrency, input.fxRatesToBase);
+      accountCashBase += amt * fxRate(cur);
     }
 
     let buyingPower: PortfolioBuyingPowerEntry[] | null = null;
@@ -357,7 +361,7 @@ export function normalizePersonalPortfolio(input: NormalizePersonalPortfolioInpu
           amount: roundMoney(amt),
           basis: bp.basis ?? null,
         });
-        totalBuyingPowerBase += amt * fxRate(cur, baseCurrency, input.fxRatesToBase);
+        totalBuyingPowerBase += amt * fxRate(cur);
         hasBuyingPower = true;
       }
     }
@@ -372,7 +376,7 @@ export function normalizePersonalPortfolio(input: NormalizePersonalPortfolioInpu
         const cur = (loan.currency || primaryCurrency).toUpperCase();
         const positiveAmt = Math.max(0, amt);
         marginLoans.push({ currency: cur, amount: roundMoney(positiveAmt) });
-        accountMarginDebtBase += positiveAmt * fxRate(cur, baseCurrency, input.fxRatesToBase);
+        accountMarginDebtBase += positiveAmt * fxRate(cur);
       }
     }
 
@@ -390,7 +394,7 @@ export function normalizePersonalPortfolio(input: NormalizePersonalPortfolioInpu
         extractCurrencyFromInstrument(raw.instrument) ??
         primaryCurrency
       ).toUpperCase();
-      const rate = fxRate(posCurrency, baseCurrency, input.fxRatesToBase);
+      const rate = fxRate(posCurrency);
 
       if (assetType === "cash") {
         const unitPrice = parseDecimal(raw.price) ?? 1;
@@ -509,7 +513,7 @@ export function normalizePersonalPortfolio(input: NormalizePersonalPortfolioInpu
 
     const estimatedBaseNetValue =
       reportedNetValue !== null
-        ? roundMoney(reportedNetValue.amount * primaryRate)
+        ? roundMoney(reportedNetValue.amount * fxRate(primaryCurrency))
         : balances || bundle.positions.length > 0
           ? roundMoney(positionsMarketValueBaseSum + accountCashBase - accountMarginDebtBase)
           : null;
@@ -621,6 +625,7 @@ export function normalizePersonalPortfolio(input: NormalizePersonalPortfolioInpu
       snapshotId: `live_${input.fetched.retrievedAt}`,
       userId: "personal",
       baseCurrency,
+      fxFallbackCurrencies: [...usedFallbacks].sort(),
       asOf: input.fetched.retrievedAt,
       status: "ready",
       positions,
@@ -853,18 +858,118 @@ export function computeMarginBuffer(input: {
   };
 }
 
+const CYCLICAL_SECTOR_PATTERN = /financial|industrial|consumer cyclical|consumer discretionary|energy|materials|real estate|bank|semiconductor/i;
+const DEFENSIVE_SECTOR_PATTERN = /utilities|healthcare|health care|consumer defensive|consumer staples|staples/i;
+
+function directionalShockPnl(pos: PortfolioPosition, shockPct: number, deltaCall: number, deltaPut: number): number {
+  if (pos.assetType !== "option" || !pos.optionDetails) return pos.estimatedBaseMarketValue * shockPct;
+  const details = pos.optionDetails;
+  const deltaMagnitude = details.optionType === "call" ? deltaCall : deltaPut;
+  // Notional already encodes both option type and side. The shocked premium cannot fall below zero.
+  const rawPnl = details.notionalValue * deltaMagnitude * shockPct;
+  const premium = Math.abs(pos.estimatedBaseMarketValue);
+  return pos.quantity < 0 ? Math.min(premium, rawPnl) : Math.max(-premium, rawPnl);
+}
+
+type StressScenario = {
+  label: string | ((context?: PortfolioMarketContext | null) => string);
+  pnl: (position: PortfolioPosition) => number;
+};
+
+const ATTRIBUTED_SCENARIOS = {
+  market_pullback_15: {
+    label: "大盘温和回调 −15%",
+    pnl: (pos) => directionalShockPnl(pos, -0.15 * (pos.beta ?? 1), 0.55, 0.45),
+  },
+  rates_up_vol_spike: {
+    label: "利率上行 +100bp 与波动率飙升",
+    pnl(pos) {
+      if (pos.assetType === "bond") return pos.estimatedBaseMarketValue * -0.06;
+      if (pos.assetType === "option") {
+        // Apply the same premium shock to both sides of a contract.
+        return pos.estimatedBaseMarketValue * 0.12;
+      }
+      return pos.estimatedBaseMarketValue * -0.08 * (pos.beta ?? 1);
+    },
+  },
+  yield_curve_inversion_recession: {
+    label: (context) => context?.yieldCurveInverted
+      ? "收益率倒挂衰退传导（当前倒挂 · 权益 −20% / 长债 +6%）"
+      : context?.yieldCurveStatus === "bull_steepening_uninvert"
+        ? "收益率倒挂衰退传导（当前解倒挂窗口 · 权益 −20% / 长债 +6%）"
+        : "收益率倒挂衰退传导情景（权益 −20% / 长债 +6%）",
+    pnl(pos) {
+      if (pos.assetType === "bond") return pos.estimatedBaseMarketValue * 0.06;
+      const beta = Math.max(0.75, pos.beta ?? 1);
+      const sector = pos.sector ?? "";
+      const sectorMult = CYCLICAL_SECTOR_PATTERN.test(sector)
+        ? 1.15
+        : DEFENSIVE_SECTOR_PATTERN.test(sector)
+          ? 0.72
+          : 1.0;
+      const baseShock = pos.assetType === "crypto" ? -0.32 : -0.2 * beta * sectorMult;
+      return directionalShockPnl(pos, baseShock, 0.6, 0.5);
+    },
+  },
+  credit_spread_widening_repricing: {
+    label: "信用利差走阔与风险溢价跳升（HY +220bp）",
+    pnl(pos) {
+      if (pos.assetType === "bond") return pos.estimatedBaseMarketValue * -0.025;
+      const beta = Math.max(0.8, pos.beta ?? 1);
+      const baseShock = pos.assetType === "crypto" ? -0.24 : -0.14 * beta;
+      return directionalShockPnl(pos, baseShock, 0.55, 0.45);
+    },
+  },
+} satisfies Record<string, StressScenario>;
+
+export type AttributedStressScenarioId = keyof typeof ATTRIBUTED_SCENARIOS;
+
+const STRESS_SCENARIOS = {
+  ...ATTRIBUTED_SCENARIOS,
+  growth_tech_25: {
+    label: "高弹性成长回撤 −25%",
+    pnl(pos) {
+      const growthTilt = (pos.beta ?? 1) >= 1.15 ? 1.2 : 0.75;
+      return directionalShockPnl(pos, -0.25 * growthTilt, 0.6, 0.45);
+    },
+  },
+  systemic_crash_30: {
+    label: "系统性流动性冲击 −30%",
+    pnl(pos) {
+      const beta = Math.max(0.8, pos.beta ?? 1);
+      return directionalShockPnl(pos, -0.3 * beta, 0.65, 0.55);
+    },
+  },
+} satisfies Record<string, StressScenario>;
+
+type StressInput = Pick<PortfolioRiskSnapshot, "positions" | "exposure" | "margin"> & {
+  marketContext?: PortfolioMarketContext | null;
+};
+type PositionStressPnl = { position: PortfolioPosition; pnl: number };
+
 function simulatePortfolioScenario(
-  positions: readonly PortfolioPosition[],
-  equity: number,
-  margin: MarginBufferStatus | null,
-  scenarioId: string,
-  label: string,
-  shockFn: (pos: PortfolioPosition) => number,
+  input: StressInput,
+  scenarioId: keyof typeof STRESS_SCENARIOS,
+  attribution?: PositionStressPnl[],
 ): StressTestResult {
+  const { positions, margin } = input;
+  const equity = margin?.equity ?? input.exposure.netEquity;
+  const scenario = STRESS_SCENARIOS[scenarioId];
+  const label = typeof scenario.label === "function" ? scenario.label(input.marketContext) : scenario.label;
+  if (!Number.isFinite(equity) || equity <= 0 || !positions.length) {
+    return { scenarioId, label, estimatedDrawdownPct: 0, estimatedPnl: 0, marginUtilizationAfterShock: null };
+  }
+
   let pnl = 0;
-  for (const pos of positions) {
-    if (pos.cashEquivalent) continue;
-    pnl += shockFn(pos);
+  for (const position of positions) {
+    if (position.cashEquivalent || position.assetType === "cash") continue;
+    const before = pnl;
+    pnl += scenario.pnl(position);
+    if (attribution) {
+      // Difference adjacent rounded totals so fractional cents reconcile with the portfolio.
+      const cents = Math.round(pnl * 100) - Math.round(before * 100);
+      attribution.push({ position, pnl: cents / 100 });
+    }
   }
   const estimatedPnl = roundMoney(pnl);
   const estimatedDrawdownPct = roundPct((estimatedPnl / equity) * 100);
@@ -879,11 +984,15 @@ function simulatePortfolioScenario(
   return { scenarioId, label, estimatedDrawdownPct, estimatedPnl, marginUtilizationAfterShock };
 }
 
-function optionShockPnl(pos: PortfolioPosition, shockPct: number, deltaCall: number, deltaPut: number): number {
-  const details = pos.optionDetails!;
-  const deltaMagnitude = details.optionType === "call" ? deltaCall : deltaPut;
-  const rawPnl = details.notionalValue * deltaMagnitude * shockPct;
-  return pos.quantity > 0 ? Math.max(-Math.abs(pos.estimatedBaseMarketValue), rawPnl) : rawPnl;
+export function computePortfolioStressAttribution(
+  snapshot: PortfolioRiskSnapshot,
+  scenarioId: AttributedStressScenarioId,
+): { result: StressTestResult; positions: PositionStressPnl[] } | null {
+  if (snapshot.status !== "ready" || !Object.hasOwn(ATTRIBUTED_SCENARIOS, scenarioId)) return null;
+  const positions: PositionStressPnl[] = [];
+  const result = simulatePortfolioScenario(snapshot, scenarioId, positions);
+  if (!positions.length || !Number.isFinite(result.estimatedPnl)) return null;
+  return { result, positions };
 }
 
 export function computeStressTests(input: {
@@ -891,98 +1000,17 @@ export function computeStressTests(input: {
   exposure: ExposureBreakdown;
   margin: MarginBufferStatus;
 }): StressTestResult[] {
-  const equity = input.margin.equity;
-  if (equity <= 0 || input.positions.length === 0) {
-    return [
-      { scenarioId: "market_pullback_15", label: "大盘温和回调 −15%", estimatedDrawdownPct: 0, estimatedPnl: 0, marginUtilizationAfterShock: null },
-      { scenarioId: "growth_tech_25", label: "高弹性成长回撤 −25%", estimatedDrawdownPct: 0, estimatedPnl: 0, marginUtilizationAfterShock: null },
-      { scenarioId: "systemic_crash_30", label: "系统性流动性冲击 −30%", estimatedDrawdownPct: 0, estimatedPnl: 0, marginUtilizationAfterShock: null },
-      { scenarioId: "rates_up_vol_spike", label: "利率上行 +100bp 与波动率飙升", estimatedDrawdownPct: 0, estimatedPnl: 0, marginUtilizationAfterShock: null },
-    ];
-  }
-  const sim = (id: string, label: string, fn: (pos: PortfolioPosition) => number) =>
-    simulatePortfolioScenario(input.positions, equity, input.margin, id, label, fn);
-
   return [
-    sim("market_pullback_15", "大盘温和回调 −15%", (pos) => {
-      const beta = pos.beta ?? 1;
-      return pos.assetType === "option" && pos.optionDetails
-        ? optionShockPnl(pos, -0.15 * beta, 0.55, 0.45)
-        : pos.estimatedBaseMarketValue * -0.15 * beta;
-    }),
-    sim("growth_tech_25", "高弹性成长回撤 −25%", (pos) => {
-      const beta = pos.beta ?? 1;
-      const growthTilt = beta >= 1.15 ? 1.2 : 0.75;
-      return pos.assetType === "option" && pos.optionDetails
-        ? optionShockPnl(pos, -0.25 * growthTilt, 0.6, 0.45)
-        : pos.estimatedBaseMarketValue * -0.25 * growthTilt;
-    }),
-    sim("systemic_crash_30", "系统性流动性冲击 −30%", (pos) => {
-      const beta = Math.max(0.8, pos.beta ?? 1);
-      return pos.assetType === "option" && pos.optionDetails
-        ? optionShockPnl(pos, -0.3 * beta, 0.65, 0.55)
-        : pos.estimatedBaseMarketValue * -0.3 * beta;
-    }),
-    sim("rates_up_vol_spike", "利率上行 +100bp 与波动率飙升", (pos) => {
-      const beta = pos.beta ?? 1;
-      if (pos.assetType === "bond") return pos.estimatedBaseMarketValue * -0.06;
-      if (pos.assetType === "option") {
-        return pos.estimatedBaseMarketValue * (pos.quantity >= 0 ? 0.12 : -0.35);
-      }
-      return pos.estimatedBaseMarketValue * -0.08 * beta;
-    }),
+    simulatePortfolioScenario(input, "market_pullback_15"),
+    simulatePortfolioScenario(input, "growth_tech_25"),
+    simulatePortfolioScenario(input, "systemic_crash_30"),
+    simulatePortfolioScenario(input, "rates_up_vol_spike"),
   ];
 }
 
-const CYCLICAL_SECTOR_PATTERN = /financial|industrial|consumer cyclical|consumer discretionary|energy|materials|real estate|bank|semiconductor/i;
-const DEFENSIVE_SECTOR_PATTERN = /utilities|healthcare|health care|consumer defensive|consumer staples|staples/i;
-
-export function computePortfolioMacroStressTests(input: {
-  positions: PortfolioPosition[];
-  exposure: ExposureBreakdown;
-  margin: MarginBufferStatus | null;
-  marketContext?: PortfolioMarketContext | null;
-}): StressTestResult[] {
-  const equity = input.margin?.equity ?? input.exposure.netEquity;
-  const isInverted = Boolean(input.marketContext?.yieldCurveInverted);
-  const isUninverting = input.marketContext?.yieldCurveStatus === "bull_steepening_uninvert";
-  const inversionLabel = isInverted
-    ? "收益率倒挂衰退传导（当前倒挂 · 权益 −20% / 长债 +6%）"
-    : isUninverting
-      ? "收益率倒挂衰退传导（当前解倒挂窗口 · 权益 −20% / 长债 +6%）"
-      : "收益率倒挂衰退传导情景（权益 −20% / 长债 +6%）";
-
-  if (equity <= 0 || input.positions.length === 0) {
-    return [
-      { scenarioId: "yield_curve_inversion_recession", label: inversionLabel, estimatedDrawdownPct: 0, estimatedPnl: 0, marginUtilizationAfterShock: null },
-      { scenarioId: "credit_spread_widening_repricing", label: "信用利差走阔与风险溢价跳升（HY +220bp）", estimatedDrawdownPct: 0, estimatedPnl: 0, marginUtilizationAfterShock: null },
-    ];
-  }
-  const sim = (id: string, label: string, fn: (pos: PortfolioPosition) => number) =>
-    simulatePortfolioScenario(input.positions, equity, input.margin, id, label, fn);
-
+export function computePortfolioMacroStressTests(input: StressInput): StressTestResult[] {
   return [
-    sim("yield_curve_inversion_recession", inversionLabel, (pos) => {
-      if (pos.assetType === "bond") return pos.estimatedBaseMarketValue * 0.06;
-      const beta = Math.max(0.75, pos.beta ?? 1);
-      const sector = pos.sector ?? "";
-      const sectorMult = CYCLICAL_SECTOR_PATTERN.test(sector)
-        ? 1.15
-        : DEFENSIVE_SECTOR_PATTERN.test(sector)
-          ? 0.72
-          : 1.0;
-      const baseShock = pos.assetType === "crypto" ? -0.32 : -0.2 * beta * sectorMult;
-      return pos.assetType === "option" && pos.optionDetails
-        ? optionShockPnl(pos, baseShock, 0.6, 0.5)
-        : pos.estimatedBaseMarketValue * baseShock;
-    }),
-    sim("credit_spread_widening_repricing", "信用利差走阔与风险溢价跳升（HY +220bp）", (pos) => {
-      if (pos.assetType === "bond") return pos.estimatedBaseMarketValue * -0.025;
-      const beta = Math.max(0.8, pos.beta ?? 1);
-      const baseShock = pos.assetType === "crypto" ? -0.24 : -0.14 * beta;
-      return pos.assetType === "option" && pos.optionDetails
-        ? optionShockPnl(pos, baseShock, 0.55, 0.45)
-        : pos.estimatedBaseMarketValue * baseShock;
-    }),
+    simulatePortfolioScenario(input, "yield_curve_inversion_recession"),
+    simulatePortfolioScenario(input, "credit_spread_widening_repricing"),
   ];
 }

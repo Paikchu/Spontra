@@ -2,6 +2,7 @@ import SwiftUI
 
 struct HomeAgentCardView: View {
     let card: UserAgentCardDTO
+    let onExpand: () -> Void
     let onPromptFollowUp: (String) -> Void
 
     var body: some View {
@@ -15,7 +16,7 @@ struct HomeAgentCardView: View {
         case .brokerageStatus(let broker):
             BrokerageStatusCardView(card: broker)
         case .macroSignal(let macroCard):
-            MacroSignalCardView(card: macroCard, onPromptFollowUp: onPromptFollowUp)
+            MacroSignalCardView(card: macroCard, onExpand: onExpand, onPromptFollowUp: onPromptFollowUp)
         }
     }
 }
@@ -444,12 +445,13 @@ private struct BrokerageStatusCardView: View {
 private struct MacroSignalCardView: View {
     @Environment(SpontraStore.self) private var store
     let card: MacroSignalCardDTO
+    let onExpand: () -> Void
     let onPromptFollowUp: (String) -> Void
 
     private var severityColor: Color {
         switch card.severity {
         case "high", "critical": DesignTokens.Colors.financialDown
-        case "medium", "watch": DesignTokens.Colors.financialShift
+        case "medium", "watch", "alert": DesignTokens.Colors.financialShift
         default: DesignTokens.Colors.techCyan
         }
     }
@@ -503,30 +505,27 @@ private struct MacroSignalCardView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            if !card.portfolioImpact.isEmpty {
-                Text("组合传导：\(card.portfolioImpact)")
-                    .font(.caption)
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
+            if !card.portfolioImpact.isEmpty || !card.affectedHoldings.isEmpty {
+                Divider()
+                if !card.portfolioImpact.isEmpty {
+                    analysisSection("对组合的影响", text: card.portfolioImpact)
+                }
+                ForEach(card.affectedHoldings.prefix(4)) { holding in
+                    holdingImpact(holding)
+                }
             }
 
-            if !card.affectedHoldings.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(Array(card.affectedHoldings.prefix(4))) { holding in
-                        HStack(alignment: .top, spacing: 6) {
-                            Text(holding.ticker)
-                                .font(.caption2.weight(.bold).monospacedDigit())
-                                .foregroundStyle(DesignTokens.Colors.techCyan)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(DesignTokens.Colors.techCyan.opacity(0.14), in: Capsule())
-                            Text(holding.note)
-                                .font(.caption2)
-                                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
+            if let report = card.companyAnalysis {
+                Divider()
+                analysisSection("逐家公司看影响", text: report.summary)
+                ForEach(report.companies) { company in
+                    MacroCompanyDisclosure(company: company, onExpand: onExpand)
                 }
+            }
+
+            if let next = card.valuationImpact, !next.isEmpty, next != card.portfolioImpact, next != card.whatItMeans {
+                Divider()
+                analysisSection("接下来看什么", text: next)
             }
 
             if !card.suggestedFollowUps.isEmpty {
@@ -552,7 +551,7 @@ private struct MacroSignalCardView: View {
             Button {
                 store.openBriefingTarget(card.target)
             } label: {
-                Text("查看宏观与利差详情")
+                Text("查看宏观数据")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .frame(maxWidth: .infinity)
@@ -563,10 +562,113 @@ private struct MacroSignalCardView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 0.75)
+        .cardSurface(lineWidth: 0.75)
+    }
+
+    private func analysisSection(_ title: String, text: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+            Text(text)
+                .font(.footnote.monospacedDigit())
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func holdingImpact(_ holding: MacroSignalCardHoldingImpactDTO) -> some View {
+        let contribution = holding.contributionPctPoints ?? 0
+        let color = contribution == 0 ? DesignTokens.Colors.techCyan
+            : (contribution > 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
+
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(holding.ticker)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(color)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(color.opacity(0.12), in: Capsule())
+                .fixedSize()
+            Text(holding.note)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct MacroCompanyDisclosure: View {
+    let company: MacroCompanyAnalysisDTO.Company
+    let onExpand: () -> Void
+    @State private var expanded = false
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $expanded) {
+            VStack(alignment: .leading, spacing: 12) {
+                paragraph("盈利", company.earnings)
+                paragraph("估值", company.valuation)
+                paragraph("投资逻辑", company.thesis)
+                paragraph("后续观察", company.watch)
+                if let evidence = company.evidence, !evidence.isEmpty {
+                    DisclosureGroup("查看原文") {
+                        Text(evidence)
+                            .font(.footnote)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 6)
+                    }
+                }
+                if let url = company.sourceLink {
+                    Link(destination: url) {
+                        Label(company.sourceLabel.isEmpty ? "打开来源" : company.sourceLabel, systemImage: "arrow.up.right.square")
+                    }
+                } else if !company.sourceLabel.isEmpty {
+                    Text(company.sourceLabel)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                }
+                DisclosureGroup("如何管理我的投资逻辑") {
+                    Text("在首页对话中发送以下指令，可替换买入理由。\n\n记录投资逻辑 \(company.ticker) 买入理由…\n查看投资逻辑 \(company.ticker)\n删除投资逻辑 \(company.ticker)")
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 6)
+                }
+            }
+            .font(.footnote)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, 8)
+        } label: {
+            HStack(spacing: 8) {
+                Text(company.ticker).font(.subheadline.bold())
+                if let weight = company.weightPct {
+                    Text("\(weight.formatted(.number.precision(.fractionLength(0...2))))%")
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                }
+                if company.status != "analyzed" {
+                    Text("资料不足")
+                        .font(.caption)
+                        .foregroundStyle(DesignTokens.Colors.financialShift)
+                }
+            }
+            .frame(minHeight: 36)
+        }
+        .tint(DesignTokens.Colors.techBlue)
+        .onChange(of: expanded) { _, _ in onExpand() }
+    }
+
+    @ViewBuilder
+    private func paragraph(_ title: String, _ body: String) -> some View {
+        if !body.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).fontWeight(.semibold)
+                Text(body)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .lineSpacing(3)
+                    .textSelection(.enabled)
+            }
         }
     }
 }

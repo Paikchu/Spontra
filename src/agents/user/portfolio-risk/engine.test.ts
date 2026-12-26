@@ -2,8 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { SnapTradeFetchedPortfolio } from "../../../foundation/brokerage/index.ts";
 import { normalizePersonalPortfolio } from "./engine.ts";
+import {
+  computePortfolioMacroStressTests,
+  computePortfolioStressAttribution,
+  computeStressTests,
+  type AttributedStressScenarioId,
+} from "./reader.ts";
 
-test("normalizePersonalPortfolio handles multi-currency accounts, option multipliers, cash equivalents, stale detection, and stress directions", () => {
+function normalizeMixedPortfolio() {
   const fetched: SnapTradeFetchedPortfolio = {
     retrievedAt: "2026-12-08T14:00:00.000Z",
     connections: [
@@ -154,12 +160,15 @@ test("normalizePersonalPortfolio handles multi-currency accounts, option multipl
     ],
   };
 
-  const result = normalizePersonalPortfolio({
+  return normalizePersonalPortfolio({
     fetched,
     baseCurrency: "USD",
     fxRatesToBase: { USD: 1, CAD: 0.7 },
   });
+}
 
+test("normalizePersonalPortfolio handles multi-currency accounts, option multipliers, cash equivalents, stale detection, and stress directions", () => {
+  const result = normalizeMixedPortfolio();
   assert.equal(result.accounts.length, 2);
   const acct1 = result.accounts[0]!;
   assert.equal(acct1.isStale, true);
@@ -193,6 +202,84 @@ test("normalizePersonalPortfolio handles multi-currency accounts, option multipl
   assert.equal(result.recentOrders[0]!.symbol, "NVDA");
   assert.equal(result.transactions.length, 1);
   assert.equal(result.transactionsTotalCount, 1);
+});
+
+test("stress attribution matches the portfolio scenarios and keeps separate equity, call and put legs", () => {
+  const snapshot = normalizeMixedPortfolio().snapshot!;
+  const original = structuredClone(snapshot);
+  const macro = computePortfolioMacroStressTests(snapshot);
+  assert.equal(snapshot.stressTests.length, 4);
+  assert.equal(macro.length, 2);
+  const cases: [AttributedStressScenarioId, number[]][] = [
+    ["market_pullback_15", [-1575, -1000, 843.75]],
+    ["rates_up_vol_spike", [-840, 120, 72]],
+    ["yield_curve_inversion_recession", [-2100, -1000, 1250]],
+    ["credit_spread_widening_repricing", [-1470, -1000, 787.5]],
+  ];
+  for (const [scenarioId, expectedLegs] of cases) {
+    const attribution = computePortfolioStressAttribution(snapshot, scenarioId);
+    assert.ok(attribution);
+    const scenario = [...snapshot.stressTests, ...macro].find((s) => s.scenarioId === scenarioId);
+    assert.deepEqual(attribution.result, scenario);
+    assert.deepEqual(attribution.positions.map((p) => p.position), snapshot.positions.filter((p) => !p.cashEquivalent));
+    assert.deepEqual(attribution.positions.map((p) => p.pnl), expectedLegs);
+    assert.equal(attribution.result.estimatedPnl, expectedLegs.reduce((sum, pnl) => sum + pnl, 0));
+  }
+  assert.deepEqual(snapshot, original);
+});
+
+test("equal long and short contracts offset when the option premium increases 12%", () => {
+  const snapshot = normalizeMixedPortfolio().snapshot!;
+  const long = snapshot.positions.find((p) => p.optionDetails?.optionType === "put")!;
+  assert.equal(long.quantity, 1);
+  const short = {
+    ...long,
+    positionId: "short-put",
+    quantity: -1,
+    marketValue: -long.marketValue,
+    estimatedBaseMarketValue: -long.estimatedBaseMarketValue,
+    optionDetails: { ...long.optionDetails!, notionalValue: -long.optionDetails!.notionalValue },
+  };
+  const hedged = { ...snapshot, margin: snapshot.margin!, positions: [long, short] };
+  const attribution = computePortfolioStressAttribution(hedged, "rates_up_vol_spike")!;
+  assert.deepEqual(attribution.positions.map((p) => p.pnl), [72, -72]);
+  assert.equal(attribution.result.estimatedPnl, 0);
+  assert.equal(attribution.result.estimatedDrawdownPct, 0);
+  assert.deepEqual(attribution.result, computeStressTests(hedged)[3]);
+});
+
+test("stress attribution reconciles fractional cents in base currency and ignores cash", () => {
+  const snapshot = normalizeMixedPortfolio().snapshot!;
+  const leg = { ...snapshot.positions[0]!, estimatedBaseMarketValue: 100.03, beta: null };
+  snapshot.positions = [leg, { ...leg, positionId: "second" }, { ...leg, positionId: "cash", assetType: "cash" }];
+  const baseline = computeStressTests({ ...snapshot, margin: snapshot.margin! });
+  const attribution = computePortfolioStressAttribution(snapshot, "market_pullback_15")!;
+  assert.deepEqual(attribution.result, baseline[0]);
+  assert.equal(attribution.positions.length, 2);
+  assert.equal(attribution.result.estimatedPnl, -30.01);
+  assert.equal(attribution.positions.reduce((sum, p) => sum + Math.round(p.pnl * 100), 0), -3001);
+
+  const withoutMargin = computePortfolioStressAttribution({ ...snapshot, margin: null }, "market_pullback_15")!;
+  assert.equal(withoutMargin.result.estimatedDrawdownPct, baseline[0]!.estimatedDrawdownPct);
+  assert.equal(withoutMargin.result.marginUtilizationAfterShock, null);
+});
+
+test("stress attribution skips unavailable inputs without changing empty dashboard scenarios", () => {
+  const snapshot = normalizeMixedPortfolio().snapshot!;
+  const cashOnly = snapshot.positions.filter((p) => p.cashEquivalent);
+  assert.equal(computePortfolioStressAttribution({ ...snapshot, status: "unavailable" }, "rates_up_vol_spike"), null);
+  assert.equal(computePortfolioStressAttribution({ ...snapshot, positions: cashOnly }, "rates_up_vol_spike"), null);
+  const invalidEquity = { ...snapshot, margin: { ...snapshot.margin!, equity: 0 } };
+  for (const input of [invalidEquity, { ...snapshot, margin: snapshot.margin!, positions: [] }]) {
+    assert.equal(computePortfolioStressAttribution(input, "credit_spread_widening_repricing"), null);
+    assert.equal(computeStressTests(input).length, 4);
+    assert.equal(computePortfolioMacroStressTests(input).length, 2);
+    for (const scenario of [...computeStressTests(input), ...computePortfolioMacroStressTests(input)]) {
+      assert.equal(scenario.estimatedPnl, 0);
+      assert.equal(scenario.estimatedDrawdownPct, 0);
+      assert.equal(scenario.marginUtilizationAfterShock, null);
+    }
+  }
 });
 
 test("normalizePersonalPortfolio falls back to non-null strings when order id, tx date/description, or account kind are missing", () => {
@@ -537,6 +624,17 @@ test("option positions support compact OCC symbols and signed buy/sell weights",
   assert.equal(nvda.marketValue, -1500);
   assert.equal(nvda.unrealizedPnl, -300);
   assert.ok(nvda.weightPct < 0);
+
+  const pullback = computePortfolioStressAttribution(snap, "market_pullback_15")!;
+  assert.deepEqual(Object.fromEntries(pullback.positions.map(({ position, pnl }) => [position.ticker, pnl])), {
+    ORCL: -3000, MSFT: 2000, NVDA: -3037.5,
+  });
+  const volatility = computePortfolioStressAttribution(snap, "rates_up_vol_spike")!;
+  assert.deepEqual(Object.fromEntries(volatility.positions.map(({ position, pnl }) => [position.ticker, pnl])), {
+    ORCL: 360, MSFT: -240, NVDA: -180,
+  });
+  assert.equal(volatility.result.estimatedPnl, -60);
+  assert.deepEqual(volatility.result, snap.stressTests[3]);
 });
 
 test("normalizes QQQ and DRAM ETFs across etf/other/stock instrument kinds with signed weights and daily P&L", () => {

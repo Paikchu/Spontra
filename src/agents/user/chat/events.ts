@@ -177,59 +177,53 @@ export async function dispatchMacroSignalEvents(
   },
 ): Promise<{ dispatched: number; triggered: number }> {
   if (!env.DB || (!env.USER_AGENTS && !input.resolveStub)) return { dispatched: 0, triggered: 0 };
-  const topSignals = input.signals.slice(0, 2);
-  if (!topSignals.length && !input.valuationPack) return { dispatched: 0, triggered: 0 };
-
-  const subscribers = await listSubscribers(env.DB, { limit: 50 });
-  if (!subscribers.length) return { dispatched: 0, triggered: 0 };
-  const watchlists = await loadWatchlistsByUser(
-    env.DB,
-    subscribers.map((s) => s.user_sub),
-  );
-
-  const events: UserProactiveEventInput[] = topSignals.length
-    ? topSignals.map((signal) => {
-        const dedup = buildMacroSignalDedupKeys(signal, input.asOf);
-        return {
-          kind: "macro_signal",
-          eventKey: dedup.eventKey,
-          snapshotId: input.snapshotId,
-          asOf: input.asOf,
-          signal,
-          yieldCurveAnalysis: input.yieldCurveAnalysis ?? null,
-          valuationPack: input.valuationPack ?? null,
-        };
-      })
-    : [
-        {
-          kind: "macro_sync",
-          eventKey: `macro-sync:${input.snapshotId}`,
-          snapshotId: input.snapshotId,
-          asOf: input.asOf,
-          valuationPack: input.valuationPack!,
-        },
-      ];
+  const [signal, ...relatedSignals] = input.signals;
+  if (!signal && !input.valuationPack) return { dispatched: 0, triggered: 0 };
+  const event: UserProactiveEventInput = signal ? {
+    kind: "macro_signal",
+    eventKey: buildMacroSignalDedupKeys(signal, input.asOf).eventKey,
+    snapshotId: input.snapshotId,
+    asOf: input.asOf,
+    signal,
+    relatedSignals,
+    yieldCurveAnalysis: input.yieldCurveAnalysis ?? null,
+    valuationPack: input.valuationPack ?? null,
+  } : {
+    kind: "macro_sync",
+    eventKey: `macro-sync:${input.snapshotId}`,
+    snapshotId: input.snapshotId,
+    asOf: input.asOf,
+    valuationPack: input.valuationPack!,
+  };
 
   let dispatched = 0;
   let triggered = 0;
-
+  let cursor = "";
   const lookupStub = input.resolveStub ?? ((userSub: string) => getUserAgentStub(env, userSub));
-  for (const event of events) {
+  // Deliver one complete snapshot per account. The same holdings and filing
+  // evidence can then be used across simultaneous macro changes.
+  for (;;) {
+    const subscribers = (await env.DB.prepare(
+      "SELECT user_sub, email, display_name, has_portfolio_access FROM user_agent_subscribers WHERE user_sub > ? ORDER BY user_sub LIMIT 50",
+    ).bind(cursor).all<SubscriberRow>()).results;
+    if (!subscribers.length) break;
+    const watchlists = await loadWatchlistsByUser(env.DB, subscribers.map((s) => s.user_sub));
     await runInBatches(subscribers, FANOUT_CONCURRENCY, async (sub) => {
       const stub = await lookupStub(sub.user_sub);
       if (!stub) return;
       dispatched++;
-      const hasPortfolio = Boolean(sub.has_portfolio_access) && assertPortfolioOwnerAccess(env, sub.email).allowed;
       const caller: UserAgentCallerContext = {
         userId: sub.user_sub,
         email: sub.email,
         displayName: sub.display_name,
         watchlist: watchlists.get(sub.user_sub) ?? [],
-        hasPortfolioAccess: hasPortfolio,
+        hasPortfolioAccess: Boolean(sub.has_portfolio_access) && assertPortfolioOwnerAccess(env, sub.email).allowed,
       };
       const res = await stub.ingestProactiveEvent(caller, event).catch(() => ({ accepted: false }));
       if (res.accepted) triggered++;
     });
+    if (subscribers.length < 50) break;
+    cursor = subscribers.at(-1)!.user_sub;
   }
 
   return { dispatched, triggered };

@@ -38,11 +38,12 @@ export async function resolveFxRatesToBase(
   currencies: Iterable<string>,
   baseCurrency: string,
   fetcher: typeof fetch = fetch,
-): Promise<Record<string, number>> {
+): Promise<{ fxRatesToBase: Record<string, number>; fxFallbackCurrencies: ReadonlySet<string> }> {
   const base = baseCurrency.trim().toUpperCase() || "USD";
   const unique = [...new Set([...currencies].map((c) => c.trim().toUpperCase()).filter((c) => c && c !== base))];
   const out: Record<string, number> = { [base]: 1 };
-  if (!unique.length) return out;
+  const fallback = new Set<string>();
+  const resolved = { fxRatesToBase: out, fxFallbackCurrencies: fallback };
 
   const useIsolateCache = fetcher === fetch;
   const nowMs = Date.now();
@@ -60,7 +61,7 @@ export async function resolveFxRatesToBase(
     pending.push(cur);
   }
 
-  if (!pending.length) return out;
+  if (!pending.length) return resolved;
 
   const baseUsdRate = FALLBACK_RATES_TO_USD[base] ?? 1;
   await Promise.all(
@@ -76,10 +77,11 @@ export async function resolveFxRatesToBase(
       }
       const curUsd = FALLBACK_RATES_TO_USD[cur] ?? 1;
       out[cur] = Math.round((curUsd / baseUsdRate) * 10000) / 10000;
+      fallback.add(cur);
     }),
   );
 
-  return out;
+  return resolved;
 }
 
 export type DailyQuoteSnapshot = {

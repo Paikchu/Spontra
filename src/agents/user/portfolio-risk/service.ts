@@ -167,7 +167,7 @@ async function fetchAndBuildCachedPayload(
 ): Promise<{ payload: PortfolioCachedPayload; payloadHash: string }> {
   const fetched = await fetchPersonalPortfolio(config, { sdk: options.sdk, now: options.now });
   const { currencies, tickers } = extractSymbolsAndCurrencies(fetched, BASE_CURRENCY);
-  const [fxRatesToBase, enrichments, dailyQuotes] = await Promise.all([
+  const [fx, enrichments, dailyQuotes] = await Promise.all([
     resolveFxRatesToBase(currencies, BASE_CURRENCY, options.fetcher),
     loadPortfolioTickerEnrichments(env.DB, tickers),
     resolvePortfolioDailyQuotes(tickers, options.fetcher, options.now),
@@ -176,7 +176,7 @@ async function fetchAndBuildCachedPayload(
   const normalized = normalizePersonalPortfolio({
     fetched,
     baseCurrency: BASE_CURRENCY,
-    fxRatesToBase,
+    ...fx,
     enrichments,
     dailyQuotes,
   });

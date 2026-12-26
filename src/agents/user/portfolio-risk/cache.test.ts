@@ -241,6 +241,7 @@ function createMockPortfolioDb(): {
 
 function createFakeSdk(options: {
   priceProvider?: () => string;
+  positionCurrency?: string;
   failAccounts?: boolean;
   emptyAccounts?: boolean;
   onCall?: () => void;
@@ -311,7 +312,7 @@ function createFakeSdk(options: {
                 units: "100",
                 price: priceProvider(),
                 cost_basis: "100",
-                currency: "USD",
+                currency: options.positionCurrency ?? "USD",
               },
             ],
             data_freshness: { as_of: "2026-12-10T08:00:00Z" },
@@ -331,6 +332,75 @@ function createFakeSdk(options: {
 const fakeFetcher: typeof fetch = async () =>
   new Response(JSON.stringify({ chart: { result: [] } }), { status: 200 });
 
+test("portfolio FX provenance survives cache reads and clears on valid quotes even at parity", async () => {
+  const { db, cacheRows } = createMockPortfolioDb();
+  const env = { DB: db, SNAPTRADE_CLIENT_ID: "cid", SNAPTRADE_CONSUMER_KEY: "ckey" };
+  const now = new Date("2026-12-10T10:00:00Z");
+  const sdk = createFakeSdk({ positionCurrency: "cad" });
+  const balances = sdk.accountInformation.getAccountBalancesV2;
+  sdk.accountInformation.getAccountBalancesV2 = async (params) => {
+    const result = await balances(params);
+    result.data.cash = [
+      { currency: "USD", amount: "10000" },
+      { currency: "CAD", amount: "100" },
+      { currency: "KRW", amount: "500" },
+      { currency: "EUR", amount: "200" },
+    ];
+    return result;
+  };
+  let recovered = false;
+  const fetcher: typeof fetch = async (url) => {
+    const pair = decodeURIComponent(String(url));
+    if (!recovered && pair.includes("CADUSD=X")) throw new Error("FX timeout");
+    if (!recovered && pair.includes("KRWUSD=X")) return new Response(null, { status: 503 });
+    const rate = pair.includes("CADUSD=X") ? 0.72 : 1;
+    return Response.json({ chart: { result: [{ timestamp: [1700000000], indicators: { quote: [{ close: [rate] }] } }] } });
+  };
+  const first = await readPortfolioDashboard(env, { sdk, fetcher, now });
+  assert.deepEqual(first.dashboard.snapshot?.fxFallbackCurrencies, ["CAD", "KRW"]);
+  assert.equal(first.dashboard.snapshot?.positions[0]?.fxRateToBase, 0.72);
+  assert.equal(first.dashboard.snapshot?.exposure.cashTotal, 10772);
+  recovered = true;
+  const cached = await readPortfolioDashboard(env, { sdk, fetcher, now });
+  assert.equal(cached.dashboard.cache?.source, "cache");
+  assert.deepEqual(cached.dashboard.snapshot?.fxFallbackCurrencies, ["CAD", "KRW"]);
+  const row = cacheRows.get(OWNER_PORTFOLIO_KEY)!;
+  const legacy = JSON.parse(row.payload_json);
+  delete legacy.snapshot.fxFallbackCurrencies;
+  row.payload_json = JSON.stringify(legacy);
+  const old = await readPortfolioDashboard(env, { sdk, fetcher, now });
+  assert.equal(old.dashboard.cache?.source, "cache");
+  assert.equal(old.dashboard.snapshot?.fxFallbackCurrencies, undefined);
+
+  const fresh = await readPortfolioDashboard(env, { sdk, fetcher, now, forceRefresh: true });
+  assert.deepEqual(fresh.dashboard.snapshot?.fxFallbackCurrencies, []);
+  assert.equal(fresh.dashboard.snapshot?.positions[0]?.fxRateToBase, 0.72);
+  assert.equal(fresh.dashboard.snapshot?.exposure.cashTotal, 10772);
+  assert.notEqual(fresh.etag, first.etag);
+});
+
+test("FX provenance includes unrequested account net value and margin currencies", async () => {
+  const env = { SNAPTRADE_CLIENT_ID: "cid", SNAPTRADE_CONSUMER_KEY: "ckey" };
+  const sdk = createFakeSdk();
+  const accounts = sdk.accountInformation.listAllUserAccounts;
+  sdk.accountInformation.listAllUserAccounts = async () => {
+    const result = await accounts();
+    Object.assign(result.data.results[0]!, { net_value: { amount: "32000", currency: "JPY" } });
+    return result;
+  };
+  const balances = sdk.accountInformation.getAccountBalancesV2;
+  sdk.accountInformation.getAccountBalancesV2 = async (params) => {
+    const result = await balances(params);
+    result.data.net_value = null as never;
+    result.data.margin = { loan_balances: [{ currency: "CHF", amount: "2000" }] };
+    return result;
+  };
+  const { dashboard } = await readPortfolioDashboard(env, { sdk, fetcher: fakeFetcher });
+  assert.deepEqual(dashboard.snapshot?.fxFallbackCurrencies, ["CHF", "JPY"]);
+  assert.equal(dashboard.snapshot?.exposure.netEquity, 32000);
+  assert.equal(dashboard.snapshot?.margin?.marginDebt, 2000);
+});
+
 test("cold miss populates D1 cache and subsequent reads within TTL hit cache with dynamic diagnosis merge", async () => {
   const { db } = createMockPortfolioDb();
   let sdkCalls = 0;
@@ -347,6 +417,7 @@ test("cold miss populates D1 cache and subsequent reads within TTL hit cache wit
   assert.equal(first.dashboard.cache?.source, "live");
   assert.equal(first.dashboard.cache?.stale, false);
   assert.equal(first.dashboard.snapshot?.positions[0]?.price, 150);
+  assert.deepEqual(first.dashboard.snapshot?.fxFallbackCurrencies, []);
 
   await savePortfolioDiagnosis(
     db,

@@ -159,6 +159,8 @@ export type PortfolioRiskSnapshot = {
   snapshotId: string;
   userId: string;
   baseCurrency: string;
+  /** Absent on legacy snapshots. An empty list means all applied conversions had a reference rate. */
+  fxFallbackCurrencies?: string[];
   asOf: string;
   status: "ready" | "unavailable" | "planned";
   positions: PortfolioPosition[];

@@ -24,6 +24,7 @@ import {
   adaptUserAgentStateForLegacyClient,
   adaptUserBriefingsForLegacyClient,
   buildMacroSignalDedupKeys,
+  buildMacroGuardrailDelivery,
   buildPersonalizedMacroSignalDelivery,
   formatCompactMacroSystemContext,
   selectPendingMacroSignalsForSync,
@@ -34,6 +35,7 @@ import {
   normalizeGuardrailInput,
   simulatePortfolioRebalance,
 } from "./simulator.ts";
+import { analyzeMacroPortfolio } from "./macro-portfolio.ts";
 import { buildUserAgentTools } from "./tools.ts";
 
 async function buildInvertedMacroFixture() {
@@ -243,6 +245,26 @@ function samplePortfolioSnapshot(): PortfolioRiskSnapshot {
   };
 }
 
+function dashboardFixture(): PortfolioDashboardResponse {
+  return {
+    schemaVersion: "user-portfolio-dashboard.v1",
+    configured: true,
+    retrievedAt: "2026-11-12T16:00:00Z",
+    baseCurrency: "USD",
+    fxNote: "",
+    partialFailures: [],
+    connections: [],
+    accounts: [],
+    snapshot: samplePortfolioSnapshot(),
+    recentOrders: [],
+    transactions: [],
+    transactionsTotalCount: 0,
+    diagnosis: null,
+    diagnosisHistory: [],
+    marketContext: { macroRegime: null, macroAsOf: "2026-11-12", liquidityRegime: null },
+  };
+}
+
 describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation inversion gate", () => {
   it("evaluates macro guardrails independently without portfolio guardrail evaluation clobbering them", async () => {
     const { pack } = await buildInvertedMacroFixture();
@@ -307,52 +329,35 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
     assert.equal(bondOnly[0]?.estimatedDrawdownPct, 6);
   });
 
-  it("personalizes MacroSignalCard and 3 Dots bubbles for both portfolio-connected and watchlist-only users", async () => {
+  it("shows portfolio drivers directly in the briefing and separates watchlists from holdings", async () => {
     const { evalRes, pack } = await buildInvertedMacroFixture();
     const ycSignal = evalRes.signals.find((s) => s.category === "yield_curve")!;
     assert.ok(ycSignal);
 
-    const snap = samplePortfolioSnapshot();
-    const dashboard: PortfolioDashboardResponse = {
-      schemaVersion: "user-portfolio-dashboard.v1",
-      configured: true,
-      retrievedAt: "2026-11-12T16:00:00Z",
-      baseCurrency: "USD",
-      fxNote: "",
-      partialFailures: [],
-      connections: [],
-      accounts: [],
-      snapshot: snap,
-      recentOrders: [],
-      transactions: [],
-      transactionsTotalCount: 0,
-      diagnosis: null,
-      diagnosisHistory: [],
-      marketContext: {
-        macroRegime: evalRes.regime,
-        macroAsOf: "2026-11-12",
-        liquidityRegime: evalRes.liquidityRegime,
-        yieldCurveInverted: true,
-        curveSlope10y2yBps: pack.discountAnchors.curveSlope10y2yBps,
-        curveSlope10y3mBps: pack.discountAnchors.curveSlope10y3mBps,
-      },
-    };
-
+    const dashboard = dashboardFixture();
     const delivered = buildPersonalizedMacroSignalDelivery({
       signal: ycSignal,
       yieldCurveAnalysis: evalRes.yieldCurveAnalysis,
       portfolioDashboard: dashboard,
+      hasPortfolioAccess: true,
       watchlist: ["ALPHA"],
     });
 
     assert.equal(delivered.card.kind, "macro_signal");
     assert.equal(delivered.card.target.kind, "macro_stage");
-    assert.equal(delivered.bubbles.length, 3);
-    assert.match(delivered.bubbles[0]!.text, /说明了什么/);
-    assert.match(delivered.bubbles[1]!.text, /现金占比 10%/);
-    assert.match(delivered.bubbles[2]!.text, /ALPHA.*已覆盖/);
-    assert.equal(delivered.card.affectedHoldings[0]?.ticker, "ALPHA");
-    assert.equal(delivered.card.affectedHoldings[0]?.stressDrawdownPct, null);
+    assert.equal(delivered.bubbles.length, 1);
+    assert.equal(delivered.bubbles[0]!.text, delivered.briefingSummary);
+    assert.match(delivered.briefingSummary, /压力测试.*-22.26%.*ALPHA.*-20.7 个百分点.*BOND.*0.6 个百分点/);
+    assert.match(delivered.card.portfolioImpact, /现金占比 10%/);
+    assert.match(delivered.card.portfolioImpact, /22,260/);
+    assert.match(delivered.card.portfolioImpact, /2026-11-12 16:00 UTC/);
+    assert.match(delivered.card.valuationImpact, /ALPHA.*失业率/);
+    assert.match(delivered.card.whatItMeans, /ALPHA.*60%.*-34.5%.*-20.7 个百分点/);
+    assert.deepEqual(delivered.card.affectedHoldings.map((h) => [h.ticker, h.stressDrawdownPct]), [
+      ["ALPHA", -34.5], ["UTIL", -10.8], ["BOND", 6],
+    ]);
+    assert.equal(delivered.card.affectedHoldings[0]?.gapToBasePct, 14.5);
+    assert.equal(delivered.card.affectedHoldings[1]?.gapToBasePct, null);
 
     const watchlistOnly = buildPersonalizedMacroSignalDelivery({
       signal: ycSignal,
@@ -360,8 +365,8 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
       portfolioDashboard: null,
       watchlist: ["ALPHA"],
     });
-    assert.equal(watchlistOnly.bubbles.length, 3);
-    assert.match(watchlistOnly.card.portfolioImpact, /未绑定实盘持仓/);
+    assert.equal(watchlistOnly.bubbles.length, 1);
+    assert.match(watchlistOnly.card.portfolioImpact, /未接入授权持仓.*自选股 ALPHA/);
     assert.equal(watchlistOnly.card.affectedHoldings.length, 0);
 
     const digest = formatCompactMacroSystemContext(
@@ -386,6 +391,103 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
     );
     assert.match(digest, /10Y-2Y -40bps/);
     assert.match(digest, /已倒挂 12 个交易日/);
+  });
+
+  it("selects the scenario from the trigger, including the direction of rate moves", () => {
+    const context = { portfolioDashboard: dashboardFixture(), hasPortfolioAccess: true };
+    const run = (category: Parameters<typeof analyzeMacroPortfolio>[0], direction?: "up" | "down") =>
+      analyzeMacroPortfolio(category, context, direction);
+    assert.match(run("real_rates", "up").brief, /再升 100.*-9%/);
+    assert.match(run("inflation").brief, /再升 100.*-9%/);
+    assert.match(run("real_rates", "down").brief, /急跌.*-22.26%/);
+    assert.doesNotMatch(run("real_rates", "down").portfolioImpact, /再升/);
+    assert.match(run("growth_labor").brief, /需求收缩.*-22.26%/);
+    assert.match(run("credit_stress").brief, /高收益债利差.*-15.09%/);
+    assert.match(run("liquidity").brief, /资金紧张.*-15.09%/);
+    assert.match(run("volatility_positioning").brief, /大盘回落.*-16.05%/);
+    assert.match(run("yield_curve").brief, /增长转弱.*-22.26%/);
+  });
+
+  it("ranks by net P&L across accounts and derivatives, includes small offsets and counts positions beyond the top four", () => {
+    const dashboard = dashboardFixture();
+    const snapshot = dashboard.snapshot!;
+    const [large, smaller, bond] = snapshot.positions;
+    const defensive = { ...large!, sector: "Utilities", beta: 0.75, estimatedBaseMarketValue: 30000 };
+    const volatile = { ...smaller!, sector: null, beta: 2, estimatedBaseMarketValue: 20000 };
+    snapshot.positions = [
+      defensive,
+      ...["ONE", "TWO", "THREE"].map((ticker) => ({ ...defensive, ticker, estimatedBaseMarketValue: 11000 })),
+      volatile,
+      { ...volatile, accountId: "second", estimatedBaseMarketValue: 2000 },
+      {
+        ...volatile, ticker: "contract", assetType: "option", estimatedBaseMarketValue: 1000,
+        optionDetails: { underlyingTicker: volatile.ticker, optionType: "put", notionalValue: -5000,
+          strikePrice: 50, expirationDate: "2027-03-19", multiplier: 100 },
+      },
+      { ...bond!, estimatedBaseMarketValue: 1000 },
+    ];
+    const result = analyzeMacroPortfolio("growth_labor", { portfolioDashboard: dashboard, hasPortfolioAccess: true });
+    assert.equal(result.affectedHoldings.length, 4);
+    assert.equal(result.affectedHoldings[0]?.ticker, volatile.ticker);
+    assert.equal(result.affectedHoldings[0]?.contributionPctPoints, -7.8);
+    assert.equal(result.affectedHoldings[0]?.stressDrawdownPct, null);
+    assert.match(result.affectedHoldings[0]!.note, /23%.*合并现货与买入看跌期权/);
+    assert.equal(result.affectedHoldings[3]?.ticker, bond!.ticker);
+    assert.match(result.brief, /-14.54%.*UTIL.*BOND/);
+    assert.match(result.portfolioImpact, /14,544.*[\s\S]*全部 6 个/);
+    assert.doesNotMatch(JSON.stringify(result), /BrokerX|second|Margin/);
+  });
+
+  it("never substitutes watchlists, errors, stale, incomplete or simulated accounts for an authorized live portfolio", () => {
+    const unavailable = (update: (dash: PortfolioDashboardResponse) => void, expected: RegExp, access = true) => {
+      const dashboard = dashboardFixture();
+      update(dashboard);
+      const result = analyzeMacroPortfolio("inflation", {
+        portfolioDashboard: dashboard, hasPortfolioAccess: access, watchlist: ["WATCH"],
+      });
+      assert.deepEqual(result.affectedHoldings, []);
+      assert.match(result.brief, expected);
+      assert.doesNotMatch(JSON.stringify(result), /ALPHA|UTIL|BOND|BrokerX|secret|组合净值变动/);
+    };
+    unavailable(() => {}, /自选股 WATCH/, false);
+    unavailable((d) => { d.snapshot = null; }, /不可用/);
+    unavailable((d) => { d.snapshot!.positions = []; }, /非现金/);
+    unavailable((d) => { d.snapshot!.margin!.equity = 0; }, /净值/);
+    unavailable((d) => { d.snapshot!.positions[0]!.price = null; }, /报价/);
+    unavailable((d) => { d.snapshot!.positions[0]!.currency = "KRW"; }, /汇率/);
+    unavailable((d) => { d.snapshot!.fxFallbackCurrencies = ["KRW"]; }, /汇率/);
+    unavailable((d) => { d.cache = { source: "stale-cache", stale: true, lastSyncError: "secret",
+      refreshing: true, syncedAt: null, expiresAt: null, ageSeconds: 900 }; }, /过期/);
+    unavailable((d) => { d.accounts = [{ isPaper: true } as PortfolioDashboardResponse["accounts"][number]]; }, /模拟/);
+    unavailable((d) => { d.partialFailures = [{ scope: "positions", accountId: null, accountName: null, message: "secret" }]; }, /不完整/);
+  });
+
+  it("adds grouped holdings analysis to personal guardrails, even without a public alert", async () => {
+    const { evalRes, pack } = await buildInvertedMacroFixture();
+    const rules = [
+      normalizeGuardrailInput({ kind: "macro_curve_10y_2y_below", threshold: 0 }, pack.asOf),
+      normalizeGuardrailInput({ kind: "macro_curve_10y_3m_below", threshold: 0 }, pack.asOf),
+      normalizeGuardrailInput({ kind: "macro_hy_oas_above", threshold: 400 }, pack.asOf),
+      normalizeGuardrailInput({ kind: "macro_real_10y_above", threshold: 2 }, pack.asOf),
+    ];
+    const breaches = evaluateMacroGuardrails(pack, rules).map((ev, i) => ({
+      detail: ev.detail, rule: { ...rules[i]!, lastObservedValue: ev.observedValue },
+    }));
+    const context = { portfolioDashboard: dashboardFixture(), hasPortfolioAccess: true };
+    const delivery = buildMacroGuardrailDelivery(breaches, { asOf: pack.asOf }, context);
+    assert.equal(delivery.cards.length, 3);
+    assert.equal(delivery.cards[0]!.metrics.length, 2);
+    assert.equal(delivery.cards[0]!.metrics[1]!.value, "-70bp");
+    assert.match(delivery.summary, /10Y-2Y.*压力测试.*ALPHA.*共触发 4/);
+    assert.match(delivery.cards[1]!.portfolioImpact, /高收益债/);
+    assert.match(delivery.cards[2]!.portfolioImpact, /利率再升/);
+    const combined = buildMacroGuardrailDelivery(breaches, pack, context, evalRes.signals);
+    assert.equal(combined.cards.length, 3);
+    assert.equal(combined.cards[0]!.signalId, "sig_yield_curve_inversion");
+    assert.equal(combined.cards[0]!.severity, "critical");
+    const early = buildMacroGuardrailDelivery(breaches, pack, context, [evalRes.signals[0]!]);
+    const credit = evalRes.signals.find((s) => s.category === "credit_stress")!;
+    assert.deepEqual(buildMacroSignalDedupKeys(early.cards[1]!, pack.asOf), buildMacroSignalDedupKeys(credit, pack.asOf));
   });
 
   it("includes yield_curve_inversion_recession first in simulatePortfolioRebalance when inverted", () => {
@@ -523,24 +625,8 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
 
     const emittedCards: UserAgentCard[] = [];
     const macroRule = normalizeGuardrailInput({ kind: "macro_curve_10y_2y_below", threshold: 0 }, "2026-11-12T00:00:00Z");
-    const snap = samplePortfolioSnapshot();
-    const mockDash: PortfolioDashboardResponse = {
-      schemaVersion: "user-portfolio-dashboard.v1",
-      configured: true,
-      retrievedAt: "2026-11-12T16:00:00Z",
-      baseCurrency: "USD",
-      fxNote: "",
-      partialFailures: [],
-      connections: [],
-      accounts: [],
-      snapshot: snap,
-      recentOrders: [],
-      transactions: [],
-      transactionsTotalCount: 0,
-      diagnosis: null,
-      diagnosisHistory: [],
-      marketContext: { macroRegime: evalRes.regime, macroAsOf: "2026-11-12", liquidityRegime: evalRes.liquidityRegime, yieldCurveInverted: true },
-    };
+    const mockDash = dashboardFixture();
+    mockDash.marketContext = { macroRegime: evalRes.regime, macroAsOf: "2026-11-12", liquidityRegime: evalRes.liquidityRegime, yieldCurveInverted: true };
 
     const tools = buildUserAgentTools({
       env: { DB: mockDb } as never,
@@ -685,7 +771,7 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
 
     const adapted = adaptUserAgentStateForLegacyClient(state);
     assert.equal(adapted.items[0]?.cards[0]?.kind, "report_link");
-    assert.equal(adapted.items[0]?.bubbles.length, 3);
+    assert.deepEqual(adapted.items[0]?.bubbles, delivered.bubbles);
     assert.equal(adapted.briefings[0]?.target.kind, "market_report");
     if (adapted.briefings[0]?.target.kind === "market_report") {
       assert.equal(adapted.briefings[0].target.researchKind, "macro");

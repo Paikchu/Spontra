@@ -120,10 +120,18 @@ extension SpontraStore {
         if SpontraAccount.isAgentPreview { return }
         #endif
         let generation = account.sessionGeneration
-        guard let history = try? await HomeUnread.history(containing: itemId, fetch: { afterSeq, beforeSeq, limit in
-            guard self.account.sessionGeneration == generation else { throw CancellationError() }
-            return try await self.account.fetchAgentState(afterSeq: afterSeq, beforeSeq: beforeSeq, limit: limit).items
-        }), !history.isEmpty, !Task.isCancelled, account.isSignedIn, generation == account.sessionGeneration else { return }
+        // Prefer the exact item. Servers predating this query may return their latest page instead.
+        let history: [UserThreadItemDTO]
+        if let match = try? await account.fetchThreadItem(id: itemId) {
+            history = [match]
+        } else {
+            guard !Task.isCancelled, generation == account.sessionGeneration else { return }
+            history = (try? await HomeUnread.history(containing: itemId, fetch: { afterSeq, beforeSeq, limit in
+                guard self.account.sessionGeneration == generation else { throw CancellationError() }
+                return try await self.account.fetchAgentState(afterSeq: afterSeq, beforeSeq: beforeSeq, limit: limit).items
+            })) ?? []
+        }
+        guard !history.isEmpty, !Task.isCancelled, account.isSignedIn, generation == account.sessionGeneration else { return }
         // 补历史不能覆盖较新的本地消息，也不能推进正常增量同步的游标。
         let existing = Set(agentItems.map(\.itemId))
         agentItems = HomeUnread.mergingItems(history.filter { !existing.contains($0.itemId) }, local: agentItems)

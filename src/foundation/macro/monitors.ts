@@ -563,6 +563,75 @@ const creditStressMonitor: MacroSignalMonitor = {
   },
 };
 
+function describeRateSignal(
+  nominalShockBps: number | null,
+  real10y: number | null,
+  severity: MacroSignalSeverity,
+  { realRate10yThresholdPct: realAlert, ust10y5dChangeBpsThreshold: moveAlert }: MacroHarnessConfig["anomalyTrigger"],
+) {
+  if (nominalShockBps !== null) {
+    const down = nominalShockBps < 0;
+    const size = Math.abs(nominalShockBps);
+    const highReal = real10y !== null && real10y >= realAlert;
+    const realNoteZh = highReal ? "实际利率处于高位，远期现金流仍面临折现压力。" : "";
+    const realNoteEn = highReal ? " The real yield is elevated, keeping pressure on distant cash flows." : "";
+    return {
+      titleZh: `10 年期美债名义收益率 5 日${down ? "下跌" : "上涨"} ${size} 个基点${highReal ? `，实际利率高达 ${formatPct(real10y)}` : ""}`,
+      titleEn: `10Y Treasury nominal yield ${down ? "fell" : "rose"} ${size} bp in five days${highReal ? `, real yield elevated at ${formatPct(real10y)}` : ""}`,
+      whatItMeansZh: (down
+        ? "名义收益率下行可能反映降息预期，也可能是资金买入美债避险。单凭这次回落，无法判断股市风险是否降低。"
+        : "名义收益率上行提高了企业融资和股票估值所参考的基准利率。") + realNoteZh,
+      whatItMeansEn: (down
+        ? "Lower yields may reflect expectations of rate cuts or a flight to safety. The decline alone does not establish that equity risk has fallen."
+        : "Rising nominal yields lift the benchmark used for corporate borrowing and equity valuation.") + realNoteEn,
+      portfolioImpactZh: down
+        ? "检查信用利差是否走阔、盈利预期是否下调。依赖再融资或需求周期的持仓可能仍承压。"
+        : "重点检查依赖远期利润的持仓，以及近期有大额债务到期、需要再融资的公司。",
+      portfolioImpactEn: down
+        ? "Check for wider credit spreads and earnings cuts. Refinancing-sensitive and cyclical holdings may still face pressure."
+        : "Review holdings that rely on distant profits or need to refinance substantial debt soon.",
+      valuationImpactZh: down
+        ? "其他条件不变时，无风险利率下降会提高未来现金流的现值。风险溢价上升或盈利下调可能抵消这一利好。"
+        : "其他条件不变时，无风险利率上升会降低未来现金流的现值。现金流越靠后，估值越敏感。",
+      valuationImpactEn: down
+        ? "All else equal, lower risk-free rates raise the present value of future cash flows. Higher risk premiums or weaker earnings can offset that benefit."
+        : "All else equal, higher risk-free rates reduce the present value of future cash flows. More distant cash flows are more sensitive.",
+      invalidationConditionZh: `10 年期美债名义收益率 5 日${down ? "跌幅" : "涨幅"}小于 ${moveAlert} 个基点。${highReal ? `实际利率低于 ${formatPct(realAlert)} 时，高位预警才解除。` : ""}`,
+      invalidationConditionEn: `The five-day ${down ? "drop" : "rise"} in the nominal 10Y yield narrows to less than ${moveAlert} bp.${highReal ? ` The real yield alert clears separately below ${formatPct(realAlert)}.` : ""}`,
+    };
+  }
+
+  if (severity !== "normal") {
+    const watch = severity === "watch";
+    const clearBelow = formatPct(watch ? realAlert - 0.25 : realAlert);
+    return {
+      titleZh: `10 年期美债实际利率${watch ? "接近预警线" : "处于高位"}（${formatPct(real10y)}）`,
+      titleEn: `10Y real yield ${watch ? "near the alert threshold" : "elevated"} at ${formatPct(real10y)}`,
+      whatItMeansZh: `实际利率${watch ? "接近" : "已达到或超过"} ${formatPct(realAlert)} 的预警线。投资者持有股票时放弃的实际无风险回报较高。`,
+      whatItMeansEn: `The real yield is ${watch ? "near" : "at or above"} the ${formatPct(realAlert)} threshold, increasing the opportunity cost of holding equities.`,
+      portfolioImpactZh: "检查哪些持仓的估值主要依赖多年后才能实现的利润。",
+      portfolioImpactEn: "Check which holdings rely heavily on profits expected many years from now.",
+      valuationImpactZh: "若实际折现率维持高位，越晚收到的现金流，现值受到的影响越大。",
+      valuationImpactEn: "Elevated real discount rates weigh more heavily on cash flows further in the future.",
+      invalidationConditionZh: `10 年期美债实际利率低于 ${clearBelow}。`,
+      invalidationConditionEn: `The 10Y real yield falls below ${clearBelow}.`,
+    };
+  }
+
+  return {
+    titleZh: "10 年期美债利率未触发预警",
+    titleEn: "No 10Y Treasury yield alert",
+    whatItMeansZh: "现有数据未触及实际利率或名义收益率变动的预警线。",
+    whatItMeansEn: "Available readings do not trigger a real yield or nominal yield change alert.",
+    portfolioImpactZh: "可继续跟踪持仓对利率变动的敏感度。",
+    portfolioImpactEn: "Continue monitoring the portfolio’s sensitivity to rates.",
+    valuationImpactZh: "可对照最新国债收益率检查估值中的无风险利率假设。",
+    valuationImpactEn: "Compare the valuation’s risk-free rate assumption with the latest Treasury yield.",
+    invalidationConditionZh: `实际利率达到 ${formatPct(realAlert)}，或名义收益率 5 日变动绝对值达到 ${moveAlert} 个基点。`,
+    invalidationConditionEn: `The real yield reaches ${formatPct(realAlert)} or the nominal yield moves at least ${moveAlert} bp in either direction over five days.`,
+  };
+}
+
 const realRateMonitor: MacroSignalMonitor = {
   monitorKey: "real_rate_pressure",
   category: "real_rates",
@@ -577,12 +646,15 @@ const realRateMonitor: MacroSignalMonitor = {
     const realAlert = ctx.harness.anomalyTrigger.realRate10yThresholdPct;
     const rateJumpBps = ctx.harness.anomalyTrigger.ust10y5dChangeBpsThreshold;
 
+    const nominalShockBps = d10y5dBps !== null && Math.abs(d10y5dBps) >= rateJumpBps ? d10y5dBps : null;
+    const nominal10yShock = nominalShockBps === null ? null : nominalShockBps < 0 ? "down" : "up";
+    const highReal = real10y !== null && real10y >= realAlert;
     let severity: MacroSignalSeverity = "normal";
     let portfolioStance: MacroSignal["portfolioStance"] = "neutral";
-    if ((real10y !== null && real10y >= realAlert + 0.35) || (d10y5dBps !== null && Math.abs(d10y5dBps) >= rateJumpBps + 15)) {
+    if ((real10y !== null && real10y >= realAlert + 0.35) || (nominalShockBps !== null && Math.abs(nominalShockBps) >= rateJumpBps + 15)) {
       severity = "critical";
-      portfolioStance = "defensive";
-    } else if ((real10y !== null && real10y >= realAlert) || (d10y5dBps !== null && Math.abs(d10y5dBps) >= rateJumpBps)) {
+      portfolioStance = nominal10yShock === "down" && !highReal ? "cautious" : "defensive";
+    } else if (highReal || nominalShockBps !== null) {
       severity = "alert";
       portfolioStance = "cautious";
     } else if (real10y !== null && real10y >= realAlert - 0.25) {
@@ -591,7 +663,10 @@ const realRateMonitor: MacroSignalMonitor = {
     }
 
     const signalId = "sig_real_rate_pressure";
-    const transition = computeTransition(signalId, severity, ctx.previousSummary);
+    const prior = ctx.previousSummary?.signals?.find((s) => s.signalId === signalId);
+    const priorShock = prior?.nominal10yShock;
+    const newShock = nominal10yShock && priorShock !== undefined && priorShock !== nominal10yShock;
+    const transition = computeTransition(signalId, severity, ctx.previousSummary, newShock ? "new" : null);
 
     return {
       signalId,
@@ -602,34 +677,11 @@ const realRateMonitor: MacroSignalMonitor = {
       active: severity !== "normal",
       transition,
       asOf: ctx.asOf,
-      titleZh: severity === "normal"
-        ? `实际利率与长端锚平稳（10Y TIPS ${formatPct(real10y)}）`
-        : `高实际利率 / 长端急变冲击（10Y 实际利率 ${formatPct(real10y)}${d10y5dBps !== null ? ` · 10Y 5D ${formatBps(d10y5dBps)}` : ""}）`,
-      titleEn: severity === "normal"
-        ? `Real Yields Anchored (10Y TIPS ${formatPct(real10y)})`
-        : `Real Rate / Duration Shock (10Y TIPS ${formatPct(real10y)})`,
+      nominal10yChangeBps: d10y5dBps,
+      nominal10yShock,
+      ...describeRateSignal(nominalShockBps, real10y, severity, ctx.harness.anomalyTrigger),
       summaryZh: `10Y 名义美债 ${formatPct(ust10y)}，10Y 实际利率 ${formatPct(real10y)}，5 日名义变动 ${formatBps(d10y5dBps)}。`,
       summaryEn: `10Y UST ${formatPct(ust10y)}, 10Y TIPS ${formatPct(real10y)}, 5d nominal shift ${formatBps(d10y5dBps)}.`,
-      whatItMeansZh: severity === "normal"
-        ? "扣除通胀预期后的 10Y 实际资金成本处于历史可承受区间，未对股权久期形成单边挤压。"
-        : "10Y 实际利率高企或长端剧烈波动意味着资本真实机会成本抬升，高估值长久期资产面临直接的折现率重定价压力。",
-      whatItMeansEn: severity === "normal"
-        ? "Real discount rates sit within a manageable range for equity duration."
-        : "Elevated real yields or sharp 10Y rate shocks raise the true opportunity cost of capital and compress long-duration multiples.",
-      portfolioImpactZh: severity === "normal"
-        ? "久期风险可控，持仓风格无需因利率单边再平衡。"
-        : "控制高远期倍数、长久期科技成长及高估值单票权重，适度向近期现金流兑现能力强的标的平衡。",
-      portfolioImpactEn: severity === "normal"
-        ? "Duration risk is contained; no forced rate-driven rotation required."
-        : "Moderate exposure to high-multiple long-duration growth stocks in favor of near-term FCF generators.",
-      valuationImpactZh: severity === "normal"
-        ? "无风险利率锚波动温和，DCF 折现率基准稳定。"
-        : "10Y 名义与实际利率抬升按 1:1 计入 WACC 无风险项，终值占比高（>70%）的成长公司每股合理价值下修弹性最大。",
-      valuationImpactEn: severity === "normal"
-        ? "Risk-free anchor remains stable for DCF discounting."
-        : "Higher 10Y yields flow 1:1 into WACC, hitting high-terminal-share growth companies hardest.",
-      invalidationConditionZh: `10Y 实际利率回落至 ${(realAlert - 0.35).toFixed(2)}% 以下且 10Y 美债 5 日波动收窄至 20bps 内。`,
-      invalidationConditionEn: `10Y TIPS real yield eases below ${(realAlert - 0.35).toFixed(2)}% with 5d 10Y volatility under 20bps.`,
       metrics: [
         { labelZh: "10Y 实际利率", labelEn: "10Y Real", value: formatPct(real10y), seriesId: "macro_us_tips_10y_real" },
         { labelZh: "10Y 名义", labelEn: "10Y UST", value: formatPct(ust10y), seriesId: "macro_us_ust_10y" },
@@ -997,6 +1049,8 @@ export function toMacroSignalSummary(signal: MacroSignal): MacroSignalSummary {
     pillar: signal.pillar,
     severity: signal.severity,
     transition: signal.transition,
+    ...(signal.nominal10yChangeBps !== undefined ? { nominal10yChangeBps: signal.nominal10yChangeBps } : {}),
+    ...(signal.nominal10yShock !== undefined ? { nominal10yShock: signal.nominal10yShock } : {}),
     titleZh: signal.titleZh,
     titleEn: signal.titleEn,
     summaryZh: signal.summaryZh,

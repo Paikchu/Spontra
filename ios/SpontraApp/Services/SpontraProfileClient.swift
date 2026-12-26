@@ -236,10 +236,13 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         session: ProfileSession,
         afterSeq: Int = 0,
         beforeSeq: Int? = nil,
-        limit: Int = 60
+        limit: Int = 60,
+        threadItemId: String? = nil
     ) async throws -> UserAgentStateResponseDTO {
         var items: [URLQueryItem] = [.init(name: "limit", value: String(limit))]
-        if let beforeSeq, beforeSeq > 0 {
+        if let threadItemId {
+            items.append(.init(name: "threadItemId", value: threadItemId))
+        } else if let beforeSeq, beforeSeq > 0 {
             items.append(.init(name: "beforeSeq", value: String(beforeSeq)))
         } else if afterSeq > 0 {
             items.append(.init(name: "afterSeq", value: String(afterSeq)))
@@ -250,6 +253,27 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
             queryItems: items,
             timeout: 25,
             decodeContext: "智能体状态数据"
+        )
+    }
+
+    func updateMacroPush(
+        session: ProfileSession,
+        installationId: String,
+        deviceToken: String?
+    ) async throws -> MacroPushReceipt {
+        var body = ["installationId": installationId]
+        if let deviceToken {
+            body["deviceToken"] = deviceToken
+            #if DEBUG
+            body["environment"] = "sandbox"
+            #else
+            body["environment"] = "production"
+            #endif
+        }
+        return try await authenticatedJSON(
+            session: session, method: deviceToken == nil ? "DELETE" : "PUT",
+            subpath: "agent/macro-push", body: body, timeout: 12,
+            decodeContext: "宏观通知设置"
         )
     }
 

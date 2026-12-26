@@ -12,10 +12,12 @@
 		0EE920720E56E40C26932840 /* HomeAgentCardsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A2D2C6D41492FA1E5E9CCF9 /* HomeAgentCardsView.swift */; };
 		0EF94E06A1BFB4412DBC5E8A /* MacroStageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0923A455A973906E048972E /* MacroStageView.swift */; };
 		0F7578167B2A4BD259A95E89 /* HomeBriefingSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71E83E92C159CF835C84F51B /* HomeBriefingSheetView.swift */; };
+		1131A2ADE1428B4D01AC691E /* MacroPushSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = E68E1C4FC74F601425F354F2 /* MacroPushSettings.swift */; };
 		1FDE083F698C0BB0BAEAA62E /* SpontraProfileClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD9E9B79F7D1A130AB65FEFF /* SpontraProfileClient.swift */; };
 		249794A912E1A50051FD0E7C /* WorkspaceSidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27BFBC2DF6066E658CE65189 /* WorkspaceSidebar.swift */; };
 		363848EAD231C041CBF05A72 /* AgentSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 450BA5098B1B08D287CC1E71 /* AgentSync.swift */; };
 		3F3A8EAEBB4B068DD4313473 /* SpontraStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B324D465E9B5D038AA4C9AF9 /* SpontraStore.swift */; };
+		41736D980217F26BD79B362D /* SpontraAppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68D478A1D01A3A48405C488E /* SpontraAppDelegate.swift */; };
 		4B243252287CECADE2B397BE /* HomeStageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A73C22A9AFB865461666003 /* HomeStageView.swift */; };
 		4DDA1CFBB7BB0F4AF540E9A8 /* TickerIconCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = C59052C3CFD818E8FBC0D766 /* TickerIconCache.swift */; };
 		55DAD4E43BC4726F3AC31D9A /* PortfolioStageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB501443025BFD193FC810FC /* PortfolioStageView.swift */; };
@@ -68,12 +70,14 @@
 		2F75288EFAB400190E9F6A4E /* DesignTokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignTokens.swift; sourceTree = "<group>"; };
 		41D1C49A38AC5A9BF5E8ED61 /* HomeMessageComposer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeMessageComposer.swift; sourceTree = "<group>"; };
 		450BA5098B1B08D287CC1E71 /* AgentSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSync.swift; sourceTree = "<group>"; };
+		471439AEF8A6F371289AC2DC /* SpontraApp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SpontraApp.entitlements; sourceTree = "<group>"; };
 		4F24B8423BE05BC47D504C86 /* SpontraApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpontraApp.swift; sourceTree = "<group>"; };
 		5555DD5EB3A145F2F77C2E24 /* HomeUnreadTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeUnreadTests.swift; sourceTree = "<group>"; };
 		64B92BE548CE28BA803779A6 /* SpontraAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpontraAccount.swift; sourceTree = "<group>"; };
 		66F432FF160B202479A389A3 /* AgentSendTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSendTests.swift; sourceTree = "<group>"; };
 		6778DC70B5AC053E31E3B185 /* HomeChatScroll.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeChatScroll.swift; sourceTree = "<group>"; };
 		69DBACB53311AA13B9D7A21F /* HomeChatTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeChatTimeline.swift; sourceTree = "<group>"; };
+		68D478A1D01A3A48405C488E /* SpontraAppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpontraAppDelegate.swift; sourceTree = "<group>"; };
 		6AD277583A89F9BE3719CE23 /* ValuationStageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ValuationStageView.swift; sourceTree = "<group>"; };
 		6D9DDBA6773F5A10B2B38C80 /* AccountProfileSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountProfileSheet.swift; sourceTree = "<group>"; };
 		700BE8AF578AF4F162D0E222 /* AgentSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSyncTests.swift; sourceTree = "<group>"; };
@@ -95,6 +99,7 @@
 		DB501443025BFD193FC810FC /* PortfolioStageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortfolioStageView.swift; sourceTree = "<group>"; };
 		DD9E9B79F7D1A130AB65FEFF /* SpontraProfileClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpontraProfileClient.swift; sourceTree = "<group>"; };
 		E0923A455A973906E048972E /* MacroStageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacroStageView.swift; sourceTree = "<group>"; };
+		E68E1C4FC74F601425F354F2 /* MacroPushSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacroPushSettings.swift; sourceTree = "<group>"; };
 		E84788A959C7B9D27359B79D /* MacroSeriesDetailSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacroSeriesDetailSheet.swift; sourceTree = "<group>"; };
 		EE7AB532EEB7C15CAEE8ED64 /* RootWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootWorkspaceView.swift; sourceTree = "<group>"; };
 		F21BEB92134741AC890029D2 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -173,6 +178,7 @@
 			isa = PBXGroup;
 			children = (
 				4F24B8423BE05BC47D504C86 /* SpontraApp.swift */,
+				68D478A1D01A3A48405C488E /* SpontraAppDelegate.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -189,6 +195,7 @@
 			isa = PBXGroup;
 			children = (
 				77B4853A08D18E4A89E1AA80 /* LocalDiskCache.swift */,
+				E68E1C4FC74F601425F354F2 /* MacroPushSettings.swift */,
 				098FFE39F19D63CDDC517EFB /* SpontraAPIClient.swift */,
 				DD9E9B79F7D1A130AB65FEFF /* SpontraProfileClient.swift */,
 				C59052C3CFD818E8FBC0D766 /* TickerIconCache.swift */,
@@ -211,6 +218,7 @@
 				B00EDCB3754DF9D33E2E605E /* Assets.xcassets */,
 				F21BEB92134741AC890029D2 /* Info.plist */,
 				75A1B601C4B6F11DA8896522 /* PrivacyInfo.xcprivacy */,
+				471439AEF8A6F371289AC2DC /* SpontraApp.entitlements */,
 				70480DE84B40C1A5B0F783CD /* App */,
 				8B0835F6BBA13C221F76346C /* DesignSystem */,
 				288C277597FEA379EFA06421 /* Models */,
@@ -325,6 +333,7 @@
 				EBBCFA2C4EE85722411A3E22 /* HomeMessageComposer.swift in Sources */,
 				4B243252287CECADE2B397BE /* HomeStageView.swift in Sources */,
 				F25D5416A26D737888DBCEB0 /* LocalDiskCache.swift in Sources */,
+				1131A2ADE1428B4D01AC691E /* MacroPushSettings.swift in Sources */,
 				C2DEBCD973545CF9039A4775 /* MacroSeriesDetailSheet.swift in Sources */,
 				0EF94E06A1BFB4412DBC5E8A /* MacroStageView.swift in Sources */,
 				E4BAE9B7309FDBCC73A09430 /* PortfolioModels.swift in Sources */,
@@ -335,6 +344,7 @@
 				B996D6DFA8BCABFE9738CB3B /* SpontraAPIModels.swift in Sources */,
 				C811E108A721259F2339E965 /* SpontraAccount.swift in Sources */,
 				064680B55C68590F6760173C /* SpontraApp.swift in Sources */,
+				41736D980217F26BD79B362D /* SpontraAppDelegate.swift in Sources */,
 				1FDE083F698C0BB0BAEAA62E /* SpontraProfileClient.swift in Sources */,
 				94F5202F15767FE9FDCF4147 /* SpontraStore+Agent.swift in Sources */,
 				569106271EED21734941BEED /* SpontraStore+Company.swift in Sources */,
@@ -436,6 +446,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = SpontraApp/SpontraApp.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
@@ -468,6 +479,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = SpontraApp/SpontraApp.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;

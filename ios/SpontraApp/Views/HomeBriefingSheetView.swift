@@ -159,7 +159,7 @@ struct HomeBriefingSheetView: View {
                             Text(item.summary)
                                 .font(.footnote)
                                 .foregroundStyle(DesignTokens.Colors.textSecondary)
-                                .lineLimit(unavailable ? nil : 2)
+                                .lineLimit(unavailable || item.isRiskBriefing ? nil : 2)
                                 .multilineTextAlignment(.leading)
                             if unavailable {
                                 Text("暂时无法定位到原消息")
@@ -191,6 +191,11 @@ struct HomeBriefingSheetView: View {
 
     private var guardrailsList: some View {
         List {
+            Section {
+                MacroPushControls()
+            }
+            .listRowBackground(DesignTokens.Colors.card)
+
             if !store.agentHasPortfolioAccess {
                 Section {
                     Text("当前账号尚未接入只读持仓连接，仅可添加和监控宏观预警红线；接入持仓后可配置单票与仓位红线。")

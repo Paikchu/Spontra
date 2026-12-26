@@ -11,6 +11,10 @@ targets:
     platform: iOS
     sources:
       - path: SpontraApp
+    entitlements:
+      path: SpontraApp/SpontraApp.entitlements
+      properties:
+        aps-environment: development
     info:
       path: SpontraApp/Info.plist
       properties:
@@ -28,6 +32,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         DEVELOPMENT_TEAM: QNQR296DT7
         CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: SpontraApp/SpontraApp.entitlements
         CODE_SIGN_IDENTITY: "Apple Development"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO

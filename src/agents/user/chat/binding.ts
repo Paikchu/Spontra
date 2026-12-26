@@ -10,6 +10,7 @@ import type {
   UserRiskGuardrailInput,
 } from "./contract.ts";
 import type { UserAgentCallerContext } from "./durable-agent.ts";
+import type { OwnerTestAction, runOwnerTest } from "./macro-owner-test.ts";
 
 export type UserAgentNamespace = {
   idFromName(name: string): unknown;
@@ -17,6 +18,7 @@ export type UserAgentNamespace = {
 };
 
 export type UserAgentRpcStub = {
+  macroOwnerTest(action: OwnerTestAction): ReturnType<typeof runOwnerTest>;
   fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
   readState(
     caller: UserAgentCallerContext,

@@ -187,11 +187,9 @@ struct HomeStageView<Header: View>: View {
     @ViewBuilder
     private func unreadShortcut(isLoading: Bool) -> some View {
         let count = store.unreadAgentBriefings.count { $0.conversationItemId != nil }
-        if count > 0 {
-            UnreadMessageButton(count: count, isLoading: isLoading) {
-                guard jump == nil,
-                      let latest = HomeUnread.latest(in: store.agentBriefings, items: store.agentItems),
-                      let itemId = latest.conversationItemId else { return }
+        if count > 0, let latest = HomeUnread.latest(in: store.agentBriefings, items: store.agentItems) {
+            UnreadMessageButton(count: count, isLoading: isLoading, risk: latest.isRiskBriefing ? latest : nil) {
+                guard jump == nil, let itemId = latest.conversationItemId else { return }
                 beginJump(to: itemId, briefingId: latest.id)
             }
             .disabled(jump != nil)
@@ -228,10 +226,9 @@ struct HomeStageView<Header: View>: View {
         guard jump == request else { return }
         guard !unrelatedWelcome(request) else { return showBriefingsIfUnavailable(request) }
         cancelJump()
-        guard let id = request.briefingId,
-              let briefing = store.unreadAgentBriefings.first(where: {
-                  $0.id == id && $0.conversationItemId == request.itemId
-              }) else { return }
+        guard let briefing = store.unreadAgentBriefings.first(where: {
+            $0.conversationItemId == request.itemId && (request.briefingId == nil || $0.id == request.briefingId)
+        }) else { return }
         store.markBriefingRead(briefing)
     }
 
@@ -304,7 +301,7 @@ struct HomeStageView<Header: View>: View {
             .homeTopBar {
                 VStack(spacing: 0) {
                     header
-                    unreadShortcut(isLoading: jump?.briefingId != nil && targetRow == nil)
+                    unreadShortcut(isLoading: jump != nil && targetRow == nil)
                 }
             }
             .scrollDismissesKeyboard(.interactively)
@@ -417,7 +414,7 @@ struct HomeStageView<Header: View>: View {
         case .agentMessage(_, let paragraphs):
             ChatAgentMessageBubble(paragraphs: paragraphs, highlighted: highlighted)
         case .agentCard(_, let card, let isLive):
-            HomeAgentCardView(card: card) { followUp in
+            HomeAgentCardView(card: card, onExpand: scrolling.pause) { followUp in
                 if store.sendAgentMessage(text: followUp) { resumeConversation() }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -498,6 +495,7 @@ private extension View {
 private struct UnreadMessageButton: View {
     let count: Int
     let isLoading: Bool
+    let risk: UserBriefingItemDTO?
     let action: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -518,22 +516,31 @@ private struct UnreadMessageButton: View {
                     }
                 }
                 .frame(width: 17, height: 17)
-                Text("跳到最新未读消息")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    .lineLimit(1)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(risk?.title ?? "跳到最新未读消息")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                        .lineLimit(1)
+                    if let risk {
+                        Text(risk.summary)
+                            .font(.caption)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                    }
+                }
             }
             .padding(.leading, 10)
             .padding(.trailing, 12)
             .padding(.vertical, 6)
-            .liquidGlass(Capsule())
+            .liquidGlass(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .padding(.horizontal, 12)
             .frame(minHeight: 44)
-            .contentShape(Capsule())
+            .contentShape(RoundedRectangle(cornerRadius: 18))
         }
         .buttonStyle(LiquidGlassPressStyle())
         .accessibilityLabel("跳到最新未读消息")
-        .accessibilityValue("\(count) 条未读")
+        .accessibilityValue(["\(count) 条未读", risk?.title, risk?.summary].compactMap { $0 }.joined(separator: "，"))
         .scaleEffect(appeared || reduceMotion ? 1 : 0.72)
         .offset(y: appeared || reduceMotion ? 0 : 10)
         .opacity(appeared ? 1 : 0)

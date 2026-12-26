@@ -17,6 +17,7 @@ import {
   evaluateMacroSignalMonitors,
   hydrateMacroSignalsFromSnapshot,
   selectNotableMacroSignals,
+  toMacroSignalSummary,
   type MacroSignalMonitor,
 } from "./monitors.ts";
 import { parseNyFedPrimaryDealerPoints } from "./providers/nyfed.ts";
@@ -84,6 +85,107 @@ function buildRowsFromPoints(pointsBySeriesId: Map<string, ProviderPoint[]>): Ma
     };
   });
 }
+
+function rateSignal(changeBps: number | null, realYield: number | null, harness = defaultMacroHarnessConfig(), previousSummary?: MacroSnapshotSummary) {
+  const pts = new Map<string, ProviderPoint[]>();
+  if (changeBps !== null) {
+    pts.set("macro_us_ust_10y", [
+      { date: "2026-10-01", value: 4.25 },
+      { date: "2026-10-06", value: 4.25 + changeBps / 100 },
+    ]);
+  }
+  if (realYield !== null) pts.set("macro_us_tips_10y_real", [{ date: "2026-10-06", value: realYield }]);
+  const rows = buildRowsFromPoints(pts);
+  const result = evaluateMacroRegimeAndAnomalies(rows, pts, harness, { asOf: "2026-10-06", previousSummary });
+  const signal = result.signals.find((s) => s.category === "real_rates");
+  assert.ok(signal);
+  return signal;
+}
+
+describe("10Y nominal yield moves and real yield levels", () => {
+  it("treats a large reversal as a fresh event even within the same severity", () => {
+    const prior = { signals: [rateSignal(45, 1.8)] } as MacroSnapshotSummary;
+    assert.equal(rateSignal(-45, 1.8, undefined, prior).transition, "new");
+    assert.equal(rateSignal(46, 1.8, undefined, prior).transition, "persisting");
+  });
+
+  it("preserves the signed move before display rounding, including sub-threshold changes and missing values", () => {
+    for (const [change, shock] of [[-50.4, "down"], [-10, null], [0, null], [35.2, "up"], [null, null]] as const) {
+      const signal = rateSignal(change, 2.4);
+      assert.equal(signal.nominal10yChangeBps, change);
+      assert.equal(signal.nominal10yShock, shock);
+      assert.equal(toMacroSignalSummary(signal).nominal10yChangeBps, change);
+      assert.equal(toMacroSignalSummary(signal).nominal10yShock, shock);
+    }
+  });
+
+  it("keeps the same alert boundaries for both directions but explains opposite discount effects", () => {
+    for (const direction of [-1, 1]) {
+      assert.equal(rateSignal(direction * 34, 1.8).severity, "normal");
+      assert.equal(rateSignal(direction * 35, 1.8).severity, "alert");
+      assert.equal(rateSignal(direction * 49, 1.8).severity, "alert");
+      assert.equal(rateSignal(direction * 50, 1.8).severity, "critical");
+    }
+    const down = rateSignal(-50, 1.8);
+    assert.match(down.titleZh, /名义收益率.*下跌 50/);
+    assert.match(down.titleEn, /nominal yield fell 50/i);
+    assert.match(down.whatItMeansZh, /降息预期.*避险/);
+    assert.match(down.whatItMeansEn, /rate cuts.*safety/i);
+    assert.match(down.portfolioImpactZh, /信用利差/);
+    assert.match(down.valuationImpactZh, /提高.*现值.*抵消/);
+    assert.match(down.valuationImpactEn, /raise.*present value.*offset/i);
+    assert.equal(down.portfolioStance, "cautious");
+    assert.equal(down.metrics[2]?.value, "-50bps");
+
+    const up = rateSignal(50, 1.8);
+    assert.match(up.titleZh, /名义收益率.*上涨 50/);
+    assert.match(up.titleEn, /nominal yield rose 50/i);
+    assert.match(up.valuationImpactZh, /降低.*现值/);
+    assert.match(up.valuationImpactEn, /reduce.*present value/i);
+    assert.equal(up.portfolioStance, "defensive");
+    assert.equal(up.metrics[2]?.value, "+50bps");
+    assert.equal(down.signalId, up.signalId);
+    assert.notEqual(down.invalidationConditionZh, up.invalidationConditionZh);
+    assert.notEqual(down.invalidationConditionEn, up.invalidationConditionEn);
+  });
+
+  it("distinguishes a simultaneous high real yield from a nominal move and honors configured thresholds", () => {
+    const harness = defaultMacroHarnessConfig();
+    harness.anomalyTrigger.realRate10yThresholdPct = 2.4;
+    harness.anomalyTrigger.ust10y5dChangeBpsThreshold = 45;
+    for (const direction of [-1, 1]) {
+      const both = rateSignal(direction * 45, 2.4, harness);
+      assert.equal(both.severity, "alert");
+      assert.equal(both.nominal10yShock, direction === -1 ? "down" : "up");
+      assert.match(both.titleZh, /45.*实际利率.*2\.40%/);
+      assert.match(both.titleEn, /45.*real yield.*2\.40%/i);
+      assert.match(both.whatItMeansZh, /实际利率.*高位/);
+      assert.match(both.whatItMeansEn, /real yield.*elevated/i);
+      assert.match(both.invalidationConditionZh, /45.*2\.40%/);
+      assert.match(both.invalidationConditionEn, /45.*2\.40%/);
+      assert.equal(rateSignal(direction * 44, 2.1, harness).severity, "normal");
+      assert.equal(rateSignal(direction * 44, 2.4, harness).nominal10yShock, null);
+    }
+    const high = rateSignal(-10, 2.4, harness);
+    assert.match(high.titleZh, /实际利率.*2\.40%/);
+    assert.doesNotMatch(high.titleZh, /名义收益率/);
+    assert.match(high.invalidationConditionZh, /2\.40%/);
+  });
+
+  it("does not infer high real yields or a nominal shock from an unavailable series", () => {
+    const nominalOnly = rateSignal(-40, null);
+    assert.equal(nominalOnly.severity, "alert");
+    assert.match(nominalOnly.titleZh, /下跌 40/);
+    assert.doesNotMatch(nominalOnly.titleZh, /实际利率/);
+    assert.doesNotMatch(nominalOnly.whatItMeansZh, /高位/);
+    const realOnly = rateSignal(null, 2.6);
+    assert.equal(realOnly.severity, "critical");
+    assert.match(realOnly.titleZh, /实际利率.*2\.60%/);
+    assert.doesNotMatch(realOnly.titleZh, /名义收益率/);
+    assert.doesNotMatch(realOnly.invalidationConditionZh, /5 日/);
+    assert.equal(rateSignal(null, 2).severity, "watch");
+  });
+});
 
 describe("macro multi-signal monitor engine & yield curve inversion", () => {
   it("classifies a normal steep Treasury curve cleanly without false inversion alerts", async () => {

@@ -25,7 +25,15 @@ type R2BucketLike = {
   delete(keys: string[]): Promise<unknown>;
 };
 
-export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & {
+export type MacroPushEnv = {
+  APNS_TEAM_ID?: string;
+  APNS_KEY_ID?: string;
+  APNS_PRIVATE_KEY?: string;
+  APNS_SANDBOX_KEY_ID?: string;
+  APNS_SANDBOX_PRIVATE_KEY?: string;
+};
+
+export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & MacroPushEnv & {
   ASSETS?: { fetch(request: Request): Promise<Response> };
   PUBLIC_READ_LIMIT?: { limit(options: { key: string }): Promise<{ success: boolean }> };
   ACCESS_TEAM_DOMAIN?: string;

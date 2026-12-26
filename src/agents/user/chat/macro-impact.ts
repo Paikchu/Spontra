@@ -1,17 +1,15 @@
 import {
   hydrateMacroSignalsFromSnapshot,
   type MacroSignal,
+  type MacroSignalCategory,
   type MacroSnapshotSummary,
   type MacroValuationPack,
   type MacroYieldCurveAnalysis,
 } from "../../../foundation/macro/index.ts";
-import {
-  computePortfolioMacroStressTests,
-  type PortfolioDashboardResponse,
-} from "../portfolio-risk/index.ts";
+import { analyzeMacroPortfolio, type MacroPortfolioContext } from "./macro-portfolio.ts";
 import type {
   MacroSignalCard,
-  MacroSignalCardHoldingImpact,
+  UserRiskGuardrail,
   ReportLinkCard,
   UserAgentBubble,
   UserAgentCard,
@@ -21,19 +19,6 @@ import type {
   UserBriefingSeverity,
   UserBriefingTarget,
 } from "./contract.ts";
-
-function round1(value: number): number {
-  return Math.round(value * 10) / 10;
-}
-
-function formatMoneyCompact(amount: number, currency = "USD"): string {
-  const abs = Math.abs(amount);
-  const sign = amount < 0 ? "-" : "";
-  const prefix = currency === "USD" ? "$" : `${currency} `;
-  if (abs >= 1_000_000) return `${sign}${prefix}${(abs / 1_000_000).toFixed(2)}M`;
-  if (abs >= 1_000) return `${sign}${prefix}${(abs / 1_000).toFixed(1)}k`;
-  return `${sign}${prefix}${Math.round(abs)}`;
-}
 
 function focusTabForCategory(category: MacroSignal["category"]): string {
   switch (category) {
@@ -52,19 +37,19 @@ function focusTabForCategory(category: MacroSignal["category"]): string {
   }
 }
 
-function badgeForSignal(signal: MacroSignal): string {
+function badgeForSignal(signal: Pick<MacroSignal, "severity" | "category">): string {
   const prefix = signal.severity === "critical" ? "高危预警" : signal.severity === "alert" ? "宏观预警" : "宏观观察";
   switch (signal.category) {
     case "yield_curve":
-      return `美债倒挂 · ${prefix}`;
+      return `美债曲线 · ${prefix}`;
     case "credit_stress":
       return `信用利差 · ${prefix}`;
     case "real_rates":
-      return `实际利率 · ${prefix}`;
+      return `美债利率 · ${prefix}`;
     case "liquidity":
       return `美元流动性 · ${prefix}`;
     case "inflation":
-      return `通胀体制 · ${prefix}`;
+      return `通胀 · ${prefix}`;
     case "growth_labor":
       return `就业与增长 · ${prefix}`;
     case "volatility_positioning":
@@ -80,163 +65,111 @@ export type PersonalizedMacroDelivery = {
   severity: UserBriefingSeverity;
 };
 
-export function buildPersonalizedMacroSignalDelivery(input: {
-  signal: MacroSignal;
-  yieldCurveAnalysis?: MacroYieldCurveAnalysis | null;
-  portfolioDashboard?: PortfolioDashboardResponse | null;
-  watchlist?: readonly string[];
-}): PersonalizedMacroDelivery {
-  const { signal, portfolioDashboard } = input;
-  const snapshot = portfolioDashboard?.snapshot ?? null;
-  const baseCurrency = portfolioDashboard?.baseCurrency ?? snapshot?.baseCurrency ?? "USD";
-  const hasHoldings = Boolean(snapshot && snapshot.positions.length > 0 && snapshot.exposure.netEquity > 0);
+type MacroCardInput = Pick<MacroSignal,
+  "signalId" | "category" | "severity" | "transition" | "titleZh" | "asOf" | "metrics" | "nominal10yShock"
+>;
 
-  let portfolioImpact = signal.portfolioImpactZh;
-  if (hasHoldings && snapshot) {
-    const exp = snapshot.exposure;
-    const margin = snapshot.margin;
-    const macroStressList = portfolioDashboard?.marketContext.macroStressTests?.length
-      ? portfolioDashboard.marketContext.macroStressTests
-      : computePortfolioMacroStressTests({
-          positions: snapshot.positions,
-          exposure: exp,
-          margin,
-          marketContext: portfolioDashboard?.marketContext ?? null,
-        });
-    const recessionStress = macroStressList.find((s) => s.scenarioId === "yield_curve_inversion_recession")
-      ?? macroStressList[0]
-      ?? null;
-    const creditStress = macroStressList.find((s) => s.scenarioId === "credit_spread_widening_repricing") ?? null;
-    const primaryStress =
-      signal.category === "credit_stress" || signal.category === "liquidity"
-        ? (creditStress ?? recessionStress)
-        : (recessionStress ?? creditStress);
-
-    const topHolding = exp.underlyingExposures[0] ?? null;
-    const leverageNote =
-      margin && margin.leverageRatio > 1.05
-        ? `杠杆率约 ${margin.leverageRatio.toFixed(2)}x（保证金状态 ${margin.status === "healthy" ? "健康" : margin.status === "watch" ? "关注" : "警戒"}）`
-        : "无明显融资杠杆";
-    const stressClause = primaryStress
-      ? `在「${primaryStress.label}」情景下组合预计回撤 ${round1(primaryStress.estimatedDrawdownPct)}%（约 ${formatMoneyCompact(primaryStress.estimatedPnl, baseCurrency)}）${primaryStress.marginUtilizationAfterShock !== null ? `，冲击后保证金占用约 ${round1(primaryStress.marginUtilizationAfterShock)}%` : ""}。`
-      : "";
-    const concentrationClause = topHolding
-      ? `最大底层持仓为 ${topHolding.ticker}（权重 ${round1(topHolding.weightPct)}%），`
-      : "";
-
-    portfolioImpact = `结合你当前实盘组合：现金占比 ${round1(exp.cashWeightPct)}%，${concentrationClause}${leverageNote}。${stressClause}${signal.portfolioImpactZh}`;
-  } else if (input.watchlist?.length) {
-    portfolioImpact = `当前账号未绑定实盘持仓（自选股 ${input.watchlist.slice(0, 5).join("、")}）。${signal.portfolioImpactZh}`;
-  }
-
-  const researchLinkByTicker = new Map<string, { pricePosition: "below" | "within" | "above" | null; gapToBasePct: number | null }>();
-  if (snapshot) {
-    for (const p of snapshot.positions) {
-      if (p.researchLink?.covered && !researchLinkByTicker.has(p.ticker.toUpperCase())) {
-        researchLinkByTicker.set(p.ticker.toUpperCase(), {
-          pricePosition: p.researchLink.pricePosition,
-          gapToBasePct: p.researchLink.gapToBasePct,
-        });
-      }
-    }
-  }
-
-  const affectedHoldings: MacroSignalCardHoldingImpact[] = [];
-  if (snapshot) {
-    for (const u of snapshot.exposure.underlyingExposures.slice(0, 4)) {
-      const link = researchLinkByTicker.get(u.ticker.toUpperCase());
-      if (!link) continue;
-      affectedHoldings.push({
-        ticker: u.ticker.toUpperCase(),
-        weightPct: round1(u.weightPct),
-        pricePosition: link.pricePosition,
-        gapToBasePct: link.gapToBasePct,
-        stressDrawdownPct: null,
-        note: `持仓 ${round1(u.weightPct)}% · 已覆盖`,
-      });
-    }
-  }
-
-  affectedHoldings.sort((a, b) => (b.weightPct ?? -1) - (a.weightPct ?? -1));
-  const topAffected = affectedHoldings.slice(0, 4);
-
-  let valuationImpact = signal.valuationImpactZh;
-  if (topAffected.length > 0) {
-    const tickerLines = topAffected.map((h) => `${h.ticker}（${h.note}）`).join("；");
-    valuationImpact = `针对你持仓/关注的已覆盖公司：${tickerLines}。${signal.valuationImpactZh}`;
-  }
-
-  const target = {
-    kind: "macro_stage" as const,
-    focusTab: focusTabForCategory(signal.category),
-    seriesId: null,
-    signalId: signal.signalId,
-  };
-
-  const suggestedFollowUps = hasHoldings
-    ? [
-        signal.category === "yield_curve"
-          ? "按当前国债收益率倒挂情景，推演减仓高弹性头寸 15% 的风险变化"
-          : `按「${signal.titleZh}」推演降低组合波动的调仓方案`,
-        `拆解${topAffected[0] ? ` ${topAffected[0].ticker} 等` : ""}重仓股的 DCF 估值受此宏观信号影响有多大`,
-        signal.category === "yield_curve"
-          ? "帮我设置 10Y-2Y 利差与组合现金比例风控红线"
-          : "帮我检查并补充对应的宏观与仓位风控红线",
-      ]
-    : [
-        `结合我的自选股拆解「${signal.titleZh}」对公司估值 WACC 和盈利的影响`,
-        "帮我设置美债 10Y-2Y 倒挂或高收益利差宏观风控红线",
-        "展开讲讲历史上类似宏观信号出现后 6–12 个月的资产表现",
-      ];
-
+function buildMacroCard(signal: MacroCardInput, context: MacroPortfolioContext, badge: string) {
+  const { brief, ...impact } = analyzeMacroPortfolio(signal.category, context, signal.nominal10yShock);
+  const primary = impact.affectedHoldings[0];
   const card: MacroSignalCard = {
     kind: "macro_signal",
-    cardId: `mac_${crypto.randomUUID().slice(0, 8)}`,
+    cardId: `mac_${crypto.randomUUID().slice(0, 12)}`,
     signalId: signal.signalId,
     category: signal.category,
     severity: signal.severity,
     transition: signal.transition,
-    badge: badgeForSignal(signal),
+    nominal10yShock: signal.nominal10yShock,
+    badge,
     title: signal.titleZh,
     asOf: signal.asOf,
     metrics: signal.metrics.slice(0, 4),
-    whatItMeans: signal.whatItMeansZh,
-    portfolioImpact,
-    valuationImpact,
-    affectedHoldings: topAffected,
-    suggestedFollowUps,
-    target,
+    ...impact,
+    suggestedFollowUps: primary
+      ? [
+          `解释 ${primary.ticker} 对这次压力测试的贡献和局限`,
+          `结合我的最新持仓，哪些因素会放大或抵消「${signal.titleZh}」的影响？`,
+          "按最新持仓复核现金和保证金缓冲",
+        ]
+      : [
+          `应该用哪些指标验证「${signal.titleZh}」？`,
+          context.hasPortfolioAccess
+            ? "刷新后按最新可用持仓重新分析这次宏观变化"
+            : "结合我的自选股分析哪些公司可能受影响",
+        ],
+    target: {
+      kind: "macro_stage",
+      focusTab: focusTabForCategory(signal.category),
+      seriesId: null,
+      signalId: signal.signalId,
+    },
   };
+  return { card, brief };
+}
 
-  const metricLine = signal.metrics
-    .slice(0, 3)
-    .map((m) => `${m.labelZh} **${m.value}**`)
-    .join(" · ");
-
-  const bubbles: UserAgentBubble[] = [
-    {
-      bubbleId: `mb_${crypto.randomUUID().slice(0, 8)}`,
-      text: `**${card.badge}｜${signal.titleZh}**${metricLine ? `\n${metricLine}` : ""}\n\n**说明了什么**：${signal.whatItMeansZh}`,
-    },
-    {
-      bubbleId: `mb_${crypto.randomUUID().slice(0, 8)}`,
-      text: `**对仓位的影响**：${portfolioImpact}`,
-    },
-    {
-      bubbleId: `mb_${crypto.randomUUID().slice(0, 8)}`,
-      text: `**对公司估值的影响**：${valuationImpact}\n\n点下方卡片可直接进入宏观舞台看曲线与数据，也可以直接让我为你做调仓推演或设置宏观风控红线。`,
-    },
-  ];
-
-  const severity: UserBriefingSeverity =
-    signal.severity === "critical" ? "high" : signal.severity === "alert" ? "watch" : "info";
-
+export function buildPersonalizedMacroSignalDelivery(input: MacroPortfolioContext & {
+  signal: MacroSignal;
+  yieldCurveAnalysis?: MacroYieldCurveAnalysis | null;
+}): PersonalizedMacroDelivery {
+  const { signal } = input;
+  const { card, brief } = buildMacroCard(signal, input, badgeForSignal(signal));
   return {
     card,
-    bubbles,
+    bubbles: [{ bubbleId: `mb_${crypto.randomUUID().slice(0, 8)}`, text: brief }],
     briefingTitle: `${card.badge} · ${signal.titleZh}`,
-    briefingSummary: `${signal.summaryZh} ${hasHoldings ? "已结合你的实盘持仓与覆盖估值生成影响拆解。" : "已生成仓位与公司估值传导拆解。"}`.slice(0, 260),
-    severity,
+    briefingSummary: brief,
+    severity: signal.severity === "critical" ? "high" : signal.severity === "alert" ? "watch" : "info",
+  };
+}
+
+const macroRules = {
+  macro_curve_10y_2y_below: { category: "yield_curve", label: "10Y−2Y", seriesId: "macro_us_curve_10y_2y" },
+  macro_curve_10y_3m_below: { category: "yield_curve", label: "10Y−3M", seriesId: "macro_us_curve_10y_3m" },
+  macro_hy_oas_above: { category: "credit_stress", label: "高收益债利差", seriesId: "macro_us_hy_oas" },
+  macro_real_10y_above: { category: "real_rates", label: "10 年期实际利率", seriesId: "macro_us_tips_10y_real" },
+} as const;
+
+export function buildMacroGuardrailDelivery(
+  breaches: readonly { rule: UserRiskGuardrail; detail: string }[],
+  pack: Pick<MacroValuationPack, "asOf" | "activeSignals">,
+  context: MacroPortfolioContext,
+  signals: readonly MacroSignal[] = [],
+) {
+  const { asOf } = pack;
+  const groups = new Map<MacroSignalCategory, MacroCardInput>();
+  for (const { rule } of breaches) {
+    if (!Object.hasOwn(macroRules, rule.kind)) continue;
+    const { category, label, seriesId } = macroRules[rule.kind as keyof typeof macroRules];
+    const group = groups.get(category) ?? {
+      signalId: `guardrail_${category}`, category, severity: "alert", transition: "new",
+      titleZh: rule.label, asOf, metrics: [] as MacroSignal["metrics"],
+    };
+    if (!group.metrics.some((m) => m.seriesId === seriesId)) {
+      group.metrics.push({
+        seriesId, labelZh: label, labelEn: seriesId,
+        value: `${rule.lastObservedValue}${rule.unit === "bps" ? "bp" : "%"}`,
+      });
+    }
+    if (group.metrics.length > 1) group.titleZh = "多条美债期限利差红线触发";
+    groups.set(category, group);
+  }
+  const deliveries = [...groups.values()].map((rule) => {
+    // The cron dispatches signals from the same snapshot one at a time. A matching
+    // guardrail may therefore arrive before its public signal. Keep a separate
+    // falling-yield scenario when the personal rule concerns high real rates.
+    const full = signals.find((s) => s.category === rule.category && s.asOf === asOf);
+    const summary = pack.activeSignals?.find((s) => s.category === rule.category &&
+      (s.severity === "critical" || s.severity === "alert"));
+    const signal = full ?? (summary && { ...rule, ...summary });
+    return signal && signal.nominal10yShock !== "down"
+      ? buildMacroCard(signal, context, `个人红线 · ${badgeForSignal(signal)}`)
+      : buildMacroCard(rule, context, "个人宏观红线");
+  });
+  const details = breaches.map((b) => b.detail);
+  return {
+    text: `**宏观风控红线已触发**\n${details.map((detail) => `- ${detail}`).join("\n")}`,
+    cards: deliveries.map((d) => d.card),
+    summary: [details[0], deliveries[0]?.brief, ...(breaches.length > 1 ? [`共触发 ${breaches.length} 条红线，点开查看全部分析。`] : [])].filter(Boolean).join(" "),
   };
 }
 
@@ -284,7 +217,7 @@ export function formatCompactMacroSystemContext(
   return lines.join("\n");
 }
 
-export function buildMacroSignalDedupKeys(signal: Pick<MacroSignal, "signalId" | "severity" | "transition">, asOf: string): {
+export function buildMacroSignalDedupKeys(signal: Pick<MacroSignal, "signalId" | "severity" | "transition" | "nominal10yShock">, asOf: string): {
   isFreshTransition: boolean;
   eventKey: string;
   asOfDeliveryKey: string;
@@ -292,7 +225,9 @@ export function buildMacroSignalDedupKeys(signal: Pick<MacroSignal, "signalId" |
 } {
   const isFreshTransition =
     signal.transition === "new" || signal.transition === "escalated" || signal.transition === "uninverted";
-  const phaseTag = isFreshTransition ? signal.transition : "active";
+  const phaseTag = isFreshTransition
+    ? signal.transition + (signal.nominal10yShock ? "-" + signal.nominal10yShock : "")
+    : "active";
   return {
     isFreshTransition,
     eventKey: `macro-signal:${signal.signalId}:${phaseTag}:${asOf}`,
