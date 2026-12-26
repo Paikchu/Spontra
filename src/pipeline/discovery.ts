@@ -87,11 +87,6 @@ export async function runSecDiscovery(env: AnalysisEnv, now = new Date(), fetche
             fiscalYearEnd: typeof submissions?.fiscalYearEnd === "string" && /^\d{4}$/.test(submissions.fiscalYearEnd) ? submissions.fiscalYearEnd : null,
             name: typeof submissions?.name === "string" && submissions.name.trim() ? submissions.name.trim() : null, annualForm: annualForm(submissions),
             current: [...filings.filter(f => reportedForm(f.form)).slice(0, 40), ...filings.filter(f => isProspectusSupplement(f.form)).slice(0, 40)].map(f => ({ accession: f.accession, form: f.form, items: f.items, filingDate: f.filingDate, reportDate: f.reportDate, document: f.primaryDocument, acceptedAt: f.acceptedAt })) } satisfies DiscoveryState), at),
-        ...fresh.filter(f=>reportedForm(f.form)).map(f=>db.prepare(
-          "INSERT OR IGNORE INTO filing_analyses(ticker,accession_number,form,filed_at,profile,status,updated_at) " +
-          "SELECT ?,?,?,?,?, 'registered',? WHERE NOT EXISTS (SELECT 1 FROM sec_filing_summaries WHERE ticker=? AND accession_number=?) " +
-          "AND NOT EXISTS (SELECT 1 FROM sec_cache c,json_each(c.payload) a WHERE c.cache_key=? AND a.value=?)")
-          .bind(ticker,f.accession,f.form,f.filingDate,/^(?:8-K|6-K)/.test(f.form)?"current":"periodic",at,ticker,f.accession,"filing-cutover:v1:"+ticker,f.accession)),
         ...fresh.reverse().map(f => outboxStatement(db, { type: "filing.discovered", ticker, cik, detail: { form: f.form, items: f.items, accession: f.accession } }, at)),
         ...(bootstrap && announcing ? [outboxStatement(db, { type: "company.added", ticker, cik }, at), outboxStatement(db, { type: "collection.requested", ticker, cik }, at)] : []),
         ...(announcing && (!previous || previous.baselinePending || !previous.current) && filings.some(CURRENT) ? [outboxStatement(db, { type: "archive.requested", ticker, cik }, at)] : []),
