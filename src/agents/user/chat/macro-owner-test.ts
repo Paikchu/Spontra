@@ -12,7 +12,7 @@ import { sendMacroPush } from "./macro-push.ts";
 import { enqueueReview, type MacroDraft, type ReviewCursor } from "./macro-review.ts";
 
 export const OWNER_TEST_EVENT = "macro-owner-test:v1";
-export type OwnerTestAction = "start" | "push" | "status";
+export type OwnerTestAction = "start" | "push" | "status" | { verifyOpenOnBuild: string };
 type CheckStatus = { phase: string; reviewed?: number; pushState?: string; recovery?: boolean };
 
 export async function saveOwnerCheck(env: AnalysisEnv, status: CheckStatus, action: "start" | "push" = "start") {
@@ -244,12 +244,50 @@ export async function pushOwnerTest(env: AnalysisEnv, sql: SqlStorage, userId: s
   sql.exec("UPDATE user_macro_owner_test SET push_state=?, result=? WHERE k=1", state, JSON.stringify(result));
 }
 
+// A separate, operator-armed receipt check for a new TestFlight build. It can
+// only reuse a previously delivered analysis and cannot enqueue model work.
+async function verifyOwnerOpen(
+  env: AnalysisEnv, sql: SqlStorage, userId: string, build: string, authorized: () => boolean,
+) {
+  const db = env.DB!;
+  if (!/^\d{1,10}$/.test(build)) return;
+  const record = trial(sql);
+  const saved = publishedTest(sql);
+  if (!record || record.push_state !== "sent" || !saved || !coverage(saved.companies).analyzed) return;
+  const claim = await db.prepare(`UPDATE macro_owner_check SET updated_at=?,
+    status_json=json_set(status_json,'$.openCheck.state','sending')
+    WHERE id=1 AND action='done' AND input_json IS NULL
+      AND json_extract(status_json,'$.apns.accepted')=1
+      AND json_extract(status_json,'$.openCheck.state')='armed'
+      AND json_extract(status_json,'$.openCheck.build')=?
+      AND julianday(json_extract(status_json,'$.startedAt')) >= julianday('now','-24 hours')
+      AND (SELECT count(*) FROM macro_push_devices WHERE user_sub=?)=1
+      AND EXISTS (SELECT 1 FROM macro_push_devices WHERE user_sub=? AND environment='production')`)
+    .bind(new Date().toISOString(), build, userId, userId).run();
+  if (!claim.meta.changes || !authorized()) return;
+  sql.exec("CREATE TABLE IF NOT EXISTS user_macro_open_check (k INTEGER PRIMARY KEY CHECK (k=1))");
+  if (!sql.exec("INSERT OR IGNORE INTO user_macro_open_check VALUES (1) RETURNING k").toArray().length) return;
+  const result = await sendMacroPush(env, {
+    userId, briefingId: saved.briefing_id, threadItemId: saved.thread_item_id, category: record.category,
+    ownerTest: true, verifyOpen: true,
+  });
+  const state = result.accepted === 1 ? "sent" : "failed";
+  await db.prepare(`UPDATE macro_owner_check SET updated_at=?,
+    status_json=json_set(status_json,'$.openCheck.state',?,'$.openCheck.apns',json(?))
+    WHERE id=1 AND json_extract(status_json,'$.openCheck.state')='sending'`)
+    .bind(new Date().toISOString(), state, JSON.stringify(result)).run();
+}
+
 export async function runOwnerTest(
   env: AnalysisEnv, storage: DurableObjectStorage, userId: string, action: OwnerTestAction,
   authorized: () => boolean, schedule: (cursor: ReviewCursor) => Promise<void>,
 ) {
   const sql = storage.sql;
   if (!authorized() || await resolveMacroOwner(env) !== userId || !authorized()) return { phase: "forbidden" };
+  if (typeof action === "object") {
+    await verifyOwnerOpen(env, sql, userId, action.verifyOpenOnBuild, authorized);
+    return { phase: "checked" };
+  }
   let record = trial(sql);
   const command = action === "start" && (!record || recoverable(sql, record))
     ? await env.DB!.prepare(`SELECT input_json, json_extract(status_json,'$.pushState') AS prior_state

@@ -89,6 +89,23 @@ struct RootWorkspaceView: View {
                 }
             )
         }
+        .allowsHitTesting(store.macroAnalysis == nil)
+        .accessibilityHidden(store.macroAnalysis != nil)
+        .overlay {
+            if let route = store.macroAnalysis, store.isCurrentAnalysis(route) {
+                MacroAnalysisDetailView(route: route)
+                    .id(route.id)
+                    .accessibilityAddTraits(.isModal)
+            }
+        }
+        .onChange(of: store.normalizedAccountOwner) { _, owner in
+            if let route = store.macroAnalysis, route.owner != owner {
+                store.macroAnalysis = nil
+            }
+            if owner != nil, store.account.macroPush.enabled {
+                Task { await store.account.macroPush.refresh(account: store.account) }
+            }
+        }
         .task {
             await store.bootstrap()
         }

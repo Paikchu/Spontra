@@ -570,3 +570,31 @@ test("recovery requires both an operator command and proof of a skipped delivery
   assert.equal(c.queue.length, 0);
   assert.deepEqual(c.visible(), [1, 1, 0]);
 });
+
+test("only the explicitly armed production build can reopen the original owner analysis once", async (t) => {
+  const c = await ownerFixture(t);
+  c.start();
+  await c.tick();
+  await c.run();
+  await c.run();
+  const first = c.pushes[0].payload;
+  const verify = (build) => c.agent.macroOwnerTest({ verifyOpenOnBuild: build });
+  await verify("100");
+  assert.equal(c.pushes.length, 1);
+  c.db.exec(`UPDATE macro_owner_check SET status_json=json_set(status_json,'$.openCheck',json('{"state":"armed","build":"100"}'))`);
+  await verify("100"); // still a sandbox device
+  c.env.APNS_KEY_ID = "TESTPROD01";
+  c.env.APNS_PRIVATE_KEY = localKey;
+  c.db.exec("UPDATE macro_push_devices SET environment='production'");
+  await verify("99");
+  assert.equal(c.pushes.length, 1);
+  const batches = c.batches.length;
+  await Promise.all([verify("100"), verify("100")]);
+  c.restart();
+  await verify("100");
+  assert.deepEqual(c.visible(), [1, 1, 2]);
+  assert.equal(c.read().openCheck.state, "sent");
+  assert.equal(c.pushes[1].payload.threadItemId, first.threadItemId);
+  assert.equal(c.pushes[1].payload.briefingId, first.briefingId);
+  assert.equal(c.batches.length, batches);
+});

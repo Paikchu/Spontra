@@ -127,6 +127,7 @@ final class SpontraStore {
     var streamingClientMessageId: String?
     var agentError: String?
     var scrollToThreadItemId: String?
+    var macroAnalysis: MacroAnalysisRoute?
     var isHomeBriefingSheetPresented: Bool = false
     var activeResearchPublicationId: String?
     var archivedReportAlertMessage: String?

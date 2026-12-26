@@ -16,6 +16,7 @@ type PushInput = {
   threadItemId: string;
   category: MacroSignalCategory;
   ownerTest?: boolean;
+  verifyOpen?: boolean;
 };
 
 type PushResult = { accepted: number; failed: number; removed: number; skipped: number };
@@ -156,7 +157,7 @@ export async function sendMacroPush(
     const payload = JSON.stringify({
       aps: {
         alert: input.ownerTest
-          ? { title: "【测试】" + titles[input.category], body: "宏观通知测试已完成，点开查看分析。" }
+          ? { title: "【测试】" + titles[input.category], body: input.verifyOpen ? "点开查看已生成的逐公司分析。" : "宏观通知测试已完成，点开查看分析。" }
           : { title: titles[input.category], body: "宏观提醒已更新，点开查看分析。" },
         sound: "default",
         "thread-id": "macro",
@@ -170,6 +171,9 @@ export async function sendMacroPush(
       `SELECT device_token, environment, binding_id, registered_at FROM macro_push_devices
        WHERE user_sub = ? ORDER BY registered_at DESC`,
     ).bind(input.userId).all<Device>();
+    if (input.verifyOpen && (results.length !== 1 || results[0]?.environment !== "production")) {
+      return { ...result, skipped: 1 };
+    }
     const devices = input.ownerTest ? results.slice(0, 1) : results;
     if (input.ownerTest && !devices.length) result.skipped++;
     for (let i = 0; i < devices.length; i += 4) {

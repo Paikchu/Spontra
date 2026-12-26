@@ -134,7 +134,7 @@ export async function handleProfileRequest(
           (body as { environment?: string }).environment === "production") {
         // Only an already-authorized, completed owner check may be resumed.
         // Registration cannot initiate a review or select a different recipient.
-        const resume = resumePendingOwnerPush(db, env, identity.id).catch(() => undefined);
+        const resume = resumePendingOwnerPush(db, env, identity.id, (body as { clientBuild?: unknown }).clientBuild).catch(() => undefined);
         if (ctx) ctx.waitUntil(resume);
         else await resume;
       }
@@ -401,7 +401,17 @@ async function handleAgentRoute(input: {
 }
 
 
-async function resumePendingOwnerPush(db: D1Database, env: InterfaceReadEnv, userId: string) {
+async function resumePendingOwnerPush(db: D1Database, env: InterfaceReadEnv, userId: string, clientBuild: unknown) {
+  if (typeof clientBuild === "string" && /^\d{1,10}$/.test(clientBuild)) {
+    const armed = await db.prepare(`SELECT 1 FROM macro_owner_check WHERE id=1 AND action='done'
+      AND json_extract(status_json,'$.openCheck.state')='armed'
+      AND json_extract(status_json,'$.openCheck.build')=?`).bind(clientBuild).first();
+    if (armed) {
+      const stub = await getUserAgentStub(env, userId);
+      await stub?.macroOwnerTest({ verifyOpenOnBuild: clientBuild });
+      return;
+    }
+  }
   const advanced = await db.prepare(`UPDATE macro_owner_check SET action='push'
     WHERE id=1 AND action='done'
       AND json_extract(status_json, '$.phase')='completed'

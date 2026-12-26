@@ -84,6 +84,12 @@ struct HomeStageView<Header: View>: View {
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
             store.refreshAgentTimeline()
         }
+        .onChange(of: store.macroAnalysis?.id) { _, id in
+            guard id != nil else { return }
+            pendingSheetJump = nil
+            isComposerFocused = false
+            cancelJump()
+        }
         .onChange(of: store.normalizedAccountOwner) { _, owner in
             if owner != nil, store.account.isSignedIn {
                 Task { await store.loadAgentState(incremental: true) }
@@ -172,8 +178,12 @@ struct HomeStageView<Header: View>: View {
     private func finishSheetDismissal() {
         unavailableBriefingId = nil
         defer { pendingSheetJump = nil }
-        guard let pendingSheetJump, store.account.isSignedIn,
-              let item = store.agentBriefings.first(where: { $0.id == pendingSheetJump.id }),
+        guard let pendingSheetJump, store.account.isSignedIn, store.macroAnalysis == nil else { return }
+        if pendingSheetJump.isMacroBriefing, let id = pendingSheetJump.conversationItemId {
+            store.openMacroAnalysis(threadItemId: id, briefingId: pendingSheetJump.id)
+            return
+        }
+        guard let item = store.agentBriefings.first(where: { $0.id == pendingSheetJump.id }),
               let itemId = item.conversationItemId else { return }
         beginJump(to: itemId, briefingId: item.id)
     }
@@ -190,6 +200,10 @@ struct HomeStageView<Header: View>: View {
         if count > 0, let latest = HomeUnread.latest(in: store.agentBriefings, items: store.agentItems) {
             UnreadMessageButton(count: count, isLoading: isLoading, risk: latest.isRiskBriefing ? latest : nil) {
                 guard jump == nil, let itemId = latest.conversationItemId else { return }
+                if latest.isMacroBriefing {
+                    store.openMacroAnalysis(threadItemId: itemId, briefingId: latest.id)
+                    return
+                }
                 beginJump(to: itemId, briefingId: latest.id)
             }
             .disabled(jump != nil)

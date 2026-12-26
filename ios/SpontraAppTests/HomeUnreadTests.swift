@@ -33,6 +33,30 @@ struct HomeUnreadTests {
         #expect(old.conversationItemId == "old")
     }
 
+    @Test func macroDetailRoutingWorksAfterReadingAndKeepsOtherAlertsInTheConversation() throws {
+        func decode(_ category: String, _ key: String) throws -> UserBriefingItemDTO {
+            let json = """
+            {"briefingId":"brf_1","eventKey":"\(key)","category":"\(category)","severity":"high","title":"test","summary":"",
+             "target":{"kind":"thread_item","threadItemId":"msg_1"},"createdAt":"2026-12-26T12:00:00Z",
+             "readAt":"2026-12-26T12:01:00Z"}
+            """
+            return try JSONDecoder().decode(UserBriefingItemDTO.self, from: Data(json.utf8))
+        }
+        let read = try decode("macro_signal", "macro-owner-test:v1")
+        #expect(!read.isUnread && read.isMacroBriefing && read.conversationItemId == "msg_1")
+        #expect(try decode("guardrail_breach", "macro-guardrail:rate:1").isMacroBriefing)
+        #expect(try !decode("guardrail_breach", "guardrail:margin").isMacroBriefing)
+        #expect(try !decode("market", "news_1").isMacroBriefing)
+    }
+
+    @Test func stressSummaryPrecedesDataSourcesWithoutLosingThem() {
+        let sections = MacroSignalCardDTO.portfolioSections("数据来源说明\n假设情景 · 组合净值变动约 -1%。\n持仓日期")
+        #expect(sections.summary == "假设情景 · 组合净值变动约 -1%。")
+        #expect(sections.details == "数据来源说明\n持仓日期")
+        #expect(MacroSignalCardDTO.portfolioSections("仅有一行").summary == "仅有一行")
+        #expect(MacroSignalCardDTO.portfolioSections("").details.isEmpty)
+    }
+
     @Test func prefersExplicitConversationAndTrimsIDs() {
         let target = UserBriefingTargetDTO.threadItem(threadItemId: " old ")
         #expect(briefing(" new\n", target: target).conversationItemId == "new")

@@ -251,6 +251,7 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
             session: session,
             subpath: "agent/state",
             queryItems: items,
+            reload: threadItemId != nil,
             timeout: 25,
             decodeContext: "智能体状态数据"
         )
@@ -264,6 +265,7 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         var body = ["installationId": installationId]
         if let deviceToken {
             body["deviceToken"] = deviceToken
+            body["clientBuild"] = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
             #if DEBUG
             body["environment"] = "sandbox"
             #else
@@ -474,6 +476,7 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         pathComponents: [String] = [],
         queryItems: [URLQueryItem] = [],
         body: (any Encodable)? = nil,
+        reload: Bool = false,
         timeout: TimeInterval = 20,
         decodeContext: String
     ) async throws -> T {
@@ -486,6 +489,10 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
             if let withQuery = comps.url { endpoint = withQuery }
         }
         var request = URLRequest(url: endpoint)
+        if reload {
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        }
         request.httpMethod = method
         request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
         request.setValue(Self.agentCapabilities, forHTTPHeaderField: "X-Spontra-Agent-Capabilities")

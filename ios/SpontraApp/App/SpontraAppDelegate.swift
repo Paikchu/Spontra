@@ -48,13 +48,11 @@ final class SpontraAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
             // UIKit's cold-launch state restoration must finish on the main thread.
             completionHandler()
             guard let route, store.account.isSignedIn else { return }
+            let generation = store.account.sessionGeneration
             if store.account.profile == nil { await store.account.reload() }
-            guard store.account.macroPush.accepts(route, account: store.account) else { return }
-            store.companyLookupSheet = nil
-            store.activeResearchPublicationId = nil
-            store.isMenuOpen = false
-            store.openBriefingTarget(.threadItem(threadItemId: route.threadItemId))
-            await store.refreshAgentIfSignedIn()
+            guard generation == store.account.sessionGeneration,
+                  store.account.macroPush.accepts(route, account: store.account) else { return }
+            store.openMacroAnalysis(threadItemId: route.threadItemId, briefingId: route.briefingId)
         }
     }
 }

@@ -442,9 +442,91 @@ private struct BrokerageStatusCardView: View {
     }
 }
 
+struct MacroAnalysisDetailView: View {
+    @Environment(SpontraStore.self) private var store
+    @Environment(\.scenePhase) private var scenePhase
+    let route: MacroAnalysisRoute
+    @State private var attempt = 0
+    @State private var cards: [MacroSignalCardDTO] = []
+    @State private var failure: String?
+    @State private var firstCardVisible = false
+    @State private var confirmed = false
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                DesignTokens.Colors.canvas.ignoresSafeArea()
+                if let failure {
+                    ContentUnavailableView {
+                        Label("未能加载这条分析", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(failure)
+                    } actions: {
+                        Button("重试") { attempt += 1 }
+                            .buttonStyle(.borderedProminent)
+                    }
+                } else if cards.isEmpty {
+                    ProgressView("正在读取宏观分析…")
+                } else {
+                    ScrollView {
+                        VStack(spacing: 14) {
+                            ForEach(cards, id: \.cardId) { card in
+                                MacroSignalCardView(card: card, isDetail: true, onExpand: {}) { prompt in
+                                    guard store.isCurrentAnalysis(route) else { return }
+                                    if store.sendAgentMessage(text: prompt) { store.macroAnalysis = nil }
+                                }
+                                .onScrollVisibilityChange(threshold: 0.01) { visible in
+                                    if card.cardId == cards.first?.cardId { firstCardVisible = visible }
+                                }
+                            }
+                        }
+                        .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
+                        .padding(.vertical, 12)
+                    }
+                }
+            }
+            .navigationTitle("宏观分析")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    SheetCloseButton(fallbackTitle: "关闭") { store.macroAnalysis = nil }
+                }
+            }
+        }
+        .task(id: attempt) { await load() }
+        .task(id: firstCardVisible && scenePhase == .active) {
+            guard !confirmed, firstCardVisible, scenePhase == .active, !cards.isEmpty else { return }
+            guard !Task.isCancelled, store.isCurrentAnalysis(route) else { return }
+            confirmed = true
+            store.markAnalysisVisible(route)
+        }
+    }
+
+    private func load() async {
+        guard store.isCurrentAnalysis(route) else { return }
+        failure = nil
+        do {
+            let item = try await store.account.fetchThreadItem(id: route.threadItemId)
+            guard !Task.isCancelled, store.isCurrentAnalysis(route) else { return }
+            guard let item, item.role == "assistant", !item.macroCards.isEmpty else {
+                failure = "未找到与这条提醒对应的分析卡片。请稍后重试。"
+                return
+            }
+            // A review can be replaced in place after a failed first attempt.
+            store.replaceOrAppendThreadItem(item)
+            store.persistAgentStateToDisk()
+            cards = item.macroCards
+        } catch {
+            guard !Task.isCancelled, store.isCurrentAnalysis(route) else { return }
+            failure = "暂时无法获取最新内容，请检查网络后重试。"
+        }
+    }
+}
+
 private struct MacroSignalCardView: View {
     @Environment(SpontraStore.self) private var store
     let card: MacroSignalCardDTO
+    var isDetail = false
     let onExpand: () -> Void
     let onPromptFollowUp: (String) -> Void
 
@@ -457,6 +539,8 @@ private struct MacroSignalCardView: View {
     }
 
     var body: some View {
+        let sections = MacroSignalCardDTO.portfolioSections(card.portfolioImpact)
+        let portfolioDetails = isDetail ? sections.details : card.portfolioImpact
         VStack(alignment: .leading, spacing: 11) {
             HStack(alignment: .top, spacing: 8) {
                 Text(card.badge)
@@ -477,6 +561,13 @@ private struct MacroSignalCardView: View {
                 .font(.subheadline.weight(.bold))
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
+
+            if isDetail {
+                if !sections.summary.isEmpty {
+                    analysisSection("对组合的影响", text: sections.summary)
+                }
+                companyAnalysis
+            }
 
             if !card.metrics.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -505,23 +596,17 @@ private struct MacroSignalCardView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            if !card.portfolioImpact.isEmpty || !card.affectedHoldings.isEmpty {
+            if !portfolioDetails.isEmpty || !card.affectedHoldings.isEmpty {
                 Divider()
-                if !card.portfolioImpact.isEmpty {
-                    analysisSection("对组合的影响", text: card.portfolioImpact)
+                if !portfolioDetails.isEmpty {
+                    analysisSection(isDetail ? "测算依据" : "对组合的影响", text: portfolioDetails)
                 }
                 ForEach(card.affectedHoldings.prefix(4)) { holding in
                     holdingImpact(holding)
                 }
             }
 
-            if let report = card.companyAnalysis {
-                Divider()
-                analysisSection("逐家公司看影响", text: report.summary)
-                ForEach(report.companies) { company in
-                    MacroCompanyDisclosure(company: company, onExpand: onExpand)
-                }
-            }
+            if !isDetail { companyAnalysis }
 
             if let next = card.valuationImpact, !next.isEmpty, next != card.portfolioImpact, next != card.whatItMeans {
                 Divider()
@@ -549,6 +634,7 @@ private struct MacroSignalCardView: View {
             }
 
             Button {
+                if isDetail { store.macroAnalysis = nil }
                 store.openBriefingTarget(card.target)
             } label: {
                 Text("查看宏观数据")
@@ -563,6 +649,18 @@ private struct MacroSignalCardView: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .cardSurface(lineWidth: 0.75)
+    }
+
+    @ViewBuilder
+    private var companyAnalysis: some View {
+        if let report = card.companyAnalysis {
+            Divider()
+            analysisSection("逐家公司看影响", text: report.summary)
+            let first = report.companies.first { $0.status == "analyzed" }?.ticker
+            ForEach(report.companies) { company in
+                MacroCompanyDisclosure(company: company, onExpand: onExpand, expanded: isDetail && company.ticker == first)
+            }
+        }
     }
 
     private func analysisSection(_ title: String, text: String) -> some View {
@@ -603,7 +701,7 @@ private struct MacroSignalCardView: View {
 private struct MacroCompanyDisclosure: View {
     let company: MacroCompanyAnalysisDTO.Company
     let onExpand: () -> Void
-    @State private var expanded = false
+    @State var expanded: Bool
 
     var body: some View {
         DisclosureGroup(isExpanded: $expanded) {

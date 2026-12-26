@@ -65,6 +65,14 @@ enum HomeUnread {
     }
 }
 
+struct MacroAnalysisRoute: Identifiable {
+    let id = UUID()
+    let threadItemId: String
+    let briefingId: String
+    let generation: Int
+    let owner: String
+}
+
 extension SpontraStore {
     func clearAgentState() {
         resetAgentOutbox()
@@ -86,6 +94,7 @@ extension SpontraStore {
         briefingWriter = nil
         briefingChanges = AgentBriefingChanges()
         scrollToThreadItemId = nil
+        macroAnalysis = nil
         isHomeBriefingSheetPresented = false
         agentGuardrails = []
         agentLastSeq = 0
@@ -475,6 +484,32 @@ extension SpontraStore {
         guard let item = agentBriefings.first(where: { $0.id == briefing.id }),
               dismiss || item.isUnread else { return }
         submitBriefingChange(dismiss ? .dismiss(item.id) : .read(item.id))
+    }
+
+    func openMacroAnalysis(threadItemId: String, briefingId: String) {
+        guard account.isSignedIn, let owner = normalizedAccountOwner else { return }
+        isHomeBriefingSheetPresented = false
+        companyLookupSheet = nil
+        activeResearchPublicationId = nil
+        isMenuOpen = false
+        scrollToThreadItemId = nil
+        activeDestination = .home
+        macroAnalysis = MacroAnalysisRoute(threadItemId: threadItemId, briefingId: briefingId,
+                                           generation: account.sessionGeneration, owner: owner)
+    }
+
+    func isCurrentAnalysis(_ route: MacroAnalysisRoute) -> Bool {
+        account.isSignedIn && account.sessionGeneration == route.generation &&
+            normalizedAccountOwner == route.owner && macroAnalysis?.id == route.id
+    }
+
+    func markAnalysisVisible(_ route: MacroAnalysisRoute) {
+        guard isCurrentAnalysis(route) else { return }
+        if let briefing = agentBriefings.first(where: { $0.id == route.briefingId }) {
+            guard briefing.isUnread, briefing.conversationItemId == route.threadItemId else { return }
+        }
+        // On a cold launch the exact item can arrive before the recent briefings window.
+        submitBriefingChange(.read(route.briefingId))
     }
 
     func markAllBriefingsRead() {

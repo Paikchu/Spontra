@@ -115,6 +115,7 @@ enum UserBriefingTargetDTO: Codable, Equatable, Sendable {
 
 struct UserBriefingItemDTO: Codable, Equatable, Sendable, Identifiable {
     let briefingId: String
+    var eventKey: String? = nil
     let category: String
     let severity: String
     let title: String
@@ -129,6 +130,9 @@ struct UserBriefingItemDTO: Codable, Equatable, Sendable, Identifiable {
     var id: String { briefingId }
     var isUnread: Bool { readAt == nil }
     var isRiskBriefing: Bool { category == "macro_signal" || category == "guardrail_breach" }
+    var isMacroBriefing: Bool {
+        category == "macro_signal" || (category == "guardrail_breach" && eventKey?.hasPrefix("macro-guardrail:") == true)
+    }
 
     // target 是简报详情的入口（如宏观页），对话定位使用独立的消息 ID。旧缓存只有 target。
     var conversationItemId: String? {
@@ -317,6 +321,14 @@ struct MacroSignalCardDTO: Codable, Equatable, Sendable {
     let affectedHoldings: [MacroSignalCardHoldingImpactDTO]
     let suggestedFollowUps: [String]
     let target: UserBriefingTargetDTO
+
+    static func portfolioSections(_ text: String) -> (summary: String, details: String) {
+        var lines = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        guard !lines.isEmpty else { return ("", "") }
+        let index = lines.firstIndex { $0.contains("假设情景") } ?? 0
+        let summary = lines.remove(at: index)
+        return (summary, lines.joined(separator: "\n"))
+    }
 }
 
 enum UserAgentCardDTO: Codable, Equatable, Sendable, Identifiable {
@@ -392,6 +404,12 @@ struct UserThreadItemDTO: Codable, Equatable, Sendable, Identifiable {
 
     var id: String { itemId }
     var isUser: Bool { role == "user" }
+    var macroCards: [MacroSignalCardDTO] {
+        cards.compactMap { card in
+            if case .macroSignal(let signal) = card { return signal }
+            return nil
+        }
+    }
 }
 
 struct UserAgentStateResponseDTO: Codable, Equatable, Sendable {
