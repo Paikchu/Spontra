@@ -337,7 +337,7 @@ struct HomeStageView: View {
         case .valuation, .companyStream: "查看个股动态"
         case .macroStage: "查看宏观信号"
         case .portfolio: "前往持仓页"
-        case .threadItem: "定位到对话"
+        case .threadItem(let id): id.hasPrefix("news_") ? "查看新闻详情" : "定位到对话"
         }
     }
 

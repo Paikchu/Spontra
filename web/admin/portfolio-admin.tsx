@@ -22,6 +22,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/web/shared/ui/tabs";
 import { adminApi } from "./admin-api";
 import { fmtDateTime as sharedFmtDateTime, fmtMoney as sharedFmtMoney, isAdminUnauthorized } from "./admin-utils";
 import { LIQUIDITY_REGIME_ZH, MACRO_REGIME_ZH } from "./macro-labels";
+import { PortfolioNews } from "./portfolio-news";
 
 type Props = {
   onUnauthorized?: () => void;
@@ -431,6 +432,8 @@ npx wrangler secret put SNAPTRADE_CONSUMER_KEY`}
           提示：{staleAccounts.map((a) => a.displayName).join("、")} 的券商上游数据时间戳距今已超过 24 小时（券商可能按日更新而非实时推送）。
         </div>
       )}
+
+      {dashboard && <PortfolioNews configured={dashboard.configured} onUnauthorized={onUnauthorized} />}
 
       {dashboard?.configured && (
         <section className="flex flex-col gap-3">

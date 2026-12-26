@@ -1,5 +1,5 @@
 import type { ResearchSkillId } from "../../research/contract.ts";
-import type { MarginBufferStatus } from "../portfolio-risk/contract.ts";
+import type { MarginBufferStatus, PortfolioNewsItem } from "../portfolio-risk/contract.ts";
 import type {
   MacroSignal,
   MacroSignalCategory,
@@ -371,6 +371,7 @@ export type UserAgentSseEvent =
     };
 
 export type UserProactiveEventInput =
+  | ({ kind: "portfolio_news" } & PortfolioNewsItem)
   | {
       kind: "portfolio_sync";
       eventKey: string;

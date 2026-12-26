@@ -136,7 +136,8 @@ struct UserBriefingItemDTO: Codable, Equatable, Sendable, Identifiable {
         case "guardrail_breach": "红线预警"
         case "portfolio_risk": "仓位简报"
         case "macro_signal": "宏观预警"
-        case "market": "市场研报"
+        case "market":
+            if case .threadItem(let id) = target, id.hasPrefix("news_") { "持仓新闻" } else { "市场研报" }
         default: "简报"
         }
     }

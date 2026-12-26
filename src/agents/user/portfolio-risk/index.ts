@@ -1,4 +1,5 @@
 export * from "./reader.ts";
+export { configurePortfolioNews, portfolioNewsStatus, runPortfolioNews } from "./news.ts";
 export { readPortfolioMarketContext } from "./enrichment.ts";
 export {
   assertPortfolioOwnerAccess,

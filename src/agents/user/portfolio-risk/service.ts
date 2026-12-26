@@ -136,6 +136,12 @@ export function assertPortfolioOwnerAccess(
   return { allowed: true };
 }
 
+export function portfolioOwnerKey(env: PortfolioRuntimeEnv) {
+  const owner = env.PORTFOLIO_OWNER_EMAIL?.trim().toLowerCase();
+  if (!owner) throw new Error("请先配置持仓所有者邮箱。");
+  return sha256(JSON.stringify([owner, env.SNAPTRADE_CLIENT_ID?.trim()]));
+}
+
 function computeCacheTtlMs(payload: PortfolioCachedPayload): number {
   if (payload.partialFailures.length > 0) return PORTFOLIO_CACHE_PARTIAL_FAILURE_TTL_MS;
   if (payload.accounts.length === 0) return PORTFOLIO_CACHE_EMPTY_TTL_MS;
@@ -177,6 +183,7 @@ async function fetchAndBuildCachedPayload(
 
   const payload: PortfolioCachedPayload = {
     schemaVersion: PORTFOLIO_CACHE_SCHEMA_VERSION,
+    ...(env.PORTFOLIO_OWNER_EMAIL?.trim() ? { ownerKey: await portfolioOwnerKey(env) } : {}),
     retrievedAt: fetched.retrievedAt,
     baseCurrency: BASE_CURRENCY,
     fxNote: LIVE_FX_NOTE,
@@ -653,7 +660,8 @@ export async function refreshPortfolioCacheIfDue(
   if (existing) {
     const syncedAtMs = Date.parse(existing.syncedAt);
     const ageSeconds = Number.isFinite(syncedAtMs) ? Math.max(0, Math.floor((nowMs - syncedAtMs) / 1000)) : undefined;
-    if (Number.isFinite(syncedAtMs) && nowMs - syncedAtMs < minIntervalMs) {
+    const ownerMatches = !env.PORTFOLIO_OWNER_EMAIL?.trim() || existing.payload.ownerKey === await portfolioOwnerKey(env);
+    if (ownerMatches && Number.isFinite(syncedAtMs) && nowMs - syncedAtMs < minIntervalMs) {
       return { status: "skipped", reason: "fresh", ageSeconds };
     }
     const leaseUntilIso = new Date(nowMs + PORTFOLIO_SYNC_LEASE_MS).toISOString();

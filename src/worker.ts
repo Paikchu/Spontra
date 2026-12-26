@@ -122,12 +122,27 @@ async function refreshPortfolioAndNotifyOwner(env: AnalysisEnv) {
   if (delivery.dispatched) console.log(JSON.stringify({ event: "user-agent-portfolio-sync", ...delivery }));
 }
 
+async function checkPortfolioNews(env: AnalysisEnv) {
+  const { runPortfolioNews } = await import("./agents/user/portfolio-risk/index.ts");
+  const result = await runPortfolioNews(env);
+  if (result) console.log(JSON.stringify({
+    event: "portfolio-news", state: result.state, checked: result.checkedCount, total: result.totalCount,
+  }));
+}
+
 const worker = {
   async fetch(request: Request, env: AnalysisEnv, ctx?: ExecutionContext) {
     const url = new URL(request.url);
     const path = url.pathname;
     const siteCtx = ctx ? { waitUntil: (promise: Promise<unknown>) => { ctx.waitUntil(promise); } } : undefined;
     if (url.hostname === PROFILE_HOST) {
+      if (path === "/portfolio-news" && isReadRequest(request) && env.ASSETS) {
+        return env.ASSETS.fetch(request);
+      }
+      if (path.startsWith("/api/admin/")) {
+        const { handleAdminGatewayRequest } = await import("./api/admin/gateway.ts");
+        return handleAdminGatewayRequest(request, env, (req, gatewayEnv) => dispatchBackendAdmin(req, gatewayEnv, siteCtx));
+      }
       const { handleProfileRequest } = await import("./interface/index.ts");
       return handleProfileRequest(request, env, siteCtx);
     }
@@ -185,6 +200,7 @@ const worker = {
       await refreshMacroAndNotifySubscribers(env).catch(error => logScheduledFailure("macro-telemetry", error));
       await refreshPortfolioAndNotifyOwner(env).catch(error => logScheduledFailure("portfolio-cache", error));
       await flushOutbox(env).catch(error => logScheduledFailure("pipeline-outbox", error));
+      await checkPortfolioNews(env).catch(error => logScheduledFailure("portfolio-news", error));
     }
   },
 

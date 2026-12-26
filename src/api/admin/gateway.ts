@@ -1,9 +1,10 @@
-import { accessConfig, verifyAccess } from "../../foundation/auth/cloudflare-access.ts";
+import { accessConfig, verifyAccessClaims } from "../../foundation/auth/cloudflare-access.ts";
 import { isResearchSkillId } from "../../agents/research/contract.ts";
 import { markInternalAdminRequest } from "./auth.ts";
 import { json } from "./http.ts";
 import { FEATURES } from "../../foundation/policy/features-contract.ts";
 import type { AnalysisEnv } from "../../operations.ts";
+import { PROFILE_HOST } from "../../lib/site.ts";
 
 const MAX_BODY = 8192;
 const MAX_RESEARCH_BODY = 262_144;
@@ -34,6 +35,10 @@ export async function serveAdminSpa(request: Request, env: Pick<AnalysisEnv, "AS
   return applyAdminSecurityHeaders(response);
 }
 
+export function isAccountNewsPath(path: string) {
+  return path === "/api/admin/portfolio/news" || path === "/api/admin/portfolio/news/run";
+}
+
 export async function handleAdminGatewayRequest(
   request: Request,
   env: AnalysisEnv,
@@ -41,8 +46,17 @@ export async function handleAdminGatewayRequest(
   fetcher: typeof fetch = (input, init) => fetch(input, init),
 ): Promise<Response> {
   const url = new URL(request.url);
+  if (url.hostname === PROFILE_HOST) {
+    // A profile assertion grants no other Admin access. The portfolio owner check still applies.
+    if (!isAccountNewsPath(url.pathname)) return applyAdminSecurityHeaders(json({ error: "Not found" }, 404));
+    if (!env.PROFILE_ACCESS_AUD?.trim() || !env.ACCESS_TEAM_DOMAIN?.trim()) {
+      return applyAdminSecurityHeaders(json({ error: "账户登录服务未配置。" }, 503));
+    }
+    env = { ...env, ACCESS_AUD: env.PROFILE_ACCESS_AUD };
+  }
   const access = accessConfig(env);
-  const verdict = access ? await verifyAccess(request, access, fetcher) : "ok";
+  const verified = access ? await verifyAccessClaims(request, access, fetcher) : null;
+  const verdict = verified?.status ?? "ok";
   let response: Response;
   if (verdict !== "ok") {
     const { error, status } = accessDenied[verdict];
@@ -53,7 +67,8 @@ export async function handleAdminGatewayRequest(
     let path: string[];
     try { path = url.pathname.slice("/api/admin/".length).split("/").map(decodeURIComponent); }
     catch { path = []; }
-    response = await dispatchAdminApi(request, path, env, dispatchBackend);
+    const email = verified?.status === "ok" ? verified.claims.email : null;
+    response = await dispatchAdminApi(request, path, env, dispatchBackend, typeof email === "string" ? email : "");
   }
   return applyAdminSecurityHeaders(response, !access ? { "x-admin-auth": "unconfigured" } : undefined);
 }
@@ -63,6 +78,7 @@ async function dispatchAdminApi(
   path: string[],
   env: AnalysisEnv,
   dispatchBackend: (request: Request, env: AnalysisEnv) => Promise<Response>,
+  accessEmail: string,
 ): Promise<Response> {
   if (!path.length || !/^(research|financials|business-map|ai|macro|portfolio)$/.test(path[0]!) || path.length > (path[0] === "financials" || path[0] === "ai" ? 6 : path[0] === "business-map" ? 5 : 4)) {
     return json({ error: "Not found" }, 404);
@@ -77,9 +93,16 @@ async function dispatchAdminApi(
   }
   if (path[0] === "portfolio") {
     const route = path.slice(1).join("/");
-    const read = request.method === "GET" && route === "dashboard";
-    const write = request.method === "POST" && route === "diagnose";
+    const read = request.method === "GET" && (route === "dashboard" || route === "news");
+    const write = (request.method === "POST" && (route === "diagnose" || route === "news/run"))
+      || (request.method === "PUT" && route === "news");
     if (!read && !write) return json({ error: "Not found" }, 404);
+    if (route === "news" || route === "news/run") {
+      const owner = env.PORTFOLIO_OWNER_EMAIL?.trim().toLowerCase();
+      if (!accessConfig(env)) return json({ error: "请使用持仓账户登录查看新闻。" }, 503);
+      if (!owner) return json({ error: "请先配置持仓所有者邮箱。" }, 503);
+      if (accessEmail.trim().toLowerCase() !== owner) return json({ error: "仅持仓所有者可管理持仓新闻。" }, 403);
+    }
   }
   if (path[0] === "macro") {
     const route = path.slice(1).join("/");

@@ -15,7 +15,11 @@ export type GuardrailRow = {
 };
 
 export class UserAgentStore {
-  constructor(private readonly db: () => SqlStorage) {}
+  private readonly db: () => SqlStorage;
+
+  constructor(db: () => SqlStorage) {
+    this.db = db;
+  }
 
   listGuardrails(): UserRiskGuardrail[] {
     return this.db()

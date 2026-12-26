@@ -17,6 +17,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         admin: local("./web/admin.html"),
+        portfolioNews: local("./web/portfolio-news.html"),
       },
     },
   },

@@ -1,11 +1,12 @@
 import type { MacroSignal, MacroValuationPack, MacroYieldCurveAnalysis } from "../../../foundation/macro/index.ts";
 import { getResearchPublication } from "../../../interface/services/research.ts";
-import { assertPortfolioOwnerAccess, readPortfolioDashboard } from "../portfolio-risk/index.ts";
+import { assertPortfolioOwnerAccess, readPortfolioDashboard } from "../portfolio-risk/service.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import { getUserAgentStub, type UserAgentNamespace, type UserAgentRpcStub } from "./binding.ts";
 import type { ResearchSkillId } from "../../research/contract.ts";
 import { isProactiveResearchSkill, type UserProactiveEventInput } from "./contract.ts";
 import type { UserAgentCallerContext } from "./durable-agent.ts";
+import type { PortfolioNewsItem } from "../portfolio-risk/contract.ts";
 import { buildMacroSignalDedupKeys } from "./macro-impact.ts";
 
 type SubscriberRow = {
@@ -77,6 +78,30 @@ async function listSubscribers(
     .all<SubscriberRow>()
     .catch(() => ({ results: [] as SubscriberRow[] }));
   return res.results;
+}
+
+export async function portfolioNewsRecipient(
+  env: UserAgentEventEnv,
+  resolve = getUserAgentStub,
+): Promise<((item: PortfolioNewsItem) => Promise<boolean>) | null> {
+  const owner = env.PORTFOLIO_OWNER_EMAIL?.trim().toLowerCase();
+  if (!env.DB || !owner) return null;
+  const sub = await env.DB.prepare(
+    `SELECT user_sub, email, display_name, has_portfolio_access FROM user_agent_subscribers
+     WHERE has_portfolio_access = 1 AND lower(trim(email)) = ? ORDER BY last_seen_at DESC LIMIT 1`,
+  ).bind(owner).first<SubscriberRow>();
+  if (!sub || !assertPortfolioOwnerAccess(env, sub.email).allowed) return null;
+  const stub = await resolve(env, sub.user_sub);
+  if (!stub) return null;
+  const watchlists = await loadWatchlistsByUser(env.DB, [sub.user_sub]);
+  const caller = {
+    userId: sub.user_sub, email: sub.email, displayName: sub.display_name,
+    watchlist: watchlists.get(sub.user_sub) ?? [], hasPortfolioAccess: true,
+  };
+  return async item => {
+    const result = await stub.ingestProactiveEvent(caller, { kind: "portfolio_news", ...item });
+    return result.accepted || Boolean(result.briefingId);
+  };
 }
 
 export async function dispatchPortfolioSyncEvent(

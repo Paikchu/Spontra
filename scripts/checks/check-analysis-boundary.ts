@@ -11,6 +11,7 @@ const BROWSER_SAFE_SRC = new Set([
   "src/foundation/policy/features-runtime.ts",
   "src/foundation/financials/business-flow-contract.ts",
   "src/lib/locale.ts",
+  "src/lib/site.ts",
 ]);
 
 type AgentPath = { tier: AgentTier; agent: string; rest: string };

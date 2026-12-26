@@ -24,6 +24,20 @@ Spontra 通过 [SnapTrade Personal 客户端](../src/foundation/brokerage/snaptr
 - 账户 API 支持 `ETag` 和 `If-None-Match`，内容未变时可返回 304。请求 `?refresh=1` 会尝试强制刷新。可通过 `X-Portfolio-Refreshing` 判断是否正在后台更新。
 - [iOS 私有缓存](../ios/SpontraApp/Services/LocalDiskCache.swift) 使用系统文件保护并排除设备备份。[退出账户](../ios/SpontraApp/Store/SpontraAccount.swift) 时清理持仓和助手状态。快照更新时间与券商实际数据时间可能不同。
 
+## 持仓新闻
+
+用持仓账户登录[持仓新闻](https://account.businessview.info/portfolio-news)，也可以从管理后台的「持仓风控」进入。功能默认关闭。开启监控后，点击「立即检查」可以试跑一次。页面显示最近一次检查时间、成功读取新闻源的标的数、故障原因和近期核查记录。用同一账户打开一次 iOS 个人助手，完成简报订阅。点「查看新闻详情」可读事实、可能影响、报道时间和原文。提醒通过站内简报送达，不包含系统推送。
+
+只有通过 Cloudflare Access 验证且邮箱与 `PORTFOLIO_OWNER_EMAIL` 一致的用户能查看或更改新闻设置。账户域名只对持仓新闻接口使用 `PROFILE_ACCESS_AUD`，不开放其他管理接口。若管理后台没有配置 `ACCESS_AUD`，页面会引导用户前往账户域名。需要 `ACCESS_TEAM_DOMAIN`、`REPORT_ADMIN_PASSWORD`、SnapTrade Personal、分析模型与 DeepSeek 网页检索密钥。首次升级需应用 [0091 检查记录](../migrations/0091_portfolio_news.sql) 和 [0092 官方域名](../migrations/0092_portfolio_news_domains.sql) 两项迁移，并成功刷新一次持仓，新快照会关联当前所有者和 SnapTrade 客户端。
+
+- [定时检查](../src/agents/user/portfolio-risk/news.ts) 复用 Worker 的 10 分钟调度，正常间隔约一小时。只读当前快照，合并重复的股票、ETF 和期权标的。单次最多 24 个标的，超出后轮换。快照超过一小时、账户或头寸读取失败时，暂停本轮查询并显示原因。失败或部分完成后约 20 分钟重试。
+- [Yahoo Finance](../src/foundation/financials/market/yahoo-news.ts) 按代码返回新闻，每个标的最多取 30 条，再保留最近 24 小时的条目。覆盖取决于该代码的订阅源，非美股代码可能与交易所不匹配。ETF 不会展开到所有成分股。时效受上游更新和调度影响。
+- [线索筛选](../src/agents/user/portfolio-risk/news-review.ts) 只从标题和摘要提取需要核查的事件与检索词。单次最多三批，每批 32 条，优先查两条独立线索，其余保留后续筛选资格。新闻过期或掉出订阅源可能漏掉。
+- [SEC 原文](../src/agents/user/portfolio-risk/news-filings.ts) 和 [官方公告](../src/agents/user/portfolio-risk/news-official.ts) 同时回查。申报仅使用已归档且正文校验通过的材料，最多查 180 天内六份申报。官网、监管查询只接受指定主机和栏目，公告日期需由正文或日期路径与搜索日期相互印证。仅有检索摘要不能作为证据。缺少公司域名时仍可查申报和有限的监管公告。新发行人需要在 `portfolio_news_domains` 核对并登记主机和栏目；未点名公司的行业政策可能漏报。
+- [证据评估](../src/agents/user/portfolio-risk/news-assessment.ts) 要求逐字引文能在对应原文中找到。只有近期披露直接支持的重大新增或澄清，才进入隐藏媒体标题和摘要的复核。复核检查数字与阶段、是否超出原有指引、是否重复和是否含交易诱导。没有新进展或无法核实的只留后台，后者满六小时仍在窗口内可以重查。模型可能误判，重要结论请打开原文复核。
+- 费用随新增新闻量变化。每个候选事件至多两次检索、两次正文获取和两次模型评估，另有每批一次线索筛选。用量记入 `ai_usage` 的 `portfolio-news`。只传相关代码、公开信息和近期简报事实，排除账户、股数、成本和盈亏。
+- [检查记录](../src/agents/user/portfolio-risk/news-store.ts) 用链接和标准化标题去重，模型对照近期简报识别转载。后台保留约七天的指纹和重要新闻，个人助手沿用原有会话保留规则。投递失败后会在新闻发布后 24 小时内重试，重试前重新核对持仓和收件人。暂停后停止后续检查，已有简报保留。
+
 ## 本地配置与排查
 
 只在本地 `.dev.vars` 填写个人凭证。生产环境通过 Worker Secret 设置同名配置，禁止把凭证写入客户端或提交到 Git。

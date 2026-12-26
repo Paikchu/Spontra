@@ -1,5 +1,39 @@
 export type PortfolioAssetType = "equity" | "etf" | "option" | "cash" | "crypto" | "bond" | "other";
 
+export type PortfolioNewsEvidence = {
+  kind: "filing" | "company" | "regulator";
+  title: string;
+  url: string;
+  publishedAt: string;
+  quote: string;
+};
+
+export type PortfolioNewsItem = {
+  eventKey: string;
+  ticker: string;
+  title: string;
+  summary: string;
+  impact: string;
+  publishedAt: string;
+  sourceUrl: string;
+  severity: "watch" | "high";
+  research: {
+    verdict: "confirmed" | "clarified" | "unverified" | "unchanged";
+    watchFor: string;
+    sources: PortfolioNewsEvidence[];
+  };
+};
+
+export type PortfolioNewsStatus = {
+  enabled: boolean;
+  state: "disabled" | "waiting" | "running" | "ok" | "partial" | "error";
+  message: string;
+  checkedAt: string | null;
+  checkedCount: number;
+  totalCount: number;
+  items: PortfolioNewsItem[];
+};
+
 export type PortfolioCurrencyAmount = {
   currency: string;
   amount: number;
@@ -255,6 +289,7 @@ export type PortfolioCacheMetadata = {
 
 export type PortfolioCachedPayload = {
   schemaVersion: typeof PORTFOLIO_CACHE_SCHEMA_VERSION;
+  ownerKey?: string;
   retrievedAt: string;
   baseCurrency: string;
   fxNote: string;

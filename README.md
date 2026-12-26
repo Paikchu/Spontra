@@ -29,7 +29,7 @@ Spontra 把上市公司的公开资料整理成中文研究报告。登录后，
 
 ## 个人助手
 
-**UserAgent 为每位用户保留一个长期会话。** 它读取已发布的研报，不能修改研究工作区。它可以保存个人风控规则，调仓工具只在快照上模拟，不能向券商下单。
+**UserAgent 为每位用户保留一个长期会话。** 它读取已发布的研报，不能修改研究工作区。它可以保存个人风控规则，调仓工具只在快照上模拟，不能向券商下单。持仓所有者可以在后台开启[持仓新闻](docs/portfolio-snaptrade.md#持仓新闻)，重要动态会进入个人助手简报。
 
 [![UserAgent 的消息检查和流式回复、九个可调用工具、权限、简报来源与各用户独立的存储。](docs/architecture/user-agent.excalidraw.svg)](docs/architecture/user-agent.excalidraw.svg)
 

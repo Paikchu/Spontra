@@ -576,6 +576,16 @@ test("refreshPortfolioCacheIfDue skips when unconfigured or fresh, and refreshes
   assert.equal(sdkCalls, 2);
 });
 
+test("a fresh pre-upgrade cache is refreshed once to associate it with the configured news owner", async () => {
+  const { db } = createMockPortfolioDb();
+  const options = { now: new Date("2026-12-10T10:00:00.000Z"), sdk: createFakeSdk(), fetcher: fakeFetcher };
+  const env = { DB: db, SNAPTRADE_CLIENT_ID: "cid", SNAPTRADE_CONSUMER_KEY: "ckey" };
+  assert.equal((await refreshPortfolioCacheIfDue(env, options)).status, "refreshed");
+  const owner = { ...env, PORTFOLIO_OWNER_EMAIL: "owner@example.org" };
+  assert.equal((await refreshPortfolioCacheIfDue(owner, options)).status, "refreshed");
+  assert.equal((await refreshPortfolioCacheIfDue(owner, options)).reason, "fresh");
+});
+
 test("computePortfolioDashboardEtag ignores volatile cache metadata like ageSeconds, stale, and refreshing", async () => {
   const { db } = createMockPortfolioDb();
   const sdk = createFakeSdk();

@@ -1,6 +1,7 @@
 const SESSION_SECONDS = 8 * 60 * 60;
 const encoder = new TextEncoder();
 const internalAdminRequests = new WeakSet<Request>();
+export const isInternalAdminRequest = (request: Request) => internalAdminRequests.has(request);
 
 export function markInternalAdminRequest(request: Request): Request {
   internalAdminRequests.add(request);
@@ -16,7 +17,7 @@ export async function createAdminSession(secret: string, now = Date.now()): Prom
   return `${payload}.${Array.from(new Uint8Array(signature), b => b.toString(16).padStart(2, "0")).join("")}`;
 }
 export async function authenticateAdmin(request: Request, secret: string | undefined, now = Date.now()): Promise<boolean> {
-  if (internalAdminRequests.has(request)) return Boolean(secret);
+  if (isInternalAdminRequest(request)) return Boolean(secret);
   if (!secret) return false;
   const token = request.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
   const match = /^(report-admin\.v1\.(\d{10})\.[a-f0-9-]{36})\.([a-f0-9]{64})$/.exec(token);

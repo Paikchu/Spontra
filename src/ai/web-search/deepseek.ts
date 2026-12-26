@@ -6,6 +6,12 @@ import { isEdgarUrl, normalizeContent, normalizeSearch, publicUrl } from "./vali
 
 const searchResponse = z.object({ results: z.array(z.object({ title: z.string(), url: z.string(), snippet: z.string(), date: z.string().nullable(), rerank_score: z.number() })) });
 const pageResponse = z.object({ content: z.string().min(1) });
+const samePageResponse = pageResponse.extend({
+  url: z.string().optional(),
+  final_url: z.string().optional(),
+  finalUrl: z.string().optional(),
+  redirected: z.literal(false).optional(),
+});
 export type WebApiCall = { stage: "web-search" | "web-fetch"; durationMs: number; searchCalls: number; error?: string };
 
 type WebApiOptions = { apiKey: string; signal?: AbortSignal; fetcher?: typeof fetch; record?: (call: WebApiCall) => Promise<void> };
@@ -58,10 +64,17 @@ export class DeepSeekWebProvider implements SearchProvider {
     return { kind: "search", results };
   }
 
-  async fetchContent(input: ContentRequest): Promise<ContentData> {
+  async fetchContent(input: ContentRequest, requireSameUrl = false): Promise<ContentData> {
     const r = normalizeContent(input);
     if (isEdgarUrl(r.url)) throw new WebSearchError("archive_only");
-    const data = pageResponse.parse(await this.request("fetch", { url: r.url }));
+    const payload = await this.request("fetch", { url: r.url });
+    if (requireSameUrl) {
+      const page = samePageResponse.safeParse(payload);
+      if (!page.success || [page.data.url, page.data.final_url, page.data.finalUrl].some(url => url !== undefined && url !== r.url)) {
+        throw new WebSearchError("invalid_request");
+      }
+    }
+    const data = pageResponse.parse(payload);
     return { kind: "content", url: r.url, text: data.content, format: "markdown", completeness: "unverified" };
   }
 }
@@ -79,10 +92,12 @@ export function createDeepSeekWebProvider(
   apiKey: string,
   ledger: WebLedgerContext,
   signal?: AbortSignal,
+  fetcher?: typeof fetch,
 ): DeepSeekWebProvider {
   return new DeepSeekWebProvider({
     apiKey,
     signal,
+    fetcher,
     record: (call) =>
       recordAiUsage(
         env,

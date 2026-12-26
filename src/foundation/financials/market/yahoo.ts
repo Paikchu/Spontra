@@ -1,6 +1,7 @@
 import type { DailyPriceBar, LiveMarketDaily, MarketSessionState } from "../market-daily-contract.ts";
 
 const YAHOO_CHART_ENDPOINT = "https://query1.finance.yahoo.com/v8/finance/chart";
+export const YAHOO_NEWS_ENDPOINT = "https://feeds.finance.yahoo.com/rss/2.0/headline";
 export const YAHOO_HEADERS = { accept: "application/json", "user-agent": "Mozilla/5.0 (compatible; Spontra/1.0)" } as const;
 
 export function yahooSymbol(ticker: string): string {

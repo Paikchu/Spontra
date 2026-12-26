@@ -36,10 +36,13 @@ import {
   resolveModelTarget,
 } from "../../../ai/providers/index.ts";
 import { aiUsageFromMetrics, recordAiUsage } from "../../../ai/runs/usage.ts";
+import { stripInstructions } from "../../../ai/web-search/read-page.ts";
+import { publicUrl } from "../../../ai/web-search/validation.ts";
 import { sha256 } from "../../../lib/sha256.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import type { MacroValuationPack } from "../../../foundation/macro/index.ts";
 import type { PortfolioDashboardResponse } from "../portfolio-risk/index.ts";
+import { canDeliverNews } from "../portfolio-risk/news-assessment.ts";
 import { splitIntoDotsBubbles, stripTrailingPartialBubbleMarker } from "./bubbles.ts";
 import {
   isProactiveResearchSkill,
@@ -169,6 +172,42 @@ function parseJsonSafe<T>(raw: string | null | undefined, fallback: T): T {
   } catch {
     return fallback;
   }
+}
+
+function contextForItem(row: ThreadItemRow, limit: number): string {
+  // Keep externally sourced text and links out of both model prompts.
+  if (row.item_id.startsWith("news_")) {
+    const ticker = parseJsonSafe<UserChatAttachment[]>(row.attachments_json, [])[0]?.ticker;
+    return `持仓新闻 · ${ticker}。需要细节时请重新检索公开来源。`;
+  }
+  return parseJsonSafe<UserAgentBubble[]>(row.bubbles_json, []).map(b => b.text).join(" ").slice(0, limit);
+}
+
+function newsText(value: string, limit: number): string {
+  if (typeof value !== "string") return "";
+  return stripInstructions(value).replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim().slice(0, limit);
+}
+
+function inlineText(value: string): string {
+  return value.replace(/[\\`*_[\]<>~&!]/g, "\\$&");
+}
+
+function newsSourceLink(label: string, rawUrl: string, publishedAt: string): string | null {
+  const published = Date.parse(publishedAt);
+  if (!Number.isFinite(published) || published > Date.now() || typeof rawUrl !== "string"
+      || rawUrl.length > 4096 || /[\s\p{Cc}\p{Cf}\\<>]/u.test(rawUrl)) return null;
+  let source: URL;
+  try {
+    source = new URL(publicUrl(rawUrl));
+  } catch {
+    return null;
+  }
+  if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(source.hostname)) return null;
+  const link = source.href.replace(/\(/g, "%28").replace(/\)/g, "%29").replace(/&/g, "&amp;");
+  const time = /^\d{4}-\d{2}-\d{2}$/.test(publishedAt)
+    ? publishedAt
+    : "北京时间 " + new Date(published + 8 * 60 * 60_000).toISOString().slice(0, 16).replace("T", " ");
+  return `[${label} · ${source.hostname}](${link}) · ${time}`;
 }
 
 function parseToolArgs(raw: unknown): unknown {
@@ -675,13 +714,7 @@ export class UserAgent extends Agent<Env> {
       .reverse();
     const proactiveBlock = proactiveRows.length
       ? `\n<recent_proactive_updates>\n${proactiveRows
-          .map((row) => {
-            const text = parseJsonSafe<UserAgentBubble[]>(row.bubbles_json, [])
-              .map((b) => b.text)
-              .join(" ")
-              .slice(0, 220);
-            return `- [${row.created_at.slice(0, 16)}] ${text}`;
-          })
+          .map((row) => `- [${row.created_at.slice(0, 16)}] ${contextForItem(row, 220)}`)
           .join("\n")}\n</recent_proactive_updates>`
       : "";
 
@@ -1000,11 +1033,7 @@ ${macroContextBlock}${proactiveBlock}
       )
       .toArray()
       .reverse();
-    return rows.map((row) => {
-      const bubbles = parseJsonSafe<UserAgentBubble[]>(row.bubbles_json, []);
-      const joined = bubbles.map((b) => b.text).join(" ").slice(0, 200);
-      return `${row.role}: ${joined}`;
-    });
+    return rows.map((row) => `${row.role}: ${contextForItem(row, 200)}`);
   }
 
   private enqueueTurn<T>(fn: () => Promise<T>): Promise<T> {
@@ -1456,6 +1485,14 @@ ${macroContextBlock}${proactiveBlock}
     caller: UserAgentCallerContext,
     event: UserProactiveEventInput,
   ): Promise<BriefingDelivery> {
+    if (event.kind === "portfolio_news") {
+      const { assertPortfolioOwnerAccess } = await import("../portfolio-risk/index.ts");
+      if (!caller.userId.trim() || !caller.hasPortfolioAccess || !assertPortfolioOwnerAccess(this.analysisEnv, caller.email).allowed) {
+        return { accepted: false };
+      }
+      if (!canDeliverNews(event)) return { accepted: false };
+      return this.handlePortfolioNews(caller, event);
+    }
     this.syncMeta(caller);
     await this.userHashFor(caller.userId);
     const nowIso = new Date().toISOString();
@@ -1470,6 +1507,53 @@ ${macroContextBlock}${proactiveBlock}
       case "filing_published":
         return this.handlePublishedReport(caller, event, nowIso);
     }
+  }
+
+  private handlePortfolioNews(caller: UserAgentCallerContext, event: ProactiveEvent<"portfolio_news">): BriefingDelivery {
+    const { eventKey, ticker, research } = event;
+    const title = newsText(event.title, 96);
+    const summary = newsText(event.summary, 320);
+    const impact = newsText(event.impact, 240);
+    const watchFor = newsText(research.watchFor, 240);
+    const report = newsSourceLink("报道", event.sourceUrl, event.publishedAt);
+    if (!title || !summary || !impact || !watchFor || !report
+        || !/^portfolio-news:[a-f0-9]{64}$/.test(eventKey) || !/^[A-Z0-9.-]{1,16}$/.test(ticker)) return { accepted: false };
+
+    const labels = { filing: "监管申报", company: "公司公告", regulator: "监管公告" };
+    const sources = research.sources.map(source => Object.hasOwn(labels, source.kind)
+      ? newsSourceLink(labels[source.kind], source.url, source.publishedAt)
+      : null);
+    if (!sources.length || sources.includes(null)) return { accepted: false };
+
+    const verdict = research.verdict === "confirmed" ? "已核实" : "已澄清";
+    const headline = `${ticker} · ${verdict} · ${title}`;
+    const createdAt = new Date().toISOString();
+    const threadItemId = `news_${crypto.randomUUID().slice(0, 12)}`;
+
+    return this.ctx.storage.transactionSync(() => {
+      const meta = this.readMeta();
+      if (meta && meta.user_sub !== caller.userId) return { accepted: false };
+      if (!meta) this.syncMeta(caller);
+      const briefing = this.insertBriefingIfNew({
+        eventKey, category: "market", severity: "watch", title: headline, summary, ticker,
+        target: { kind: "thread_item", threadItemId }, threadItemId, createdAt,
+      });
+      if (!briefing) {
+        const prior = this.db().exec<BriefingRow>("SELECT * FROM user_briefings WHERE event_key = ?", eventKey).one();
+        return { accepted: false, briefingId: prior.briefing_id, threadItemId: prior.thread_item_id ?? undefined };
+      }
+      this.insertItem({
+        itemId: threadItemId, clientMessageId: null, role: "assistant", origin: "proactive_event",
+        status: "completed", createdAt, cards: [], toolSteps: [],
+        attachments: [{ kind: "ticker", ticker, label: ticker }],
+        bubbles: [
+          { bubbleId: `${threadItemId}_fact`, text: `**${inlineText(headline)}**\n${inlineText(summary)}` },
+          { bubbleId: `${threadItemId}_impact`, text: `**可能影响**\n${inlineText(impact)}\n\n**接下来关注**\n${inlineText(watchFor)}` },
+          { bubbleId: `${threadItemId}_sources`, text: [...new Set(sources), report].join("\n\n") },
+        ],
+      });
+      return { accepted: true, briefingId: briefing.briefingId, threadItemId };
+    });
   }
 
   private async handlePortfolioSync(
