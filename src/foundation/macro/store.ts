@@ -708,17 +708,3 @@ export async function insertMacroSnapshotRecord(db: D1Database, rec: MacroSnapsh
     rec.createdAt,
   ).run();
 }
-
-export async function bindMacroSnapshotStageArtifact(
-  db: D1Database,
-  snapshotId: string,
-  reportId: string,
-  version: string,
-  r2Key: string,
-): Promise<void> {
-  await db.prepare(
-    `UPDATE macro_snapshots
-     SET stage_report_id = ?, stage_version = ?, stage_r2_key = ?
-     WHERE snapshot_id = ?`,
-  ).bind(reportId, version, r2Key, snapshotId).run();
-}

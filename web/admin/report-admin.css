@@ -138,8 +138,7 @@ html body:has(.report-admin) { padding: 0; }
 .ra-page-loading[data-report-layout] .ra-loading-body span:first-child { block-size: 25px; }
 
 @container stream-stage (max-width: 52rem) {
-  .ra-loading-toolbar,
-  .ra-main:is([data-section="valuation"], [data-section="business"]) .stream-detail-bar {
+  .ra-loading-toolbar {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(19.5px, auto) minmax(32px, auto);
@@ -148,8 +147,6 @@ html body:has(.report-admin) { padding: 0; }
   }
   .ra-loading-toolbar span { inline-size: min(75%, 220px); }
   .ra-loading-toolbar span:last-child { inline-size: min(80%, 320px); justify-self: end; }
-  .ra-main:is([data-section="valuation"], [data-section="business"])
-    .stream-detail-controls > .stream-article-picker:first-child:nth-last-child(2) { flex: 1; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -169,13 +166,8 @@ html body:has(.report-admin) { padding: 0; }
 
 .report-admin { --page-height: 100svh; }
 
-.ra-search { display: flex; align-items: center; gap: var(--space-2); flex: 1; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: var(--sp-radius-sm); background: var(--surface); color: var(--ink-muted); transition: border-color 160ms var(--sp-ease), box-shadow 160ms var(--sp-ease); }
-.ra-search:focus-within { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.ra-search input { width: 100%; min-width: 0; border: 0; outline: none !important; background: transparent; color: var(--ink); font-size: 13px; }
-.ra-search input::placeholder { color: var(--ink-muted); }
 .ra-icon-button { display: inline-grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 6px; background: transparent; color: var(--ink-muted); }
 .ra-icon-button:hover { background: var(--fill); color: var(--ink); }
-.ra-detail { min-width: 0; min-height: 0; overflow: auto; padding: var(--space-5) var(--space-6); }
 
 .ra-badge { display: inline-flex; align-items: center; gap: 6px; padding: 0; border-radius: 0; background: transparent; color: var(--muted-foreground); font-size: 12px; font-weight: 500; white-space: nowrap; }
 .ra-badge[data-status="reviewed"] { background: transparent; color: var(--gain); }
@@ -193,11 +185,10 @@ html body:has(.report-admin) { padding: 0; }
 .ra-text-button { padding: 4px 0; border: 0; background: transparent; color: var(--link); font-size: 13px; font-weight: 600; }
 .ra-text-button:hover { text-decoration: underline; text-underline-offset: 3px; }
 
-.ra-tabbar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-4); }
-.ra-tabbar [role="tablist"], .ra-segmented { display: inline-flex; max-width: 100%; overflow-x: auto; gap: 20px; padding: 0; background: transparent; }
-.ra-tabbar [role="tab"], .ra-segmented > button { flex: none; height: 38px; padding: 0 0 10px; border: 0; border-radius: 0; background: transparent; color: var(--ink-muted); font-size: 13px; font-weight: 500; white-space: nowrap; transition: color 160ms var(--sp-ease); }
-.ra-tabbar [role="tab"]:not([aria-selected="true"]):hover, .ra-segmented > button:not([aria-pressed="true"]):hover { color: var(--ink); }
-.ra-tabbar [aria-selected="true"], .ra-segmented > button[aria-pressed="true"] { background: transparent; color: var(--ink); box-shadow: inset 0 -2px var(--brand); }
+.ra-segmented { display: inline-flex; max-width: 100%; overflow-x: auto; gap: 20px; padding: 0; background: transparent; }
+.ra-segmented > button { flex: none; height: 38px; padding: 0 0 10px; border: 0; border-radius: 0; background: transparent; color: var(--ink-muted); font-size: 13px; font-weight: 500; white-space: nowrap; transition: color 160ms var(--sp-ease); }
+.ra-segmented > button:not([aria-pressed="true"]):hover { color: var(--ink); }
+.ra-segmented > button[aria-pressed="true"] { background: transparent; color: var(--ink); box-shadow: inset 0 -2px var(--brand); }
 .ra-segmented > button small { margin-left: 6px; font-weight: 500; }
 
 .ra-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-3); min-height: 9rem; padding: var(--space-5); color: var(--ink-muted); text-align: center; }
@@ -210,9 +201,7 @@ html body:has(.report-admin) { padding: 0; }
 .ra-spin { animation: ra-spin 1s linear infinite; }
 @keyframes ra-spin { to { transform: rotate(360deg); } }
 
-@media (max-width: 1200px) { .ra-detail { padding: var(--space-5) var(--space-4); } }
 @media (max-width: 768px) {
   .report-admin { --page-height: auto; --header-top: 48px; }
-  .ra-detail { padding: var(--space-4); }
 }
 @media (prefers-reduced-motion: reduce) { .ra-spin { animation: none; } .ra-primary:hover:not(:disabled) { transform: none; } }

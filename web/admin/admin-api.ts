@@ -4,10 +4,6 @@ export class AdminApiError extends Error {
 
 let latestD1Bookmark: string | null = null;
 
-export function getD1Bookmark(): string | null {
-  return latestD1Bookmark;
-}
-
 async function adminRequest(path: string, options: RequestInit) {
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (latestD1Bookmark) headers["x-d1-bookmark"] = latestD1Bookmark;

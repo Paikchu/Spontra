@@ -97,7 +97,7 @@ struct MacroSeriesDetailSheet: View {
     @ViewBuilder
     private func chartSection(_ detail: MacroSeriesDetailResponseDTO) -> some View {
         let parsed = detail.points.compactMap { pt -> (id: String, date: Date, value: Double)? in
-            guard let d = MacroFormat.parseDay(pt.date), pt.value.isFinite else { return nil }
+            guard let d = FinanceFormat.parseDay(pt.date), pt.value.isFinite else { return nil }
             return (pt.date, d, pt.value)
         }
         if parsed.isEmpty {
@@ -155,5 +155,76 @@ struct MacroSeriesDetailSheet: View {
                 .font(.subheadline.weight(.semibold).monospacedDigit())
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
         }
+    }
+}
+
+private enum MacroFormat {
+    static func metric(_ value: Double?, unit: String) -> String {
+        guard let value, value.isFinite else { return "--" }
+        if unit == "bps" {
+            return "\(Int(value.rounded())) bps"
+        }
+        if unit == "%" {
+            return String(format: "%.2f%%", value)
+        }
+        if unit == "k" {
+            return String(format: "%.0fk", value)
+        }
+        if unit == "USD" {
+            return String(format: "$%.2f", value)
+        }
+        if unit == "USD Bn" {
+            return abs(value) >= 1000
+                ? String(format: "%.2fT", value / 1000)
+                : String(format: "%.1fB", value)
+        }
+        if unit == "T USD" {
+            return String(format: "%.2fT", value)
+        }
+        if unit == "contracts" {
+            return Int(value.rounded()).formatted(.number.grouping(.automatic))
+        }
+        if unit == "ratio" || unit == "x" {
+            return String(format: "%.2fx", value)
+        }
+        if unit == "net %" {
+            return String(format: "%.1f%%", value)
+        }
+        if unit == "JPY" {
+            return String(format: "%.2f", value)
+        }
+        return String(format: "%.2f%@", value, unit.isEmpty ? "" : " \(unit)")
+    }
+
+    static func signedDelta(_ value: Double?, unit: String) -> String {
+        guard let value, value.isFinite else { return "--" }
+        let prefix = value > 0 ? "+" : ""
+        if unit == "bps" {
+            return "\(prefix)\(Int(value.rounded()))bps"
+        }
+        if unit == "%" {
+            return String(format: "\(prefix)%.2fpp", value)
+        }
+        if unit == "USD Bn" {
+            return abs(value) >= 1000
+                ? String(format: "\(prefix)%.2fT", value / 1000)
+                : String(format: "\(prefix)%.1fB", value)
+        }
+        if unit == "T USD" {
+            return String(format: "\(prefix)%.2fT", value)
+        }
+        if unit == "contracts" {
+            return "\(prefix)\(Int(value.rounded()).formatted(.number.grouping(.automatic)))"
+        }
+        if unit == "ratio" || unit == "x" {
+            return String(format: "\(prefix)%.2fx", value)
+        }
+        if unit == "net %" {
+            return String(format: "\(prefix)%.1fpp", value)
+        }
+        if unit == "JPY" {
+            return String(format: "\(prefix)%.2f", value)
+        }
+        return String(format: "\(prefix)%.2f", value)
     }
 }

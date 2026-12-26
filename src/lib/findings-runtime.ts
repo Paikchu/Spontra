@@ -314,18 +314,6 @@ function derivedAt(data: FindingData, metric: DerivedMetric, periodEnd: string, 
   }
 }
 
-export function rpoBuckets(rpo: RpoDisclosure): Array<{ from: number; to: number | null; amount: number | null; share: number | null }> {
-  const total = Number(rpo.total);
-  return resolveRpoWindows(rpo).map(({ bucket: b, from, to }) => {
-    const share = b.share != null ? Number(b.share) * 100 : b.amount != null && total ? Number(b.amount) / total * 100 : null;
-    const amount = b.amount != null ? Number(b.amount) : share != null ? total * share / 100 : null;
-    return { from, to, amount: amount != null && Number.isFinite(amount) ? amount : null, share: share != null && Number.isFinite(share) ? share : null };
-  });
-}
-export const rpoBucketSpan = (b: { from: number; to: number | null }, locale: Locale = "en") => locale === "zh-CN"
-  ? b.from === 0 && b.to != null ? `${b.to} 个月内` : b.to == null ? `${b.from} 个月后` : `${b.from + 1}–${b.to} 个月`
-  : b.from === 0 && b.to != null ? `within ${b.to} months` : b.to == null ? `after ${b.from} months` : `${b.from + 1}–${b.to} months`;
-
 function fundamentalAt(data: FindingData, key: string, periodEnd: string, span: FindingSpan): { point: Point; unit: ValueUnit } | null {
   const series = data.fundamentals?.series.find(s => s.metricKey === key && s.available);
   if (!series) return null;
@@ -422,38 +410,4 @@ function compareOf(data: FindingData, e: FindingEvidence, current: ResolvedValue
 export function resolveEvidence(data: FindingData, e: FindingEvidence, locale: Locale = "en"): ResolvedEvidence | null {
   const current = resolveRef(data, e.ref, e.periodEnd, e.span), compared = current && compareOf(data, e, current, locale);
   return current && compared ? { evidence: e, label: e.label ?? refLabel(data, e.ref, locale), current, ...compared } : null;
-}
-
-const MONTH_NAME = String.raw`Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?`;
-const PERIOD_UNIT = String.raw`months?|quarters?|years?|weeks?|days?|fiscal\s+(?:years?|quarters?)`;
-const PERIOD_UNIT_ZH = String.raw`个?(?:月份?|季度|财季|季|财年|年|周|天|日)`;
-const ZH_MAGNITUDE: Record<string, number> = { "万亿": 1e12, "亿": 1e8, "万": 1e4 };
-const PROSE_NUMBER = new RegExp(
-  String.raw`(?<![\w.])` +
-  String.raw`(?<!(?:19|20)\d{2}-(?=(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?(?![\d.]|\s?(?:万亿|亿|万|%|trillion|billion|million|thousand|bn|mn|[TBMK]\b))))` +
-  String.raw`(?<!(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-)` +
-  String.raw`(FY\s?|[QH](?=\d)|第\s?|(?:Form|Schedule|Rule|Item)\s|(?:${MONTH_NAME})\.?\s)?` +
-  String.raw`((?:(?<![万亿元%])[-−])?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)` +
-  String.raw`(\s?-?(?:${PERIOD_UNIT})\b|(?:st|nd|rd|th)\b|[QH](?![a-z])|-[KQF]\b|[a-z]\d[\w-]*|\s?${PERIOD_UNIT_ZH})?` +
-  String.raw`(\s?(?:万亿|亿|万))?`,
-  "gi");
-
-const ENGLISH_SCALE: Record<string, number> = { trillion: 1e12, t: 1e12, billion: 1e9, bn: 1e9, b: 1e9, million: 1e6, mn: 1e6, m: 1e6, thousand: 1e3, k: 1e3 };
-export function proseFigures(prose: string): Array<{ value: number; tolerance: number; raw: string; scaled: boolean }> {
-  const out: Array<{ value: number; tolerance: number; raw: string; scaled: boolean }> = [];
-  for (const match of prose.matchAll(PROSE_NUMBER)) {
-    const [, prefix, raw, suffix, magnitude] = match;
-    if (prefix || suffix) continue;
-    const number = Number(raw!.replace("−", "-").replace(/,/g, ""));
-    if (!Number.isFinite(number)) continue;
-    const after = prose.slice(match.index! + match[0].length);
-    const periodOrdinal = /\b(?:years?|months?|quarters?)[\s–—-]*$/i.test(prose.slice(0, match.index));
-    const unit = /^\s?(?:USD|US\$)?\s?(trillion|billion|million|thousand|bn|mn|[tbmk])\b/i.exec(after)?.[1] ?? (periodOrdinal ? null : /^(?:\s?(?:,|and|or|[-–—~]|to)\s?[$€£¥]?\d[\d,]*(?:\.\d+)?)+\s?(?:USD|US\$)?\s?(trillion|billion|million|thousand|bn|mn|[tbmk])\b/i.exec(after)?.[1]) ?? "";
-    const rangeMagnitude = magnitude || periodOrdinal ? null : /^(?:\s?(?:[-–—~～]|至|到|、|,|和|及|与|或)\s?\d[\d,]*(?:\.\d+)?)+\s?(万亿|亿|万)/.exec(after)?.[1] ?? null;
-    const scale = magnitude ? ZH_MAGNITUDE[magnitude.trim()]! : rangeMagnitude ? ZH_MAGNITUDE[rangeMagnitude]! : ENGLISH_SCALE[unit.toLowerCase()] ?? 1;
-    if (scale === 1 && Number.isInteger(number) && number >= 1900 && number <= 2100) continue;
-    const digits = raw!.includes(".") ? raw!.length - raw!.indexOf(".") - 1 : 0;
-    out.push({ value: Math.abs(number * scale), tolerance: 0.5 * 10 ** -digits * scale, raw: raw!.replace(/,/g, "").replace(/^[-−]/, ""), scaled: scale !== 1 });
-  }
-  return out;
 }

@@ -1,0 +1,64 @@
+.val-disclosure {
+  padding-top: 0.25rem;
+}
+
+.val-disclosure > summary {
+  list-style: none;
+  display: flex;
+  min-height: 2.5rem;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.5rem 0;
+  cursor: pointer;
+}
+
+.val-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.val-disclosure-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.val-disclosure-label::before {
+  content: "";
+  width: 0.5rem;
+  height: 0.5rem;
+  flex-shrink: 0;
+  border-right: 1.5px solid var(--muted-foreground);
+  border-bottom: 1.5px solid var(--muted-foreground);
+  transform: rotate(-45deg);
+}
+
+.val-disclosure[open] > summary .val-disclosure-label::before {
+  transform: rotate(45deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .val-disclosure-label::before {
+    transition: transform 0.18s ease;
+  }
+
+  .val-disclosure::details-content {
+    interpolate-size: allow-keywords;
+    overflow: clip;
+    contain: layout;
+    transition: block-size 0.22s ease, content-visibility 0.22s allow-discrete;
+  }
+
+  .val-disclosure:not([open])::details-content {
+    block-size: 0;
+  }
+}
+
+.val-disclosure-body {
+  padding-top: 0.5rem;
+  padding-bottom: 0.75rem;
+}

@@ -144,10 +144,6 @@ function buildSourceProvenanceWithIndexes(
   return { sourceProvenance: out, factMeta };
 }
 
-export function buildSourceProvenance(snapshot: MaterialSnapshot): Record<string, DataProvenanceSourceEntry> {
-  return buildSourceProvenanceWithIndexes(snapshot, buildIndexes(snapshot)).sourceProvenance;
-}
-
 export function exportMaterialWorkspaceFiles(
   snapshot: MaterialSnapshot,
   options?: { prefix?: string },

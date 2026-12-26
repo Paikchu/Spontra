@@ -30,15 +30,7 @@ export function getSessionStorage(): Storage | undefined {
   }
 }
 
-export function safeHttps(url: string | null | undefined): string | undefined {
-  return url && url.startsWith("https://") ? url : undefined;
-}
-
-export function fmtDate(value: string | null | undefined): string {
-  return value ? value.slice(0, 10) : "—";
-}
-
-type DateTimeFormatStyle = "ymdhm" | "ymdhms" | "mdhm" | "mdhms" | "dot-ymdhm" | "iso-ms";
+type DateTimeFormatStyle = "ymdhm" | "mdhm";
 
 const SHANGHAI_PARTS_FMT = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai",
@@ -47,7 +39,6 @@ const SHANGHAI_PARTS_FMT = new Intl.DateTimeFormat("zh-CN", {
   day: "2-digit",
   hour: "2-digit",
   minute: "2-digit",
-  second: "2-digit",
   hour12: false,
 });
 
@@ -59,39 +50,24 @@ export function fmtDateTime(
   if (!value) return empty;
   const ms = Date.parse(value);
   if (!Number.isFinite(ms)) return options?.fallback ?? value;
-  const d = new Date(ms);
-  const parts = SHANGHAI_PARTS_FMT.formatToParts(d);
+  const parts = SHANGHAI_PARTS_FMT.formatToParts(new Date(ms));
   const get = (t: Intl.DateTimeFormatPartTypes) => parts.find(p => p.type === t)?.value ?? "";
   const y = get("year");
   const mo = get("month");
   const da = get("day");
   const h = get("hour");
   const mi = get("minute");
-  const s = get("second");
-  switch (options?.format ?? "ymdhm") {
-    case "ymdhms":
-      return `${y}/${mo}/${da} ${h}:${mi}:${s}`;
-    case "mdhm":
-      return `${mo}/${da} ${h}:${mi}`;
-    case "mdhms":
-      return `${mo}/${da} ${h}:${mi}:${s}`;
-    case "dot-ymdhm":
-      return `${y}.${mo}.${da} ${h}:${mi}`;
-    case "iso-ms":
-      return `${y}-${mo}-${da} ${h}:${mi}:${s}.${String(d.getMilliseconds()).padStart(3, "0")}`;
-    case "ymdhm":
-    default:
-      return `${y}/${mo}/${da} ${h}:${mi}`;
-  }
+  const date = options?.format === "mdhm" ? `${mo}/${da}` : `${y}/${mo}/${da}`;
+  return `${date} ${h}:${mi}`;
 }
 
 export function fmtMoney(
   value: string | number | null | undefined,
   currency = "USD",
-  options?: { scale?: number; locale?: string; maxFractionDigits?: number },
+  options?: { locale?: string; maxFractionDigits?: number },
 ): string {
   if (value == null || value === "" || !Number.isFinite(Number(value))) return "—";
-  const numeric = Number(value) * (options?.scale ?? 1);
+  const numeric = Number(value);
   const cur = currency || "USD";
   try {
     return new Intl.NumberFormat(options?.locale ?? "zh-CN", {
@@ -102,31 +78,6 @@ export function fmtMoney(
   } catch {
     return `${numeric.toFixed(2)} ${cur}`;
   }
-}
-
-export function fmtCompactMoney(
-  value: string | number | null | undefined,
-  currency = "USD",
-  options?: { minusSign?: string },
-): string {
-  if (value == null || value === "" || !Number.isFinite(Number(value))) return "—";
-  const amount = Number(value);
-  const symbol = currency === "USD" ? "$" : `${currency} `;
-  const absVal = Math.abs(amount);
-  const sign = amount < 0 ? (options?.minusSign ?? "−") : "";
-  if (absVal >= 1e12) return `${sign}${symbol}${(absVal / 1e12).toFixed(2)}T`;
-  if (absVal >= 1e9) return `${sign}${symbol}${(absVal / 1e9).toFixed(2)}B`;
-  if (absVal >= 1e6) return `${sign}${symbol}${(absVal / 1e6).toFixed(1)}M`;
-  return `${sign}${symbol}${Math.round(absVal).toLocaleString("en-US")}`;
-}
-
-export function fmtDurationSeconds(seconds: number | null | undefined, options?: { hourMinutes?: boolean }): string {
-  if (seconds == null || !Number.isFinite(seconds)) return "—";
-  const s = Math.max(0, Math.round(seconds));
-  if (s < 60) return `${s} 秒`;
-  if (s < 3600) return `${options?.hourMinutes ? Math.floor(s / 60) : Math.round(s / 60)} 分钟`;
-  if (options?.hourMinutes) return `${Math.floor(s / 3600)} 小时 ${Math.floor((s % 3600) / 60)} 分`;
-  return `${(s / 3600).toFixed(1)} 小时`;
 }
 
 export function usePolling(callback: () => void, intervalMs: number, enabled = true): void {
@@ -142,39 +93,6 @@ export function usePolling(callback: () => void, intervalMs: number, enabled = t
     }, intervalMs);
     return () => window.clearInterval(timer);
   }, [intervalMs, enabled]);
-}
-
-export function syncUrlSearchParams(
-  updates: Record<string, string | null | undefined>,
-  push = false,
-): void {
-  try {
-    const url = new URL(window.location.href);
-    for (const [key, val] of Object.entries(updates)) {
-      if (val) url.searchParams.set(key, val);
-      else url.searchParams.delete(key);
-    }
-    const next = `${url.pathname}${url.search}${url.hash}`;
-    const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-    if (next !== current) {
-      if (push) window.history.pushState(null, "", next);
-      else window.history.replaceState(null, "", next);
-    }
-  } catch {
-    return;
-  }
-}
-
-export function usePopState(listener: () => void): void {
-  const ref = useRef(listener);
-  useEffect(() => {
-    ref.current = listener;
-  }, [listener]);
-  useEffect(() => {
-    const handler = () => ref.current();
-    window.addEventListener("popstate", handler);
-    return () => window.removeEventListener("popstate", handler);
-  }, []);
 }
 
 export function useCompanySearch(

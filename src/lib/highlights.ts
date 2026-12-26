@@ -18,10 +18,3 @@ export function refView(ref: FindingRef): FindingView | null {
   if ("derived" in ref) return DERIVED_VIEW[ref.derived];
   return null;
 }
-
-export function ratioForm(ref: FindingRef): "percent" | "multiple" {
-  if (!("ratio" in ref)) return "derived" in ref && (ref.derived === "accruals" || ref.derived === "incrementalReturn") ? "percent" : "multiple";
-  const { numerator, denominator } = ref.ratio;
-  if ("derived" in denominator && (denominator.derived === "averageEquity" || denominator.derived === "averageInvestedCapital")) return "percent";
-  return "metric" in denominator && (denominator.metric === "revenue" || denominator.metric === "pretax") && !("capital" in numerator && numerator.capital === "rpo") ? "percent" : "multiple";
-}

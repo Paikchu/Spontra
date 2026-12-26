@@ -619,7 +619,6 @@ final class SpontraStore {
     func filingsCacheKey(_ ticker: String) -> String { "company_\(ticker)_filings_v4" }
     func eventsCacheKey(_ ticker: String) -> String { "company_\(ticker)_events_v2" }
     func marketDailyCacheKey(_ ticker: String) -> String { "company_\(ticker)_market_daily" }
-    func researchDetailCacheKey(_ id: String) -> String { "research_detail_\(id)" }
     func filingDetailCacheKey(_ ticker: String, _ accession: String) -> String { "filing_detail_v2_\(ticker)_\(accession)" }
 
     func sortedCompanies(_ raw: [HomeCompanyDTO]) -> [HomeCompanyDTO] {

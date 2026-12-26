@@ -1,10 +1,7 @@
-import type { SecFilingSummary, SecFilingWithSummary, SecSummaryBullet } from "../report-contract.ts";
-import { canonicalTicker } from "../../financials/runtime/policy.ts";
+import type { SecFilingWithSummary } from "../report-contract.ts";
 import { secArchiveDocumentUrl, secArchiveRoot } from "../../sec-archive/sec-sources.ts";
 import type { SecFiling } from "../../sec-archive/filing-types.ts";
-export type { SecFiling, SecFilingSummary, SecFilingWithSummary, SecSummaryBullet };
-
-export const SEC_SUMMARY_VERSION = 8;
+export type { SecFiling, SecFilingWithSummary };
 
 const BUSINESS_FILING_FORMS = new Set([
   "10-K",
@@ -37,10 +34,6 @@ export type SecCompany = {
   name: string;
 };
 
-export function cleanSecTicker(value: string): string {
-  return canonicalTicker(String(value ?? "")).replace(/[^A-Z0-9.-]/g, "");
-}
-
 export function cleanSecAccession(value: string): string {
   return String(value ?? "").trim().replace(/[^0-9A-Za-z-]/g, "");
 }
@@ -49,7 +42,7 @@ function isBusinessFiling(form: string): boolean {
   return BUSINESS_FILING_FORMS.has(form);
 }
 
-export function sortSecFilings(filings: SecFiling[]): SecFiling[] {
+function sortSecFilings(filings: SecFiling[]): SecFiling[] {
   return [...filings].sort((left, right) => {
     const filingDate = right.filingDate.localeCompare(left.filingDate);
     if (filingDate !== 0) return filingDate;

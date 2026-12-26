@@ -1,5 +1,4 @@
-import type { FiscalLabelSource, FiscalPeriodFields, FiscalQuarterNumber } from "./period.ts";
-import type { Locale } from "./locale.ts";
+import type { FiscalPeriodFields, FiscalQuarterNumber } from "./period.ts";
 import { nominalFiscalMonth } from "./dates.ts";
 
 export type IssuerCalendar = { fiscalYearEndMonth: number | null; name: string | null; annualForm?: string | null };
@@ -12,16 +11,7 @@ export function yearEndMonth(date: string | null | undefined): number | null {
   return nominalFiscalMonth(0, month, day).month;
 }
 
-const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
 export type XbrlFocus = { fiscalYear: number; fiscalQuarter: FiscalQuarterNumber };
-
-type ResolvedPeriod = FiscalPeriodFields & { periodEnd: string; periodStart: string | null };
-
-export type PeriodCopy = ResolvedPeriod & {
-  primary: string | null;
-  unknown: string;
-};
 
 const ISO = /^(\d{4})-(\d{2})-(\d{2})$/;
 
@@ -73,58 +63,4 @@ export function fiscalIdentity(input: { ticker?: string | null; fiscalYearEndMon
 
 function validMonth(value: number | null | undefined): number | null {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 12 ? value : null;
-}
-
-function validQuarter(value: number | null | undefined): FiscalQuarterNumber | null {
-  return value === 1 || value === 2 || value === 3 || value === 4 ? value : null;
-}
-
-function resolvePeriod(input: {
-  ticker?: string | null;
-  periodEnd: string;
-  periodStart?: string | null;
-  fiscalYear?: number | null;
-  fiscalQuarter?: number | null;
-  fiscalYearEndMonth?: number | null;
-  labelSource?: FiscalLabelSource | null;
-}): ResolvedPeriod {
-  const quarter = validQuarter(input.fiscalQuarter);
-  const year = typeof input.fiscalYear === "number" && Number.isInteger(input.fiscalYear) ? input.fiscalYear : null;
-  const stampedMonth = validMonth(input.fiscalYearEndMonth);
-  let fields: FiscalPeriodFields;
-  if (input.labelSource === "unknown") fields = { fiscalYear: null, fiscalQuarter: null, fiscalYearEndMonth: stampedMonth, labelSource: "unknown" };
-  else if ((input.labelSource === "xbrl" || input.labelSource === "derived") && year != null && quarter) {
-    fields = { fiscalYear: year, fiscalQuarter: quarter, fiscalYearEndMonth: stampedMonth, labelSource: input.labelSource };
-  } else fields = fiscalIdentity({ ticker: input.ticker, fiscalYearEndMonth: stampedMonth, periodEnd: input.periodEnd });
-  return { ...fields, periodEnd: input.periodEnd, periodStart: input.periodStart ?? null };
-}
-
-function dot(periodEnd: string): string {
-  return periodEnd.replaceAll("-", ".");
-}
-
-function enLong(periodEnd: string): string {
-  const date = parts(periodEnd);
-  if (!date) return periodEnd;
-  return `${MONTHS_SHORT[date.m - 1]} ${date.d}, ${date.y}`;
-}
-
-export function periodLabel(input: {
-  ticker?: string | null;
-  periodEnd: string;
-  periodStart?: string | null;
-  fiscalYear?: number | null;
-  fiscalQuarter?: number | null;
-  fiscalYearEndMonth?: number | null;
-  labelSource?: FiscalLabelSource | null;
-}, locale: Locale = "en"): PeriodCopy {
-  const resolved = resolvePeriod(input);
-  const zh = locale === "zh-CN";
-  const unknown = zh ? `截至 ${dot(resolved.periodEnd)} 的季度` : `Quarter ended ${enLong(resolved.periodEnd)}`;
-  if (resolved.labelSource === "unknown" || resolved.fiscalYear == null || resolved.fiscalQuarter == null) {
-    return { ...resolved, primary: null, unknown };
-  }
-  const yy = String(resolved.fiscalYear).slice(-2);
-  const primary = zh ? `${resolved.fiscalYear} 财年 Q${resolved.fiscalQuarter}` : `FY${yy} Q${resolved.fiscalQuarter}`;
-  return { ...resolved, primary, unknown };
 }

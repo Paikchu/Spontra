@@ -1,4 +1,4 @@
-import { readFiscalFocus, type PublicSecFiling } from "../../foundation/sec-filings/index.ts";
+import { readFiscalFocus } from "../../foundation/sec-filings/index.ts";
 import { TICKER_PATTERN } from "../../foundation/financials/runtime/policy.ts";
 import { AnalysisRequestError } from "../../lib/errors.ts";
 import type { IssuerCalendar } from "../../lib/fiscal-label.ts";
@@ -21,17 +21,5 @@ export async function readIssuerCalendar(
     fiscalYearEndMonth: null,
     name: null,
     annualForm: null,
-  };
-}
-
-export function withoutSummary(filing: PublicSecFiling): PublicSecFiling {
-  return {
-    ...filing,
-    summary: null,
-    publicationId: null,
-    publicationTitle: null,
-    publicationSummary: null,
-    publishedAt: null,
-    analysisStatus: "not_collected",
   };
 }

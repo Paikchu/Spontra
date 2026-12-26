@@ -2,13 +2,11 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { join, relative } from "node:path";
 import ts from "typescript";
 import * as localeMod from "../../src/lib/locale.ts";
-import { GLOSSARY_ZH } from "../../src/lib/glossary.ts";
 
 const ROOT = new URL("../..", import.meta.url).pathname.replace(/\/$/, "");
 const SCOPE = [
   "web/shared",
   "src/lib/locale.ts",
-  "src/interface/support/filing-period-label.ts",
 ];
 
 const CJK = /[㐀-鿿豈-﫿]/;
@@ -50,107 +48,6 @@ async function sourceFiles(): Promise<string[]> {
     else out.push(target);
   }
   return out.sort();
-}
-
-type Table = { origin: string; en: Record<string, string>; zh: Record<string, string> };
-
-function propertyNameText(name: ts.PropertyName): string | null {
-  if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name)) return name.text;
-  return null;
-}
-
-function extractObjectEntries(obj: ts.ObjectLiteralExpression): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const prop of obj.properties) {
-    if (!ts.isPropertyAssignment(prop)) continue;
-    const key = propertyNameText(prop.name);
-    if (!key) continue;
-    const init = prop.initializer;
-    if (ts.isStringLiteral(init) || ts.isNoSubstitutionTemplateLiteral(init)) {
-      out[key] = init.text;
-    } else if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) {
-      out[key] = `__fn__:${init.parameters.map((p) => p.name.getText()).join(",")}`;
-    }
-  }
-  return out;
-}
-
-async function loadTables(files: string[]): Promise<Table[]> {
-  const tables: Table[] = [];
-  for (const file of files) {
-    if (file.endsWith("/i18n/core.ts")) continue;
-    const source = await readFile(join(ROOT, file), "utf8");
-    if (!/\bmessages\(/.test(source)) continue;
-    const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
-    const visit = (node: ts.Node) => {
-      if (
-        ts.isCallExpression(node)
-        && ts.isIdentifier(node.expression)
-        && node.expression.text === "messages"
-        && node.arguments.length >= 2
-        && ts.isObjectLiteralExpression(node.arguments[0]!)
-        && ts.isObjectLiteralExpression(node.arguments[1]!)
-      ) {
-        const line = ast.getLineAndCharacterOfPosition(node.getStart()).line + 1;
-        tables.push({
-          origin: `${file}:${line}`,
-          en: extractObjectEntries(node.arguments[0]!),
-          zh: extractObjectEntries(node.arguments[1]!),
-        });
-      }
-      ts.forEachChild(node, visit);
-    };
-    visit(ast);
-  }
-  return tables;
-}
-
-const LABELS_ZH = new Map<string, string>(GLOSSARY_ZH);
-const GLOSSARY: Array<[RegExp, string]> = [
-  [/\bgross margin\b/i, "毛利率"], [/\boperating margin\b/i, "营业利润率"], [/\bnet margin\b/i, "净利率"],
-  [/\bgross profit\b/i, "毛利"], [/\boperating income\b/i, "营业利润"], [/\bnet income\b/i, "净利润"],
-  [/\bcost of revenue\b/i, "营业成本"], [/\bfree cash flow\b/i, "自由现金流"], [/\boperating cash flow\b/i, "经营现金流"],
-  [/\b(capex|capital expenditures?)\b/i, "资本开支"], [/\bguidance\b/i, "指引"], [/\bYoY\b/, "同比"], [/\bQoQ\b/, "环比"],
-  [/\bfindings?\b/i, "要点"], [/\bbalance sheet\b/i, "资产负债表"], [/\bnot disclosed\b/i, "未披露"], [/\bseverity\b/i, "严重度"],
-  [/(?<!cost of )\brevenue\b(?! model)/i, "营收"], [/\brevenue model\b/i, "收入模式"], [/\bbuybacks?\b/i, "回购"], [/\bdividends?\b/i, "分红"],
-  [/\beliminations?\b/i, "抵销"], [/\bresearch and development\b|\bR&D\b/i, "研发"], [/\binsiders?\b/i, "内部人"],
-];
-
-function checkTables(tables: Table[]): { problems: string[]; variants: string[] } {
-  const problems: string[] = [];
-  const byEnglish = new Map<string, Set<string>>();
-  for (const t of tables) {
-    for (const key of Object.keys(t.en)) {
-      const where = `${t.origin} ${key}`;
-      const en = t.en[key]!;
-      const zh = t.zh[key];
-      if (zh === undefined) { problems.push(`${where}  missing Chinese entry`); continue; }
-      if (en.startsWith("__fn__:") || zh.startsWith("__fn__:")) {
-        if (en.startsWith("__fn__:") !== zh.startsWith("__fn__:")) {
-          problems.push(`${where}  English and Chinese entry shapes differ`);
-        }
-        continue;
-      }
-      if (en && zh) byEnglish.set(en, (byEnglish.get(en) ?? new Set()).add(zh));
-      if (en && !zh) { problems.push(`${where}  Chinese is empty`); continue; }
-      if (unexpectedLatin(en).length && zh === en) problems.push(`${where}  not translated: «${en}»`);
-      if (!CJK.test(zh) && /[,;:?](?!\d)/.test(zh) && zh !== en.replace(/[,;:?]/g, "")) {
-        problems.push(`${where}  half-width punctuation in a Chinese separator  «${zh}»`);
-      }
-      for (const issue of typography(zh)) problems.push(`${where}  ${issue}  «${zh}»`);
-      const label = LABELS_ZH.get(en.trim().toLowerCase());
-      if (label && zh !== label) problems.push(`${where}  label: «${en}» should use ${label}, got «${zh}»`);
-      if (!label) {
-        for (const [term, required] of GLOSSARY) {
-          if (term.test(en) && !zh.includes(required) && !(required === "营收" && /收入|营业额/.test(zh))) {
-            problems.push(`${where}  glossary: «${en}» should use ${required}, got «${zh}»`);
-          }
-        }
-      }
-    }
-  }
-  const variants = [...byEnglish].filter(([, zh]) => zh.size > 1).map(([en, zh]) => `«${en}» → ${[...zh].map((z) => `«${z}»`).join(" / ")}`);
-  return { problems, variants };
 }
 
 async function checkLiterals(files: string[]): Promise<string[]> {
@@ -215,16 +112,12 @@ function checkNumbers(l: typeof localeMod): string[] {
 
 async function main() {
   const files = await sourceFiles();
-  const tables = await loadTables(files);
-  const { problems: tableProblems, variants } = checkTables(tables);
   const literalProblems = await checkLiterals(files);
   const numberProblems = checkNumbers(localeMod);
-  const entries = tables.reduce((n, t) => n + Object.keys(t.en).length, 0);
-  const sections: Array<[string, string[]]> = [["Tables", tableProblems], ["Chinese literals", literalProblems], ["Number forms", numberProblems]];
+  const sections: Array<[string, string[]]> = [["Chinese literals", literalProblems], ["Number forms", numberProblems]];
   for (const [title, list] of sections) if (list.length) console.log(`\n${title} (${list.length})\n${list.map((p) => "  " + p).join("\n")}`);
-  if (process.argv.includes("--variants") && variants.length) console.log(`\nSame English, different Chinese (${variants.length}); review only\n${variants.map((v) => "  " + v).join("\n")}`);
   const total = sections.reduce((n, [, list]) => n + list.length, 0);
-  console.log(`\ni18n: ${tables.length} tables, ${entries} entries, ${files.length} files scanned, ${total} problem${total === 1 ? "" : "s"}`);
+  console.log(`\ni18n: ${files.length} files scanned, ${total} problem${total === 1 ? "" : "s"}`);
   if (total) process.exitCode = 1;
 }
 

@@ -105,11 +105,6 @@ export function isTaxWithholdingSale(event: CompanyEvent): boolean {
   return texts.some(text => !/shares\s+withheld|withheld\s+by\s+the\s+issuer/i.test(text) && taxSale.test(text));
 }
 
-export function isPlannedInsiderTrade(event: CompanyEvent): boolean {
-  return event.class === "insider" && (event.insider?.rule10b51 === true
-    || [...(event.insider?.footnotes ?? []), event.description].some(text => /\b10b5-?1\b/i.test(text)));
-}
-
 export function isOpenMarketInsiderTrade(event: CompanyEvent): "buy" | "sell" | null {
   if (event.class !== "insider" || !event.insider) return null;
   const { sold, bought } = event.insider;
@@ -225,30 +220,6 @@ export function readEventsPublication(value: unknown, ticker: string): EventsPub
     .sort((a, b) => b.filedAt.localeCompare(a.filedAt) || b.eventDate.localeCompare(a.eventDate))
     .map(event => annotateEvent(event));
   return { ...parsed.data, events: events.map(event => ({ ...event, importance: eventImportance(event, events) })) };
-}
-
-export function trimEventsForRail(publication: EventsPublication): EventsPublication {
-  return {
-    ...publication,
-    events: publication.events.map(event => {
-      const t = event.insider;
-      if (!t || (t.lines.length === 0 && t.footnotes.length === 0)) return event;
-      const planned = isPlannedInsiderTrade(event);
-      const espp = isEsppTransaction(event);
-      const taxWithholding = isTaxWithholdingSale(event);
-      return {
-        ...event,
-        insider: {
-          ...t,
-          rule10b51: planned ? true : t.rule10b51,
-          ...(espp ? { espp: true } : {}),
-          ...(taxWithholding ? { taxWithholding: true } : {}),
-          lines: [],
-          footnotes: [],
-        },
-      };
-    }),
-  };
 }
 
 const DAY_MS = 86_400_000;

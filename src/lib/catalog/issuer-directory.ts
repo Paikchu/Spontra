@@ -138,10 +138,6 @@ export async function securities(db: CacheSource): Promise<(ticker: string) => S
   };
 }
 
-export async function companyName(db: CacheSource, ticker: string): Promise<string | null> {
-  return (await securities(db))(ticker)?.name ?? null;
-}
-
 export function searchIssuers(entries: IssuerEntry[], query: string, limit = 10): IssuerSuggestion[] {
   const text = query.trim().toUpperCase().replaceAll('-', '.');
   if (!text) return [];

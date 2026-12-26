@@ -15,7 +15,7 @@ export type MacroChartSeriesEntry = {
   axis?: "left" | "right";
 };
 
-export type MacroChartGroupSpec = {
+type MacroChartGroupSpec = {
   id: string;
   category: MacroChartCategoryId;
   title: string;

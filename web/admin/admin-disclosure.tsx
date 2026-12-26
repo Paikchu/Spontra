@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Search } from "reicon-react";
 import { Input } from "@/web/shared/ui/input";
 import { useCompanySearch } from "./admin-utils";
-import "./valuation-stage.css";
+import "./admin-disclosure.css";
 
 export function AdminDisclosure({
   label,

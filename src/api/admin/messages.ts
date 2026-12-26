@@ -1,11 +1,8 @@
 import type { AdminMessage, AdminMessages } from './types/admin-messages.ts';
 import { FEATURES, type Feature } from '../../foundation/policy/features-contract.ts';
 import { isFeature } from '../../foundation/policy/features-runtime.ts';
-import { FEATURE_TASKS, KIND_FEATURE, TASK_FEATURE } from '../../foundation/admin-messages.ts';
 
 const LIST_LIMIT = 100;
-
-export { FEATURE_TASKS, KIND_FEATURE, TASK_FEATURE };
 
 export async function latestOutcomes(db: D1Database): Promise<Map<string, Pick<AdminMessage, 'outcome' | 'detail' | 'updatedAt'>>> {
   const { results } = await db.prepare(`SELECT ticker, feature, outcome, detail, max(updated_at) updatedAt FROM admin_messages GROUP BY ticker, feature`)

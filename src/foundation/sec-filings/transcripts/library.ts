@@ -98,20 +98,6 @@ async function relabelTranscripts(db: D1Database, stamp: string): Promise<number
   return wrong.length;
 }
 
-export async function readyTranscripts(db: D1Database, ticker: string, sincePeriodEnd: string): Promise<Array<{
-  id: string; periodEnd: string; accession: string; form: string; filedAt: string; fetchedAt: string | null; title: string; sourceUrl: string; content: string; fiscalYear: number; fiscalQuarter: 1 | 2 | 3 | 4;
-}>> {
-  const { results } = await db.prepare(`SELECT id,period_end periodEnd,accession,form,filed_at filedAt,fetched_at fetchedAt,title,source_url sourceUrl,content,fiscal_year fiscalYear,fiscal_quarter fiscalQuarter
-    FROM company_transcripts WHERE ticker=? AND status='ready' AND content IS NOT NULL AND period_end>=? ORDER BY period_end DESC`).bind(ticker, sincePeriodEnd)
-    .all<{ id: string; periodEnd: string; accession: string; form: string; filedAt: string; fetchedAt: string | null; title: string | null; sourceUrl: string | null; content: string; fiscalYear: number; fiscalQuarter: 1 | 2 | 3 | 4 }>();
-  if (!results.length) return [];
-  const labels = (await labelsInSequence(db, [ticker])).labels.get(ticker);
-  return results.filter(row => {
-    const label = labels?.get(row.periodEnd);
-    return !label || (label.fiscalYear === row.fiscalYear && label.quarter === row.fiscalQuarter);
-  }).map(row => ({ ...row, title: row.title ?? `${ticker} earnings call transcript`, sourceUrl: row.sourceUrl ?? '' }));
-}
-
 type QueueRow = {
   id: string; ticker: string; periodEnd: string; accession: string; filingUrl: string; filedAt: string;
   fiscalYear: number | null; fiscalQuarter: number | null; status: string;

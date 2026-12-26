@@ -1,5 +1,5 @@
 import type { FilingTable, FilingFactRow } from "./filing-content-contract.ts";
-import type { MaterialBlock, MaterialDocumentCoverage, MaterialFiling, MaterialIndexedBlock, MaterialSource, MaterialTable, ParsedMaterialDocument } from "./contract.ts";
+import type { MaterialBlock, MaterialDocumentCoverage, MaterialFiling, MaterialSource, MaterialTable, ParsedMaterialDocument } from "./contract.ts";
 import { decodeEntities, descendants, extractFilingDisclosures, hiddenInDocument, isSuperscript, nodeText, parseMarkup, type Element } from "../financials/runtime/disclosure-extraction.ts";
 import { sourceTableText, tableGrid, type TableGrid } from "../financials/runtime/table-grid.ts";
 import { headingPeriod } from "./filing-facts.ts";
@@ -20,14 +20,6 @@ const csvCell = (value: string) => /[",\r\n]/.test(value) ? `"${value.replace(/"
 export function csvFromTable(table: FilingTable): string {
   const rows = [[table.rowHeader ?? "Item", ...table.columns], ...table.rows.map(row => [[...row.path, row.label].filter(Boolean).join(" > "), ...row.cells.map(cell => cell.text)])];
   return rows.map(row => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
-}
-
-export function tableCatalogEntry(table: MaterialTable, block: Pick<MaterialIndexedBlock, "locator" | "range"> | undefined) {
-  if (!block) throw new Error(`MATERIAL_TABLE_SOURCE_MISSING:${table.tableId}`);
-  return { ...omit(table, "csv", "table"), unit: table.table.unit, notes: table.table.notes,
-    rowHeader: table.table.rowHeader ?? "Item", columns: table.table.columns,
-    rowCount: table.table.rows.length, columnCount: table.table.columns.length + 1,
-    locator: block.locator, markdownRange: block.range };
 }
 
 export function parseCsv(csv: string): string[][] {

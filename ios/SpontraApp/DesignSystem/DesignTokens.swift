@@ -92,20 +92,6 @@ enum DesignTokens {
 
         static let brand = adaptive(light: 0x5E6510, dark: 0xEFF457)
         static let surface = adaptive(light: 0xFFFFFF, dark: 0x0D0D0D)
-        static let surfaceRaised = adaptive(light: 0xFFFFFF, dark: 0x161616)
-        static let border = adaptive(
-            light: 0xDBE3DD,
-            dark: 0x2A2A2A,
-            highContrastLight: 0x8CA197,
-            highContrastDark: 0x5A5A5E
-        )
-        static let fill = adaptive(light: 0xE9EFEA, dark: 0x141414)
-        static let grid = adaptive(light: 0x74827C, dark: 0x666666)
-        static let chart1 = adaptive(light: 0x637F9E, dark: 0x93B799)
-        static let chart3 = adaptive(light: 0xB96A26, dark: 0xE8B777)
-        static let bandFill = adaptive(light: 0x22C55E, dark: 0x4ADE80, lightAlpha: 0.13, darkAlpha: 0.12)
-        static let chartGrid = adaptive(light: 0x0B1F1A, dark: 0xFFFFFF, lightAlpha: 0.06, darkAlpha: 0.06)
-
         static let glassTint = adaptive(light: 0xFFFFFF, dark: 0x141416, lightAlpha: 0.45, darkAlpha: 0.36)
         static let glassBorder = adaptive(light: 0x0B1F1A, dark: 0xFFFFFF, lightAlpha: 0.10, darkAlpha: 0.12)
         static let hairline = adaptive(
@@ -389,57 +375,6 @@ struct StageEmptyRow: View {
             .font(.footnote)
             .foregroundStyle(DesignTokens.Colors.textSecondary)
             .padding(.vertical, 16)
-    }
-}
-
-struct StackedProportionBar: View {
-    struct Segment: Identifiable {
-        let id: Int
-        let share: Double
-        let color: Color
-        let accessibilityLabel: String?
-
-        init(id: Int, share: Double, color: Color, accessibilityLabel: String? = nil) {
-            self.id = id
-            self.share = share
-            self.color = color
-            self.accessibilityLabel = accessibilityLabel
-        }
-    }
-
-    let segments: [Segment]
-    var height: CGFloat = 7
-    var spacing: CGFloat = 1.5
-    var segmentCornerRadius: CGFloat? = nil
-
-    var body: some View {
-        let visible = segments.filter { $0.share > 0 }
-        let total = visible.reduce(0) { $0 + $1.share }
-        if !visible.isEmpty, total > 0 {
-            let hasAccessibility = visible.contains { $0.accessibilityLabel != nil }
-            GeometryReader { geo in
-                let totalGap = CGFloat(max(0, visible.count - 1)) * spacing
-                let available = max(1, geo.size.width - totalGap)
-                HStack(spacing: spacing) {
-                    ForEach(visible) { seg in
-                        let width = max(segmentCornerRadius != nil ? 4 : 3, available * CGFloat(seg.share / total))
-                        Group {
-                            if let corner = segmentCornerRadius {
-                                RoundedRectangle(cornerRadius: corner, style: .continuous)
-                                    .fill(seg.color)
-                            } else {
-                                seg.color
-                            }
-                        }
-                        .frame(width: width)
-                        .accessibilityLabel(seg.accessibilityLabel ?? "")
-                    }
-                }
-                .clipShape(segmentCornerRadius == nil ? AnyShape(Capsule()) : AnyShape(Rectangle()))
-            }
-            .frame(height: height)
-            .accessibilityHidden(!hasAccessibility)
-        }
     }
 }
 

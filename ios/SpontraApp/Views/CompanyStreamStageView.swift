@@ -543,9 +543,6 @@ struct CompanyStreamDetailSheet: View {
 
 private struct FilingReportBodyView: View {
     @Environment(SpontraStore.self) private var store
-    @Environment(\.colorScheme) private var colorScheme
-    @ScaledMetric(relativeTo: .body) private var articleBodySize: CGFloat = 15
-
     let ticker: String
     let item: CompanyStreamItem
     let initialDetail: FilingDetailAPIResponse?

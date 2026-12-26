@@ -1,13 +1,9 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
-import * as cloudflareWorkers from "cloudflare:workers";
-import { installPiTracer, type PiTracer } from "./ai/pi/tracing.ts";
 import type { AnalysisEnv } from "./operations.ts";
 import worker from "./worker.ts";
 
 export { ResearchAgent } from "./agents/research/agent.ts";
 export { UserAgent } from "./agents/user/chat/durable-agent.ts";
-
-installPiTracer((cloudflareWorkers as unknown as { tracing?: PiTracer }).tracing);
 
 export class AdminGateway extends WorkerEntrypoint<AnalysisEnv> {
   async fetch(request: Request) {
