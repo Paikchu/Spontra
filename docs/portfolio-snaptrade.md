@@ -31,6 +31,7 @@ Spontra 通过 [SnapTrade Personal 客户端](../src/foundation/brokerage/snaptr
 只有通过 Cloudflare Access 验证且邮箱与 `PORTFOLIO_OWNER_EMAIL` 一致的用户能查看或更改新闻设置。账户域名只对持仓新闻接口使用 `PROFILE_ACCESS_AUD`，不开放其他管理接口。若管理后台没有配置 `ACCESS_AUD`，页面会引导用户前往账户域名。需要 `ACCESS_TEAM_DOMAIN`、`REPORT_ADMIN_PASSWORD`、SnapTrade Personal、分析模型与 DeepSeek 网页检索密钥。首次升级需应用 [0091 检查记录](../migrations/0091_portfolio_news.sql) 和 [0092 官方域名](../migrations/0092_portfolio_news_domains.sql) 两项迁移，并成功刷新一次持仓，新快照会关联当前所有者和 SnapTrade 客户端。
 
 - [定时检查](../src/agents/user/portfolio-risk/news.ts) 复用 Worker 的 10 分钟调度，正常间隔约一小时。只读当前快照，合并重复的股票、ETF 和期权标的。单次最多 24 个标的，超出后轮换。快照超过一小时、账户或头寸读取失败时，暂停本轮查询并显示原因。失败或部分完成后约 20 分钟重试。
+- 券商停用时排除对应账户的旧持仓，继续监控正常账户。如果从券商另行核对了最新代码，可为同一持仓所有者和连接保存[临时新闻名单](../migrations/0093_portfolio_news_symbols.sql)，只含股票代码、核实时间与关联键。临时名单在核实后 24 小时失效，连接恢复时清除，页面显示期限。它不改变持仓快照或风控计算。持续跟随调仓需要恢复 SnapTrade 授权。
 - [Yahoo Finance](../src/foundation/financials/market/yahoo-news.ts) 按代码返回新闻，每个标的最多取 30 条，再保留最近 24 小时的条目。覆盖取决于该代码的订阅源，非美股代码可能与交易所不匹配。ETF 不会展开到所有成分股。时效受上游更新和调度影响。
 - [线索筛选](../src/agents/user/portfolio-risk/news-review.ts) 只从标题和摘要提取需要核查的事件与检索词。单次最多三批，每批 32 条，优先查两条独立线索，其余保留后续筛选资格。新闻过期或掉出订阅源可能漏掉。
 - [SEC 原文](../src/agents/user/portfolio-risk/news-filings.ts) 和 [官方公告](../src/agents/user/portfolio-risk/news-official.ts) 同时回查。申报仅使用已归档且正文校验通过的材料，最多查 180 天内六份申报。官网、监管查询只接受指定主机和栏目，公告日期需由正文或日期路径与搜索日期相互印证。仅有检索摘要不能作为证据。缺少公司域名时仍可查申报和有限的监管公告。新发行人需要在 `portfolio_news_domains` 核对并登记主机和栏目；未点名公司的行业政策可能漏报。

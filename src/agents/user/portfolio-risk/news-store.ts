@@ -45,6 +45,7 @@ export async function setNewsEnabled(db: D1Database, owner: string, enabled: boo
 export async function claimNewsRun(db: D1Database, owner: string, now: number, manual: boolean) {
   if (!manual && new Date(now).getUTCMinutes() < 10) {
     await db.prepare("DELETE FROM portfolio_news_sources WHERE reviewed_at < ?").bind(now - 7 * 24 * HOUR).run();
+    await db.prepare("DELETE FROM portfolio_news_symbols WHERE observed_at <= ?").bind(now - 24 * HOUR).run();
   }
   const runId = crypto.randomUUID();
   const claim = await db.prepare(

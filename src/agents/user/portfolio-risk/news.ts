@@ -3,7 +3,7 @@ import { resolveSnapTradePersonalConfig } from "../../../foundation/brokerage/in
 import { getYahooNews, type YahooNewsItem } from "../../../foundation/financials/market/yahoo-news.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import { portfolioNewsRecipient } from "../chat/events.ts";
-import type { PortfolioNewsStatus, PortfolioPosition } from "./contract.ts";
+import type { PortfolioCachedPayload, PortfolioNewsStatus, PortfolioPosition } from "./contract.ts";
 import { collectCandidates, reviewNews, type NewsResearch } from "./news-review.ts";
 import { canDeliverNews } from "./news-assessment.ts";
 import { claimNewsRun, HOUR, readNewsStatus, setNewsEnabled } from "./news-store.ts";
@@ -32,6 +32,45 @@ function symbols(positions: PortfolioPosition[]): string[] {
     if (ticker && ticker !== "UNKNOWN") tickers.add(ticker);
   }
   return [...tickers].sort();
+}
+
+async function newsCoverage(db: D1Database, owner: string, payload: PortfolioCachedPayload, now: number) {
+  const alerts: string[] = [];
+  const notes: string[] = [];
+  const excluded = new Set<string>();
+  const temporary = new Set<string>();
+  const disabled = payload.connections.filter(c => c.disabled && c.accountsCount > 0);
+  const ids = disabled.map(c => c.connectionId);
+  // A recovered or removed connection must never fall back to an earlier list.
+  await db.prepare(`DELETE FROM portfolio_news_symbols WHERE owner_key = ?
+      AND connection_id NOT IN (SELECT value FROM json_each(?))`).bind(owner, JSON.stringify(ids)).run();
+  for (const connection of disabled) {
+    const accounts = payload.accounts.filter(a => a.connectionId === connection.connectionId);
+    if (!connection.connectionId || !accounts.length || accounts.some(a => !a.accountId)) {
+      throw new Error("Disconnected brokerage cannot be isolated");
+    }
+    for (const account of accounts) excluded.add(account.accountId);
+    const row = await db.prepare(`SELECT observed_at, tickers_json FROM portfolio_news_symbols
+      WHERE owner_key = ? AND connection_id = ? AND observed_at > ? AND observed_at <= ?`)
+      .bind(owner, connection.connectionId, now - 24 * HOUR, now)
+      .first<{ observed_at: number; tickers_json: string }>();
+    const list: unknown = row ? JSON.parse(row.tickers_json) : null;
+    const broker = connection.brokerageName || "券商";
+    if (!row || !Array.isArray(list) || !list.length || !list.every(t => typeof t === "string" && /^[A-Z0-9.-]{1,16}$/.test(t))) {
+      alerts.push(`${broker} 授权已停用，已跳过该账户，请在 SnapTrade 重新连接。`);
+      continue;
+    }
+    for (const ticker of list) temporary.add(ticker);
+    const expires = new Date(row.observed_at + 24 * HOUR + 8 * HOUR).toISOString().slice(5, 16).replace("T", " ");
+    notes.push(`${broker} 授权已停用，临时跟踪已核对的 ${list.length} 个标的至北京时间 ${expires}。请在 SnapTrade 重新连接以跟随调仓。`);
+  }
+  if (payload.accounts.some(a => !excluded.has(a.accountId) && a.isStale)) alerts.push("券商报告的账户数据可能滞后。");
+  const positions = payload.snapshot!.positions.filter(p => !excluded.has(p.accountId));
+  if (disabled.length && positions.some(p => !payload.accounts.some(a => a.accountId === p.accountId))) {
+    throw new Error("Unknown brokerage account");
+  }
+  const tickers = [...new Set([...symbols(positions), ...temporary])].sort();
+  return { tickers, alerts, notes };
 }
 
 async function getFeeds(tickers: string[], fetcher: typeof fetch) {
@@ -76,15 +115,12 @@ export async function runPortfolioNews(env: AnalysisEnv, options: RunOptions = {
     if (!resolveSnapTradePersonalConfig(env) || !cache || cache.payload.ownerKey !== owner || cache.lastSyncError ||
         !Number.isFinite(Date.parse(cache.syncedAt)) || now - Date.parse(cache.syncedAt) > HOUR ||
         cache.payload.snapshot?.status !== "ready" || !cache.payload.accounts.length ||
-        cache.payload.connections.some(c => c.disabled && c.accountsCount > 0) ||
         cache.payload.partialFailures.some(f => ["accounts", "positions", "connections"].includes(f.scope))) {
       return finish("error", "持仓未同步、同步不完整或已过期。请刷新持仓，稍后会自动重试。");
     }
-    const tickers = symbols(cache.payload.snapshot.positions);
+    const { tickers, alerts: warnings, notes } = await newsCoverage(env.DB, owner, cache.payload, now);
     totalCount = tickers.length;
-    const warnings: string[] = [];
-    if (cache.payload.accounts.some(account => account.isStale)) warnings.push("券商报告的账户数据可能滞后。");
-    if (!tickers.length) return warnings.length ? finish("error", "持仓数据过期，暂时无法确认是否空仓。")
+    if (!tickers.length) return warnings.length ? finish("error", warnings.join("") + "暂时无法确认是否空仓。")
       : finish("ok", "当前没有需要监控的股票、ETF 或股票期权。");
     if (cursor >= totalCount || totalCount <= SYMBOLS_PER_RUN) cursor = 0;
     const selected = tickers.slice(cursor, cursor + SYMBOLS_PER_RUN);
@@ -159,7 +195,7 @@ export async function runPortfolioNews(env: AnalysisEnv, options: RunOptions = {
     const state = !checkedCount || (reviewFailed && !added) ? "error" : warnings.length ? "partial" : "ok";
     const summary = (added ? `核实 ${added} 条重要变化。` : state === "ok" ? "本次未核实到新的重要变化。" : "")
       + (quiet ? `${quiet} 条线索证据不足或没有实质变化，仅保留核查记录。` : "");
-    return finish(state, summary + warnings.join(""));
+    return finish(state, summary + warnings.join("") + notes.join(""));
   } catch {
     return finish("error", failure);
   }

@@ -353,3 +353,37 @@ test("excess material stories remain eligible in the next scan without another a
   assert.equal(JSON.parse(inputs[1]).articles[0].title, "Case number 2");
   assert.equal(sent.length, 3);
 });
+
+test("disabled brokers are isolated, only separately verified symbols work for 24h, and reconnection clears them", async t => {
+  const { db, env, snapshot, mock, run, queries } = await fixture(t);
+  await configurePortfolioNews(env, true);
+  mock.reports = [];
+  const data = (disabled: boolean) => ({
+    connections: [{ connectionId: "paused", brokerageName: "Example", disabled, accountsCount: 1 }],
+    accounts: [{ accountId: "a", connectionId: "paused", isStale: disabled }, { accountId: "b", connectionId: "live" }],
+    snapshot: { status: "ready", positions: [
+      { ...positions[0], ticker: "FIRST", accountId: "a" }, { ...positions[4], accountId: "b" },
+    ] },
+  });
+  snapshot(data(true));
+  const add = db.prepare("INSERT OR REPLACE INTO portfolio_news_symbols VALUES (?, ?, ?, ?)");
+  add.run("other", "paused", now, '["OTHER"]');
+  const first = await run();
+  assert.equal(first?.state, "partial");
+  assert.deepEqual(queries.splice(0), ["BETA"]);
+  const owner = await portfolioOwnerKey(env);
+  add.run(owner, "paused", now, '["BETA","FRESH"]');
+  const second = await run(now, true);
+  assert.equal(second?.totalCount, 2);
+  assert.match(second!.message, /临时跟踪/);
+  assert.deepEqual(queries.splice(0), ["BETA", "FRESH"]);
+  snapshot(data(true), now + 24 * HOUR);
+  assert.equal((await run(now + 24 * HOUR))?.state, "partial");
+  assert.deepEqual(queries.splice(0), ["BETA"]);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM portfolio_news_symbols").get()?.n, 0);
+  add.run(owner, "paused", now + 24 * HOUR, '["FRESH"]');
+  snapshot(data(false), now + 24 * HOUR);
+  await run(now + 24 * HOUR, true);
+  assert.deepEqual(queries.splice(0), ["BETA", "FIRST"]);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM portfolio_news_symbols").get()?.n, 0);
+});
