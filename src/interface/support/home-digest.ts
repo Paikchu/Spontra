@@ -9,7 +9,7 @@ import { publicFlowSchema } from "../../foundation/financials/runtime/schema.ts"
 import { readHistory } from "../../foundation/financials/runtime/history.ts";
 import { canonicalTicker, TICKER_PATTERN } from "../../foundation/financials/runtime/policy.ts";
 import { calendarLabel } from "../../lib/fiscal-label.ts";
-import { fiscalFields, readFiscalFocus } from "../../agents/company/earnings/index.ts";
+import { fiscalFields, readFiscalFocus } from "../../foundation/sec-filings/index.ts";
 
 const MAX_COMPANIES = 40;
 const NAME_STOP = new Set(["INC", "INCORPORATED", "CORPORATION", "CORP", "LTD", "LIMITED", "PLC", "GROUP", "COMPANY", "HOLDINGS", "THE", "AND", "CLASS", "COMMON", "STOCK", "SHARES", "NV", "SA", "AG", "CO"]);

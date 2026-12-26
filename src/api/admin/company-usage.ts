@@ -2,12 +2,11 @@ import type { BusinessMapUsage, CompanyTokenUsage } from './types/business-map-a
 import type { Layer } from '../../foundation/policy/features-contract.ts';
 import { TASKS, type TaskName } from '../../pipeline/registry.ts';
 
-// Legacy ledger names resolve to the same tasks as current calls. The registry owns each task's layer.
 const USAGE_TASK: Record<string, TaskName> = {
-  'read-note': 'collect', presentation: 'presentation', translate: 'translate',
-  'sec-analysis': 'filing-analysis', 'sec-report': 'filing-analysis', guidance: 'filing-analysis', memory: 'memory', items: 'filing-analysis', filing: 'filing-analysis',
-  'business-classification': 'business-classification', 'business-classification-review': 'business-classification', 'business-tags': 'business-tags',
-  'business-guide': 'business-guide', valuation: 'valuation', 'valuation-research': 'valuation',
+  'read-note': 'collect',
+  presentation: 'presentation',
+  'research-earnings': 'research-earnings',
+  'research-business': 'research-business',
 };
 
 function layerForUsage(kind: string): Layer | null {
@@ -20,7 +19,7 @@ function layerForUsage(kind: string): Layer | null {
 const empty = (): CompanyTokenUsage => ({ calls: 0, inputTokens: 0, cachedTokens: 0, outputTokens: 0, callsWithoutTokens: 0 });
 type UsageGroup = CompanyTokenUsage & { kind: string; firstAt: string; lastAt: string };
 
-/** All retained, company-attributed ledger rows, including failed attempts. No inference for unlabelled history. */
+/** All retained, company-attributed ledger rows, including failed attempts. */
 export async function readCompanyUsage(db: D1Database, ticker: string): Promise<BusinessMapUsage> {
   const { results } = await db.prepare(`SELECT kind, COUNT(*) calls,
     SUM(input_tokens) inputTokens, SUM(cached_tokens) cachedTokens, SUM(output_tokens) outputTokens,

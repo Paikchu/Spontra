@@ -7,11 +7,10 @@
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    "run_worker_first": ["/*", "!/assets/*", "!/artifact-frame", "!/artifact-frame.html", "!/theme.js", "!/spontra-ios/*"]
+    "run_worker_first": ["/*", "!/assets/*", "!/theme.js", "!/spontra-ios/*"]
   },
   "placement": { "mode": "smart" },
-  // Stylesheets are bundled as text: analysis artifacts are compiled with the site's Tailwind theme (src/foundation/publishing/artifact/theme.ts).
-  "rules": [{ "type": "Text", "globs": ["src/**/*.css", "**/pdfjs-source.txt"], "fallthrough": true }],
+  "rules": [{ "type": "Text", "globs": ["**/pdfjs-source.txt"], "fallthrough": true }],
   "compatibility_date": "2026-12-08",
   "compatibility_flags": ["nodejs_compat"],
   "worker_loaders": [
@@ -20,21 +19,14 @@
   "limits": { "cpu_ms": 300000 },
   "secrets": { "required": ["DEEPSEEK_API_KEY"] },
   "vars": {
-    // No company is listed here: the admin whitelist and feature switches (D1) are the company lists.
     "SEC_AI_ENABLED": "true",
-    "ANALYSIS_REVIEW_ENABLED": "true",
     "SEC_DATA_COLLECTION_ENABLED": "true",
     "SEC_USER_AGENT": "earning-report-analysis/1.0 max.zhangyuchen@gmail.com",
     "SEC_ANALYSIS_MODEL": "deepseek-flash",
     "SEC_REASONING_MODEL": "deepseek-flash",
-    "OPENAI_REVIEW_MODEL": "gpt-6.1-terra",
-    // ALPHA_VANTAGE_API_KEY (transcripts) is an optional secret.
     "TRANSCRIPT_DAILY_CALLS": "25",
     "TRANSCRIPTS_ENABLED": "true",
-    "TRANSLATION_ENABLED": "true",
-    // Public HTTPS origin used for signed artifact previews and absolute research references.
     "SPONTRA_PUBLIC_ORIGIN": "https://businessview.info",
-    // Public identifiers for Zero Trust → SpontraApp (`ACCESS_AUD` for Spontra Admin is omitted while admin Access is disabled for development).
     "ACCESS_TEAM_DOMAIN": "spontra.cloudflareaccess.com",
     "PROFILE_ACCESS_AUD": "d0a1e84e1cad0a1fc96c9fb5455649b3e0c1b7f6f144c75c1db28c8938b00d6a"
   },
@@ -44,18 +36,10 @@
       "bucket_name": "earning-report-analysis-sec-filings"
     }
   ],
-  // Business tags: Workers AI embeds each tag with @cf/baai/bge-m3, and the Vectorize
-  // index holds the vectors, one namespace per sector and facet. The index was created once by hand (1024 dimensions,
-  // cosine); D1 stays the source of every tag and pair.
+  // Workers AI retained for env.AI.toMarkdown web page conversion (zero model tokens).
   "ai": { "binding": "AI" },
-  // Browser Rendering: the lens agent's html pictures are drawn and measured here, so the model reads what a reader
-  // would see.
+  // Browser Rendering retained for SEC original PDF page rendering and OCR.
   "browser": { "binding": "BROWSER" },
-  "vectorize": [
-    { "binding": "TAGS_INDEX", "index_name": "business-tags" }
-  ],
-  // Single-Worker D1 database owning the analysis data model, migrations, and read/write APIs.
-  // The database id is an account-scoped identifier, not a credential.
   "d1_databases": [
     {
       "binding": "DB",
@@ -64,8 +48,6 @@
       "migrations_dir": "migrations"
     }
   ],
-  // Public read API rate limiting enforced by Cloudflare across isolates. The namespace_id is an
-  // account-scoped integer, not a secret.
   "ratelimits": [
     {
       "name": "PUBLIC_READ_LIMIT",
@@ -73,9 +55,6 @@
       "simple": { "limit": 300, "period": 60 }
     }
   ],
-  // Event-driven pipeline. The three queues were created once by hand; Wrangler does not
-  // create queues on deploy. Events are routed in large batches so a company's triggers collapse into one run; tasks
-  // run one per invocation so a heavy run never shares its CPU and memory with another.
   "queues": {
     "producers": [
       { "queue": "spontra-pipeline-events", "binding": "PIPELINE_EVENTS" },
@@ -87,10 +66,10 @@
       { "queue": "spontra-pipeline-dlq", "max_batch_size": 10, "max_batch_timeout": 30, "max_concurrency": 1, "max_retries": 3 }
     ]
   },
-  // TaskRunner + UserAgent SQLite-backed Durable Objects. Migrations are strictly append-only.
+  // ResearchAgent + UserAgent SQLite-backed Durable Objects. Migrations are strictly append-only.
   "durable_objects": {
     "bindings": [
-      { "name": "TASK_RUNS", "class_name": "TaskRunner" },
+      { "name": "RESEARCH_AGENTS", "class_name": "ResearchAgent" },
       { "name": "USER_AGENTS", "class_name": "UserAgent" }
     ]
   },
@@ -100,11 +79,11 @@
     { "tag": "stage-v2", "deleted_classes": ["StageAgent"] },
     { "tag": "sandbox-v1", "new_sqlite_classes": ["SpontraSandbox"] },
     { "tag": "sandbox-v2", "deleted_classes": ["SpontraSandbox"] },
-    { "tag": "user-agent-v1", "new_sqlite_classes": ["UserAgent"] }
+    { "tag": "user-agent-v1", "new_sqlite_classes": ["UserAgent"] },
+    { "tag": "research-agent-v1", "new_sqlite_classes": ["ResearchAgent"] },
+    { "tag": "runs-v2", "deleted_classes": ["TaskRunner"] }
   ],
   "version_metadata": { "binding": "CF_VERSION_METADATA" },
-  // The only schedule: SEC filing discovery, because EDGAR pushes nothing. Everything a
-  // filing leads to runs on the queues above.
   "triggers": {
     "crons": ["*/10 * * * *"]
   },

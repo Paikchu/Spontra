@@ -2,56 +2,40 @@ import Foundation
 import SwiftUI
 
 extension SpontraStore {
-    // MARK: 宏观 / 行业底层研报（推送到主页 UserAgent 对话流，不再作为侧边栏舞台）
+    // MARK: v2 ResearchAgent Publications
 
-    /// 主页对话流中以「报告推送」形式展示的最新宏观 / 行业研报（每类取最新若干篇）。
     var pushedResearchReports: [PublicReportSummaryDTO] {
-        var result: [PublicReportSummaryDTO] = []
-        for kind in PublicResearchKind.allCases {
-            let latest = researchReports
-                .filter { $0.researchKind == kind }
-                .sorted { ($0.asOf ?? $0.publishedAt ?? "") > ($1.asOf ?? $1.publishedAt ?? "") }
-                .prefix(2)
-            result.append(contentsOf: latest)
-        }
-        return result
+        []
     }
 
     func latestResearchReport(kind: PublicResearchKind) -> PublicReportSummaryDTO? {
-        researchReports
-            .filter { $0.researchKind == kind }
-            .max { ($0.asOf ?? $0.publishedAt ?? "") < ($1.asOf ?? $1.publishedAt ?? "") }
+        nil
     }
 
-    /// 打开某一类最新研报（例如估值页「宏观定锚」入口），以全文阅读器呈现。
     func openLatestResearchReport(kind: PublicResearchKind) {
-        DesignTokens.selectionTick()
-        if let report = latestResearchReport(kind: kind) {
-            homeMarketReportSummary = report
-            return
-        }
-        Task {
-            await refreshResearchReports()
-            homeMarketReportSummary = latestResearchReport(kind: kind)
-        }
+        archivedReportAlertMessage = "历史宏观/行业报告已清理，当前仅保留实时宏观监控数据。"
     }
 
     func refreshResearchReports() async {
-        await loadResearchList(force: true)
+        // Legacy v1 research reports are removed.
     }
 
     func loadResearchList(force: Bool = false) async {
-        let meta = await diskCache.metaAsync(forKey: researchListCacheKey)
-        if !force,
-           !researchReports.isEmpty,
-           let meta,
-           Date().timeIntervalSince(meta.savedAt) < catalogRefreshTTL {
-            return
+        // Legacy v1 research reports are removed.
+    }
+
+    func loadLatestBusinessPublication(ticker: String) async throws -> ResearchPublicationDetailDTO? {
+        let (list, _) = try await api.fetchResearchPublications(skill: "business", ticker: ticker, limit: 1)
+        guard let first = list.publications.first else { return nil }
+        return try await loadResearchPublicationDetail(publicationId: first.publicationId)
+    }
+
+    func loadResearchPublicationDetail(publicationId: String, version: Int? = nil) async throws -> ResearchPublicationDetailDTO {
+        let (detail, data) = try await api.fetchResearchPublicationDetail(publicationId: publicationId, version: version)
+        if version == nil {
+            diskCache.saveRaw(data, forKey: "research_v2_\(publicationId)")
         }
-        if let (research, data) = try? await api.fetchResearchList() {
-            researchReports = research.reports
-            diskCache.saveRaw(data, forKey: researchListCacheKey)
-        }
+        return detail
     }
 
     func macroSeriesKey(seriesId: String, range: MacroSeriesRange) -> String {
@@ -127,27 +111,5 @@ extension SpontraStore {
             }
             return macroSeriesByKey[key]
         }
-    }
-
-
-    func loadResearchDetail(for summary: PublicReportSummaryDTO) async -> PublicReportDetailDTO? {
-        if let cached = researchDetails[summary.id] {
-            return cached
-        }
-        let cacheKey = researchDetailCacheKey(summary.id)
-        if let diskEntry = await diskCache.loadAsync(PublicResearchDetailResponse.self, forKey: cacheKey),
-           let detail = diskEntry.value.report {
-            researchDetails[summary.id] = detail
-            return detail
-        }
-        if let (resp, data) = try? await api.fetchResearchDetail(
-            reportId: summary.reportId,
-            version: summary.version
-        ), let detail = resp.report {
-            researchDetails[summary.id] = detail
-            diskCache.saveRaw(data, forKey: cacheKey)
-            return detail
-        }
-        return nil
     }
 }

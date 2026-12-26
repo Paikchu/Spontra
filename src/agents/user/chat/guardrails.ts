@@ -1,4 +1,4 @@
-import type { MacroValuationPack } from "../../market/macro/index.ts";
+import type { MacroValuationPack } from "../../../foundation/macro/index.ts";
 import type { UserRiskGuardrail } from "./contract.ts";
 import type { UserAgentStore } from "./store.ts";
 
@@ -48,15 +48,15 @@ export async function loadPersonalizedMacroContext(
   snapshotId: string;
   asOf: string;
   valuationPack: MacroValuationPack;
-  yieldCurveAnalysis: ReturnType<typeof import("../../market/macro/index.ts").hydrateMacroSignalsFromSnapshot>["yieldCurveAnalysis"];
-  signals: ReturnType<typeof import("../../market/macro/index.ts").hydrateMacroSignalsFromSnapshot>["signals"];
+  yieldCurveAnalysis: ReturnType<typeof import("../../../foundation/macro/index.ts").hydrateMacroSignalsFromSnapshot>["yieldCurveAnalysis"];
+  signals: ReturnType<typeof import("../../../foundation/macro/index.ts").hydrateMacroSignalsFromSnapshot>["signals"];
 } | null> {
   if (!db) return null;
   const {
     hydrateMacroSignalsFromSnapshot,
     hydrateMacroValuationPack,
     readLatestMacroSnapshotRecord,
-  } = await import("../../market/macro/index.ts");
+  } = await import("../../../foundation/macro/index.ts");
   const macroSnap = await readLatestMacroSnapshotRecord(db).catch(() => null);
   if (!macroSnap) return null;
   const valuationPack = hydrateMacroValuationPack({

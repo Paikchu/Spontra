@@ -7,13 +7,13 @@ import { aiUsageFromMetrics, recordAiUsage } from "./ai/runs/usage.ts";
 import { readModelContent, parseModelJson, SecModelOutputError } from "./ai/model-stream.ts";
 import { SecModelHttpError } from "./ai/model-recovery.ts";
 export { SecModelHttpError } from "./ai/model-recovery.ts";
-import { fiscalPeriodKey, fiscalPeriodsFromCompanyFacts } from "./agents/company/earnings/sec/fiscal-period.ts";
-import { fiscalPeriodsInSequence } from "./agents/company/earnings/sec/fiscal-sequence.ts";
+import { fiscalPeriodKey, fiscalPeriodsFromCompanyFacts } from "./foundation/sec-filings/sec/fiscal-period.ts";
+import { fiscalPeriodsInSequence } from "./foundation/sec-filings/sec/fiscal-sequence.ts";
 import {
   discoverSecTicker,
-} from "./agents/company/earnings/sec/pipeline.ts";
-import { D1SecRepository } from "./agents/company/earnings/sec/d1.ts";
-import { cleanSecTicker, type SecFiling, type SecFilingFeed } from "./agents/company/earnings/sec/sec.ts";
+} from "./foundation/sec-filings/sec/pipeline.ts";
+import { D1SecRepository } from "./foundation/sec-filings/sec/d1.ts";
+import { cleanSecTicker, type SecFiling, type SecFilingFeed } from "./foundation/sec-filings/sec/sec.ts";
 import { normalizeCompanyFacts } from "./foundation/financials/fundamentals/sec-history.ts";
 import { edgarListings, type EdgarListings } from "./foundation/sec-archive/index.ts";
 import { publishSecFundamentals } from "./foundation/financials/fundamentals/refresh.ts";
@@ -23,7 +23,7 @@ export type AnalysisReadEnv = FeatureDefaultsEnv & {
   /** The analysis database. Absent in a partially configured environment, which answers 503. */
   DB?: D1Database;
 };
-import type { EventMessage, TaskMessage, ManualFilingMessage } from "./pipeline/messages.ts";
+import type { EventMessage, TaskMessage } from "./pipeline/messages.ts";
 import { outboxStatement } from "./pipeline/outbox.ts";
 import { reasoningEffort } from "./ai/pi/reasoning.ts";
 import { SEC_MODEL_EXECUTION_BUDGET_MS, SEC_MODEL_FIRST_RESPONSE_MS, SEC_MODEL_OUTPUT_TOKENS } from "./lib/retry-policy.ts";
@@ -55,7 +55,7 @@ export type TagIndex = {
 };
 
 export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & {
-  /** Static web assets (admin SPA, signed preview shell, iOS support pages). */
+  /** Static web assets (admin SPA and iOS support pages). */
   ASSETS?: { fetch(request: Request): Promise<Response> };
   /** Public read-API rate limiter. */
   PUBLIC_READ_LIMIT?: { limit(options: { key: string }): Promise<{ success: boolean }> };
@@ -63,35 +63,17 @@ export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & {
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
   PROFILE_ACCESS_AUD?: string;
-  ANALYSIS_REVIEW_ENABLED?: string;
-  /** The Pi sessions of the durable run executing this task (durable-runs/runner.ts); absent elsewhere. */
-  PI?: import("./ai/pi/runs.ts").PiRuns;
   /** Model calls per UTC day for judging income statements no calculation or statement row balances (default 60). */
   PRESENTATION_DAILY_CALLS?: string;
   /** Read-note model calls per UTC day (pipeline/financial-tasks.ts); default 120. */
   READ_NOTE_DAILY_CALLS?: string;
-  /** The valuation assessment Workflow. */
-  VALUATION_WORKFLOW?: AiWorkflowBinding<{ ticker: string; fingerprint: string; generation: number }>;
-  /** "false" pauses valuation runs; the admin's global switch overrides it. */
-  VALUATION_ENABLED?: string;
-  BUSINESS_CLASSIFICATION_WORKFLOW?: AiWorkflowBinding<{ ticker: string; fingerprint: string }>;
-  TRANSLATE_WORKFLOW?: AiWorkflowBinding<{ ticker: string; fingerprint: string }>;
-  /** "false" pauses translating publications into Chinese; unset or anything else runs it. */
-  TRANSLATION_ENABLED?: string;
-  /** Browser Rendering: draws the lens agent's html pictures so the agent reads what a reader would see (`browser`). */
+  /** Browser Rendering: used strictly for SEC original PDF page rendering & OCR. */
   BROWSER?: import("@cloudflare/puppeteer").BrowserWorker;
   /** "false" pauses the daily storage sweep; unset or anything else runs it. */
   STORAGE_SWEEP_ENABLED?: string;
-  BUSINESS_TAGS_WORKFLOW?: AiWorkflowBinding<{ ticker: string; fingerprint: string }>;
-  /** "false" pauses writing business tags; unset or anything else runs it. */
-  BUSINESS_TAGS_ENABLED?: string;
-  /** Workers AI, for embedding business tags and turning fetched pages into Markdown. */
-  AI?: TagEmbedder & Partial<MarkdownConverter>;
-  /** The Vectorize index of business tags, one namespace per sector and facet. */
-  TAGS_INDEX?: TagIndex;
-  /** JSON such as {"same":0.8,"near":0.68}: the cosine scores at which two tags count as the same or a near business. */
-  PEER_TAG_THRESHOLDS?: string;
-  /** JSON overriding an AI tool's reasoning level, e.g. {"business-classification":"high"}; see `ai-config.ts`. */
+  /** Workers AI, used for converting fetched web pages into Markdown (`env.AI.toMarkdown`). */
+  AI?: Partial<MarkdownConverter>;
+  /** JSON overriding an AI tool's reasoning level; see `ai/config.ts`. */
   AI_REASONING?: string;
   /** The admin's model and effort per AI tool (JSON), set only by `aiToolEnvironment`. */
   AI_TOOL_SETTINGS?: string;
@@ -122,19 +104,20 @@ export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & {
   OPENROUTER_API_KEY?: string;
   /** Optional OpenAI key (can also be configured in D1 via Admin). */
   OPENAI_API_KEY?: string;
-  OPENAI_REVIEW_MODEL?: string;
-  /** The business map's public origin, where the visual review loads an artifact draft in the real stage. */
+  /** Public HTTPS origin for absolute research references. */
   SPONTRA_PUBLIC_ORIGIN?: string;
-  /** Signs artifact preview links; the admin password's secret doubles as the key material. */
+  /** Admin password secret used to sign backend Bearer sessions. */
   REPORT_ADMIN_PASSWORD?: string;
   SEC_ANALYSIS_MODEL?: string;
-  /** Optional stronger model for planning, review and synthesis. Unset means one model everywhere. */
+  /** Optional stronger model for planning and reasoning. Unset means one model everywhere. */
   SEC_REASONING_MODEL?: string;
   /** Event routing and task runs. Optional so a partial environment simply emits nothing. */
   PIPELINE_EVENTS?: Queue<EventMessage>;
-  PIPELINE_TASKS?: Queue<TaskMessage | ManualFilingMessage>;
+  PIPELINE_TASKS?: Queue<TaskMessage>;
   /** Per-user persistent financial companion Durable Object namespace (`UserAgent`). */
   USER_AGENTS?: import("./agents/user/chat/index.ts").UserAgentNamespace;
+  /** Unified deep-research Durable Object namespace (`ResearchAgent`). */
+  RESEARCH_AGENTS?: import("./agents/research/binding.ts").ResearchAgentNamespace;
   /** Runtime active model name set during Pi execution for downstream provider resolution. */
   PI_ACTIVE_MODEL?: string;
   /** Worker Loader binding for @cloudflare/computer CodemodeBackend Dynamic Workers. */

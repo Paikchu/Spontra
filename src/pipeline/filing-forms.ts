@@ -3,7 +3,7 @@
  * ones only the `archive` task stores.
  */
 
-import { isProspectusSupplement } from "../agents/company/earnings/sec-events/events-runtime.ts";
+import { isProspectusSupplement } from "../foundation/sec-filings/sec-events/events-runtime.ts";
 
 /** Forms the SEC report analyses: periodic reports and current reports, with amendments. */
 export const reportedForm = (form: string) => /^(?:10-[QK]|20-F|40-F|8-K|6-K)(?:\/A)?$/.test(form);

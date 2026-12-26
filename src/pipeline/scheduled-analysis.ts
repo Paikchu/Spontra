@@ -22,18 +22,16 @@ export type ScheduledAnalysisPauses = {
 };
 
 export async function scheduledAnalysisPauses(db: D1Database): Promise<ScheduledAnalysisPauses> {
-  const rows = (await db.prepare(`SELECT '*' ticker, enabled, updated_at, 0 translation FROM scheduled_analysis_setting WHERE id = 'global'
-    UNION ALL SELECT ticker, enabled, updated_at, 0 FROM scheduled_analysis_company
-    UNION ALL SELECT ticker, enabled, updated_at, 1 FROM scheduled_translation_company`).all<{ ticker: string; enabled: number; updated_at: string; translation: number }>()).results;
-  const own = new Map<string, string | null>(), overrides = new Map<string, string | null>();
-  for (const row of rows) (row.translation ? overrides : own).set(row.ticker, row.enabled ? null : row.updated_at);
+  const rows = (await db.prepare(`SELECT '*' ticker, enabled, updated_at FROM scheduled_analysis_setting WHERE id = 'global'
+    UNION ALL SELECT ticker, enabled, updated_at FROM scheduled_analysis_company`).all<{ ticker: string; enabled: number; updated_at: string }>()).results;
+  const own = new Map<string, string | null>();
+  for (const row of rows) own.set(row.ticker, row.enabled ? null : row.updated_at);
   const global = own.get("*") ?? null;
   own.delete("*");
   const switches = (map: Map<string, string | null>) => new Map([...map].map(([ticker, off]) => [ticker, off === null]));
   return {
-    global, companies: switches(own), translations: switches(overrides),
-    at(ticker, task) {
-      if (task === "translate" && overrides.has(ticker)) return overrides.get(ticker)!;
+    global, companies: switches(own), translations: new Map(),
+    at(ticker) {
       return own.has(ticker) ? own.get(ticker)! : global;
     },
   };
@@ -54,8 +52,7 @@ const readHeld = async (db: D1Database, released: ReleaseFilter): Promise<HeldTa
     .all<HeldTask>()).results.filter(released);
 
 const releaseFilter = (pauses: ScheduledAnalysisPauses, ticker?: string): ReleaseFilter => row =>
-  (ticker === undefined ? pauses.companies.get(row.ticker) !== false : row.ticker === ticker) &&
-  !(row.task === "translate" && pauses.translations.get(row.ticker) === false);
+  (ticker === undefined ? pauses.companies.get(row.ticker) !== false : row.ticker === ticker);
 
 export async function previewScheduledAnalysisResume(db: D1Database, ticker?: string) {
   const pauses = await scheduledAnalysisPauses(db);

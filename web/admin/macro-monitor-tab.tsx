@@ -7,7 +7,7 @@ import type {
   MacroSeriesPointsRange,
   MacroSeriesRow,
   MacroYieldCurvePoint,
-} from "@/src/agents/market/macro/contract";
+} from "@/src/foundation/macro/contract";
 import {
   SeriesSparkline,
   YieldCurveTerminalChart,

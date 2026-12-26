@@ -25,7 +25,6 @@ export {
   resetWorkspacePaths,
   writeWorkspaceFile,
 } from "./fs-helpers.ts";
-export { verifyWorkspaceComputations } from "./reexec.ts";
 export {
   WORKSPACE_OPERATOR_DIR,
   WORKSPACE_OPERATOR_SOURCES_PATH,

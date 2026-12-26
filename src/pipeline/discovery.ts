@@ -1,10 +1,10 @@
-import { isOfferingForm, isProspectusSupplement, isProxyForm } from "../agents/company/earnings/sec-events/events-runtime.ts";
+import { isOfferingForm, isProspectusSupplement, isProxyForm } from "../foundation/sec-filings/sec-events/events-runtime.ts";
 import { issuerDirectory, refreshListings } from "../lib/catalog/issuer-directory.ts";
 import { secArchiveDocumentUrl, secArchiveRoot } from "../foundation/sec-archive/sec-sources.ts";
 import { edgarListings } from "../foundation/sec-archive/index.ts";
 import { archivedForm, collectedForm, reportedForm } from "./filing-forms.ts";
 import type { AnalysisEnv } from "../operations.ts";
-import { D1SecRepository } from "../agents/company/earnings/sec/d1.ts";
+import { D1SecRepository } from "../foundation/sec-filings/sec/d1.ts";
 import { knownCik } from "./identity.ts";
 import { outboxStatement } from "./outbox.ts";
 import { scopeTickers } from "./router.ts";

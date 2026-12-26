@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { ValuationResponse } from "../../company/valuation/contract.ts";
 import {
   MACRO_SERIES_CATALOG,
   buildMacroValuationPack,
@@ -10,7 +9,7 @@ import {
   hydrateMacroValuationPack,
   synthesizeDerivedMacroSeries,
   type MacroSeriesRow,
-} from "../../market/macro/index.ts";
+} from "../../../foundation/macro/index.ts";
 import {
   computePortfolioMacroStressTests,
   computeStressTests,
@@ -341,34 +340,10 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
       },
     };
 
-    const mockValuation = {
-      availability: "ready",
-      outdated: false,
-      priceGuide: { status: "available", position: "above", gapToBase: 0.145 },
-      report: {
-        model: {
-          macroStressTests: [
-            {
-              id: "yield_curve_inversion_recession",
-              labelEn: "Yield Curve Inversion Recession",
-              labelZh: "收益率倒挂衰退传导",
-              rfDeltaBps: -85,
-              erpDeltaBps: 160,
-              growthDeltaBps: -90,
-              stressedWacc: 0.108,
-              stressedPerShare: 152,
-              changePercent: -13.1,
-            },
-          ],
-        },
-      },
-    } as unknown as ValuationResponse;
-
     const delivered = buildPersonalizedMacroSignalDelivery({
       signal: ycSignal,
       yieldCurveAnalysis: evalRes.yieldCurveAnalysis,
       portfolioDashboard: dashboard,
-      companyValuations: [{ ticker: "ALPHA", valuation: mockValuation }],
       watchlist: ["ALPHA"],
     });
 
@@ -377,21 +352,20 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
     assert.equal(delivered.bubbles.length, 3);
     assert.match(delivered.bubbles[0]!.text, /说明了什么/);
     assert.match(delivered.bubbles[1]!.text, /现金占比 10%/);
-    assert.match(delivered.bubbles[2]!.text, /ALPHA.*-13\.1%/);
+    assert.match(delivered.bubbles[2]!.text, /ALPHA.*已覆盖/);
     assert.equal(delivered.card.affectedHoldings[0]?.ticker, "ALPHA");
-    assert.equal(delivered.card.affectedHoldings[0]?.stressDrawdownPct, -13.1);
+    assert.equal(delivered.card.affectedHoldings[0]?.stressDrawdownPct, null);
 
     // Watchlist-only user without brokerage portfolio
     const watchlistOnly = buildPersonalizedMacroSignalDelivery({
       signal: ycSignal,
       yieldCurveAnalysis: evalRes.yieldCurveAnalysis,
       portfolioDashboard: null,
-      companyValuations: [{ ticker: "ALPHA", valuation: mockValuation }],
       watchlist: ["ALPHA"],
     });
     assert.equal(watchlistOnly.bubbles.length, 3);
     assert.match(watchlistOnly.card.portfolioImpact, /未绑定实盘持仓/);
-    assert.equal(watchlistOnly.card.affectedHoldings[0]?.ticker, "ALPHA");
+    assert.equal(watchlistOnly.card.affectedHoldings.length, 0);
 
     // Compact system prompt macro digest
     const digest = formatCompactMacroSystemContext(
@@ -497,7 +471,7 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
     assert.match(legacyDigest, /当前活跃宏观监测信号/);
   });
 
-  it("exposes valuation macroAnchors/macroStressTests in read_company_research, auto-emits MacroSignalCard on read_macro_monitor(all), and evaluates macro guardrails in get_portfolio_snapshot", async () => {
+  it("returns paused valuation status in read_company_research, auto-emits MacroSignalCard on read_macro_monitor(all), and evaluates macro guardrails in get_portfolio_snapshot", async () => {
     const { evalRes, pack } = await buildInvertedMacroFixture();
     const legacyPack = {
       ...pack,
@@ -520,145 +494,6 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
       createdAt: "2026-11-12T00:00:00Z",
     };
 
-    const baseDrivers = {
-      modelType: "fcff" as const,
-      revenue0: 10_000,
-      path: {
-        revenueGrowth: [0.12, 0.1, 0.09, 0.08, 0.07],
-        operatingMargin: [0.25, 0.25, 0.26, 0.26, 0.26],
-        taxRate: [0.21, 0.21, 0.21, 0.21, 0.21],
-        salesToCapital: [2.2, 2.2, 2.2, 2.2, 2.2],
-      },
-      terminalGrowth: 0.03,
-      terminalRoic: 0.18,
-    };
-    const makeScenarioResult = (perShare: number) => ({
-      perShare,
-      equityValue: perShare * 102,
-      enterpriseValue: perShare * 102 - 500,
-      pvExplicit: perShare * 35,
-      pvTerminal: perShare * 67,
-      terminalShare: 0.65,
-      yearly: [
-        { year: 1, revenue: 11200, nopat: 2212, reinvestment: 545, cashFlow: 1667, discountFactor: 0.913, presentValue: 1522 },
-      ],
-      notes: [],
-    });
-    const realModel = {
-      calculatorVersion: "valuation.calc.v14",
-      modelType: "fcff" as const,
-      currency: "USD",
-      discountRate: {
-        value: 0.095,
-        basis: "wacc" as const,
-        components: {
-          riskFree: 0.0425,
-          beta: 1.15,
-          equityRiskPremium: pack.discountAnchors.impliedErp,
-          costOfEquity: 0.10,
-          costOfDebt: 0.058,
-          taxRate: 0.21,
-          equityWeight: 0.88,
-        },
-        rationale: "Anchored to live MacroValuationPack",
-        sourceRefs: [],
-      },
-      shares: { base: 100, dilutionReserve: 2, economic: 102, basis: "diluted" },
-      bridge: { nonOperatingAssets: 1000, debtAndClaims: 500, nonOperatingEquityAdjustment: 0, notes: [] },
-      scenarios: {
-        bear: { narrative: "Bear", probability: 0.25, triggers: [], invalidation: [], evidenceIds: [], drivers: { ...baseDrivers, terminalGrowth: 0.02 }, result: makeScenarioResult(140) },
-        base: { narrative: "Base", probability: 0.5, triggers: [], invalidation: [], evidenceIds: [], drivers: baseDrivers, result: makeScenarioResult(175) },
-        bull: { narrative: "Bull", probability: 0.25, triggers: [], invalidation: [], evidenceIds: [], drivers: { ...baseDrivers, terminalGrowth: 0.035 }, result: makeScenarioResult(210) },
-      },
-      range: { low: 140, base: 175, high: 210, expected: 175, price: 200, marginOfSafety: -0.143, downsideCoverage: 0.7, expectedUpside: -0.125, baseUpside: -0.125 },
-      sensitivities: [],
-      implied: null,
-      limitations: [],
-      gates: [{ key: "macro_yield_curve_inversion", status: "flag" as const, detail: "US Treasury curve inverted", value: -40, limit: 0 }],
-      macroAnchors: {
-        snapshotId: "snap_inv_1",
-        asOf: "2026-11-12",
-        regime: evalRes.regime,
-        materialAnchorHash: pack.materialAnchorHash,
-        riskFree10y: 0.0425,
-        realRate10y: 0.0235,
-        breakeven10y: 0.019,
-        impliedErp: pack.discountAnchors.impliedErp,
-        erpSource: "deterministic_macro" as const,
-        igOasBps: 120,
-        bbbOasBps: 160,
-        hyOasBps: 470,
-        longRunNominalGrowth: 0.044,
-        terminalGrowthCeiling: 0.049,
-        effectiveCostOfDebtAnchor: 0.0585,
-        waccSpreadSignal: "widening" as const,
-        curveSlope10y2yBps: -40,
-        curveSlope10y3mBps: -70,
-        yieldCurveStatus: "deeply_inverted",
-        yieldCurveInverted: true,
-        curveInversionDays: 12,
-        yieldCurveSummaryZh: "美债收益率曲线深度倒挂",
-        yieldCurveValuationImpactZh: "折现率与风险溢价抬升",
-      },
-      macroStressTests: [
-        {
-          id: "yield_curve_inversion_recession",
-          labelEn: "Yield Curve Inversion Recession",
-          labelZh: "收益率倒挂衰退传导",
-          rfDeltaBps: -85,
-          erpDeltaBps: 160,
-          growthDeltaBps: -90,
-          stressedWacc: 0.105,
-          stressedPerShare: 152,
-          changePercent: -13.1,
-        },
-      ],
-    };
-
-    const storedValuationPub = {
-      schemaVersion: "valuation.v1",
-      ticker: "ALPHA",
-      cik: "0000000001",
-      companyName: "Alpha Corp",
-      currency: "USD",
-      researchAsOf: "2026-11-12",
-      financialPeriodEnd: "2026-09-30",
-      generatedAt: "2026-11-12T12:00:00Z",
-      methodVersion: "v15",
-      calculatorVersion: realModel.calculatorVersion,
-      baseInputFingerprint: "fp1",
-      evidenceSetHash: "eh1",
-      reportStatus: "ready",
-      verdict: "supported",
-      weightedScore: 78,
-      confidence: "high",
-      dimensions: [
-        "businessQuality",
-        "growthExecution",
-        "valuationSafety",
-        "mispricingCatalysts",
-        "financialResilience",
-      ].map((key) => ({
-        key,
-        score: 8,
-        confidence: "high",
-        rationale: "Solid",
-        supportingEvidenceIds: [],
-        counterEvidenceIds: [],
-        gaps: [],
-        nextCheck: "Next quarter",
-      })),
-      quote: { price: 200, currency: "USD", priceDate: "2026-11-12", source: "yahoo", sourceUrl: "", fetchedAt: "2026-11-12T12:00:00Z", usable: true, limitations: [] },
-      model: realModel,
-      facts: [],
-      diagnostics: [],
-      distributions: [],
-      sections: { summary: "Alpha 现金流稳健但受周期折现率影响。", thesis: "核心论点", expectationsGap: "", catalysts: [], counterEvidence: [], nextChecks: [], modelNotes: "" },
-      evidence: [],
-      gaps: [],
-      versionId: "ver_alpha_1",
-    };
-
     const mockDb = {
       prepare(sql: string) {
         return {
@@ -679,24 +514,6 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
                 stage_version: null,
                 stage_r2_key: null,
                 created_at: "2026-11-12T00:00:00Z",
-              };
-            }
-            if (sql.includes("FROM valuation_current")) {
-              return {
-                version_id: "ver_alpha_1",
-                latest_attempt_json: null,
-                request_generation: 1,
-                last_fingerprint: "fp1",
-                updated_at: "2026-11-12T12:00:00Z",
-              };
-            }
-            if (sql.includes("FROM valuation_versions")) {
-              return {
-                version_id: "ver_alpha_1",
-                generated_at: "2026-11-12T12:00:00Z",
-                research_as_of: "2026-11-12",
-                report_status: "ready",
-                payload_json: JSON.stringify(storedValuationPub),
               };
             }
             return null;
@@ -744,13 +561,10 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
     });
 
     const readCompany = tools.find((t) => t.name === "read_company_research")!;
-    const companyJson = JSON.parse(await readCompany.execute({ ticker: "ALPHA", sections: ["valuation"] }));
-    assert.equal(companyJson.valuation.asOf, "2026-11-12");
-    assert.match(companyJson.valuation.summary, /Alpha 现金流稳健/);
-    assert.equal(companyJson.valuation.discountRate.value, 0.095);
-    assert.equal(companyJson.valuation.macroAnchors.yieldCurveInverted, true);
-    assert.ok(companyJson.valuation.macroStressTests.some((s: { id: string }) => s.id === "yield_curve_inversion_recession"));
-    assert.ok(companyJson.valuation.sanityGates.some((g: { key: string }) => g.key === "macro_yield_curve_inversion"));
+    const companyJson = JSON.parse(await readCompany.execute({ ticker: "ALPHA" }));
+    assert.equal(companyJson.ticker, "ALPHA");
+    assert.equal(companyJson.valuation, null);
+    assert.equal(companyJson.valuationStatus, "paused");
 
     const readMacro = tools.find((t) => t.name === "read_macro_monitor")!;
     const macroJson = JSON.parse(await readMacro.execute({ focus: "all" }));

@@ -1,5 +1,5 @@
 import type { EdgarListings } from '../../foundation/sec-archive';
-import { D1SecRepository } from '../../agents/company/earnings/sec/d1.ts';
+import { D1SecRepository } from '../../foundation/sec-filings/sec/d1.ts';
 import type { IssuerSuggestion } from '../../api/admin/types/business-map-admin.ts';
 import { canonicalTicker, TICKER_PATTERN } from '../../foundation/financials/runtime/policy.ts';
 

@@ -1,6 +1,6 @@
-import { startFilingRuns } from "../../agents/company/earnings/start.ts";
 import type { AnalysisEnv } from "../../operations.ts";
-import { D1SecRepository } from "../../agents/company/earnings/sec/d1.ts";
+import { D1SecRepository } from "../../foundation/sec-filings/index.ts";
+import { launchResearchRun } from "../../agents/research/index.ts";
 import { aiIsEnabled } from "../../foundation/financials/runtime/policy.ts";
 import { discoverDataIssuer, readReleaseQuarter, readSecDocumentBatch, type SecReader } from "../../foundation/financials/data/provider.ts";
 import { archivingReader } from "../../foundation/sec-archive";
@@ -134,19 +134,25 @@ export async function runFinancialMaintenanceTick(env: AnalysisEnv, deps = depen
     } else if (row.stage === "analysis_dispatch") {
       if (!aiIsEnabled(env)) await finish("analysis_dispatch", { status: "failed", errorCode: "AI_DISABLED" });
       else {
-        const active = await env.DB.prepare("SELECT job_id FROM sec_analysis_jobs WHERE ticker=? AND status IN ('queued','running') AND updated_at>=? LIMIT 1")
-          .bind(row.ticker, new Date(Date.now()-2*3600_000).toISOString()).first();
+        const active = await env.DB.prepare(
+          "SELECT run_id FROM research_runs WHERE ticker=? AND skill_id='earnings' AND status IN ('planning','awaiting_plan_approval','running','writing') LIMIT 1",
+        ).bind(row.ticker).first();
         if (active) { await finish("analysis_dispatch", { delayMs: 120_000 }); return outcome(); }
-        // The maintenance task runs for this one company, on the reports list or not.
-        await startFilingRuns({ ...env, SEC_AI_TICKERS: row.ticker, SEC_DATA_TICKERS: row.ticker }, row.ticker, { requestedBy: "manual", runId: state.workflowId!, ...(row.accession_number ? { accession: row.accession_number } : {}) });
+        const launched = await launchResearchRun(env, {
+          skillId: "earnings",
+          ticker: row.ticker,
+          accessionNumber: row.accession_number ?? null,
+          triggerMode: "admin",
+        });
+        state.workflowId = launched.run.runId;
         await finish("analysis_wait");
       }
     } else if (row.stage === "analysis_wait") {
-      // Each filing records its own outcome; nothing is left running once its sessions have ended.
-      const rows = (await env.DB!.prepare("SELECT status FROM filing_analyses WHERE run_id = ?").bind(state.workflowId).all<{ status: string }>()).results;
-      if (rows.some(r => r.status === "running")) await finish("analysis_wait", { delayMs: 120_000 });
-      else {
-        if (rows.some(r => r.status === "failed")) issues.push("ANALYSIS_INCOMPLETE");
+      const rr = await env.DB!.prepare("SELECT status FROM research_runs WHERE run_id = ? LIMIT 1").bind(state.workflowId).first<{ status: string }>();
+      if (rr && ["planning", "awaiting_plan_approval", "running", "writing"].includes(rr.status)) {
+        await finish("analysis_wait", { delayMs: 120_000 });
+      } else {
+        if (rr?.status === "failed") issues.push("ANALYSIS_INCOMPLETE");
         await finish("complete", { ...taskStatus(issues), completedSteps: 5, issues: [...new Set(issues)] });
       }
     } else await finish(row.stage, { status: "failed", errorCode: "UNKNOWN_STAGE" });

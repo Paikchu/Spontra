@@ -21,43 +21,19 @@ export type ReasoningEffort = AiEffort;
  * workflows. The admin's model settings (`ai_tool_settings`) override provider/model/effort per tool.
  */
 export const AI_TOOLS = {
-  /** Business-map proposals for the cross-company category of each disclosed business. */
-  "business-classification": { label: "业务归类", reasoning: "high", model: "reasoning" },
-  /** The independent second judgment that settles a proposal's category and sections instead of a person. */
-  "business-classification-review": { label: "业务归类复核", reasoning: "high", model: "reasoning" },
-  /** Level-two business tags for each comparable unit, each citing the passages that support it. */
-  "business-tags": { label: "业务标签", reasoning: "high", model: "reasoning" },
-  /** The independent check that each business tag is supported by the passages it cites. */
-  "business-tags-review": { label: "业务标签复核", reasoning: "high", model: "reasoning" },
-  memory: { label: "公司记忆", reasoning: "high", model: "analysis" },
-  "business-guide": { label: "公司业务", reasoning: "low", model: "reasoning" },
-  /** The valuation's assumptions and composition: three coherent scenarios and the written case, over calculated figures. */
-  valuation: { label: "估值评估", reasoning: "high", model: "reasoning" },
-  /** Every SEC filing's analysis on the one path (filing-analysis/). */
-  filing: { label: "文件分析", reasoning: "high", model: "reasoning" },
   /** SEC source image & PDF page OCR + structured table extraction (filing-material/formats.ts). */
   "filing-material-vision": { label: "原始文件图表视觉解析", reasoning: "low", model: "vision" },
-  /** Classifying incoming disclosures/news/events into living topics (attach_earnings / attach_event / create_event / ignore). */
-  "topic-router": { label: "主题路由", reasoning: "low", model: "analysis" },
   /** Which statement line is pretax income and which come after taxes; the harness checks the arithmetic. */
   presentation: { label: "报表结构", reasoning: "low", model: "reasoning" },
   /** Where each published line sits in a new filing's tables and which period it reports; the harness reads and reconciles the amounts. */
   "read-note": { label: "读表说明", reasoning: "low", model: "reasoning" },
-  /** Translating published English into Chinese; every translation is checked against its source. */
-  translate: { label: "中文翻译", reasoning: "low", model: "analysis" },
-  /** Analysis artifacts: each block checked against the sources it cites (artifact/review.ts). */
-  "artifact-review": { label: "产物证据复核", reasoning: "medium", model: "reasoning" },
-  /** Macro, USD liquidity plumbing & valuation-anchor public research runs (market/macro). */
-  macro: { label: "宏观研判", reasoning: "high", model: "reasoning" },
-  /** Industry value-chain & sector public research runs (market/industry). */
-  industry: { label: "行业研判", reasoning: "high", model: "reasoning" },
   /** Per-user brokerage portfolio risk diagnosis (user/portfolio-risk). */
   "portfolio-risk": { label: "仓位风控诊断", reasoning: "high", model: "reasoning" },
-  /** Per-user homepage Dots conversation agent (user/chat, defaults to OpenRouter Muse when configured, else DeepSeek). */
+  /** Per-user homepage Dots conversation agent (user/chat). */
   "user-chat": { label: "主页对话 Agent", reasoning: "medium", model: "reasoning" },
-  /** Pre-flight financial-domain guard for user-chat (defaults to OpenRouter / Muse). */
+  /** Pre-flight financial-domain guard for user-chat. */
   "user-chat-guard": { label: "主页金融领域 Guard", reasoning: "minimal", model: "analysis" },
-  /** Event-driven proactive portfolio & research briefing generator (defaults to OpenRouter Muse when configured, else DeepSeek). */
+  /** Event-driven proactive portfolio & research briefing generator. */
   "user-briefing": { label: "主动仓位与研报简报", reasoning: "medium", model: "reasoning" },
 } as const satisfies Record<string, { label: string; reasoning: ReasoningEffort; model: "analysis" | "reasoning" | "vision" }>;
 export type AiTool = keyof typeof AI_TOOLS;

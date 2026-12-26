@@ -1,0 +1,159 @@
+import { D1CacheStore, type SecCacheRecord } from "../../storage/sec-cache.ts";
+import type { D1Like } from "../../storage/d1-support.ts";
+import type { SecFiling, SecFilingWithSummary } from "./sec.ts";
+import { decodePageCursor, encodePageCursor } from "./config.ts";
+
+export type PublicFilingPage = {
+  filings: SecFilingWithSummary[];
+  nextCursor: string | null;
+};
+
+type PublicFilingRow = {
+  filingId: string;
+  ticker: string;
+  accessionNumber: string;
+  cik: string;
+  form: string;
+  filingDate: string;
+  reportDate: string;
+  documentUrl: string;
+  indexUrl: string;
+  companyName?: string | null;
+  sortDate?: string;
+  acceptedAt?: string;
+  items?: string;
+};
+
+const filingColumns = `f.filing_id AS filingId, f.ticker, f.accession_number AS accessionNumber, f.cik, f.form,
+  f.filing_date AS filingDate, f.accepted_at AS acceptedAt, f.items, f.report_date AS reportDate,
+  f.document_url AS documentUrl, f.index_url AS indexUrl`;
+
+function filingFromRow(row: PublicFilingRow): SecFilingWithSummary {
+  return {
+    ticker: row.ticker,
+    cik: row.cik,
+    cikNumber: Number(row.cik.replace(/\D/g, "")) || 0,
+    companyName: row.companyName ?? row.ticker,
+    form: row.form,
+    filingDate: row.filingDate,
+    reportDate: row.reportDate,
+    accessionNumber: row.accessionNumber,
+    primaryDocument: row.documentUrl.split("/").at(-1) ?? "",
+    description: row.form,
+    items: row.items ?? "",
+    ...(row.acceptedAt ? { acceptedAt: row.acceptedAt } : {}),
+    documentUrl: row.documentUrl,
+    indexUrl: row.indexUrl,
+    summary: null,
+  };
+}
+
+/** The filing list's row for one filing, as SQL and values. */
+export function filingIndexInsert(filing: SecFiling): { sql: string; values: unknown[] } {
+  return {
+    sql: `
+      INSERT INTO sec_filings (
+        filing_id, ticker, accession_number, cik, form, filing_date, report_date,
+        document_url, index_url, accepted_at, items, parser_version, ingest_status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sec-structure.v1', 'indexed')
+      ON CONFLICT(filing_id) DO UPDATE SET
+        ticker = excluded.ticker, accession_number = excluded.accession_number,
+        cik = excluded.cik, form = excluded.form, filing_date = excluded.filing_date,
+        report_date = excluded.report_date, document_url = excluded.document_url,
+        index_url = excluded.index_url, accepted_at = COALESCE(excluded.accepted_at, sec_filings.accepted_at),
+        items = COALESCE(NULLIF(excluded.items, ''), sec_filings.items), ingest_status = CASE
+          WHEN sec_filings.ingest_status = 'analyzed' THEN sec_filings.ingest_status
+          ELSE excluded.ingest_status END
+    `,
+    values: [
+      filing.accessionNumber, filing.ticker, filing.accessionNumber, filing.cik,
+      filing.form, filing.filingDate, filing.reportDate, filing.documentUrl, filing.indexUrl,
+      filing.acceptedAt ?? null, filing.items ?? "",
+    ],
+  };
+}
+
+/** Pure SEC filings index & cache repository (no retired summary/job/memory tables). */
+export class D1SecRepository {
+  private readonly database: D1Like;
+  private readonly cache: D1CacheStore;
+
+  constructor(database: D1Like) {
+    this.database = database;
+    this.cache = new D1CacheStore(database);
+  }
+
+  getCache<T>(key: string): Promise<SecCacheRecord<T> | null> {
+    return this.cache.getCache<T>(key);
+  }
+
+  listCacheByPrefix<T>(prefix: string): Promise<Array<{ cacheKey: string; payload: T; fetchedAt: string }>> {
+    return this.cache.listCacheByPrefix<T>(prefix);
+  }
+
+  getCaches<T>(keys: readonly string[]): Promise<Map<string, SecCacheRecord<T>>> {
+    return this.cache.getCaches<T>(keys);
+  }
+
+  setCache<T>(key: string, payload: T, fetchedAt: string): Promise<void> {
+    return this.cache.setCache<T>(key, payload, fetchedAt);
+  }
+
+  async upsertFilingIndex(filing: SecFiling): Promise<void> {
+    const { sql, values } = filingIndexInsert(filing);
+    await this.database.prepare(sql).bind(...values).run();
+  }
+
+  async listPublicFilings(rawTicker: string, rawCursor: string | null, rawLimit = 20): Promise<PublicFilingPage> {
+    const ticker = rawTicker.trim().toUpperCase();
+    const limit = Math.min(50, Math.max(1, Math.trunc(rawLimit) || 20));
+    const cursor = decodePageCursor(rawCursor);
+    const where = cursor
+      ? "WHERE ticker = ? AND (filing_date < ? OR (filing_date = ? AND accession_number < ?))"
+      : "WHERE ticker = ?";
+    const values = cursor
+      ? [ticker, cursor.filingDate, cursor.filingDate, cursor.accessionNumber, limit + 1]
+      : [ticker, limit + 1];
+    const rows = await this.database.prepare(`
+      SELECT filing_id AS filingId, ticker, accession_number AS accessionNumber, cik, form,
+        filing_date AS filingDate, accepted_at AS acceptedAt, items, report_date AS reportDate, document_url AS documentUrl,
+        index_url AS indexUrl, filing_date AS sortDate
+      FROM sec_filings ${where}
+      ORDER BY filing_date DESC, accession_number DESC LIMIT ?
+    `).bind(...values).all<PublicFilingRow>();
+    const hasMore = rows.results.length > limit;
+    const pageRows = rows.results.slice(0, limit);
+    const last = pageRows.at(-1);
+    return {
+      filings: pageRows.map(filingFromRow),
+      nextCursor: hasMore && last ? encodePageCursor({ filingDate: last.sortDate ?? last.filingDate, accessionNumber: last.accessionNumber }) : null,
+    };
+  }
+
+  async getPublicFilingsByAccession(ticker: string, accessions: readonly string[]): Promise<SecFilingWithSummary[]> {
+    if (!accessions.length) return [];
+    const rows = await this.database.prepare(`
+      SELECT ${filingColumns} FROM sec_filings f
+      WHERE f.ticker = ? AND f.accession_number IN (SELECT value FROM json_each(?))
+    `).bind(ticker, JSON.stringify(accessions)).all<PublicFilingRow>();
+    return rows.results.map(filingFromRow);
+  }
+
+  async countPublicFilings(rawTicker: string): Promise<number> {
+    const row = await this.database.prepare("SELECT COUNT(*) AS count FROM sec_filings WHERE ticker = ?")
+      .bind(rawTicker.trim().toUpperCase()).first<{ count: number }>();
+    return Number(row?.count ?? 0);
+  }
+
+  async getPublicFiling(rawTicker: string, rawAccession: string): Promise<SecFilingWithSummary | null> {
+    const row = await this.database.prepare(`
+      SELECT filing_id AS filingId, ticker, accession_number AS accessionNumber, cik, form,
+        filing_date AS filingDate, accepted_at AS acceptedAt, items, report_date AS reportDate, document_url AS documentUrl,
+        index_url AS indexUrl
+      FROM sec_filings
+      WHERE ticker = ? AND accession_number = ?
+      LIMIT 1
+    `).bind(rawTicker.trim().toUpperCase(), rawAccession).first<PublicFilingRow>();
+    return row ? filingFromRow(row) : null;
+  }
+}

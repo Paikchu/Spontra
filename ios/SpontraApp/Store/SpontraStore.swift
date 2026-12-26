@@ -86,7 +86,7 @@ enum FeedPhase {
 final class SpontraStore {
     // MARK: 导航与菜单浮层状态
     var activeDestination: WorkspaceDestination = .home
-    var companySubView: CompanySubView = .valuation
+    var companySubView: CompanySubView = .stream
     var isMenuOpen: Bool = false
     var companyLookupSheet: CompanyLookupSheet?
     var colorSchemePreference: ColorSchemePreference = .system
@@ -129,7 +129,8 @@ final class SpontraStore {
     var agentError: String?
     var scrollToThreadItemId: String?
     var isHomeBriefingSheetPresented: Bool = false
-    var homeMarketReportSummary: PublicReportSummaryDTO?
+    var activeResearchPublicationId: String?
+    var archivedReportAlertMessage: String?
     var pendingOpenAccession: PendingFilingTarget?
     var guardrailCardDecisions: [String: String] = [:]
     var activeAgentStreamTask: Task<Void, Never>?
@@ -626,7 +627,7 @@ final class SpontraStore {
 
     func selectCompany(_ ticker: String) {
         selectedTicker = ticker
-        companySubView = .valuation
+        companySubView = .stream
         activeDestination = .company
         withAnimation(DesignTokens.Motion.transitionSpring) {
             isMenuOpen = false

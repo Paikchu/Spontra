@@ -575,30 +575,25 @@ private struct FilingReportBodyView: View {
 
     var body: some View {
         Group {
-            if isLoadingArticle {
-                StageLoadingRow("正在加载线上文章...", axis: .vertical, verticalPadding: 0)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let artifact = detail?.artifact, let html = artifact.html, !html.isEmpty {
-                let sources = detail?.filing?.reportBundle?.sources ?? []
-                ArtifactWebView(
-                    html: html,
-                    css: artifact.css ?? "",
-                    lang: artifact.lang ?? "zh-CN",
-                    metaLine: item.metaLine,
-                    edgarUrl: detail?.filing?.edgarUrl ?? item.edgarUrl,
-                    sources: sources,
-                    reportVersionNumber: detail?.filing?.reportBundle?.version,
-                    isDark: colorScheme == .dark,
-                    topPadding: topPadding,
-                    bodyFontSize: min(max(articleBodySize, 15), 28)
+            if let publicationId = item.publicationId, !publicationId.isEmpty {
+                ResearchPublicationLoaderView(
+                    publicationId: publicationId,
+                    showCloseButton: false,
+                    topPadding: topPadding
                 )
-                .ignoresSafeArea(edges: .bottom)
+            } else if isLoadingArticle {
+                StageLoadingRow("正在加载申报详情…", axis: .vertical, verticalPadding: 0)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 fallbackScrollContent
             }
         }
         .task(id: item.id) {
             detail = initialDetail
+            if item.publicationId != nil {
+                isLoadingArticle = false
+                return
+            }
             guard let accession = item.accessionNumber else {
                 isLoadingArticle = false
                 return

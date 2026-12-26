@@ -5,7 +5,7 @@ import { aiIsEnabled, normalizeTicker } from "../../foundation/financials/runtim
 import { dataTickersFor, trackedTickersFor } from "../../core.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 
-import { cleanSecAccession } from "../../agents/company/earnings/sec/sec.ts";
+import { cleanSecAccession } from "../../foundation/sec-filings/index.ts";
 import { financialPublicationMetadata, readCompletePublicationForTicker } from "../../foundation/financials/data/publication.ts";
 import { getFinancialStatements, listFilingDisclosureAudits } from "../../foundation/financials/data/disclosure-audit.ts";
 import { authenticateAdmin } from "./auth.ts";
@@ -22,7 +22,7 @@ const labels: Record<string, string> = { revenue: "收入", cost: "营业成本"
 
 export async function listFinancialCompanies(env: AnalysisEnv): Promise<FinancialMaintenanceCompanyList> {
   const companies = await financialCompanyRows(env);
-  return { companies, environment: { aiEnabled: aiIsEnabled(env), dataCollectionEnabled: env.SEC_DATA_COLLECTION_ENABLED === "true", workflowAvailable: Boolean((env as { TASK_RUNS?: unknown }).TASK_RUNS) } };
+  return { companies, environment: { aiEnabled: aiIsEnabled(env), dataCollectionEnabled: env.SEC_DATA_COLLECTION_ENABLED === "true", workflowAvailable: Boolean(env.RESEARCH_AGENTS) } };
 }
 async function financialCompanyRows(env: AnalysisEnv, selectedTicker?: string): Promise<FinancialMaintenanceCompany[]> {
   const dataEnabled = dataTickersFor(env), tracked = trackedTickersFor(env);

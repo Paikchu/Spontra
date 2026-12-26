@@ -7,7 +7,7 @@ import type {
   MacroSignalTransition,
   MacroValuationPack,
   MacroYieldCurveAnalysis,
-} from "../../market/macro/index.ts";
+} from "../../../foundation/macro/index.ts";
 
 export const USER_AGENT_STATE_SCHEMA_VERSION = "user-agent-state.v1" as const;
 
@@ -31,6 +31,14 @@ export type UserToolStepSummary = {
 };
 
 export type UserBriefingTarget =
+  | {
+      kind: "research_publication";
+      publicationId: string;
+      skillId: "earnings" | "business";
+      ticker: string;
+      accessionNumber?: string | null;
+      title?: string | null;
+    }
   | {
       kind: "filing";
       ticker: string;
@@ -68,6 +76,7 @@ export type UserBriefingTarget =
     };
 
 export type UserBriefingCategory =
+  | "research"
   | "filing"
   | "valuation"
   | "portfolio_risk"
@@ -370,21 +379,15 @@ export type UserProactiveEventInput =
       publishedAt: string;
     }
   | {
-      kind: "valuation_published";
+      kind: "research_published";
       eventKey: string;
+      publicationId: string;
+      skillId: "earnings" | "business";
       ticker: string;
+      accessionNumber?: string | null;
       title: string;
       summary: string;
-      verdict?: string | null;
-      publishedAt: string;
-    }
-  | {
-      kind: "market_report_published";
-      eventKey: string;
-      researchKind: "macro" | "industry";
-      reportId: string;
-      title: string;
-      summary: string;
+      versionNumber: number;
       publishedAt: string;
     }
   | {

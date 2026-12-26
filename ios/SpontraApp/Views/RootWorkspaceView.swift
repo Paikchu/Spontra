@@ -111,11 +111,23 @@ struct RootWorkspaceView: View {
                     .presentationDragIndicator(.visible)
             }
         }
-        // 宏观 / 行业研报已下沉为底层板块：任意页面（主页报告推送、估值页宏观定锚）统一由全文阅读器承接
-        .sheet(item: $bindableStore.homeMarketReportSummary) { summary in
-            ResearchReader(summary: summary)
-                .environment(store)
-                .presentationDragIndicator(.visible)
+        .sheet(isPresented: Binding(
+            get: { store.activeResearchPublicationId != nil },
+            set: { if !$0 { store.activeResearchPublicationId = nil } }
+        )) {
+            if let pubId = store.activeResearchPublicationId {
+                ResearchPublicationLoaderView(publicationId: pubId)
+                    .environment(store)
+                    .presentationDragIndicator(.visible)
+            }
+        }
+        .alert("历史报告已清理", isPresented: Binding(
+            get: { store.archivedReportAlertMessage != nil },
+            set: { if !$0 { store.archivedReportAlertMessage = nil } }
+        )) {
+            Button("知道了", role: .cancel) { store.archivedReportAlertMessage = nil }
+        } message: {
+            Text(store.archivedReportAlertMessage ?? "")
         }
     }
 
@@ -884,12 +896,12 @@ private struct HoldingAssetStageView: View {
             }
 
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(ValuationFormat.perShare(priceInfo.price, currency: priceInfo.currency))
+                Text(Self.formatPerShare(priceInfo.price, currency: priceInfo.currency))
                     .font(.system(size: priceSize, weight: .semibold).monospacedDigit())
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
 
                 if let change = dailyChangeFraction {
-                    Text(ValuationFormat.signedPct(change))
+                    Text(Self.formatSignedPct(change))
                         .font(.subheadline.weight(.semibold).monospacedDigit())
                         .foregroundStyle(
                             change > 0 ? DesignTokens.Colors.financialUp :
@@ -900,11 +912,29 @@ private struct HoldingAssetStageView: View {
 
             if let bounds = market?.fiftyTwoWeekBounds {
                 let currency = market?.currency ?? priceInfo.currency
-                Text("52 周区间 \(ValuationFormat.perShare(bounds.lowerBound, currency: currency)) – \(ValuationFormat.perShare(bounds.upperBound, currency: currency))")
+                Text("52 周区间 \(Self.formatPerShare(bounds.lowerBound, currency: currency)) – \(Self.formatPerShare(bounds.upperBound, currency: currency))")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
             }
         }
+    }
+
+    private static func formatPerShare(_ value: Double?, currency: String) -> String {
+        guard let value, value.isFinite else { return "—" }
+        let code = currency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let prefix: String
+        switch code {
+        case "", "USD": prefix = "$"
+        case "EUR": prefix = "€"
+        case "GBP": prefix = "£"
+        case "JPY", "CNY": prefix = "¥"
+        default: prefix = "\(code) "
+        }
+        return String(format: "%@%.2f", prefix, value)
+    }
+
+    private static func formatSignedPct(_ fraction: Double) -> String {
+        String(format: "%+.2f%%", fraction * 100)
     }
 
     private func trendSection(market: LiveMarketDailyDTO) -> some View {
@@ -922,7 +952,7 @@ private struct HoldingAssetStageView: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                 Spacer()
-                Text("\(ValuationFormat.perShare(minClose, currency: currency)) – \(ValuationFormat.perShare(maxClose, currency: currency))")
+                Text("\(Self.formatPerShare(minClose, currency: currency)) – \(Self.formatPerShare(maxClose, currency: currency))")
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
             }

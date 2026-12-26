@@ -1,22 +1,17 @@
 import { type Feature } from "./policy/features-contract.ts";
 import { layersAbove } from "./policy/features-runtime.ts";
 
-/**
- * Admin inbox helpers (`admin_messages`) shared across foundation/AI/pipeline without upward layer dependencies
- * into `src/api/admin/`.
- */
 export const RETENTION_MS = 30 * 24 * 60 * 60_000;
 
-/** Which feature each AI run kind and pipeline task writes. */
-export const KIND_FEATURE: Record<string, Feature> = { valuation: "valuation" };
+export const KIND_FEATURE: Record<string, Feature> = {
+  "research-earnings": "filings",
+  "research-business": "tree",
+};
 export const TASK_FEATURE: Record<string, Feature> = {
-  memory: "filings",
-  "filing-analysis": "filings",
-  "business-guide": "tree",
-  valuation: "valuation",
+  "research-earnings": "filings",
+  "research-business": "tree",
 };
 
-/** The tasks whose failed-input state holds a feature back: cleared when the feature is switched on again. */
 export const FEATURE_TASKS = (feature: Feature) =>
   Object.entries(TASK_FEATURE)
     .filter(([, f]) => f === feature)
@@ -47,11 +42,6 @@ export function noteAdminMessageStatements(
   ];
 }
 
-/**
- * A failed run of a company's feature: noted in the inbox, and, once no automatic retry is left (`switchOff`), the
- * company's switch turned off. Only generation stops; display keeps its value. Any dependent layers (`layersAbove`) go
- * off with it. Never throws: bookkeeping must not fail the work it describes.
- */
 export async function recordFeatureFailure(
   db: D1Database | undefined,
   ticker: string,

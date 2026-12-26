@@ -21,7 +21,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/web/shared/ui/tabs";
 import { adminApi } from "./admin-api";
 import { fmtDateTime as sharedFmtDateTime, fmtMoney as sharedFmtMoney, isAdminUnauthorized } from "./admin-utils";
-import { LIQUIDITY_REGIME_ZH, MACRO_REGIME_ZH } from "./public-research-shared";
+import { LIQUIDITY_REGIME_ZH, MACRO_REGIME_ZH } from "./macro-labels";
 
 type Props = {
   onUnauthorized?: () => void;

@@ -1,5 +1,5 @@
 import { useId, useMemo, useRef, useState } from "react";
-import type { MacroSeriesPointsRange, MacroSeriesRow } from "@/src/agents/market/macro/contract";
+import type { MacroSeriesPointsRange, MacroSeriesRow } from "@/src/foundation/macro/contract";
 import { Switch } from "@/web/shared/ui/switch";
 import { deltaDirectionClass, fmtMacroMetric, fmtMacroSignedDelta, frequencyShortCode } from "./macro-monitor-charts";
 import {

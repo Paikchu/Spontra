@@ -10,7 +10,6 @@ import {
   createInMemoryWorkspace,
   createWebHostModule,
   emptyWorkspaceWebState,
-  mountWorkspaceFiles,
   parseCsv,
   parseCsvRows,
   pctChange,
@@ -18,7 +17,6 @@ import {
   readOperatorSources,
   round,
   safeDiv,
-  verifyWorkspaceComputations,
 } from "./index.ts";
 
 test("RFC-4180 CSV parser handles quoted commas, escaped quotes, and CRLF", () => {
@@ -84,65 +82,6 @@ test("web host module blocks SEC domain and enforces quota + prompt injection fi
   await assert.rejects(async () => { await mod.search!(["second search"], {} as never); }, /exhausted/i);
 });
 
-test("verifyWorkspaceComputations re-executes calc.mjs and rejects tampered computations.json", async () => {
-  const ws = createInMemoryWorkspace();
-  const validRefs = new Set(["f_rev", "f_opinc"]);
-  await mountWorkspaceFiles(ws.fs, [
-    {
-      path: "/workspace/out/calc.mjs",
-      content: `export default async function () {
-        const rev = 1200;
-        const opinc = 300;
-        return {
-          computations: [
-            {
-              id: "calc_op_margin",
-              label: "Operating Margin",
-              codeSnippet: "(opinc / rev) * 100",
-              value: 25,
-              unit: "percent",
-              inputs: [{ ref: "f_opinc" }, { ref: "f_rev" }],
-            },
-          ],
-        };
-      }`,
-    },
-  ]);
-
-  const okRes = await verifyWorkspaceComputations(ws, {
-    requiredComputedIds: ["calc_op_margin"],
-    validSourceRefs: validRefs,
-    persistVerified: true,
-  });
-  assert.equal(okRes.ok, true, okRes.errors.join("; "));
-  assert.equal(okRes.verified["calc_op_margin"]?.value, 25);
-
-  const saved = await ws.fs.readFile("/workspace/out/computations.json", "utf8");
-  assert.ok(saved.includes('"calc_op_margin"'));
-
-  // Now tamper with computations.json
-  await ws.fs.writeFile(
-    "/workspace/out/computations.json",
-    JSON.stringify([
-      {
-        id: "calc_op_margin",
-        label: "Operating Margin",
-        codeSnippet: "(opinc / rev) * 100",
-        value: 28,
-        unit: "percent",
-        inputs: [{ ref: "f_opinc" }, { ref: "f_rev" }],
-      },
-    ]),
-  );
-
-  const tamperedRes = await verifyWorkspaceComputations(ws, {
-    requiredComputedIds: ["calc_op_margin"],
-    validSourceRefs: validRefs,
-  });
-  assert.equal(tamperedRes.ok, false);
-  assert.ok(tamperedRes.errors.some((e) => e.includes("Re-execution mismatch")));
-});
-
 test("UTILS_MODULE_SOURCE exports all 7 ESM functions for codemode:utils", async () => {
   const { UTILS_MODULE_SOURCE } = await import("./utils-source.ts");
   const expected = ["parseCsvRows", "parseCsv", "round", "safeDiv", "pctChange", "bpsDiff", "cagr"] as const;
@@ -169,40 +108,6 @@ test("UTILS_MODULE_SOURCE exports all 7 ESM functions for codemode:utils", async
   assert.equal(mod.pctChange(120, 100, 1), 20);
   assert.equal(mod.bpsDiff(75.5, 74.0, 1), 150);
   assert.equal(mod.cagr(100, 121, 2, 1), 10);
-});
-
-test("verifyWorkspaceComputations prefers calc.js when present", async () => {
-  const ws = createInMemoryWorkspace();
-  const validRefs = new Set(["f_a", "f_b"]);
-  await mountWorkspaceFiles(ws.fs, [
-    {
-      path: "/workspace/out/calc.js",
-      content: `export default async function () {
-        return {
-          computations: [
-            { id: "calc_diff", label: "Diff", codeSnippet: "b - a", value: 42, unit: "USD", inputs: [{ ref: "f_a" }, { ref: "f_b" }] },
-          ],
-        };
-      }`,
-    },
-  ]);
-  const res = await verifyWorkspaceComputations(ws, {
-    requiredComputedIds: ["calc_diff"],
-    validSourceRefs: validRefs,
-    persistVerified: true,
-  });
-  assert.equal(res.ok, true, res.errors.join("; "));
-  assert.equal(res.verified["calc_diff"]?.scriptPath, "out/calc.js");
-});
-
-test("verifyWorkspaceComputations reports missing /workspace/out/calc.js when no script exists", async () => {
-  const ws = createInMemoryWorkspace();
-  const res = await verifyWorkspaceComputations(ws, {
-    requiredComputedIds: ["calc_missing"],
-    validSourceRefs: new Set(["f_a"]),
-  });
-  assert.equal(res.ok, false);
-  assert.ok(res.errors[0]?.includes("/workspace/out/calc.js"), res.errors[0]);
 });
 
 test("prepareOperatorSupplements & appendOperatorSources persist deduplicated refs in workspace", async () => {

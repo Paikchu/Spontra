@@ -1,4 +1,4 @@
-export const AGENT_TIERS = ["market", "company", "user"] as const;
+export const AGENT_TIERS = ["research", "user"] as const;
 export type AgentTier = typeof AGENT_TIERS[number];
 
 export function canDependOnTier(from: AgentTier, to: AgentTier): boolean {

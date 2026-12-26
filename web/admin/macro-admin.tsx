@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Refresh as RefreshCw, Warning as AlertTriangle } from "reicon-react";
 import { Button } from "@/web/shared/ui/button";
 import { Input } from "@/web/shared/ui/input";
@@ -6,23 +6,13 @@ import { Tabs, TabsList, TabsTrigger } from "@/web/shared/ui/tabs";
 import type {
   MacroAdminSeriesPointsResponse,
   MacroAdminStatusResponse,
-  MacroHarnessConfig,
   MacroSeriesPointsRange,
   MacroSeriesRow,
   MacroYieldCurvePoint,
-} from "@/src/agents/market/macro/contract";
-import type { PublicReportSummary, PublicResearchList } from "@/src/agents/market/shared/contract";
+} from "@/src/foundation/macro/contract";
 import { adminApi } from "./admin-api";
 import { fmtDateTime, isAdminUnauthorized } from "./admin-utils";
-import { MacroSeriesDialog } from "./macro-stage";
-import { ResearchReportDialog } from "./market-research-common";
-import {
-  WithdrawReportDialog,
-  restorePublicResearchReport,
-  stopPublicResearchRun,
-  withdrawPublicResearchReport,
-  type PublicResearchRunRow,
-} from "./public-research-shared";
+import { MacroSeriesDialog } from "./macro-series-dialog";
 import {
   MACRO_CHART_GROUPS,
   type MacroChartCategoryId,
@@ -34,7 +24,6 @@ type CategoryFilterId = "all" | MacroChartCategoryId;
 type StatusFilterId = "all" | "error_pending" | "disabled";
 type CurveCompareOption = "off" | "1m" | "3m" | "1y";
 
-import { MacroGateTab } from "./macro-gate-tab";
 import { CURVE_TENORS, MacroMonitorTab, RANGE_OPTIONS } from "./macro-monitor-tab";
 import { MacroOpsTab } from "./macro-ops-tab";
 
@@ -45,11 +34,7 @@ const COMPARE_CURVE_DAYS: Record<Exclude<CurveCompareOption, "off">, number> = {
 };
 
 function fetchMacroStatus() {
-  return Promise.all([
-    adminApi<MacroAdminStatusResponse>("macro/status"),
-    adminApi<PublicResearchRunRow[]>("public-research/runs?type=macro&limit=30").catch(() => []),
-    adminApi<PublicResearchList>("public-research/reports?type=macro&history=all").catch(() => ({ status: "unavailable" as const, reports: [] })),
-  ]);
+  return adminApi<MacroAdminStatusResponse>("macro/status");
 }
 
 function pointOnOrBefore(points: Array<{ date: string; value: number }>, targetIso: string): { date: string; value: number } | null {
@@ -72,7 +57,7 @@ export function MacroAdmin({
   const chartRangeRef = useRef<MacroSeriesPointsRange>("1y");
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [activeTab, setActiveTab] = useState<"monitor" | "gate" | "ops">("monitor");
+  const [activeTab, setActiveTab] = useState<"monitor" | "ops">("monitor");
   const [status, setStatus] = useState<MacroAdminStatusResponse | null>(null);
   const [pointsData, setPointsData] = useState<MacroAdminSeriesPointsResponse | null>(null);
   const [pointsError, setPointsError] = useState<string | null>(null);
@@ -88,17 +73,9 @@ export function MacroAdmin({
     "macro_us_curve_10y_2y",
   ]);
 
-  const [researchRuns, setResearchRuns] = useState<PublicResearchRunRow[]>([]);
-  const [researchReports, setResearchReports] = useState<PublicReportSummary[]>([]);
-  const [draftConfig, setDraftConfig] = useState<MacroHarnessConfig | null>(null);
-  const [configRevision, setConfigRevision] = useState(0);
-
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
-  const [triggering, setTriggering] = useState(false);
-  const [savingConfig, setSavingConfig] = useState(false);
   const [togglingSeriesId, setTogglingSeriesId] = useState<string | null>(null);
-  const [actionBusy, setActionBusy] = useState("");
 
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilterId>("all");
   const [statusFilter, setStatusFilter] = useState<StatusFilterId>("all");
@@ -106,11 +83,8 @@ export function MacroAdmin({
   const [viewMode, setViewMode] = useState<"charts" | "table">("charts");
 
   const [inspectSeries, setInspectSeries] = useState<{ id: string; title: string } | null>(null);
-  const [readerTarget, setReaderTarget] = useState<{ reportId: string; version: string; title?: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
-  const [withdrawTarget, setWithdrawTarget] = useState<PublicReportSummary | null>(null);
-  const [withdrawReason, setWithdrawReason] = useState("");
 
   const handleApiError = useCallback((err: unknown) => {
     if (isAdminUnauthorized(err)) {
@@ -146,16 +120,12 @@ export function MacroAdmin({
     setLoading(true);
     setError(null);
     try {
-      const [[res, runsRes, reportsRes]] = await Promise.all([
+      const [res] = await Promise.all([
         fetchMacroStatus(),
         loadPoints(targetRange),
       ]);
       onAuthenticated?.();
       setStatus(res);
-      setResearchRuns(runsRes);
-      setResearchReports(reportsRes.reports);
-      setDraftConfig(res.config);
-      setConfigRevision(prev => prev + 1);
     } catch (err) {
       handleApiError(err);
     } finally {
@@ -166,14 +136,10 @@ export function MacroAdmin({
   useEffect(() => {
     let cancelled = false;
     void Promise.all([fetchMacroStatus(), loadPoints(chartRangeRef.current)])
-      .then(([[res, runsRes, reportsRes]]) => {
+      .then(([res]) => {
         if (cancelled) return;
         onAuthenticated?.();
         setStatus(res);
-        setResearchRuns(runsRes);
-        setResearchReports(reportsRes.reports);
-        setDraftConfig(res.config);
-        setConfigRevision(prev => prev + 1);
         setError(null);
       })
       .catch((err) => {
@@ -254,45 +220,6 @@ export function MacroAdmin({
     }
   };
 
-  const handleTriggerRun = async () => {
-    setTriggering(true);
-    setError(null);
-    setBanner(null);
-    try {
-      const res = await adminApi<{ reportId: string; runId: string }>("macro/trigger-run", {
-        method: "POST",
-        body: JSON.stringify({ reason: "Admin triggered macro & valuation anchor research", force: true }),
-      });
-      setBanner(`已触发 Pi 宏观研判任务：${res.reportId} (${res.runId})`);
-      await loadStatus();
-      onMutated?.();
-    } catch (err) {
-      handleApiError(err);
-    } finally {
-      setTriggering(false);
-    }
-  };
-
-  const handleSaveConfig = async () => {
-    if (!draftConfig) return;
-    setSavingConfig(true);
-    setError(null);
-    setBanner(null);
-    try {
-      await adminApi("macro/harness-config", {
-        method: "POST",
-        body: JSON.stringify(draftConfig),
-      });
-      setBanner("已保存数据源与后台配置。");
-      await loadStatus();
-      onMutated?.();
-    } catch (err) {
-      handleApiError(err);
-    } finally {
-      setSavingConfig(false);
-    }
-  };
-
   const handleToggleSeries = async (seriesId: string, enabled: boolean) => {
     setError(null);
     setTogglingSeriesId(seriesId);
@@ -332,61 +259,6 @@ export function MacroAdmin({
       handleApiError(err);
     } finally {
       setTogglingSeriesId(null);
-    }
-  };
-
-  const handleStopResearchRun = async (runId: string) => {
-    setActionBusy(`stop:${runId}`);
-    setError(null);
-    setBanner(null);
-    try {
-      await stopPublicResearchRun(runId);
-      setBanner(`已停止宏观研判任务 ${runId}`);
-      await loadStatus();
-      onMutated?.();
-    } catch (err) {
-      handleApiError(err);
-    } finally {
-      setActionBusy("");
-    }
-  };
-
-  const handleRestoreReport = async (reportId: string, version: string) => {
-    setActionBusy(`restore:${reportId}:${version}`);
-    setError(null);
-    setBanner(null);
-    try {
-      await restorePublicResearchReport(reportId, version);
-      setBanner(`已恢复宏观报告 ${reportId} 至版本 ${version.slice(0, 10)}`);
-      await loadStatus();
-      onMutated?.();
-    } catch (err) {
-      handleApiError(err);
-    } finally {
-      setActionBusy("");
-    }
-  };
-
-  const submitWithdraw = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!withdrawTarget) return;
-    const reason = withdrawReason.trim();
-    if (!reason) return;
-    setActionBusy(`withdraw:${withdrawTarget.reportId}`);
-    setError(null);
-    setBanner(null);
-    try {
-      await withdrawPublicResearchReport(withdrawTarget.reportId, withdrawTarget.version, reason);
-      const label = `${withdrawTarget.reportId} (${withdrawTarget.version.slice(0, 10)})`;
-      setWithdrawTarget(null);
-      setWithdrawReason("");
-      setBanner(`已撤回宏观报告 ${label}`);
-      await loadStatus();
-      onMutated?.();
-    } catch (err) {
-      handleApiError(err);
-    } finally {
-      setActionBusy("");
     }
   };
 
@@ -553,14 +425,6 @@ export function MacroAdmin({
     [filteredGroups],
   );
 
-  const currentVersionByReport = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const r of researchReports) {
-      if (!map.has(r.reportId)) map.set(r.reportId, r.version);
-    }
-    return map;
-  }, [researchReports]);
-
   const availableCustomAdd = useMemo(
     () => allSeries.filter(s => !customSeriesIds.includes(s.seriesId)),
     [allSeries, customSeriesIds],
@@ -664,11 +528,10 @@ const scheduleSummary = useMemo(() => {
         </div>
       ) : null}
 
-      <Tabs value={activeTab} onValueChange={v => setActiveTab(v as "monitor" | "gate" | "ops")}>
+      <Tabs value={activeTab} onValueChange={v => setActiveTab(v as "monitor" | "ops")}>
         <TabsList className="w-full justify-start overflow-x-auto overflow-y-hidden no-scrollbar sm:w-fit">
           <TabsTrigger value="monitor">数据终端 ({MACRO_CHART_GROUPS.length} 图 · {healthCounts.total} 项)</TabsTrigger>
-          <TabsTrigger value="gate">数据源与后台配置</TabsTrigger>
-          <TabsTrigger value="ops">同步与研判运维 ({status?.recentRuns.length ?? 0} / {researchRuns.length})</TabsTrigger>
+          <TabsTrigger value="ops">同步记录 ({status?.recentRuns.length ?? 0})</TabsTrigger>
         </TabsList>
 
         <MacroMonitorTab
@@ -707,42 +570,10 @@ const scheduleSummary = useMemo(() => {
           onInspectSeries={setInspectSeries}
         />
 
-        <MacroGateTab
-          draftConfig={draftConfig}
-          setDraftConfig={setDraftConfig}
-          configRevision={configRevision}
-          savingConfig={savingConfig}
-          onSave={() => void handleSaveConfig()}
-        />
-
-        <MacroOpsTab
-          status={status}
-          researchRuns={researchRuns}
-          researchReports={researchReports}
-          currentVersionByReport={currentVersionByReport}
-          triggering={triggering}
-          actionBusy={actionBusy}
-          onTriggerRun={() => void handleTriggerRun()}
-          onStopRun={runId => void handleStopResearchRun(runId)}
-          onReadReport={setReaderTarget}
-          onRestoreReport={(reportId, version) => void handleRestoreReport(reportId, version)}
-          onRequestWithdraw={report => { setWithdrawTarget(report); setWithdrawReason(""); }}
-        />
+        <MacroOpsTab status={status} />
       </Tabs>
 
-      <MacroSeriesDialog series={inspectSeries} defaultRange={chartRange} onClose={() => setInspectSeries(null)} />
-      <ResearchReportDialog target={readerTarget} onClose={() => setReaderTarget(null)} />
-
-      <WithdrawReportDialog
-        target={withdrawTarget}
-        title="撤回宏观报告"
-        placeholder="例如：硬数据口径修正，需重算后重新发布"
-        reason={withdrawReason}
-        onReasonChange={setWithdrawReason}
-        busyKey={actionBusy}
-        onClose={() => { setWithdrawTarget(null); setWithdrawReason(""); }}
-        onSubmit={e => void submitWithdraw(e)}
-      />
+      <MacroSeriesDialog series={inspectSeries} onClose={() => setInspectSeries(null)} />
     </div>
   );
 }

@@ -1,14 +1,15 @@
 import { z } from "zod";
-import { readBusinessMapDirectory } from "../../company/business/reader.ts";
-import { D1SecRepository, getPublicFilingPage, readEventsResponse } from "../../company/earnings/index.ts";
-import { readValuationResponse } from "../../company/valuation/reader.ts";
+import { readEventsResponse } from "../../../foundation/sec-filings/index.ts";
 import {
   hydrateMacroSignalsFromSnapshot,
   hydrateMacroValuationPack,
   readLatestMacroSnapshotRecord,
   readMacroSeriesChartDetail,
-} from "../../market/macro/index.ts";
-import { listPublicResearch, readPublicResearch } from "../../market/shared/index.ts";
+} from "../../../foundation/macro/index.ts";
+import {
+  getResearchPublicationSection,
+  listResearchPublications,
+} from "../../../interface/services/research.ts";
 import {
   normalizeSymbolTicker,
   readPortfolioDashboard,
@@ -66,9 +67,9 @@ function toolLabelFor(name: string): string {
     case "get_portfolio_snapshot":
       return "正在核对实时持仓与敞口…";
     case "read_company_research":
-      return "正在查阅站内个股估值与财报…";
-    case "read_market_research":
-      return "正在读取宏观与行业研报…";
+      return "正在查阅站内个股研报与动态…";
+    case "read_research_report":
+      return "正在阅读研究报告指定章节…";
     case "read_macro_monitor":
       return "正在读取实时宏观监控与国债收益率曲线…";
     case "manage_risk_guardrails":
@@ -125,15 +126,14 @@ const getPortfolioArgs = z.object({
 const readCompanyArgs = z.object({
   ticker: z.string().min(1).max(16).describe("Stock ticker symbol (e.g., uppercase US ticker)."),
   sections: z
-    .array(z.enum(["valuation", "filings", "business", "events"]))
+    .array(z.enum(["filings", "business", "events"]))
     .optional()
     .describe("Which sections to load (defaults to all)."),
 });
 
-const readMarketArgs = z.object({
-  type: z.enum(["macro", "industry"]).optional(),
-  reportId: z.string().min(1).max(160).optional().describe("Optional specific reportId to read full details."),
-  limit: z.number().int().min(1).max(8).optional(),
+const readResearchReportArgs = z.object({
+  publicationId: z.string().min(1).max(160).describe("The publicationId (or subjectKey) of the Markdown research report."),
+  sectionIndex: z.number().int().min(1).max(50).optional().describe("Optional 1-based section index from the report TOC to read full markdown for that section."),
 });
 
 const readMacroMonitorArgs = z.object({
@@ -197,13 +197,13 @@ const simulateArgs = z.object({
 });
 
 const attachReportArgs = z.object({
-  kind: z.enum(["filing", "valuation", "company_stream", "market_report", "macro_stage", "portfolio"]),
+  kind: z.enum(["research_publication", "filing", "company_stream", "macro_stage", "portfolio"]),
+  publicationId: z.string().max(160).optional(),
+  skillId: z.enum(["earnings", "business"]).optional(),
   ticker: z.string().max(16).nullable().optional(),
   filingKey: z.string().max(160).optional(),
   accessionNumber: z.string().max(40).nullable().optional(),
   form: z.string().max(24).nullable().optional(),
-  researchKind: z.enum(["macro", "industry"]).optional(),
-  reportId: z.string().max(160).optional(),
   focusTab: z.string().max(40).nullable().optional(),
   seriesId: z.string().max(80).nullable().optional(),
   signalId: z.string().max(80).nullable().optional(),
@@ -396,86 +396,52 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
 
     wrap(
       "read_company_research",
-      "Read Spontra's published fundamental research from D1 for a company ticker: valuation fair value range & verdict, latest SEC filing analyses (10-K/10-Q/8-K), published business guide, and recent corporate events.",
+      "Read Spontra's published v2 Markdown research reports (company business analysis & earnings reviews) and deterministic recent SEC corporate events for a company ticker. Note: valuation module is currently paused.",
       readCompanyArgs,
       async (rawArgs) => {
         const args = readCompanyArgs.parse(rawArgs);
         if (!ctx.env.DB) return JSON.stringify({ error: "D1 database unavailable" });
         const ticker = normalizeSymbolTicker(args.ticker);
         if (!ticker) return JSON.stringify({ error: "Invalid ticker" });
-        const sections = new Set(args.sections ?? ["valuation", "filings", "business", "events"]);
+        const sections = new Set(args.sections ?? ["filings", "business", "events"]);
         const db = ctx.env.DB;
-        const repo = new D1SecRepository(db);
 
-        const [valuation, filings, business, events] = await Promise.all([
-          sections.has("valuation") ? readValuationResponse(db, ticker).catch(() => null) : null,
+        const [earningsPubs, businessPubs, events] = await Promise.all([
           sections.has("filings")
-            ? getPublicFilingPage(repo, ticker, null, "6", { showReports: true, includeReportBody: false }).catch(() => null)
-            : null,
-          sections.has("business") ? readBusinessMapDirectory(db, ticker).catch(() => null) : null,
+            ? listResearchPublications(db, { skillId: "earnings", ticker, limit: 8 }).catch(() => [])
+            : [],
+          sections.has("business")
+            ? listResearchPublications(db, { skillId: "business", ticker, limit: 1 }).catch(() => [])
+            : [],
           sections.has("events") ? readEventsResponse(db, ticker).catch(() => null) : null,
         ]);
 
-        const valReport = valuation?.report ?? null;
+        const business = businessPubs[0] ?? null;
         return trimJsonResult({
           ticker,
-          valuation: valReport
+          valuation: null,
+          valuationStatus: "paused",
+          business: business
             ? {
-                availability: valuation?.availability,
-                outdated: valuation?.outdated,
-                asOf: valReport.researchAsOf || valReport.generatedAt,
-                verdict: valReport.verdict,
-                weightedScore: valReport.weightedScore ?? null,
-                priceGuide: valuation?.priceGuide ?? null,
-                summary: valReport.sections?.summary ?? valReport.sections?.thesis ?? null,
-                thesis: valReport.sections?.thesis ?? null,
-                discountRate: valReport.model?.discountRate
-                  ? {
-                      value: valReport.model.discountRate.value,
-                      basis: valReport.model.discountRate.basis,
-                      components: valReport.model.discountRate.components ?? null,
-                    }
-                  : null,
-                scenarios: valReport.model?.scenarios
-                  ? {
-                      bear: { perShare: valReport.model.scenarios.bear.result.perShare, probability: valReport.model.scenarios.bear.probability },
-                      base: { perShare: valReport.model.scenarios.base.result.perShare, probability: valReport.model.scenarios.base.probability },
-                      bull: { perShare: valReport.model.scenarios.bull.result.perShare, probability: valReport.model.scenarios.bull.probability },
-                      range: valReport.model.range ?? null,
-                    }
-                  : null,
-                macroAnchors: valReport.model?.macroAnchors ?? null,
-                macroStressTests: valReport.model?.macroStressTests ?? null,
-                sanityGates: (valReport.model?.gates ?? []).filter((g) => g.status !== "pass"),
+                publicationId: business.publicationId,
+                title: business.title,
+                summary: business.summary,
+                toc: business.toc,
+                dataAsOf: business.dataAsOf,
+                publishedAt: business.publishedAt,
+                versionNumber: business.versionNumber,
               }
             : null,
-          filings: filings
-            ? filings.filings.slice(0, 6).map((f) => ({
-                accessionNumber: f.accessionNumber,
-                form: f.form,
-                filingDate: f.filingDate,
-                reportDate: f.isEarningsReport && f.reportBundle?.periodEnd || f.reportDate,
-                ...(f.reportBundle?.sharedAccessions?.length ? {sharedReport:f.reportBundle.artifactSubject} : {}),
-                fiscalPeriod: f.fiscalPeriod ?? null,
-                analysisStatus: f.analysisStatus,
-                headline: f.summary?.headline ?? f.description,
-                summary: f.summary?.analystView || null,
-                hasReport: f.analysisStatus === "complete" || Boolean(f.summary?.report),
-              }))
-            : [],
-          business: business ? {
-            periodEnd: business.periodEnd,
-            currency: business.currency,
-            overview: business.overview,
-            outlook: business.companyOutlook?.verdict ?? null,
-            outlookDrivers: business.companyOutlook?.keyDrivers ?? [],
-            risks: business.companyOutlook?.keyRisks ?? [],
-            watchItems: business.companyOutlook?.watchItems ?? [],
-            businesses: business.businesses.slice(0, 8).map(b => ({
-              name: b.title, summary: b.summary, revenue: b.revenue, operatingIncome: b.operatingIncome ?? null,
-              outlook: b.outlookHeadline ?? null,
-            })),
-          } : null,
+          filings: earningsPubs.map((p) => ({
+            publicationId: p.publicationId,
+            accessionNumber: p.accessionNumber,
+            title: p.title,
+            summary: p.summary,
+            toc: p.toc,
+            dataAsOf: p.dataAsOf,
+            publishedAt: p.publishedAt,
+            versionNumber: p.versionNumber,
+          })),
           events: events?.events
             ? {
                 checkedAt: events.events.checkedAt ?? null,
@@ -492,45 +458,19 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
     ),
 
     wrap(
-      "read_market_research",
-      "Read Spontra's published market-level research reports (macro, industry) from D1/R2.",
-      readMarketArgs,
+      "read_research_report",
+      "Read a published Spontra v2 Markdown research report (earnings or business) by publicationId. Omit sectionIndex to get the full report (if compact) or summary+TOC; pass sectionIndex (1-based) to read one specific section.",
+      readResearchReportArgs,
       async (rawArgs) => {
-        const args = readMarketArgs.parse(rawArgs ?? {});
+        const args = readResearchReportArgs.parse(rawArgs);
         if (!ctx.env.DB) return JSON.stringify({ error: "D1 database unavailable" });
-        const pubEnv = { DB: ctx.env.DB, SEC_FILINGS: ctx.env.SEC_FILINGS };
-        if (args.reportId) {
-          const detail = await readPublicResearch(pubEnv, args.reportId).catch(() => null);
-          return trimJsonResult({ status: detail?.status ?? "unavailable", report: detail?.report ?? null });
-        }
-        const list = await listPublicResearch(pubEnv, { type: args.type }).catch(() => null);
-        const reports = (list?.reports ?? []).slice(0, args.limit ?? 5);
-        const macroSnap = !args.type || args.type === "macro"
-          ? await readLatestMacroSnapshotRecord(ctx.env.DB).catch(() => null)
-          : null;
-        const hydratedMacro = macroSnap
-          ? hydrateMacroSignalsFromSnapshot({
-              asOf: macroSnap.asOf,
-              summary: macroSnap.summary,
-              valuationPack: macroSnap.valuationPack,
-            })
-          : null;
-        return trimJsonResult({
-          status: list?.status ?? "unavailable",
-          reports,
-          ...(macroSnap && hydratedMacro
-            ? {
-                liveMacroMonitor: {
-                  snapshotId: macroSnap.snapshotId,
-                  asOf: macroSnap.asOf,
-                  regime: macroSnap.regime,
-                  liquidityRegime: macroSnap.summary.liquidityRegime ?? null,
-                  yieldCurveAnalysis: hydratedMacro.yieldCurveAnalysis,
-                  activeSignals: hydratedMacro.signals.filter((s) => s.active || s.severity !== "normal"),
-                },
-              }
-            : {}),
-        });
+        const result = await getResearchPublicationSection(
+          { DB: ctx.env.DB, SEC_FILINGS: ctx.env.SEC_FILINGS },
+          args.publicationId,
+          args.sectionIndex,
+        ).catch(() => null);
+        if (!result) return JSON.stringify({ error: "未找到该研究报告或正文暂不可用。" });
+        return trimJsonResult(result);
       },
     ),
 
@@ -581,22 +521,10 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
         let emittedCardId: string | null = null;
         if (shouldEmit && targetSignal) {
           const dashboard = ctx.hasPortfolioAccess ? await ctx.getCachedPortfolio() : null;
-          const candidateTickers = [
-            ...(dashboard?.snapshot?.exposure.underlyingExposures.map((u) => u.ticker) ?? []),
-            ...ctx.watchlist,
-          ];
-          const uniqueTickers = [...new Set(candidateTickers.map((t) => normalizeSymbolTicker(t)).filter(Boolean))].slice(0, 4);
-          const companyValuations = await Promise.all(
-            uniqueTickers.map(async (ticker) => ({
-              ticker,
-              valuation: await readValuationResponse(db, ticker).catch(() => null),
-            })),
-          );
           const delivery = buildPersonalizedMacroSignalDelivery({
             signal: targetSignal,
             yieldCurveAnalysis: curveAnalysis,
             portfolioDashboard: dashboard,
-            companyValuations,
             watchlist: ctx.watchlist,
           });
           ctx.emitCard(delivery.card);
@@ -795,7 +723,16 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
         const args = attachReportArgs.parse(rawArgs);
         const ticker = args.ticker ? normalizeSymbolTicker(args.ticker) : null;
         let target: UserBriefingTarget;
-        if (args.kind === "filing" && ticker && (args.filingKey || args.accessionNumber)) {
+        if (args.kind === "research_publication" && args.publicationId && ticker) {
+          target = {
+            kind: "research_publication",
+            publicationId: args.publicationId,
+            skillId: args.skillId ?? "earnings",
+            ticker,
+            accessionNumber: args.accessionNumber ?? null,
+            title: args.title,
+          };
+        } else if (args.kind === "filing" && ticker && (args.filingKey || args.accessionNumber)) {
           target = {
             kind: "filing",
             ticker,
@@ -804,17 +741,8 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
             form: args.form ?? null,
             title: args.title,
           };
-        } else if (args.kind === "valuation" && ticker) {
-          target = { kind: "valuation", ticker };
         } else if (args.kind === "company_stream" && ticker) {
           target = { kind: "company_stream", ticker };
-        } else if (args.kind === "market_report" && args.reportId) {
-          target = {
-            kind: "market_report",
-            researchKind: args.researchKind ?? "macro",
-            reportId: args.reportId,
-            title: args.title,
-          };
         } else if (args.kind === "macro_stage") {
           target = {
             kind: "macro_stage",

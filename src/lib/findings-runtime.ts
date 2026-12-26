@@ -4,14 +4,14 @@ import { type BusinessFlowQuarter, type FlowMetric } from "../foundation/financi
 import { FUNDAMENTAL_METRIC_CATALOG, FUNDAMENTAL_METRIC_LABEL_ZH } from "../foundation/financials/fundamental-metric-catalog.ts";
 import type { FundamentalMetricKey, FundamentalsUnavailableReason, PublicFundamentalPoint, PublicFundamentalSeries } from "../foundation/financials/fundamentals-contract.ts";
 import type { CapitalMetric, DerivedMetric, FindingEvidence, FindingPassage, FindingRef, FindingSpan } from "./findings-contract.ts";
-import type { EventsPublication } from "../agents/company/earnings/sec-events/events-contract.ts";
-import type { PeersPublication } from "../agents/company/business/peers-contract.ts";
+import type { EventsPublication } from "../foundation/sec-filings/sec-events/events-contract.ts";
+type PeersPublication = { schemaVersion: string; asOf?: string; companies: Record<string, unknown>; pairs?: unknown[] };
 import type { BalanceSheet, CashFlowStatement, PublicCapitalStructure, RpoDisclosure } from "../foundation/financials/capital-structure-contract.ts";
 import type { RevenueHistory, RevenueHistoryNode } from "../foundation/financials/revenue-history-contract.ts";
 import { DEBT_DUE_12M_REF, scheduleBucketAt, scheduleBucketLabel, scheduleTotalAt } from "../foundation/financials/schedules.ts";
 import type { Locale } from "./locale.ts";
 import { DAY_MS, nominalFiscalMonth } from "./dates.ts";
-import { balanceSheetFinancingFacts, NET_DEBT_LABEL, operatingExpenseNetDebt } from "../agents/company/valuation/runtime/lease-basis.ts";
+import { balanceSheetFinancingFacts, NET_DEBT_LABEL, operatingExpenseNetDebt } from "../foundation/financials/runtime/lease-basis.ts";
 import { resolveRpoWindows } from "../foundation/financials/rpo.ts";
 
 /* ---------- Schema ---------- */

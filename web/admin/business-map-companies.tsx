@@ -32,10 +32,7 @@ import { adminApi, AdminApiError } from './admin-api';
 import { fmtDateTime, getSessionStorage, INCOME_STATEMENT_LABELS, isAdminUnauthorized, usePolling } from './admin-utils';
 import { pendingRequestId, completeRequestId } from './financial-maintenance-state';
 import { CompanyLogo } from '@/web/shared/company-logo';
-import { runElapsed, runView } from './run-progress';
-import { ValuationInputs } from './valuation-inputs';
 import { CompanyUsage } from './company-usage';
-import { CompanyReports } from './company-reports';
 import './business-map-companies.css';
 
 const stages: Record<string,string> = {identify:'识别公司',waiting_issuer:'等待同公司任务',collect:'采集及核验最新财报',history:'补充季度历史',audit:'检查披露完整性',complete:'任务结束'};
@@ -79,9 +76,9 @@ const LAYER_LABEL: Record<Layer,string> = {map:'财务报表',filings:'财报解
 const FEATURE_LABEL: Record<Feature,string> = LAYER_LABEL;
 const LAYER_HINT: Record<Layer,string> = {
   map:'利润、现金流、资产负债表与原始文件（其他功能的数据底座）',
-  filings:'财报摘要、解读、报告与分析记忆',
-  tree:'在公司业务页手动发起一次研究，基于 SEC 原文、财务数据和网络研究。',
-  valuation:'公司估值评估报告与区间对比',
+  filings:'财报摘要、中文 Markdown 财报分析报告',
+  tree:'自动运行的公司业务分析（基于 SEC 原文、财务数据与联网研究）',
+  valuation:'公司估值模块暂未开放',
 };
 /** One problem per code: a filing's code (`<accession>:<code>`) joins the others of the same code, with its filing listed. */
 function groupIssues(codes:string[]):Array<{code:string;label:string;filings:string[]}> {
@@ -351,7 +348,7 @@ function GlobalControls({data,pausedCount,onFeature,onScheduled}:{data:BusinessM
     <div className="bm-popover-section">
       <div className="bm-popover-title">生成权限（全部公司）</div>
       {FEATURES.map(f=>{const on=!!data?.generation[f];return <div key={f} className="bm-popover-row">
-        <div><strong>{FEATURE_LABEL[f]}</strong>{f === "tree" && <small> · 手动发起</small>}</div>
+        <div><strong>{FEATURE_LABEL[f]}</strong></div>
         <Switch checked={on} aria-label={`${FEATURE_LABEL[f]}生成权限（全部公司）`} onCheckedChange={() => onFeature(f,!on)}/>
       </div>;})}
     </div>
@@ -454,22 +451,19 @@ function Phases({phases,current,label}:{phases:readonly string[];current:number;
 }
 /** One run in flight as a line: what runs, its phases, the phase and step it is on, how many steps and how long. */
 function RunProgress({run,name}:{run:BusinessMapCompany['features'][Feature]['progress'][number];name:string}) {
-  const view=runView(run),phase=view.phases[view.current];
   return <div className="bm-run" role="listitem">
     <span>{name}</span>
-    <Phases phases={view.phases} current={view.current} label={`${name} 进度`}/>
-    <p>{view.step&&view.step!==phase?view.step:phase}</p>
-    <small>{run.status==='waiting'?'等待中 · ':''}{view.steps?`${view.steps} 步 · `:''}已运行 {runElapsed(run)}</small>
+    <p>{run.stage || run.status}</p>
+    <small>{fmtDateTime(run.updatedAt, { format: "ymdhm", fallback: "刚刚" })}</small>
   </div>;
 }
-/** The financial map's own preparation as the same line, with the current phase's count. */
 function TaskProgress({task}:{task:NonNullable<BusinessMapCompany['task']>}) {
   const current=Math.max(0,TASK_PHASES.indexOf(task.stage as typeof TASK_PHASES[number]));
   return <div className="bm-run" role="listitem">
     <span>财务报表</span>
     <Phases phases={TASK_PHASES.map(s=>stages[s]!)} current={task.stage==='waiting_issuer'?-1:current} label="财务报表进度"/>
     <p>{task.stage==='waiting_issuer'?stages.waiting_issuer:stages[task.stage]??task.stage}{task.progress.total>0&&<span className="ra-mono">{task.progress.completed}/{task.progress.total}</span>}</p>
-    <small>已运行 {runElapsed({startedAt:task.createdAt,updatedAt:task.updatedAt})}</small>
+    <small>{fmtDateTime(task.updatedAt, { format: "ymdhm", fallback: "刚刚" })}</small>
   </div>;
 }
 /** Per-document notes from a scan (a filing without a quarter, a fact format the reader skips): not problems with the data. */
@@ -540,7 +534,5 @@ function CompanyDetails({company:c,busy,onJudge,onUnauthorized}:{company:Busines
         <section role="listitem" className="bm-col" data-tone={problems.length?'caution':undefined}><h4>{problems.length>0&&<AlertTriangle size={18} strokeWidth={1.5} aria-hidden="true"/>}问题{problems.length?` · ${problems.length}`:''}</h4><div>
           {problems.length?<ul>{problems.map(p=><li key={p.code} title={p.code}>{p.label}{p.filings.length>0&&<small>{p.filings.length} 份文件 · {p.filings.join(', ')}</small>}</li>)}</ul>:<p className="bm-empty">无</p>}</div></section>
       </div>
-      <CompanyReports ticker={c.ticker} onUnauthorized={onUnauthorized}/>
-      <ValuationInputs ticker={c.ticker} onUnauthorized={onUnauthorized}/>
     </div>;
 }

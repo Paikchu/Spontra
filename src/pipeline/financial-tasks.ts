@@ -19,7 +19,7 @@ import { discoverDataIssuer, readReleaseQuarter, readSecDocumentBatch } from "..
 import { claimJobFor, latestJob, startCollection } from "../foundation/financials/data/queue.ts";
 import { D1CompleteStore } from "../foundation/financials/data/store.ts";
 import type { AnalysisEnv } from "../operations.ts";
-import { syncTranscript } from "../agents/company/earnings/transcripts/library.ts";
+import { syncTranscript } from "../foundation/sec-filings/transcripts/library.ts";
 import { dataTickersFor } from "../core.ts";
 import { knownCik } from "./identity.ts";
 import { reserveDailyBudget, type TaskImplementation, type TaskOutcome } from "./tasks.ts";

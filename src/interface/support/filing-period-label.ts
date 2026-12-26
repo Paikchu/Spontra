@@ -1,5 +1,5 @@
 import type { FiscalPeriodFields } from "../../lib/period.ts";
-import type { PublicSecFiling } from "../../agents/company/earnings/index.ts";
+import type { PublicSecFiling } from "../../foundation/sec-filings/index.ts";
 import { fiscalIdentity, periodLabel, quarterNumber } from "../../lib/fiscal-label.ts";
 import type { Locale } from "../../lib/locale.ts";
 
@@ -8,12 +8,8 @@ const ISO = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Reporting period end for a periodic filing or an earnings release; null for a standalone event. */
 export function filingPeriodEnd(
-  filing: Pick<PublicSecFiling, "form" | "reportDate" | "fiscalPeriod" | "isEarningsReport" | "reportBundle">,
+  filing: Pick<PublicSecFiling, "form" | "reportDate" | "fiscalPeriod" | "isEarningsReport">,
 ): string | null {
-  if (filing.isEarningsReport && filing.reportBundle?.periodEnd) {
-    const end = filing.fiscalPeriod?.periodEnd || filing.reportBundle.periodEnd;
-    return ISO.test(end) ? end : null;
-  }
   if (!PERIODIC.test(filing.form)) return null;
   const end = filing.fiscalPeriod?.periodEnd || filing.reportDate;
   return ISO.test(end) ? end : null;
@@ -23,7 +19,7 @@ export function filingPeriodEnd(
 export function filingFiscalFields(
   filing: Pick<
     PublicSecFiling,
-    "ticker" | "form" | "reportDate" | "fiscalPeriod" | "fiscalYearEndMonth" | "isEarningsReport" | "reportBundle"
+    "ticker" | "form" | "reportDate" | "fiscalPeriod" | "fiscalYearEndMonth" | "isEarningsReport"
   >,
 ): (FiscalPeriodFields & { periodEnd: string }) | null {
   const periodEnd = filingPeriodEnd(filing);

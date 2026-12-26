@@ -26,7 +26,7 @@ test("action deduplication blocks 3rd identical call and resets after write/edit
 
   // 3rd identical call is blocked
   const blocked = evaluateBeforeTool(state, { name: "grep", arguments: { path: "/workspace/in", query: "revenue" } });
-  assert.ok(blocked.block?.includes("Duplicate call blocked"));
+  assert.ok(blocked.block?.includes("重复调用拦截"));
   assert.equal(state.stats.blockedDuplicates, 1);
 
   // Mutating tool clears dedup epoch
@@ -50,7 +50,7 @@ test("consecutive error circuit breaker catches isError and non-zero exec exitCo
   );
   // Error 3: circuit warning
   const warn3 = evaluateAfterTool(state, execCall, { isError: true, output: [] });
-  assert.ok(warn3.appendWarning?.includes("3 consecutive tool/exec failures"));
+  assert.ok(warn3.appendWarning?.includes("已连续 3 次工具调用失败"));
   assert.equal(warn3.tripCircuit, undefined);
   assert.equal(state.stats.errorCircuitWarnings, 1);
 
@@ -96,7 +96,7 @@ test("stagnation monitor detects workspace delta, warns at 6 zero-delta turns, e
 
   // 6th zero-delta turn triggers steering warning
   const warn = evaluateTurnProgress(state, digest0, 8);
-  assert.ok(warn.steerMessage?.includes("stagnation"));
+  assert.ok(warn.steerMessage?.includes("进度停滞"));
   assert.equal(state.stats.stagnationWarnings, 1);
 
   // Writing a file resets zero-delta counter

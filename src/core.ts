@@ -1,7 +1,6 @@
 import { featureTickersFor } from "./foundation/financials/data/company-policy.ts";
 import type { Feature } from "./foundation/policy/features-contract.ts";
 import { aiIsEnabled, dataTickers, normalizeTicker, tickerList } from "./foundation/financials/runtime/policy.ts";
-import { D1SecRepository } from "./agents/company/earnings/sec/d1.ts";
 
 export type SecWorkflowBinding<T = SecWorkflowParams> = {
   create(options: { id: string; params: T }): Promise<{ id: string }>;
@@ -77,15 +76,6 @@ export function requireDb(env: Pick<SecCronEnv, "DB">): D1Database {
   return env.DB;
 }
 
-/** Starts report memory for the company's oldest pending (or abandoned) memory job, if there is one. */
-export async function startCompanyMemory(env: SecCronEnv, ticker: string): Promise<{ started: string | null; leasedUntil: string | null }> {
-  if (!env.SEC_MEMORY_WORKFLOW) return { started: null, leasedUntil: null };
-  const ownerToken = `sweeper:${crypto.randomUUID()}`;
-  const claim = await new D1SecRepository(requireDb(env)).claimMemoryJob(null, ownerToken, new Date(), undefined, [ticker]);
-  if (claim) {
-    await env.SEC_MEMORY_WORKFLOW.create({ id: `memory-${crypto.randomUUID()}`, params: { jobId: claim.jobId, ticker: claim.ticker, ownerToken } });
-    return { started: claim.jobId, leasedUntil: null };
-  }
-  const leased = await requireDb(env).prepare("SELECT MAX(lease_until) AS until FROM sec_memory_jobs WHERE ticker = ? AND status = 'running'").bind(ticker).first<{ until: string | null }>();
-  return { started: null, leasedUntil: leased?.until ?? null };
+export async function startCompanyMemory(): Promise<{ started: string | null; leasedUntil: string | null }> {
+  return { started: null, leasedUntil: null };
 }

@@ -23,6 +23,7 @@ struct UserToolStepDTO: Decodable, Equatable, Sendable {
 }
 
 enum UserBriefingTargetDTO: Codable, Equatable, Sendable {
+    case researchPublication(publicationId: String, skillId: String, ticker: String, accessionNumber: String?)
     case filing(ticker: String, filingKey: String, accessionNumber: String?)
     case valuation(ticker: String)
     case companyStream(ticker: String)
@@ -32,13 +33,20 @@ enum UserBriefingTargetDTO: Codable, Equatable, Sendable {
     case threadItem(threadItemId: String)
 
     private enum CodingKeys: String, CodingKey {
-        case kind, ticker, filingKey, accessionNumber, researchKind, reportId, focusTab, seriesId, signalId, threadItemId
+        case kind, publicationId, skillId, ticker, filingKey, accessionNumber, researchKind, reportId, focusTab, seriesId, signalId, threadItemId
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let kind = try c.decode(String.self, forKey: .kind)
         switch kind {
+        case "research_publication":
+            self = .researchPublication(
+                publicationId: try c.decode(String.self, forKey: .publicationId),
+                skillId: try c.decodeIfPresent(String.self, forKey: .skillId) ?? "earnings",
+                ticker: try c.decode(String.self, forKey: .ticker),
+                accessionNumber: try c.decodeIfPresent(String.self, forKey: .accessionNumber)
+            )
         case "filing":
             self = .filing(
                 ticker: try c.decode(String.self, forKey: .ticker),
@@ -70,6 +78,12 @@ enum UserBriefingTargetDTO: Codable, Equatable, Sendable {
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         switch self {
+        case .researchPublication(let publicationId, let skillId, let ticker, let accessionNumber):
+            try c.encode("research_publication", forKey: .kind)
+            try c.encode(publicationId, forKey: .publicationId)
+            try c.encode(skillId, forKey: .skillId)
+            try c.encode(ticker, forKey: .ticker)
+            try c.encodeIfPresent(accessionNumber, forKey: .accessionNumber)
         case .filing(let ticker, let filingKey, let accessionNumber):
             try c.encode("filing", forKey: .kind)
             try c.encode(ticker, forKey: .ticker)
@@ -116,6 +130,7 @@ struct UserBriefingItemDTO: Codable, Equatable, Sendable, Identifiable {
 
     var categoryLabel: String {
         switch category {
+        case "research": "研究报告"
         case "filing": "新财报"
         case "valuation": "估值更新"
         case "guardrail_breach": "红线预警"

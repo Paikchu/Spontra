@@ -397,6 +397,9 @@ extension SpontraStore {
     func openBriefingTarget(_ target: UserBriefingTargetDTO) {
         DesignTokens.selectionTick()
         switch target {
+        case .researchPublication(let publicationId, _, _, _):
+            isHomeBriefingSheetPresented = false
+            activeResearchPublicationId = publicationId
         case .filing(let ticker, let filingKey, let accessionNumber):
             let normalized = ticker.uppercased()
             let accession = (accessionNumber?.isEmpty == false ? accessionNumber! : filingKey)
@@ -413,19 +416,9 @@ extension SpontraStore {
             selectCompany(ticker.uppercased())
             companySubView = .stream
             isHomeBriefingSheetPresented = false
-        case .marketReport(let researchKind, let reportId):
+        case .marketReport:
             isHomeBriefingSheetPresented = false
-            // 宏观 / 行业已下沉为底层研报板块：统一以报告阅读器打开，不再跳转独立舞台
-            if let match = researchReports.first(where: { $0.reportId == reportId }) {
-                homeMarketReportSummary = match
-            } else {
-                Task {
-                    await refreshResearchReports()
-                    let kind = PublicResearchKind(rawValue: researchKind.lowercased()) ?? .macro
-                    homeMarketReportSummary = researchReports.first(where: { $0.reportId == reportId })
-                        ?? latestResearchReport(kind: kind)
-                }
-            }
+            archivedReportAlertMessage = "该历史报告已清理，当前版本仅展示新版中文 Markdown 研究报告。"
         case .macroStage(_, let seriesId, _):
             isHomeBriefingSheetPresented = false
             selectDestination(.macro)

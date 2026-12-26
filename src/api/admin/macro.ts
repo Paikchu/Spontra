@@ -7,25 +7,25 @@ import {
   macroHarnessPatchSchema,
   macroSeriesToggleRequestSchema,
   macroSyncRequestSchema,
-  macroTriggerResearchRequestSchema,
   readMacroAdminSeriesPoints,
   readMacroAdminStatus,
   readMacroHarnessConfig,
   saveMacroHarnessConfig,
   setMacroSeriesEnabled,
   syncMacroTelemetry,
-  triggerMacroResearchRun,
   type MacroSeriesPointsRange,
-} from "../../agents/market/macro/index.ts";
+} from "../../foundation/macro/index.ts";
+import { dispatchMacroSignalEvents } from "../../agents/user/chat/index.ts";
 
 const VALID_SERIES_RANGES = new Set<MacroSeriesPointsRange>(["1m", "3m", "1y", "3y"]);
-import { dispatchMacroSignalEvents } from "../../agents/user/chat/index.ts";
+
 async function readJsonBody(request: Request): Promise<unknown> {
   const text = await request.text();
   if (!text.trim()) return {};
   return JSON.parse(text);
 }
 
+/** Pure deterministic macro telemetry & settings API (Macro Research Agent removed). */
 export async function handleMacroAdminRequest(request: Request, env: AnalysisEnv): Promise<Response> {
   if (!await authenticateAdmin(request, env.REPORT_ADMIN_PASSWORD, Date.now())) {
     return json({ error: "请登录管理后台。" }, 401);
@@ -53,7 +53,7 @@ export async function handleMacroAdminRequest(request: Request, env: AnalysisEnv
       if (!parsed.success) {
         return json({ error: "Invalid sync payload", issues: parsed.error.issues }, 400);
       }
-      const outcome = await syncMacroTelemetry(env, "manual", new Date(), parsed.data);
+      const outcome = await syncMacroTelemetry(env, "manual", new Date());
       const userAgentFanout = await dispatchMacroSignalEvents(env, {
         snapshotId: outcome.snapshot.snapshotId,
         asOf: outcome.snapshot.asOf,
@@ -74,19 +74,8 @@ export async function handleMacroAdminRequest(request: Request, env: AnalysisEnv
         notableSignals: outcome.notableSignals,
         yieldCurveAnalysis: outcome.yieldCurveAnalysis,
         userAgentFanout,
-        scheduledReportId: outcome.scheduledReportId,
         valuationPack: outcome.snapshot.valuationPack,
       });
-    }
-
-    if (request.method === "POST" && path === "/admin/macro/trigger-run") {
-      const raw = await readJsonBody(request);
-      const parsed = macroTriggerResearchRequestSchema.safeParse(raw);
-      if (!parsed.success) {
-        return json({ error: "Invalid trigger-run payload", issues: parsed.error.issues }, 400);
-      }
-      const started = await triggerMacroResearchRun(env, parsed.data);
-      return json({ ok: true, ...started });
     }
 
     if (request.method === "POST" && path === "/admin/macro/harness-config") {

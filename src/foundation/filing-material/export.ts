@@ -1,6 +1,18 @@
 import { arithmeticUnit } from "../../lib/computed-units.ts";
 import type { WorkspaceFile } from "../../ai/computer/contract.ts";
-import type { DataProvenanceSourceEntry } from "../publishing/artifact-contract.ts";
+type DataProvenanceSourceEntry = {
+  origin: "source";
+  ref: string;
+  label: string;
+  filingLabel?: string | null;
+  statement?: string | null;
+  period?: string | null;
+  shown?: string | null;
+  unit?: string | null;
+  valueBase?: number | null;
+  url?: string | null;
+  locator?: string | null;
+};
 import { type MaterialIndexedBlock, type MaterialSnapshot, type MaterialTable } from "./contract.ts";
 import type { FilingFactRow } from "./filing-content-contract.ts";
 import { periodText } from "./filing-facts.ts";

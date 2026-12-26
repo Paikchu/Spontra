@@ -1,10 +1,9 @@
 import { readYahooChart, YAHOO_HEADERS, yahooChartUrl, yahooSymbol } from "../../../foundation/financials/market/yahoo.ts";
-import { readEventsResponse } from "../../company/earnings/reader.ts";
-import { readValuationResponse } from "../../company/valuation/index.ts";
+import { readEventsResponse } from "../../../foundation/sec-filings/index.ts";
 import {
   hydrateMacroSignalsFromSnapshot,
   readLatestMacroSnapshotRecord,
-} from "../../market/macro/index.ts";
+} from "../../../foundation/macro/index.ts";
 import type { PortfolioMarketContext, PortfolioResearchLink } from "./contract.ts";
 import { normalizeSymbolTicker, type TickerEnrichment } from "./engine.ts";
 
@@ -297,10 +296,10 @@ export async function loadPortfolioTickerEnrichments(
 
   const placeholders = tickers.map(() => "?").join(", ");
   const coveredStmt = db
-    .prepare(`SELECT ticker FROM valuation_current WHERE ticker IN (${placeholders}) AND version_id IS NOT NULL`)
+    .prepare(`SELECT DISTINCT ticker FROM research_current_publications WHERE ticker IN (${placeholders}) AND skill_id IN ('earnings', 'business')`)
     .bind(...tickers);
   const sectorStmt = db
-    .prepare(`SELECT ticker, sectors FROM sec_business_units WHERE ticker IN (${placeholders})`)
+    .prepare(`SELECT cache_key, payload FROM sec_cache WHERE cache_key IN (${tickers.map(() => "'portfolio:sector:v1:' || ?").join(", ")})`)
     .bind(...tickers);
   const filingStmt = db
     .prepare(
@@ -316,18 +315,18 @@ export async function loadPortfolioTickerEnrichments(
     .bind(...tickers);
 
   let coveredResults: Array<{ ticker: string }> = [];
-  let sectorResults: Array<{ ticker: string; sectors: string }> = [];
+  let sectorResults: Array<{ cache_key: string; payload: string }> = [];
   let filingResults: Array<{ ticker: string; form: string; filing_date: string }> = [];
 
   try {
     const [coveredRes, sectorRes, filingRes] = await db.batch([coveredStmt, sectorStmt, filingStmt]);
     coveredResults = (coveredRes?.results ?? []) as Array<{ ticker: string }>;
-    sectorResults = (sectorRes?.results ?? []) as Array<{ ticker: string; sectors: string }>;
+    sectorResults = (sectorRes?.results ?? []) as Array<{ cache_key: string; payload: string }>;
     filingResults = (filingRes?.results ?? []) as Array<{ ticker: string; form: string; filing_date: string }>;
   } catch {
     const [coveredRes, sectorRes, filingRes] = await Promise.all([
       coveredStmt.all<{ ticker: string }>().catch(() => ({ results: [] as Array<{ ticker: string }> })),
-      sectorStmt.all<{ ticker: string; sectors: string }>().catch(() => ({ results: [] as Array<{ ticker: string; sectors: string }> })),
+      sectorStmt.all<{ cache_key: string; payload: string }>().catch(() => ({ results: [] as Array<{ cache_key: string; payload: string }> })),
       filingStmt.all<{ ticker: string; form: string; filing_date: string }>().catch(() => ({ results: [] as Array<{ ticker: string; form: string; filing_date: string }> })),
     ]);
     coveredResults = coveredRes.results;
@@ -338,14 +337,16 @@ export async function loadPortfolioTickerEnrichments(
   const coveredSet = new Set(coveredResults.map((r) => r.ticker));
   const sectorMap = new Map<string, string>();
   for (const row of sectorResults) {
-    if (sectorMap.has(row.ticker)) continue;
+    const t = row.cache_key.slice("portfolio:sector:v1:".length).toUpperCase();
+    if (!t || sectorMap.has(t)) continue;
     try {
-      const parsed = JSON.parse(row.sectors) as unknown;
-      if (Array.isArray(parsed) && typeof parsed[0] === "string" && parsed[0].trim()) {
-        sectorMap.set(row.ticker, parsed[0].trim());
-      }
+      const parsed = JSON.parse(row.payload) as { sector?: unknown } | string;
+      const value = typeof parsed === "string" ? parsed : typeof parsed?.sector === "string" ? parsed.sector : "";
+      if (value.trim()) sectorMap.set(t, value.trim());
     } catch {
-      // Ignore malformed sector JSON
+      if (row.payload.trim() && row.payload.trim().length <= 64) {
+        sectorMap.set(t, row.payload.trim());
+      }
     }
   }
 
@@ -363,25 +364,17 @@ export async function loadPortfolioTickerEnrichments(
       const filing = latestFilingMap.get(ticker) ?? null;
       let researchLink: PortfolioResearchLink | null = null;
       if (isCovered || filing) {
-        const [valuation, events] = await Promise.all([
-          isCovered ? readValuationResponse(db, ticker).catch(() => null) : Promise.resolve(null),
-          isCovered ? readEventsResponse(db, ticker).catch(() => null) : Promise.resolve(null),
-        ]);
-        const fair = valuation?.report?.model?.fairValueRange;
-        const priceGuide = valuation?.priceGuide;
+        const events = await readEventsResponse(db, ticker).catch(() => null);
         const recentEvent = events?.events?.events?.[0];
         researchLink = {
           covered: isCovered,
-          valuationVerdict: valuation?.report?.verdict ?? null,
-          valuationStatus: valuation?.availability ?? null,
-          pricePosition: priceGuide?.status === "available" ? priceGuide.position : null,
-          gapToBasePct:
-            priceGuide?.status === "available"
-              ? Math.round(priceGuide.gapToBase * 1000) / 10
-              : null,
-          fairValueLow: fair && fair.status === "available" ? fair.low : null,
-          fairValueBase: fair && fair.status === "available" ? fair.base : null,
-          fairValueHigh: fair && fair.status === "available" ? fair.high : null,
+          valuationVerdict: null,
+          valuationStatus: null,
+          pricePosition: null,
+          gapToBasePct: null,
+          fairValueLow: null,
+          fairValueBase: null,
+          fairValueHigh: null,
           latestFilingForm: filing?.form ?? null,
           latestFilingDate: filing?.filingDate ?? null,
           recentEventTitle: recentEvent?.title ?? null,

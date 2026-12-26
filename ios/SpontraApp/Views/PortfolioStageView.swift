@@ -685,15 +685,6 @@ struct PortfolioStageView: View {
                                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                         }
 
-                        if !diagnosis.valuationAlignmentNotes.isEmpty {
-                            Text("站内估值对齐")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(DesignTokens.Colors.textTertiary)
-                            Text(diagnosis.valuationAlignmentNotes)
-                                .font(.caption)
-                                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        }
-
                         if !diagnosis.suggestedActions.isEmpty {
                             Text("建议动作（仅研究参考）")
                                 .font(.caption.weight(.semibold))
@@ -1122,16 +1113,7 @@ struct PortfolioStageView: View {
     // MARK: - 格式化辅助
 
     private func valuationBadgeText(_ link: PortfolioResearchLinkDTO) -> String {
-        let pos: String = switch link.pricePosition {
-        case "below": "低于站内估值区间"
-        case "within": "位于站内估值区间内"
-        case "above": "高于站内估值区间"
-        default: "查看站内估值研报"
-        }
-        if let gap = link.gapToBasePct {
-            return String(format: "%@ (%+.1f%%)", pos, gap)
-        }
-        return pos
+        link.covered ? "查看研究报告" : "查看财报动态"
     }
 
     private func macroLabel(_ raw: String) -> String {

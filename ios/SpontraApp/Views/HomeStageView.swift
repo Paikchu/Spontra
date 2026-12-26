@@ -345,6 +345,7 @@ struct HomeStageView: View {
 
     private func briefingActionTitle(for item: UserBriefingItemDTO) -> String {
         switch item.target {
+        case .researchPublication: "打开研究报告"
         case .filing, .marketReport: "打开完整报告"
         case .valuation: "查看估值模型"
         case .companyStream: "查看个股动态"

@@ -1,5 +1,4 @@
 import { aiIsEnabled, dataTickers } from "../runtime/policy.ts";
-import { withRuns } from "../../../ai/durable-runs/binding.ts";
 import { FEATURES, LAYER_REQUIRES, type Feature } from '../../policy/features-contract.ts';
 
 import { aiToolEnvironment } from '../../../ai/config.ts';
@@ -47,8 +46,6 @@ const POLICY_RESOLVED = Symbol.for("spontra.policy");
 
 export async function companyPolicyEnvironment<T extends PolicyEnv>(env: T, options?: { force?: boolean }): Promise<T> {
   if (!options?.force && (env as Record<symbol, unknown>)[POLICY_RESOLVED]) return env;
-  // Every handler resolves its env here first, so this is where the run bindings (one Durable Object per run) go in.
-  env = withRuns(env);
   if (!env.DB) return env;
   // A second application starts from the resolved list; a first one from nothing, never from a deployment list.
   const enabledData = env.FEATURE_RESOLVED !== undefined ? dataTickers(env) : new Set<string>();

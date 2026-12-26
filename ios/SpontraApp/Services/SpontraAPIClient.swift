@@ -33,7 +33,6 @@ actor SpontraAPIClient {
 
     private let session: URLSession
     private let decoder: JSONDecoder
-    private let diskCache = LocalDiskCache.shared
 
     init() {
         let config = URLSessionConfiguration.default
@@ -48,10 +47,6 @@ actor SpontraAPIClient {
         try await requestConditional("/api/business/v1/home?lang=\(locale)", ifNoneMatch: ifNoneMatch)
     }
 
-    func fetchResearchList() async throws -> (value: PublicResearchListResponse, data: Data) {
-        try await request("/api/business/v1/research")
-    }
-
     func fetchMacroStage() async throws -> (value: MacroStageResponseDTO, data: Data) {
         try await request("/api/business/v1/macro/stage?lang=\(locale)")
     }
@@ -64,13 +59,34 @@ actor SpontraAPIClient {
         return try await request("/api/business/v1/macro/series/\(encodedId)?range=\(range.rawValue)")
     }
 
-    func fetchResearchDetail(
-        reportId: String,
-        version: String?
-    ) async throws -> (value: PublicResearchDetailResponse, data: Data) {
-        let encodedId = reportId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? reportId
-        var path = "/api/business/v1/research/\(encodedId)"
-        if let version, !version.isEmpty {
+    // MARK: - v2 ResearchAgent Markdown Publications
+
+    func fetchResearchPublications(
+        skill: String? = nil,
+        ticker: String? = nil,
+        accessionNumber: String? = nil,
+        limit: Int = 50
+    ) async throws -> (value: ResearchPublicationsListResponseDTO, data: Data) {
+        var items: [String] = ["limit=\(limit)"]
+        if let skill, !skill.isEmpty { items.append("skill=\(skill)") }
+        if let ticker, !ticker.isEmpty,
+           let encoded = ticker.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+            items.append("ticker=\(encoded)")
+        }
+        if let accessionNumber, !accessionNumber.isEmpty,
+           let encoded = accessionNumber.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+            items.append("accessionNumber=\(encoded)")
+        }
+        return try await request("/api/business/v2/research?\(items.joined(separator: "&"))")
+    }
+
+    func fetchResearchPublicationDetail(
+        publicationId: String,
+        version: Int? = nil
+    ) async throws -> (value: ResearchPublicationDetailDTO, data: Data) {
+        let encoded = publicationId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? publicationId
+        var path = "/api/business/v2/research/\(encoded)"
+        if let version, version > 0 {
             path += "?version=\(version)"
         }
         return try await request(path)
@@ -81,91 +97,9 @@ actor SpontraAPIClient {
         return try await request("/api/business/v1/companies/\(encoded)/revision").value
     }
 
-    func fetchValuation(
-        ticker: String,
-        rev: String? = nil,
-        cfg: String? = nil,
-        ifNoneMatch: String? = nil
-    ) async throws -> ConditionalFetchResult<ValuationAPIResponse> {
-        try await requestConditional(
-            companyPath(ticker, resource: "/valuation", rev: rev, cfg: cfg),
-            ifNoneMatch: ifNoneMatch
-        )
-    }
-
     func fetchMarketDaily(ticker: String) async throws -> (value: LiveMarketDailyDTO, data: Data) {
         let encoded = ticker.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ticker
         return try await request("/api/business/v1/companies/\(encoded)/market-daily")
-    }
-
-    func businessDirectory(ticker: String) async throws -> BusinessDirectory {
-        let key = "business_map_directory_\(ticker)"
-        let cached = await diskCache.loadAsync(BusinessDirectory.self, forKey: key)
-        do {
-            let result: ConditionalFetchResult<BusinessDirectory> = try await requestConditional(
-                companyPath(ticker, resource: "/business-map", includeLang: false),
-                ifNoneMatch: cached?.meta.etag
-            )
-            switch result {
-            case .modified(let directory, let data, let etag):
-                diskCache.saveRaw(data, forKey: key, etag: etag, revision: directory.publicationVersion)
-                return directory
-            case .notModified(let etag):
-                if let cached {
-                    diskCache.touch(forKey: key, etag: etag)
-                    return cached.value
-                }
-                throw SpontraAPIError.httpStatus(304)
-            }
-        } catch SpontraAPIError.httpStatus(404) {
-            diskCache.remove(forKey: key)
-            throw SpontraAPIError.httpStatus(404)
-        } catch {
-            if let cached { return cached.value }
-            throw error
-        }
-    }
-
-    func businessDocument(ticker: String, publication: String, documentId: String) async throws -> BusinessGuideDocument {
-        let key = "business_map_\(ticker)_\(documentId)"
-        if let cached = await diskCache.loadAsync(BusinessGuideDocument.self, forKey: key) {
-            return cached.value
-        }
-        let (document, data): (BusinessGuideDocument, Data) = try await request(
-            companyPath(ticker, resource: "/business-map/\(publication)/\(documentId)", includeLang: false)
-        )
-        diskCache.saveRaw(data, forKey: key)
-        return document
-    }
-
-    func fetchBusinessMap(ticker: String) async throws -> CompanyBusinessMap? {
-        let cacheKey = "company_\(ticker)_publication"
-        let cached = await diskCache.loadAsync(BusinessMapPublication.self, forKey: cacheKey)
-        if let cached, Date().timeIntervalSince(cached.meta.savedAt) < 300 {
-            return cached.value.businessMap
-        }
-        do {
-            let result: ConditionalFetchResult<BusinessMapPublication> = try await requestConditional(
-                companyPath(ticker, resource: ""),
-                ifNoneMatch: cached?.meta.etag
-            )
-            switch result {
-            case .modified(let publication, let data, let etag):
-                diskCache.saveRaw(data, forKey: cacheKey, etag: etag)
-                return publication.businessMap
-            case .notModified(let etag):
-                diskCache.touch(forKey: cacheKey, etag: etag)
-                if let cached {
-                    return cached.value.businessMap
-                }
-                throw SpontraAPIError.httpStatus(304)
-            }
-        } catch {
-            if let cached {
-                return cached.value.businessMap
-            }
-            throw error
-        }
     }
 
     func fetchFilings(

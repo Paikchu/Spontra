@@ -88,15 +88,8 @@ extension SpontraStore {
         do {
             switch feed {
             case .valuation:
-                let key = valuationCacheKey(ticker)
-                let etag = await diskCache.metaAsync(forKey: key)?.etag
-                switch try await api.fetchValuation(ticker: ticker, rev: rev, cfg: cfg, ifNoneMatch: etag) {
-                case .modified(let result, let data, let newETag):
-                    valuationsByTicker[ticker] = result
-                    diskCache.saveRaw(data, forKey: key, etag: newETag, revision: rev, config: cfg)
-                case .notModified(let newETag):
-                    diskCache.touch(forKey: key, etag: newETag, revision: rev, config: cfg)
-                }
+                phases[ticker, default: [:]][feed] = .ready
+                return
             case .filings:
                 let key = filingsCacheKey(ticker)
                 let etag = await diskCache.metaAsync(forKey: key)?.etag
@@ -282,18 +275,18 @@ extension SpontraStore {
         var displayedTopics = Set<String>()
         for f in earningsFilings {
             guard seenAccessions.insert(f.accessionNumber).inserted else { continue }
-            guard f.hasReport == true || f.headline.trimmedNonEmpty != nil || !(f.highlights ?? []).isEmpty else { continue }
+            guard f.publicationId != nil || f.hasReport == true || f.headline.trimmedNonEmpty != nil || !(f.highlights ?? []).isEmpty else { continue }
             let dateStr = f.earningsDay
             let dateLabel = dateStr.isEmpty ? "" : FinanceFormat.dotDate(dateStr)
             let quarter = f.periodLabel.trimmedNonEmpty ?? f.periodEnd.trimmedNonEmpty.map { "截至 " + FinanceFormat.dotDate($0) } ?? ""
             let base = [companyName, quarter].filter { !$0.isEmpty }.joined(separator: " ")
-            let title = f.sourceForm == nil ? (f.reportTitle.trimmedNonEmpty ?? base) : base
+            let title = f.publicationTitle.trimmedNonEmpty ?? (f.sourceForm == nil ? (f.reportTitle.trimmedNonEmpty ?? base) : base)
             let siblings = f.topicId.flatMap { shared[$0] } ?? []
             let peer = siblings.first(where: { $0.accessionNumber != f.accessionNumber && $0.sourceForm != nil })
             let sharedLabel = peer?.sourceForm.map { "与 \($0) 共用研读" } ?? (f.sharedReport == true ? "同季共用研读" : "")
             let repeatArticle = f.sharedReport == true && f.topicId.map { !displayedTopics.insert($0).inserted } == true
-            let metaLine = [dateLabel, f.disclosureLabel, sharedLabel].filter { !$0.isEmpty }.joined(separator: " · ")
-            let detailBody = buildFilingDetailBody(f)
+            let metaLine = [dateLabel, f.disclosureLabel, f.reportVersion, sharedLabel].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+            let detailBody = f.publicationSummary.trimmedNonEmpty ?? buildFilingDetailBody(f)
 
             entries.append(CompanyStreamItem(
                 id: "filing-\(f.accessionNumber)",
@@ -310,6 +303,7 @@ extension SpontraStore {
                 sourceLabel: dateLabel,
                 edgarUrl: f.edgarUrl,
                 expectsLongReport: true,
+                publicationId: f.publicationId,
                 overallSignal: repeatArticle ? nil : f.overallSignal,
                 highlights: repeatArticle ? [] : (f.highlights ?? []),
                 fallbackHeadline: f.headline.trimmedNonEmpty,

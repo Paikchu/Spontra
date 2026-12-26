@@ -1,11 +1,10 @@
-import type { ValuationResponse } from "../../company/valuation/contract.ts";
 import {
   hydrateMacroSignalsFromSnapshot,
   type MacroSignal,
   type MacroSnapshotSummary,
   type MacroValuationPack,
   type MacroYieldCurveAnalysis,
-} from "../../market/macro/index.ts";
+} from "../../../foundation/macro/index.ts";
 import {
   computePortfolioMacroStressTests,
   type PortfolioDashboardResponse,
@@ -73,22 +72,6 @@ function badgeForSignal(signal: MacroSignal): string {
   }
 }
 
-function preferredStressIdForSignal(signal: MacroSignal): string[] {
-  switch (signal.category) {
-    case "yield_curve":
-    case "growth_labor":
-      return ["yield_curve_inversion_recession", "credit_crunch_risk_off", "rates_higher_for_longer"];
-    case "credit_stress":
-    case "liquidity":
-    case "volatility_positioning":
-      return ["credit_crunch_risk_off", "yield_curve_inversion_recession", "rates_higher_for_longer"];
-    case "real_rates":
-      return ["rates_higher_for_longer", "stagflation_double_squeeze", "credit_crunch_risk_off"];
-    case "inflation":
-      return ["stagflation_double_squeeze", "rates_higher_for_longer", "credit_crunch_risk_off"];
-  }
-}
-
 export type PersonalizedMacroDelivery = {
   card: MacroSignalCard;
   bubbles: UserAgentBubble[];
@@ -106,7 +89,6 @@ export function buildPersonalizedMacroSignalDelivery(input: {
   signal: MacroSignal;
   yieldCurveAnalysis?: MacroYieldCurveAnalysis | null;
   portfolioDashboard?: PortfolioDashboardResponse | null;
-  companyValuations?: ReadonlyArray<{ ticker: string; valuation: ValuationResponse | null }>;
   watchlist?: readonly string[];
 }): PersonalizedMacroDelivery {
   const { signal, portfolioDashboard } = input;
@@ -153,13 +135,9 @@ export function buildPersonalizedMacroSignalDelivery(input: {
     portfolioImpact = `当前账号未绑定实盘持仓（自选股 ${input.watchlist.slice(0, 5).join("、")}）。${signal.portfolioImpactZh}`;
   }
 
-  // 2. Personalize company valuation impact
-  const weightByTicker = new Map<string, number>();
+  // 2. Personalize company impact using covered v2 research publications
   const researchLinkByTicker = new Map<string, { pricePosition: "below" | "within" | "above" | null; gapToBasePct: number | null }>();
   if (snapshot) {
-    for (const u of snapshot.exposure.underlyingExposures) {
-      weightByTicker.set(u.ticker.toUpperCase(), round1(u.weightPct));
-    }
     for (const p of snapshot.positions) {
       if (p.researchLink?.covered && !researchLinkByTicker.has(p.ticker.toUpperCase())) {
         researchLinkByTicker.set(p.ticker.toUpperCase(), {
@@ -170,69 +148,18 @@ export function buildPersonalizedMacroSignalDelivery(input: {
     }
   }
 
-  const preferredStressIds = preferredStressIdForSignal(signal);
   const affectedHoldings: MacroSignalCardHoldingImpact[] = [];
-  const seenTickers = new Set<string>();
-
-  for (const entry of input.companyValuations ?? []) {
-    const ticker = entry.ticker.toUpperCase();
-    if (!ticker || seenTickers.has(ticker)) continue;
-    seenTickers.add(ticker);
-    const val = entry.valuation;
-    const weightPct = weightByTicker.get(ticker) ?? null;
-    const priceGuide = val?.priceGuide;
-    const linkFallback = researchLinkByTicker.get(ticker);
-    const pricePosition = priceGuide?.status === "available" ? priceGuide.position : (linkFallback?.pricePosition ?? null);
-    const gapToBasePct = priceGuide?.status === "available"
-      ? round1(priceGuide.gapToBase * 100)
-      : (linkFallback?.gapToBasePct ?? null);
-    const stressTests = val?.report?.model?.macroStressTests ?? [];
-    let matchedStress = null;
-    for (const id of preferredStressIds) {
-      matchedStress = stressTests.find((s) => s.id === id) ?? null;
-      if (matchedStress) break;
-    }
-    const stressDrawdownPct = matchedStress ? round1(matchedStress.changePercent) : null;
-    const posLabel = pricePosition === "above"
-      ? "高于估值区间"
-      : pricePosition === "below"
-        ? "低于估值区间"
-        : pricePosition === "within"
-          ? "估值区间内"
-          : "已覆盖";
-
-    const noteParts: string[] = [];
-    if (weightPct !== null) noteParts.push(`持仓 ${weightPct}%`);
-    noteParts.push(posLabel);
-    if (stressDrawdownPct !== null) {
-      noteParts.push(`压测估值 ${stressDrawdownPct > 0 ? "+" : ""}${stressDrawdownPct}%`);
-    } else if (gapToBasePct !== null) {
-      noteParts.push(`距基准价 ${gapToBasePct > 0 ? "+" : ""}${gapToBasePct}%`);
-    }
-
-    affectedHoldings.push({
-      ticker,
-      weightPct,
-      pricePosition,
-      gapToBasePct,
-      stressDrawdownPct,
-      note: noteParts.join(" · "),
-    });
-  }
-
-  // Fallback to held positions with researchLink if companyValuations wasn't preloaded
-  if (affectedHoldings.length === 0 && snapshot) {
+  if (snapshot) {
     for (const u of snapshot.exposure.underlyingExposures.slice(0, 4)) {
       const link = researchLinkByTicker.get(u.ticker.toUpperCase());
       if (!link) continue;
-      const posLabel = link.pricePosition === "above" ? "高于估值区间" : link.pricePosition === "below" ? "低于估值区间" : "估值区间内";
       affectedHoldings.push({
         ticker: u.ticker.toUpperCase(),
         weightPct: round1(u.weightPct),
         pricePosition: link.pricePosition,
         gapToBasePct: link.gapToBasePct,
         stressDrawdownPct: null,
-        note: `持仓 ${round1(u.weightPct)}% · ${posLabel}`,
+        note: `持仓 ${round1(u.weightPct)}% · 已覆盖`,
       });
     }
   }

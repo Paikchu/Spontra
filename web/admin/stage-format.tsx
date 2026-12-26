@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import type { FilingReportSourceRef } from "@/src/agents/company/earnings/filings-contract";
 import { fmtCompactMoney, fmtDateTime as sharedFmtDateTime, fmtMoney, safeHttps } from "./admin-utils";
 import { usePublicFeedCache } from "./public-feed-cache";
 
@@ -24,21 +23,10 @@ export const compactMoney = fmtCompactMoney;
 
 export const safeLink = safeHttps;
 
-export const DISCLOSURE_KIND_LABELS: Record<FilingReportSourceRef["disclosureKind"], string> = {
-  "periodic-report": "定期财报",
-  "earnings-release": "业绩公告",
-  transcript: "电话会纪要",
-  amendment: "修订文件",
-  "non-earnings-event": "重大事件",
-  "web-research": "外部检索",
-  "external-document": "外部文档",
-  news: "新闻资讯",
-};
-
 export function status(result: { failure?: boolean } | undefined, empty: string) {
   return <p className={muted} role={result?.failure ? "alert" : "status"}>{result?.failure ? "读取失败，请刷新重试" : !result ? "加载中…" : empty}</p>;
 }
 
 export const fmtDateTime = (value: string | null | undefined) => sharedFmtDateTime(value, { format: "ymdhm" });
 
-export type Scoped = { ticker: string; refreshKey?: number; onUnauthorized?: () => void; children: ReactNode };
+export type Scoped = { ticker: string; refreshKey?: number; onUnauthorized?: () => void; children?: ReactNode };

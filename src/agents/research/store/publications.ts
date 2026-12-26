@@ -1,0 +1,414 @@
+import { sha256 } from "../../../lib/sha256.ts";
+import { outboxStatement } from "../../../pipeline/outbox.ts";
+import type { AnalysisEnv } from "../../../operations.ts";
+import {
+  AI_RESEARCH_DISCLAIMER,
+  type ResearchPublicationDetail,
+  type ResearchPublicationSummary,
+  type ResearchPublicationVersionInfo,
+  type ResearchSkillId,
+  type TocEntry,
+} from "../contract.ts";
+import { extractMarkdownSection, validateMarkdownReport } from "../reports/validate.ts";
+
+type PublicationRow = {
+  publication_id: string;
+  subject_key: string;
+  skill_id: ResearchSkillId;
+  ticker: string;
+  accession_number: string | null;
+  version_number: number;
+  run_id: string;
+  title: string;
+  summary: string;
+  toc_json: string;
+  body_r2_key: string;
+  materials_r2_prefix: string | null;
+  content_sha256: string;
+  data_as_of: string;
+  published_at: string;
+  current_publication_id?: string | null;
+};
+
+function parseToc(raw: string): TocEntry[] {
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as TocEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function rowToSummary(row: PublicationRow): ResearchPublicationSummary {
+  return {
+    publicationId: row.publication_id,
+    subjectKey: row.subject_key,
+    skillId: row.skill_id,
+    ticker: row.ticker,
+    accessionNumber: row.accession_number,
+    versionNumber: row.version_number,
+    runId: row.run_id,
+    title: row.title,
+    summary: row.summary,
+    toc: parseToc(row.toc_json),
+    dataAsOf: row.data_as_of,
+    publishedAt: row.published_at,
+    isCurrent: row.current_publication_id === row.publication_id,
+  };
+}
+
+/**
+ * Validates Markdown, writes immutable body to R2 FIRST, verifies existence,
+ * then atomically inserts the version row, CAS-switches `research_current_publications`,
+ * and appends `research.published` to `pipeline_outbox`. Failures never overwrite prior live reports.
+ */
+export async function publishMarkdownReport(
+  env: Pick<AnalysisEnv, "DB" | "SEC_FILINGS">,
+  input: {
+    subjectKey: string;
+    skillId: ResearchSkillId;
+    ticker: string;
+    accessionNumber: string | null;
+    runId: string;
+    rawMarkdown: string;
+    dataAsOf: string;
+    materialsR2Prefix?: string | null;
+    publishedAt?: string;
+  },
+): Promise<{ ok: true; publication: ResearchPublicationDetail } | { ok: false; reason: string }> {
+  if (!env.DB) return { ok: false, reason: "D1 database unavailable" };
+  const validation = validateMarkdownReport(input.rawMarkdown);
+  if (!validation.ok) return validation;
+
+  const db = env.DB;
+  const publishedAt = input.publishedAt ?? new Date().toISOString();
+  const contentSha256 = await sha256(validation.markdown);
+
+  const verRow = await db
+    .prepare("SELECT COALESCE(MAX(version_number), 0) AS max_ver FROM research_publications WHERE subject_key = ?")
+    .bind(input.subjectKey)
+    .first<{ max_ver: number }>();
+  const versionNumber = Number(verRow?.max_ver ?? 0) + 1;
+  const publicationId = `pub_${input.skillId}_${input.ticker}_${versionNumber}_${crypto.randomUUID().slice(0, 8)}`;
+  const bodyR2Key = `research-v2/publications/${input.subjectKey.replace(/[^a-zA-Z0-9._:-]/g, "_")}/${publicationId}.md`;
+
+  // Step 1: Write immutable Markdown object to R2 first.
+  await env.SEC_FILINGS.put(bodyR2Key, validation.markdown, {
+    httpMetadata: { contentType: "text/markdown; charset=utf-8" },
+  });
+
+  // Confirm R2 persisted before flipping D1 current pointer.
+  const written = await env.SEC_FILINGS.get(bodyR2Key);
+  if (!written) {
+    return { ok: false, reason: "R2 正文写入校验失败，未切换线上发布版本。" };
+  }
+
+  // Step 2: Atomic D1 commit + CAS current-pointer switch + outbox notification for UserAgent.
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO research_publications (
+          publication_id, subject_key, skill_id, ticker, accession_number, version_number,
+          run_id, title, summary, toc_json, body_r2_key, materials_r2_prefix,
+          content_sha256, data_as_of, published_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        publicationId,
+        input.subjectKey,
+        input.skillId,
+        input.ticker,
+        input.accessionNumber,
+        versionNumber,
+        input.runId,
+        validation.title,
+        validation.summary,
+        JSON.stringify(validation.toc),
+        bodyR2Key,
+        input.materialsR2Prefix ?? null,
+        contentSha256,
+        input.dataAsOf,
+        publishedAt,
+      ),
+    db
+      .prepare(
+        `INSERT INTO research_current_publications (
+          subject_key, skill_id, ticker, accession_number, publication_id,
+          version_number, published_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(subject_key) DO UPDATE SET
+          publication_id = excluded.publication_id,
+          version_number = excluded.version_number,
+          published_at = excluded.published_at,
+          updated_at = excluded.updated_at
+        WHERE excluded.version_number > research_current_publications.version_number`,
+      )
+      .bind(
+        input.subjectKey,
+        input.skillId,
+        input.ticker,
+        input.accessionNumber,
+        publicationId,
+        versionNumber,
+        publishedAt,
+        publishedAt,
+      ),
+    outboxStatement(
+      db,
+      {
+        type: "research.published",
+        ticker: input.ticker,
+        detail: {
+          publicationId,
+          skillId: input.skillId,
+          accession: input.accessionNumber ?? undefined,
+          subjectKey: input.subjectKey,
+          versionNumber,
+        },
+      },
+      publishedAt,
+    ),
+  ]);
+
+  return {
+    ok: true,
+    publication: {
+      publicationId,
+      subjectKey: input.subjectKey,
+      skillId: input.skillId,
+      ticker: input.ticker,
+      accessionNumber: input.accessionNumber,
+      versionNumber,
+      runId: input.runId,
+      title: validation.title,
+      summary: validation.summary,
+      toc: validation.toc,
+      dataAsOf: input.dataAsOf,
+      publishedAt,
+      isCurrent: true,
+      bodyMarkdown: validation.markdown,
+      contentSha256,
+      availableVersions: [
+        {
+          publicationId,
+          versionNumber,
+          title: validation.title,
+          publishedAt,
+          dataAsOf: input.dataAsOf,
+          runId: input.runId,
+          isCurrent: true,
+        },
+      ],
+      aiDisclaimer: AI_RESEARCH_DISCLAIMER,
+    },
+  };
+}
+
+export async function listPublishedResearch(
+  db: D1Database,
+  filter: {
+    skillId?: ResearchSkillId;
+    ticker?: string;
+    accessionNumber?: string;
+    includeVersions?: boolean;
+    limit?: number;
+  } = {},
+): Promise<ResearchPublicationSummary[]> {
+  const clauses: string[] = [];
+  const binds: unknown[] = [];
+  if (!filter.includeVersions) {
+    clauses.push("c.publication_id = p.publication_id");
+  }
+  if (filter.skillId) { clauses.push("p.skill_id = ?"); binds.push(filter.skillId); }
+  if (filter.ticker) { clauses.push("p.ticker = ?"); binds.push(filter.ticker.trim().toUpperCase()); }
+  if (filter.accessionNumber) { clauses.push("p.accession_number = ?"); binds.push(filter.accessionNumber); }
+  const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+  const limit = Math.min(100, Math.max(1, Math.trunc(filter.limit ?? 50)));
+  binds.push(limit);
+
+  const res = await db
+    .prepare(
+      `SELECT p.*, c.publication_id AS current_publication_id
+       FROM research_publications p
+       LEFT JOIN research_current_publications c ON c.subject_key = p.subject_key
+       ${where}
+       ORDER BY p.published_at DESC, p.version_number DESC
+       LIMIT ?`,
+    )
+    .bind(...binds)
+    .all<PublicationRow>();
+  return res.results.map(rowToSummary);
+}
+
+export async function readPublishedResearch(
+  env: Pick<AnalysisEnv, "DB" | "SEC_FILINGS">,
+  idOrSubjectKey: string,
+  versionNumber?: number,
+): Promise<ResearchPublicationDetail | null> {
+  if (!env.DB) return null;
+  const db = env.DB;
+  let row: PublicationRow | null = null;
+  if (versionNumber !== undefined && Number.isInteger(versionNumber) && versionNumber > 0) {
+    row = await db
+      .prepare(
+        `SELECT p.*, c.publication_id AS current_publication_id
+         FROM research_publications p
+         LEFT JOIN research_current_publications c ON c.subject_key = p.subject_key
+         WHERE (p.publication_id = ? OR p.subject_key = ?) AND p.version_number = ?
+         LIMIT 1`,
+      )
+      .bind(idOrSubjectKey, idOrSubjectKey, versionNumber)
+      .first<PublicationRow>();
+    if (!row) {
+      // Allow passing a publicationId + different versionNumber of the same subject.
+      const base = await db
+        .prepare("SELECT subject_key FROM research_publications WHERE publication_id = ? LIMIT 1")
+        .bind(idOrSubjectKey)
+        .first<{ subject_key: string }>();
+      if (base) {
+        row = await db
+          .prepare(
+            `SELECT p.*, c.publication_id AS current_publication_id
+             FROM research_publications p
+             LEFT JOIN research_current_publications c ON c.subject_key = p.subject_key
+             WHERE p.subject_key = ? AND p.version_number = ?
+             LIMIT 1`,
+          )
+          .bind(base.subject_key, versionNumber)
+          .first<PublicationRow>();
+      }
+    }
+  } else {
+    row = await db
+      .prepare(
+        `SELECT p.*, c.publication_id AS current_publication_id
+         FROM research_publications p
+         LEFT JOIN research_current_publications c ON c.subject_key = p.subject_key
+         WHERE p.publication_id = ?
+         LIMIT 1`,
+      )
+      .bind(idOrSubjectKey)
+      .first<PublicationRow>();
+    if (!row) {
+      row = await db
+        .prepare(
+          `SELECT p.*, c.publication_id AS current_publication_id
+           FROM research_current_publications c
+           JOIN research_publications p ON p.publication_id = c.publication_id
+           WHERE c.subject_key = ?
+           LIMIT 1`,
+        )
+        .bind(idOrSubjectKey)
+        .first<PublicationRow>();
+    }
+  }
+  if (!row) return null;
+
+  const [bodyObj, versionsRes] = await Promise.all([
+    env.SEC_FILINGS.get(row.body_r2_key),
+    db
+      .prepare(
+        `SELECT p.publication_id, p.version_number, p.title, p.published_at, p.data_as_of, p.run_id,
+                CASE WHEN c.publication_id = p.publication_id THEN 1 ELSE 0 END AS is_current
+         FROM research_publications p
+         LEFT JOIN research_current_publications c ON c.subject_key = p.subject_key
+         WHERE p.subject_key = ?
+         ORDER BY p.version_number DESC
+         LIMIT 30`,
+      )
+      .bind(row.subject_key)
+      .all<{
+        publication_id: string;
+        version_number: number;
+        title: string;
+        published_at: string;
+        data_as_of: string;
+        run_id: string;
+        is_current: number;
+      }>(),
+  ]);
+  const bodyMarkdown = bodyObj ? await bodyObj.text() : "";
+  if (!bodyMarkdown) return null;
+
+  const availableVersions: ResearchPublicationVersionInfo[] = versionsRes.results.map((v) => ({
+    publicationId: v.publication_id,
+    versionNumber: v.version_number,
+    title: v.title,
+    publishedAt: v.published_at,
+    dataAsOf: v.data_as_of,
+    runId: v.run_id,
+    isCurrent: v.is_current === 1,
+  }));
+
+  return {
+    ...rowToSummary(row),
+    bodyMarkdown,
+    contentSha256: row.content_sha256,
+    availableVersions,
+    aiDisclaimer: AI_RESEARCH_DISCLAIMER,
+  };
+}
+
+/** Reads either summary+TOC (or full markdown if short) or one specific section for UserAgent context efficiency. */
+export async function readPublishedResearchSection(
+  env: Pick<AnalysisEnv, "DB" | "SEC_FILINGS">,
+  idOrSubjectKey: string,
+  sectionIndex?: number,
+): Promise<
+  | {
+      mode: "full" | "outline";
+      publication: ResearchPublicationSummary;
+      bodyMarkdown?: string;
+      aiDisclaimer: string;
+    }
+  | {
+      mode: "section";
+      publication: ResearchPublicationSummary;
+      sectionIndex: number;
+      sectionTitle: string;
+      sectionMarkdown: string;
+      aiDisclaimer: string;
+    }
+  | null
+> {
+  const detail = await readPublishedResearch(env, idOrSubjectKey);
+  if (!detail) return null;
+  const summary: ResearchPublicationSummary = {
+    publicationId: detail.publicationId,
+    subjectKey: detail.subjectKey,
+    skillId: detail.skillId,
+    ticker: detail.ticker,
+    accessionNumber: detail.accessionNumber,
+    versionNumber: detail.versionNumber,
+    runId: detail.runId,
+    title: detail.title,
+    summary: detail.summary,
+    toc: detail.toc,
+    dataAsOf: detail.dataAsOf,
+    publishedAt: detail.publishedAt,
+    isCurrent: detail.isCurrent,
+  };
+  if (sectionIndex !== undefined && Number.isInteger(sectionIndex) && sectionIndex > 0) {
+    const sec = extractMarkdownSection(detail.bodyMarkdown, sectionIndex);
+    if (!sec) {
+      return { mode: "outline", publication: summary, aiDisclaimer: AI_RESEARCH_DISCLAIMER };
+    }
+    return {
+      mode: "section",
+      publication: summary,
+      sectionIndex,
+      sectionTitle: sec.title,
+      sectionMarkdown: sec.content.slice(0, 12_000),
+      aiDisclaimer: AI_RESEARCH_DISCLAIMER,
+    };
+  }
+  if (detail.bodyMarkdown.length <= 8_000) {
+    return {
+      mode: "full",
+      publication: summary,
+      bodyMarkdown: detail.bodyMarkdown,
+      aiDisclaimer: AI_RESEARCH_DISCLAIMER,
+    };
+  }
+  return { mode: "outline", publication: summary, aiDisclaimer: AI_RESEARCH_DISCLAIMER };
+}

@@ -32,7 +32,6 @@ import {
   updateProviderCapabilities,
   type ResolvedProviderConfig,
 } from "../../ai/providers/index.ts";
-import { EMBEDDING_MODEL } from "../../agents/company/business/index.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 import { authenticateAdmin } from "./auth.ts";
 import { json } from "./http.ts";
@@ -242,16 +241,7 @@ export async function aiModelSettings(db: D1Database, env: AnalysisEnv): Promise
     };
   });
 
-  const platformModels: AiPlatformModel[] = [
-    {
-      id: "business-tags-embedding",
-      label: "业务标签向量嵌入",
-      provider: "Cloudflare Workers AI",
-      modelName: EMBEDDING_MODEL,
-      purpose: "1024 维标签向量检索（绑定 Vectorize TAGS_INDEX，维度固定）",
-      available: Boolean(env.AI && env.TAGS_INDEX),
-    },
-  ];
+  const platformModels: AiPlatformModel[] = [];
 
   return {
     activeProvider: activeProviderId,

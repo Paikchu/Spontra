@@ -3,28 +3,15 @@ import { d1SessionBookmark, withD1PrimarySession, withD1ReadSession } from "./li
 import { isPublicSitePath } from "./interface/index.ts";
 import type { AnalysisEnv } from "./operations.ts";
 
-/**
- * Liveness only: is this Worker running. It deliberately reports no dependency state, so a probe
- * cannot be used to enumerate what is and is not configured. `/ready` answers that, for an
- * operator, and answers it without touching anything.
- */
 function healthResponse(): Response {
   return Response.json({ status: "ok" }, { headers: { "cache-control": "no-store" } });
 }
 
-/**
- * Dependency readiness. A GET, and read-only in the strictest sense — it inspects bindings and
- * configuration presence, and issues no query, no fetch and no write. It reports booleans, never
- * a value: whether a secret is set, never any part of it.
- */
 function readyResponse(env: AnalysisEnv): Response {
   const checks = {
     analysisStore: Boolean(env.DB),
-    // Generation needs a model; reads never do, which is why this is not part of `ready`.
     modelConfigured: Boolean(env.DEEPSEEK_API_KEY || env.OPENROUTER_API_KEY || env.OPENAI_API_KEY),
   };
-  // Readiness is about the map's read path. A missing model key leaves published data readable
-  // and must not fail the probe.
   const ready = checks.analysisStore;
   return Response.json({ status: ready ? "ready" : "degraded", checks }, {
     status: ready ? 200 : 503,
@@ -49,26 +36,12 @@ async function dispatchBackendAdmin(
   const path = new URL(request.url).pathname;
   const isRead = request.method === "GET" || request.method === "HEAD";
   env = isRead ? withD1ReadSession(env, request) : withD1PrimarySession(env, request);
-  if (path === "/admin/traces" || path.startsWith("/admin/traces/")) {
-    const { handleTraceAdminRequest } = await import("./api/admin/traces.ts");
-    return handleTraceAdminRequest(request, env);
-  }
-  // The admin's whitelist and AI switch override the deployment's company lists for everything below.
   const { companyPolicyEnvironment } = await import("./foundation/financials/data/company-policy.ts");
   env = await companyPolicyEnvironment(env);
   let response: Response;
-  if (path.startsWith("/admin/material-acceptance/")) {
-    const [{ authenticateAdmin }, { handleMaterialAcceptance }] = await Promise.all([
-      import("./api/admin/auth.ts"),
-      import("./api/admin/material-acceptance.ts"),
-    ]);
-    if (!await authenticateAdmin(request, env.REPORT_ADMIN_PASSWORD)) return Response.json({ error: "Unauthorized" }, { status: 401 });
-    const url = new URL(request.url);
-    url.pathname = path.replace("/admin/material-acceptance/", "/acceptance/");
-    response = await handleMaterialAcceptance(new Request(url, request), env);
-  } else if (path === "/admin/public-research" || path.startsWith("/admin/public-research/")) {
-    const { handlePublicResearchAdminRequest } = await import("./api/admin/public-research.ts");
-    response = await handlePublicResearchAdminRequest(request, env);
+  if (path === "/admin/research" || path.startsWith("/admin/research/")) {
+    const { handleResearchAdminRequest } = await import("./api/admin/research.ts");
+    response = await handleResearchAdminRequest(request, env);
   } else if (path === "/admin/macro" || path.startsWith("/admin/macro/")) {
     const { handleMacroAdminRequest } = await import("./api/admin/macro.ts");
     response = await handleMacroAdminRequest(request, env);
@@ -86,15 +59,11 @@ async function dispatchBackendAdmin(
   ) {
     const { handleAiModelsAdminRequest } = await import("./api/admin/ai-models.ts");
     response = await handleAiModelsAdminRequest(request, env);
-  } else if (path.startsWith("/admin/ai/")) {
-    const { handleAiRunsAdminRequest } = await import("./api/admin/ai-runs.ts");
-    response = await handleAiRunsAdminRequest(request, env);
   } else if (path === "/admin/financials" || path.startsWith("/admin/financials/")) {
     const { handleFinancialAdminRequest } = await import("./api/admin/financials.ts");
     response = await handleFinancialAdminRequest(request, env);
   } else {
-    const { handleReportAdminRequest } = await import("./api/admin/reports.ts");
-    response = await handleReportAdminRequest(request, env);
+    response = Response.json({ error: "Not found" }, { status: 404 });
   }
   return attachMutationBookmark(response, request, env.DB);
 }
@@ -116,7 +85,7 @@ const worker = {
     if (path === "/health") return healthResponse();
     if (path === "/ready") return readyResponse(env);
 
-    // 1. Public headless iOS read API (`/api/business/v1/*`), signed report preview, and static assets.
+    // 1. Public headless iOS read API (`/api/business/v1/*`, `/api/business/v2/*`) and static assets.
     if (isPublicSitePath(path)) {
       const { handlePublicGatewayRequest } = await import("./interface/index.ts");
       const siteEnv = request.method === "GET" || request.method === "HEAD"
@@ -153,26 +122,19 @@ const worker = {
     return new Response("Not found", { status: 404 });
   },
 
-  /**
-   * The schedule discovers new SEC filings and refreshes reference closes independently of valuation research. Everything a
-   * filing leads to runs on the events and tasks queues. A failed discovery fails the invocation, which is what
-   * Cloudflare's error notification watches. The admin's scheduled-analysis switch is applied inside discovery.
-   */
   async scheduled(_controller: ScheduledController, env: AnalysisEnv) {
     const [
       { companyPolicyEnvironment },
       { pipelineEntry },
       { runSecDiscovery },
-      { refreshValuationQuotes },
-      { refreshMacroTelemetryAndSchedule },
+      { refreshMacroTelemetry },
       { refreshPortfolioCacheIfDue },
       { flushOutbox },
     ] = await Promise.all([
       import("./foundation/financials/data/company-policy.ts"),
       import("./pipeline/consumer.ts"),
       import("./pipeline/discovery.ts"),
-      import("./agents/company/valuation/index.ts"),
-      import("./agents/market/macro/index.ts"),
+      import("./foundation/macro/index.ts"),
       import("./agents/user/portfolio-risk/index.ts"),
       import("./pipeline/outbox.ts"),
     ]);
@@ -180,12 +142,9 @@ const worker = {
     await pipelineEntry(env);
     try {
       console.log(JSON.stringify({ event: "sec-discovery", ...await runSecDiscovery(env) }));
-
     } finally {
-      try { console.log(JSON.stringify({ event: "valuation-quotes", ...await refreshValuationQuotes(env) })); }
-      catch (error) { console.error(JSON.stringify({ event: "valuation-quotes", error: error instanceof Error ? error.message : String(error) })); }
       try {
-        const macroResult = await refreshMacroTelemetryAndSchedule(env);
+        const macroResult = await refreshMacroTelemetry(env);
         console.log(JSON.stringify({ event: "macro-telemetry", ...macroResult, valuationPack: undefined, signals: macroResult.signals?.length ?? 0, notableSignals: macroResult.notableSignals?.length ?? 0 }));
         if (!macroResult.skipped && macroResult.snapshotId && macroResult.asOf && (macroResult.notableSignals?.length || macroResult.valuationPack)) {
           const { dispatchMacroSignalEvents } = await import("./agents/user/chat/index.ts");
@@ -200,8 +159,9 @@ const worker = {
             console.log(JSON.stringify({ event: "user-agent-macro-signals", ...fanout }));
           }
         }
+      } catch (error) {
+        console.error(JSON.stringify({ event: "macro-telemetry", error: error instanceof Error ? error.message : String(error) }));
       }
-      catch (error) { console.error(JSON.stringify({ event: "macro-telemetry", error: error instanceof Error ? error.message : String(error) })); }
       try {
         const portfolioResult = await refreshPortfolioCacheIfDue(env);
         console.log(JSON.stringify({ event: "portfolio-cache", ...portfolioResult }));
@@ -215,14 +175,13 @@ const worker = {
             console.log(JSON.stringify({ event: "user-agent-portfolio-sync", ...fanout }));
           }
         }
+      } catch (error) {
+        console.error(JSON.stringify({ event: "portfolio-cache", error: error instanceof Error ? error.message : String(error) }));
       }
-      catch (error) { console.error(JSON.stringify({ event: "portfolio-cache", error: error instanceof Error ? error.message : String(error) })); }
-      // Filings just discovered go out now rather than at the next invocation.
       await flushOutbox(env).catch((error: unknown) => console.error(JSON.stringify({ event: "pipeline-outbox", error: error instanceof Error ? error.message : String(error) })));
     }
   },
 
-  /** The events, tasks and dead-letter queues of the event-driven pipeline. */
   async queue(batch: MessageBatch<unknown>, env: AnalysisEnv) {
     const [{ handlePipelineQueue }, { companyPolicyEnvironment }] = await Promise.all([
       import("./pipeline/consumer.ts"),

@@ -1,7 +1,5 @@
-import { D1SecRepository, getPublicFiling, getPublicFilingPage } from "../../company/earnings/index.ts";
-import { readValuationResponse } from "../../company/valuation/reader.ts";
-import type { MacroSignal, MacroValuationPack, MacroYieldCurveAnalysis } from "../../market/macro/index.ts";
-import { listPublicResearch } from "../../market/shared/index.ts";
+import type { MacroSignal, MacroValuationPack, MacroYieldCurveAnalysis } from "../../../foundation/macro/index.ts";
+import { getResearchPublication } from "../../../interface/services/research.ts";
 import { assertPortfolioOwnerAccess, readPortfolioDashboard } from "../portfolio-risk/index.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import { getUserAgentStub, type UserAgentNamespace, type UserAgentRpcStub } from "./binding.ts";
@@ -215,22 +213,25 @@ export async function dispatchMacroSignalEvents(
 }
 
 /**
- * Fans out newly published filing, valuation, or macro/market reports to active `UserAgent` subscribers
- * who watch or hold the affected ticker (or all active subscribers for market-wide reports).
+ * Fans out newly published v2 `research.published` reports (`earnings` & `business`)
+ * to active `UserAgent` subscribers who watch or hold the affected ticker, deduped by `research:${publicationId}`.
  */
 export async function dispatchPipelineEventsToUserAgents(
   env: AnalysisEnv,
   events: ReadonlyArray<{
     type: string;
     ticker: string;
-    detail?: { form?: string; accession?: string } | null;
+    detail?: {
+      publicationId?: string;
+      skillId?: "earnings" | "business";
+      accession?: string;
+      versionNumber?: number;
+    } | null;
   }>,
 ): Promise<{ dispatched: number; triggered: number }> {
   if (!env.DB || !env.USER_AGENTS || !events.length) return { dispatched: 0, triggered: 0 };
 
-  const relevant = events.filter(
-    (e) => e.type === "report.published" || e.type === "valuation.published" || e.type === "macro.published",
-  );
+  const relevant = events.filter((e) => e.type === "research.published" && e.detail?.publicationId);
   if (!relevant.length) return { dispatched: 0, triggered: 0 };
 
   const subscribers = await listSubscribers(env.DB, { limit: 50 });
@@ -241,10 +242,7 @@ export async function dispatchPipelineEventsToUserAgents(
     subscribers.map((s) => s.user_sub),
   );
 
-  // Load owner's held tickers only when the batch contains ticker-scoped events (skip for macro-only batches).
-  const needsPortfolioTickers =
-    relevant.some((e) => e.type !== "macro.published") &&
-    subscribers.some((s) => Boolean(s.has_portfolio_access));
+  const needsPortfolioTickers = subscribers.some((s) => Boolean(s.has_portfolio_access));
   let ownerHeldTickers = new Set<string>();
   if (needsPortfolioTickers) {
     const portfolioDash = await readPortfolioDashboard(env)
@@ -259,84 +257,31 @@ export async function dispatchPipelineEventsToUserAgents(
 
   let dispatched = 0;
   let triggered = 0;
-  let macroPublishedHandled = false;
-  const repo = new D1SecRepository(env.DB);
-  const nowIso = new Date().toISOString();
 
   for (const ev of relevant) {
     const ticker = ev.ticker?.trim().toUpperCase() || "";
-    let proactive: UserProactiveEventInput | null = null;
+    const publicationId = ev.detail?.publicationId;
+    if (!ticker || !publicationId) continue;
+    const pub = await getResearchPublication({ DB: env.DB, SEC_FILINGS: env.SEC_FILINGS }, publicationId).catch(() => null);
+    if (!pub) continue;
 
-    if (ev.type === "report.published" && ticker) {
-      const matched = ev.detail?.accession
-        ? (await getPublicFiling(repo, ticker, ev.detail.accession).catch(() => null))?.filing
-        : (await getPublicFilingPage(repo, ticker, null, "3", { showReports: true, includeReportBody: false })
-          .catch(() => null))?.filings.find(f => f.analysisStatus === "complete" || Boolean(f.summary));
-      if (matched) {
-        const period=matched.reportBundle?.topicKind==="earnings" ? matched.reportBundle.periodEnd : "";
-        const headline = [matched.form,period,matched.summary?.headline || "分析已发布"].filter(Boolean).join(" · ");
-        const summaryText =
-          matched.summary?.analystView ||
-          `${ticker} 最新 ${matched.form}（报告期 ${period || matched.reportDate || matched.filingDate}）已完成机构级财报拆解。`;
-        proactive = {
-          kind: "filing_published",
-          eventKey: `filing:${ticker}:${matched.accessionNumber}`,
-          ticker,
-          filingKey: matched.accessionNumber,
-          accessionNumber: matched.accessionNumber,
-          form: matched.form,
-          title: headline,
-          summary: summaryText,
-          publishedAt: matched.filingDate || nowIso,
-        };
-      }
-    } else if (ev.type === "valuation.published" && ticker) {
-      const val = await readValuationResponse(env.DB, ticker).catch(() => null);
-      const report = val?.report ?? null;
-      if (report) {
-        const asOf = report.researchAsOf || report.generatedAt || nowIso;
-        const headline = `${ticker} 合理估值模型已更新（${report.verdict}）`;
-        const summary = report.sections?.summary || report.sections?.thesis || `${ticker} 站内合理估值区间与情景分析已更新。`;
-        proactive = {
-          kind: "valuation_published",
-          eventKey: `valuation:${ticker}:${asOf.slice(0, 16)}`,
-          ticker,
-          title: headline.slice(0, 100),
-          summary: summary.slice(0, 260),
-          verdict: report.verdict,
-          publishedAt: asOf,
-        };
-      }
-    } else if (ev.type === "macro.published") {
-      if (macroPublishedHandled) continue;
-      macroPublishedHandled = true;
-      const list = await listPublicResearch(
-        { DB: env.DB, SEC_FILINGS: env.SEC_FILINGS },
-        { type: "macro" },
-      ).catch(() => null);
-      const latest = list?.reports?.[0];
-      if (latest) {
-        proactive = {
-          kind: "market_report_published",
-          eventKey: `market:macro:${latest.reportId}:${latest.publishedAt ?? nowIso.slice(0, 10)}`,
-          researchKind: "macro",
-          reportId: latest.reportId,
-          title: latest.title || "最新宏观研报已发布",
-          summary: latest.summary || "站内宏观周期与估值锚定研报已更新。",
-          publishedAt: latest.publishedAt || nowIso,
-        };
-      }
-    }
-
-    if (!proactive) continue;
+    const proactive: UserProactiveEventInput = {
+      kind: "research_published",
+      eventKey: `research:${pub.publicationId}`,
+      publicationId: pub.publicationId,
+      skillId: pub.skillId,
+      ticker: pub.ticker,
+      accessionNumber: pub.accessionNumber,
+      title: pub.title,
+      summary: pub.summary,
+      versionNumber: pub.versionNumber,
+      publishedAt: pub.publishedAt,
+    };
 
     await runInBatches(subscribers, FANOUT_CONCURRENCY, async (sub) => {
       const watchlist = watchlists.get(sub.user_sub) ?? [];
       const hasPortfolio = Boolean(sub.has_portfolio_access) && assertPortfolioOwnerAccess(env, sub.email).allowed;
-      const relevantToUser =
-        proactive!.kind === "market_report_published" ||
-        watchlist.includes(ticker) ||
-        (hasPortfolio && ownerHeldTickers.has(ticker));
+      const relevantToUser = watchlist.includes(ticker) || (hasPortfolio && ownerHeldTickers.has(ticker));
       if (!relevantToUser) return;
 
       const stub = await getUserAgentStub(env, sub.user_sub);
@@ -349,7 +294,7 @@ export async function dispatchPipelineEventsToUserAgents(
         watchlist,
         hasPortfolioAccess: hasPortfolio,
       };
-      const res = await stub.ingestProactiveEvent(caller, proactive!).catch(() => ({ accepted: false }));
+      const res = await stub.ingestProactiveEvent(caller, proactive).catch(() => ({ accepted: false }));
       if (res.accepted) triggered++;
     });
   }

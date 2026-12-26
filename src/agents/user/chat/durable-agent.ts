@@ -38,7 +38,7 @@ import {
 import { aiUsageFromMetrics, recordAiUsage } from "../../../ai/runs/usage.ts";
 import { sha256 } from "../../../lib/sha256.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
-import type { MacroValuationPack } from "../../market/macro/index.ts";
+import type { MacroValuationPack } from "../../../foundation/macro/index.ts";
 import type { PortfolioDashboardResponse } from "../portfolio-risk/index.ts";
 import { splitIntoDotsBubbles, stripTrailingPartialBubbleMarker } from "./bubbles.ts";
 import {
@@ -639,7 +639,7 @@ export class UserAgent extends Agent<Env> {
 - 涉及用户持仓、保证金、期权风险或调仓建议时，先调用 \`get_portfolio_snapshot\` 核对最新实盘快照。
 - 涉及减/加仓、平仓或目标权重调整时，主动调用 \`simulate_position_change\` 生成调仓前后对比交互卡片。
 - 当用户同意或你建议新增/修改仓位或宏观风控红线（含 10Y-2Y / 10Y-3M 倒挂、HY OAS、10Y 实际利率）时，调用 \`manage_risk_guardrails\`（建议用 \`propose\` 生成确认卡，明确指令用 \`apply\` 直接生效）。
-- 涉及个股基本面/估值/财报时，优先用 \`read_company_research\` 查站内深度数据，并用 \`attach_report_card\` 挂载直达报告卡片；需要最新市场动态/新闻/外部信息时，使用 DeepSeek 官方 \`web_search\` / \`web_fetch\`。
+- 涉及个股基本面/商业模式/财报时，优先用 \`read_company_research\` 获取已发布的报告摘要和目录，用 \`read_research_report\` 读取完整内容或指定章节，并用 \`attach_report_card(kind="research_publication")\` 挂载直达报告卡片；需要最新市场动态/新闻/外部信息时，使用 DeepSeek 官方 \`web_search\` / \`web_fetch\`。注意：估值模块当前暂未开放。
 - 长对话压缩摘要时，必须完整保留已确认的持仓 ticker 与成本基线、生效中的风控红线阈值、调仓推演结论以及最新宏观估值锚（10Y Rf / ERP / HY OAS）。`;
   }
 
@@ -649,7 +649,7 @@ export class UserAgent extends Agent<Env> {
     const [{ formatCompactMacroSystemContext }, macroSnap] = await Promise.all([
       import("./macro-impact.ts"),
       this.analysisEnv.DB
-        ? (await import("../../market/macro/index.ts")).readLatestMacroSnapshotRecord(this.analysisEnv.DB).catch(() => null)
+        ? (await import("../../../foundation/macro/index.ts")).readLatestMacroSnapshotRecord(this.analysisEnv.DB).catch(() => null)
         : Promise.resolve(null),
     ]);
     const macroContextBlock = formatCompactMacroSystemContext(macroSnap?.summary, macroSnap?.valuationPack);
@@ -1395,7 +1395,7 @@ ${macroContextBlock}${proactiveBlock}
     const rule = normalizeGuardrailInput(input, nowIso, input.ruleId);
     if (isMacroGuardrailKind(rule.kind)) {
       const macroSnap = this.analysisEnv.DB
-        ? await (await import("../../market/macro/index.ts")).readLatestMacroSnapshotRecord(this.analysisEnv.DB).catch(() => null)
+        ? await (await import("../../../foundation/macro/index.ts")).readLatestMacroSnapshotRecord(this.analysisEnv.DB).catch(() => null)
         : null;
       const ev = evaluateMacroGuardrails(macroSnap?.valuationPack ?? null, [rule])[0];
       if (ev) {
@@ -1610,7 +1610,7 @@ ${breachSummary}
       const {
         hydrateMacroValuationPack,
         readLatestMacroSnapshotRecord,
-      } = await import("../../market/macro/index.ts");
+      } = await import("../../../foundation/macro/index.ts");
       const { buildMacroSignalDedupKeys, buildPersonalizedMacroSignalDelivery } = await import("./macro-impact.ts");
       const dedup = buildMacroSignalDedupKeys(signal, event.asOf);
       let resolvedPack = event.valuationPack
@@ -1656,10 +1656,7 @@ ${breachSummary}
       }
       this.markCooldown(dedup.cooldownKey, "macro_signal", nowIso);
 
-      const [{ normalizeSymbolTicker, readPortfolioDashboard }, { readValuationResponse }] = await Promise.all([
-        import("../portfolio-risk/index.ts"),
-        import("../../company/valuation/reader.ts"),
-      ]);
+      const { readPortfolioDashboard } = await import("../portfolio-risk/index.ts");
       const dashboard = caller.hasPortfolioAccess
         ? await readPortfolioDashboard(this.analysisEnv, {
             waitUntil: (p) => this.ctx.waitUntil(p),
@@ -1668,25 +1665,10 @@ ${breachSummary}
             .catch(() => null)
         : null;
 
-      const candidateTickers = [
-        ...(dashboard?.snapshot?.exposure.underlyingExposures.map((u) => u.ticker) ?? []),
-        ...caller.watchlist,
-      ];
-      const uniqueTickers = [...new Set(candidateTickers.map((t) => normalizeSymbolTicker(t)).filter(Boolean))].slice(0, 4);
-      const companyValuations = this.analysisEnv.DB
-        ? await Promise.all(
-            uniqueTickers.map(async (ticker) => ({
-              ticker,
-              valuation: await readValuationResponse(this.analysisEnv.DB!, ticker).catch(() => null),
-            })),
-          )
-        : [];
-
       const delivery = buildPersonalizedMacroSignalDelivery({
         signal,
         yieldCurveAnalysis: event.yieldCurveAnalysis ?? resolvedPack?.discountAnchors.yieldCurveAnalysis ?? null,
         portfolioDashboard: dashboard,
-        companyValuations,
         watchlist: caller.watchlist,
       });
 
@@ -1731,7 +1713,21 @@ ${breachSummary}
     let headline: string;
     let summary: string;
 
-    if (event.kind === "filing_published") {
+    if (event.kind === "research_published") {
+      category = "research";
+      ticker = event.ticker;
+      badge = event.skillId === "earnings" ? "财报分析" : "公司业务";
+      headline = event.title;
+      summary = event.summary;
+      target = {
+        kind: "research_publication",
+        publicationId: event.publicationId,
+        skillId: event.skillId,
+        ticker: event.ticker,
+        accessionNumber: event.accessionNumber ?? null,
+        title: event.title,
+      };
+    } else {
       category = "filing";
       ticker = event.ticker;
       badge = `${event.form ?? "财报"} 新报告`;
@@ -1745,27 +1741,8 @@ ${breachSummary}
         form: event.form ?? null,
         title: event.title,
       };
-    } else if (event.kind === "valuation_published") {
-      category = "valuation";
-      ticker = event.ticker;
-      badge = "估值更新";
-      headline = `${event.ticker} ${event.title}`;
-      summary = event.summary;
-      target = { kind: "valuation", ticker: event.ticker };
-    } else {
-      category = "market";
-      badge = event.researchKind === "macro" ? "宏观研报" : "行业研报";
-      headline = event.title;
-      summary = event.summary;
-      target = {
-        kind: "market_report",
-        researchKind: event.researchKind,
-        reportId: event.reportId,
-        title: event.title,
-      };
     }
 
-    // Check if the ticker is actively held so we add a position-aware note when relevant.
     let heldPositionWeightPct: number | null = null;
     if (ticker && caller.hasPortfolioAccess) {
       const { readPortfolioDashboard } = await import("../portfolio-risk/index.ts");
@@ -1805,25 +1782,6 @@ ${breachSummary}
         text: `${summary.slice(0, 220)} 点下方卡片可直接看完整报告，或者直接问我这份报告对仓位的影响。`,
       },
     ];
-
-    if (event.kind === "market_report_published" && event.researchKind === "macro" && this.analysisEnv.DB) {
-      const macroCtx = await loadPersonalizedMacroContext(this.analysisEnv.DB);
-      const curve = macroCtx?.yieldCurveAnalysis ?? null;
-      const topAlert = (macroCtx?.signals ?? []).find((s) => s.severity === "critical" || s.severity === "alert");
-      if (curve?.isInverted || topAlert) {
-        const noteText = curve?.isInverted
-          ? `**实时曲线提示**：${curve.headlineZh}。${curve.portfolioImpactZh.slice(0, 140)}`
-          : topAlert
-            ? `**实时宏观监控**：${topAlert.titleZh} — ${topAlert.summaryZh.slice(0, 140)}`
-            : "";
-        if (noteText) {
-          bubbles.push({
-            bubbleId: `pb_${crypto.randomUUID().slice(0, 8)}`,
-            text: noteText,
-          });
-        }
-      }
-    }
 
     const threadItem = this.insertItem({
       itemId: `msg_${crypto.randomUUID().slice(0, 12)}`,

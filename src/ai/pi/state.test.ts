@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import { packState, unpackState } from "./state.ts";
 
@@ -32,12 +31,4 @@ test("unpackState stays backward-compatible with legacy plain-JSON outcomes", ()
   const legacy = JSON.stringify({ reason: "finished", turns: 3, spent: 500, state: { ok: true } });
   const parsed = unpackState<{ reason: string; turns: number; spent: number; state: { ok: boolean } }>(legacy);
   assert.deepEqual(parsed, { reason: "finished", turns: 3, spent: 500, state: { ok: true } });
-});
-
-test("PiRuntime persists and parses pi_runtime_runs.outcome via packState/unpackState", () => {
-  const source = readFileSync(new URL("./runtime.ts", import.meta.url), "utf8");
-  assert.match(source, /\bpackState\(outcome\)/);
-  assert.match(source, /\bunpackState<PiRuntimeOutcome/);
-  assert.doesNotMatch(source, /\bJSON\.stringify\(\s*outcome\s*\)/);
-  assert.doesNotMatch(source, /\bJSON\.parse\(\s*\w+\.outcome\s*\)/);
 });

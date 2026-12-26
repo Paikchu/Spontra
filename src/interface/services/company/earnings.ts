@@ -1,224 +1,187 @@
 import {
   D1SecRepository,
-  getAbsorbedEarningsAccessions,
-  getPublicFiling,
-  getPublicFilingPage,
-  readEventsPublication,
   readEventsResponse,
-  trimEventsForRail,
   type EventsPublication,
   type PublicFilingDetail,
-  type PublicFilingDigestPage,
-} from "../../../agents/company/earnings/index.ts";
+  type PublicSecFiling,
+} from "../../../foundation/sec-filings/index.ts";
 import { shownLayers } from "../../../foundation/policy/feature-settings.ts";
 import type { Layer } from "../../../foundation/policy/features-contract.ts";
-import {
-  artifactId,
-  listPublishedArtifactEditions,
-  readArtifactEdition,
-  readPublishedArtifact,
-  type ArtifactStoreEnv,
-} from "../../../foundation/publishing/artifact/store.ts";
-import type { PublishedArtifact } from "../../../foundation/publishing/artifact-contract.ts";
-import type { Locale } from "../../../lib/locale.ts";
-import { digestFiling, REPORT_SUBJECT } from "../../support/filing-digest.ts";
-import type { InterfaceReadEnv } from "../../types.ts";
-import {
-  readIssuerCalendar,
-  requireTicker,
-  translateResource,
-  withoutSummary,
-} from "../access.ts";
+import { ANALYSIS_API_SCHEMA_VERSION } from "../../../lib/common.ts";
+import { secArchiveDocumentUrl, secArchiveRoot } from "../../../foundation/sec-archive/sec-sources.ts";
+import { readIssuerCalendar, requireTicker } from "../access.ts";
 
+const ACCESSION_RE = /^\d{10}-\d{2}-\d{6}$/;
+
+type CurrentPubRow = {
+  accession_number: string;
+  publication_id: string;
+  title: string;
+  summary: string;
+  published_at: string;
+  version_number: number;
+};
+
+/** Pure SEC filing list enriched strictly with v2 `research_current_publications` (zero legacy HTML/summary tables). */
 export async function getPublicFilingDigests(
   database: D1Database,
   rawTicker: string,
-  locale: Locale | null,
+  _locale: unknown,
   resolvedLayers?: Record<Layer, boolean>,
-): Promise<PublicFilingDigestPage | null> {
+): Promise<{
+  schemaVersion: "filing-digests.v2";
+  ticker: string;
+  filings: PublicSecFiling[];
+  total: number | null;
+  checkedAt: string | null;
+} | null> {
   try {
     const ticker = requireTicker(rawTicker);
-    const layers = resolvedLayers ?? await shownLayers(database, ticker);
+    const layers = resolvedLayers ?? (await shownLayers(database, ticker));
     if (!layers.map) return null;
-    const showReports = layers.filings;
-    const repository = new D1SecRepository(database);
-    const [page, calendar] = await Promise.all([
-      getPublicFilingPage(repository, rawTicker, null, "50", { showReports, includeReportBody: false }),
+    const repo = new D1SecRepository(database);
+    const [page, total, calendar, pubs] = await Promise.all([
+      repo.listPublicFilings(ticker, null, 50),
+      repo.countPublicFilings(ticker).catch(() => null),
       readIssuerCalendar(database, ticker, { includeNames: false }),
+      layers.filings
+        ? database
+            .prepare(
+              `SELECT c.accession_number, c.publication_id, p.title, p.summary, p.published_at, p.version_number
+               FROM research_current_publications c
+               JOIN research_publications p ON p.publication_id = c.publication_id
+               WHERE c.ticker = ? AND c.skill_id = 'earnings' AND c.accession_number IS NOT NULL`,
+            )
+            .bind(ticker)
+            .all<CurrentPubRow>()
+            .then((r) => r.results)
+            .catch(() => [] as CurrentPubRow[])
+        : Promise.resolve([] as CurrentPubRow[]),
     ]);
-    if (page.ticker !== ticker || !Array.isArray(page.filings)) return null;
-    const localized = showReports
-      ? await translateResource(database, locale, "filings", rawTicker, page.filings)
-      : page.filings.map(withoutSummary);
-    const filings = localized
-      .map(f => ({ ...f, fiscalYearEndMonth: calendar.fiscalYearEndMonth }))
-      .filter(f => f && f.ticker === ticker && REPORT_SUBJECT.test(f.accessionNumber))
-      .map(f => digestFiling(f, locale ?? "en"));
+
+    const pubByAccession = new Map(pubs.map((p) => [p.accession_number, p]));
+    const filings: PublicSecFiling[] = page.filings.map((f) => {
+      const pub = pubByAccession.get(f.accessionNumber);
+      const edgarUrl = f.indexUrl || secArchiveDocumentUrl(secArchiveRoot(f.cikNumber, f.accessionNumber), `${f.accessionNumber}-index.html`);
+      return {
+        accessionNumber: f.accessionNumber,
+        ticker: f.ticker,
+        companyName: f.companyName,
+        form: f.form,
+        filingDate: f.filingDate,
+        reportDate: f.reportDate,
+        description: f.description || f.form,
+        summary: null,
+        fiscalYearEndMonth: calendar.fiscalYearEndMonth,
+        isEarningsReport: /^(?:10-[QK]|20-F|40-F|8-K|6-K)(?:\/A)?$/.test(f.form),
+        analysisStatus: pub ? "complete" : "not_collected",
+        reportVersion: pub ? `v${pub.version_number}` : null,
+        publicationId: pub?.publication_id ?? null,
+        publicationTitle: pub?.title ?? null,
+        publicationSummary: pub?.summary ?? null,
+        publishedAt: pub?.published_at ?? null,
+        edgarUrl,
+        documentUrl: f.documentUrl,
+        provenance: "sec_edgar",
+        periodId: null,
+        analysisSchemaVersion: null,
+        contentRevision: pub ? String(pub.version_number) : null,
+        analysisRun: {
+          state: pub ? "succeeded" : "none",
+          updatedAt: pub?.published_at ?? null,
+          errorCode: null,
+        },
+      };
+    });
+
     return {
-      schemaVersion: "filing-digests.v1",
+      schemaVersion: "filing-digests.v2",
       ticker,
       filings,
-      total: page.total ?? null,
-      checkedAt: page.checkedAt ?? null,
+      total,
+      checkedAt: new Date().toISOString(),
     };
   } catch {
     return null;
   }
 }
 
-const artifactSettled = (artifact: PublishedArtifact) => !artifact.translation || artifact.translation.status === "ready";
-
 export async function getPublicFilingDetail(
-  env: InterfaceReadEnv,
+  database: D1Database,
   rawTicker: string,
   accession: string,
-  locale: Locale | null,
-  options: {
-    artifactVersion?: string | null;
-    artifactHash?: string | null;
-    layers?: Record<Layer, boolean>;
-  } = {},
-): Promise<{ detail: PublicFilingDetail; cacheable: boolean } | null> {
-  if (!REPORT_SUBJECT.test(accession)) return null;
-  const database = env.DB!;
+  resolvedLayers?: Record<Layer, boolean>,
+): Promise<PublicFilingDetail | null> {
+  if (!ACCESSION_RE.test(accession)) return null;
   const ticker = requireTicker(rawTicker);
-  const layers = options.layers ?? await shownLayers(database, ticker);
+  const layers = resolvedLayers ?? (await shownLayers(database, ticker));
   if (!layers.map) return null;
-  const showReports = layers.filings;
-  const edition = options.artifactVersion ?? null;
-  const editionHash = options.artifactHash ?? null;
-  const exactEdition = edition !== null || editionHash !== null;
-  if (exactEdition && (!edition || !/^[1-9]\d{0,8}$/.test(edition) || !editionHash || !/^[0-9a-f]{64}$/.test(editionHash))) {
-    return null;
-  }
-  const repository = new D1SecRepository(database);
-  const [detail, calendar] = await Promise.all([
-    getPublicFiling(repository, rawTicker, accession, { showReports }),
+  const repo = new D1SecRepository(database);
+  const [filing, calendar, pub] = await Promise.all([
+    repo.getPublicFiling(ticker, accession),
     readIssuerCalendar(database, ticker, { includeNames: false }),
+    layers.filings
+      ? database
+          .prepare(
+            `SELECT c.accession_number, c.publication_id, p.title, p.summary, p.published_at, p.version_number
+             FROM research_current_publications c
+             JOIN research_publications p ON p.publication_id = c.publication_id
+             WHERE c.ticker = ? AND c.skill_id = 'earnings' AND c.accession_number = ?
+             LIMIT 1`,
+          )
+          .bind(ticker, accession)
+          .first<CurrentPubRow>()
+          .catch(() => null)
+      : Promise.resolve(null),
   ]);
-  if (!detail || detail.ticker !== ticker || detail.filing?.ticker !== ticker) return null;
-  const { fiscalYearEndMonth } = calendar;
-  if (!showReports) {
-    return {
-      detail: {
-        apiSchemaVersion: detail.apiSchemaVersion,
-        ticker,
-        company: detail.company ? { ticker: detail.company.ticker, name: detail.company.name, cik: detail.company.cik } : null,
-        filing: { ...withoutSummary(detail.filing), fiscalYearEndMonth },
-        artifact: null,
-        artifactVersions: [],
-      },
-      cacheable: false,
-    };
-  }
-  const primarySubject = detail.filing.reportBundle?.artifactSubject ?? detail.filing.accessionNumber;
-  const candidateSubjects = [...new Set([
-    detail.filing.reportBundle?.artifactSubject,
-    detail.filing.reportBundle?.topicId,
-    detail.filing.reportBundle?.canonicalAccession,
-    ...(detail.filing.reportBundle?.sharedAccessions ?? []),
-    detail.filing.accessionNumber,
-    ...(detail.filing.reportBundle?.sources ?? []).map(s => s.accessionNumber),
-  ].filter((s): s is string => typeof s === "string" && s.length > 0))];
-  const storeEnv = env as unknown as ArtifactStoreEnv;
-
-  const resolveArtifact = async (): Promise<PublishedArtifact | null> => {
-    if (exactEdition) {
-      for (const subject of candidateSubjects) {
-        const candidate = await readArtifactEdition(
-          storeEnv,
-          artifactId("filing-report", detail.ticker, subject),
-          Number(edition),
-          locale,
-          { requirePublicationProof: true },
-        );
-        if (candidate && (candidate.sourceHash ?? candidate.hash) === editionHash) {
-          return candidate;
-        }
-      }
-      return null;
-    }
-    return (await readPublishedArtifact(storeEnv, "filing-report", detail.ticker, primarySubject, locale))
-      ?? (!detail.filing.reportBundle?.sharedAccessions?.length && primarySubject !== detail.filing.accessionNumber
-        ? await readPublishedArtifact(storeEnv, "filing-report", detail.ticker, detail.filing.accessionNumber, locale)
-        : null);
-  };
-
-  const [report, artifact, rawVersions] = await Promise.all([
-    translateResource(
-      database,
-      locale,
-      "filing",
-      rawTicker,
-      { summary: detail.filing.summary, reportBundle: detail.filing.reportBundle },
-      detail.filing.reportBundle?.canonicalAccession ?? detail.filing.accessionNumber,
-    ),
-    resolveArtifact(),
-    listPublishedArtifactEditions(storeEnv, "filing-report", detail.ticker, candidateSubjects, { requirePublicationProof: true }).catch(() => []),
-  ]);
-  if (exactEdition && !artifact) return null;
-  const filingPayload = {
-    ...detail.filing,
-    summary: report.summary,
-    ...(report.reportBundle ? { reportBundle: report.reportBundle } : {}),
-    ...(artifact && detail.filing.analysisStatus === "not_collected" ? { analysisStatus: "complete" as const } : {}),
-    fiscalYearEndMonth,
-  };
-  let currentKey: string | null = null;
-  if (!exactEdition && artifact) {
-    currentKey = `${artifact.subject}:${artifact.version}:${artifact.sourceHash ?? artifact.hash}`;
-  } else {
-    for (const subject of candidateSubjects) {
-      const head = rawVersions.find(v => v.subject === subject && v.isCurrent);
-      if (head) {
-        currentKey = `${head.subject}:${head.version}:${head.hash}`;
-        break;
-      }
-    }
-  }
-  const artifactVersions = rawVersions
-    .map(v => ({ ...v, isCurrent: currentKey === `${v.subject}:${v.version}:${v.hash}` }))
-    .sort((a, b) => Number(b.isCurrent) - Number(a.isCurrent) || b.publishedAt.localeCompare(a.publishedAt) || b.version - a.version);
-  const normalizedArtifact = artifact && typeof artifact.html === "string" && typeof artifact.css === "string" ? artifact : null;
+  if (!filing) return null;
+  const edgarUrl = filing.indexUrl || secArchiveDocumentUrl(secArchiveRoot(filing.cikNumber, filing.accessionNumber), `${filing.accessionNumber}-index.html`);
   return {
-    detail: {
-      apiSchemaVersion: detail.apiSchemaVersion,
-      ticker,
-      company: detail.company ? { ticker: detail.company.ticker, name: detail.company.name, cik: detail.company.cik } : null,
-      filing: filingPayload,
-      artifact: normalizedArtifact,
-      artifactVersions,
+    apiSchemaVersion: ANALYSIS_API_SCHEMA_VERSION,
+    ticker,
+    company: { ticker, name: calendar.name || filing.companyName || ticker, cik: filing.cik },
+    reportAvailable: Boolean(pub),
+    publicationId: pub?.publication_id ?? null,
+    filing: {
+      accessionNumber: filing.accessionNumber,
+      ticker: filing.ticker,
+      companyName: filing.companyName,
+      form: filing.form,
+      filingDate: filing.filingDate,
+      reportDate: filing.reportDate,
+      description: filing.description || filing.form,
+      summary: null,
+      fiscalYearEndMonth: calendar.fiscalYearEndMonth,
+      isEarningsReport: /^(?:10-[QK]|20-F|40-F|8-K|6-K)(?:\/A)?$/.test(filing.form),
+      analysisStatus: pub ? "complete" : "not_collected",
+      reportVersion: pub ? `v${pub.version_number}` : null,
+      publicationId: pub?.publication_id ?? null,
+      publicationTitle: pub?.title ?? null,
+      publicationSummary: pub?.summary ?? null,
+      publishedAt: pub?.published_at ?? null,
+      edgarUrl,
+      documentUrl: filing.documentUrl,
+      provenance: "sec_edgar",
+      periodId: null,
+      analysisSchemaVersion: null,
+      contentRevision: pub ? String(pub.version_number) : null,
+      analysisRun: {
+        state: pub ? "succeeded" : "none",
+        updatedAt: pub?.published_at ?? null,
+        errorCode: null,
+      },
     },
-    cacheable: !normalizedArtifact || artifactSettled(normalizedArtifact),
   };
 }
 
 export async function getPublicEvents(
   database: D1Database,
   rawTicker: string,
-  locale: Locale | null,
-  resolvedLayers?: Record<Layer, boolean>,
-): Promise<EventsPublication | null> {
-  try {
-    const ticker = requireTicker(rawTicker);
-    const layers = resolvedLayers ?? await shownLayers(database, ticker);
-    if (!layers.map) return null;
-    const hidden = !layers.filings;
-    const [payload, absorbed] = await Promise.all([
-      readEventsResponse(database, rawTicker, { hidden }),
-      hidden ? Promise.resolve(null) : getAbsorbedEarningsAccessions(new D1SecRepository(database), rawTicker).catch(() => null),
-    ]);
-    if (payload.status !== "ready") return null;
-    if (payload.events?.events.length && absorbed?.size) {
-      payload.events = {
-        ...payload.events,
-        events: payload.events.events.filter(e => !absorbed.has(e.id)),
-      };
-    }
-    payload.events = await translateResource(database, locale, "events", rawTicker, payload.events);
-    const parsed = readEventsPublication(payload.events, ticker);
-    return parsed ? trimEventsForRail(parsed) : null;
-  } catch {
-    return null;
-  }
+): Promise<{ events: EventsPublication | null; checkedAt: string | null }> {
+  const ticker = requireTicker(rawTicker);
+  const res = await readEventsResponse(database, ticker).catch(() => null);
+  return {
+    events: res?.events ?? null,
+    checkedAt: res?.events?.checkedAt ?? null,
+  };
 }

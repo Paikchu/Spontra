@@ -322,7 +322,7 @@ extension UserBriefingItemDTO {
         if severity == "high" || category == "guardrail_breach" {
             return DesignTokens.Colors.financialDown
         }
-        if category == "filing" || category == "valuation" {
+        if category == "research" || category == "filing" || category == "valuation" {
             return DesignTokens.Colors.techCyan
         }
         return DesignTokens.Colors.techBlue

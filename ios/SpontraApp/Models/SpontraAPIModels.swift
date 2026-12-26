@@ -784,7 +784,6 @@ struct FilingHighlightDTO: Decodable, Hashable, Sendable {
 }
 
 struct PublicFilingDigestDTO: Decodable, Sendable {
-    /// Calendar day supplied by the earnings feed. It stays fixed across later report editions.
     let earningsDate: String?
     let accessionNumber: String
     let form: String
@@ -798,6 +797,11 @@ struct PublicFilingDigestDTO: Decodable, Sendable {
     let hasReport: Bool?
     let isEarningsReport: Bool?
     let reportTitle: String?
+    let reportVersion: String?
+    let publicationId: String?
+    let publicationTitle: String?
+    let publicationSummary: String?
+    let publishedAt: String?
     let topicId: String?
     let sharedReport: Bool?
     let overallSignal: FilingOverallSignalDTO?
@@ -925,6 +929,7 @@ struct CompanyStreamItem: Identifiable, Hashable, Sendable {
     let sourceLabel: String
     let edgarUrl: String?
     var expectsLongReport: Bool = false
+    var publicationId: String? = nil
     var overallSignal: FilingOverallSignalDTO? = nil
     var highlights: [FilingHighlightDTO] = []
     var fallbackHeadline: String? = nil
@@ -1294,14 +1299,44 @@ struct MacroStageTabDTO: Decodable, Identifiable, Sendable {
     let blocks: [MacroStageBlockDTO]
 }
 
+struct MacroStageSignalDTO: Decodable, Identifiable, Sendable {
+    var id: String { signalId }
+    let signalId: String
+    let category: String
+    let severity: String
+    let titleZh: String
+    let summaryZh: String
+    let active: Bool
+}
+
+struct MacroStageSeriesSummaryDTO: Decodable, Identifiable, Sendable {
+    var id: String { seriesId }
+    let seriesId: String
+    let titleZh: String
+    let unit: String
+    let sourceName: String
+    let latestDate: String?
+    let latestValue: Double?
+    let deltaAbs: Double?
+    let status: String
+    let enabled: Bool
+}
+
+struct MacroStageSnapshotSummaryDTO: Decodable, Sendable {
+    let snapshotId: String?
+    let asOf: String?
+    let regime: String?
+    let regimeConfidence: Double?
+    let summaryZh: String?
+    let liquidityRegime: String?
+}
+
 struct MacroStageResponseDTO: Decodable, Sendable {
-    let mode: String
-    let asOf: String
-    let regime: MacroStageRegimeDTO
-    let liquidityRegime: MacroStageLiquidityRegimeDTO?
-    let materialAnchorHash: String?
-    let keyMetrics: [MacroStageMetricCardDTO]
-    let tabs: [MacroStageTabDTO]
+    let schemaVersion: String?
+    let latestSnapshot: MacroStageSnapshotSummaryDTO?
+    let series: [MacroStageSeriesSummaryDTO]?
+    let signals: [MacroStageSignalDTO]?
+    let notableSignals: [MacroStageSignalDTO]?
 }
 
 struct MacroSeriesRowDTO: Decodable, Sendable {

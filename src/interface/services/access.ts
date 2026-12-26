@@ -1,56 +1,49 @@
-import { readFiscalFocus, type PublicSecFiling } from "../../agents/company/earnings/index.ts";
-import { normalizeTicker } from "../../foundation/financials/runtime/policy.ts";
-import { localize, type TranslatedResource } from "../../foundation/publishing/translation-runtime.ts";
-import type { Locale } from "../../lib/locale.ts";
-import { readTranslationTable } from "../../pipeline/translation/translate.ts";
+import { readFiscalFocus, type PublicSecFiling } from "../../foundation/sec-filings/index.ts";
+import { TICKER_PATTERN } from "../../foundation/financials/runtime/policy.ts";
 import { AnalysisRequestError } from "../../lib/errors.ts";
+import type { IssuerCalendar } from "../../lib/fiscal-label.ts";
+import type { Locale } from "../../lib/locale.ts";
 
-export function requireTicker(rawTicker: string): string {
-  const ticker = normalizeTicker(rawTicker);
-  if (!ticker) throw new AnalysisRequestError("INVALID_TICKER", "Invalid company ticker.");
+export function requireTicker(raw: string): string {
+  const ticker = raw.trim().toUpperCase();
+  if (!TICKER_PATTERN.test(ticker)) {
+    throw new AnalysisRequestError("INVALID_TICKER", "Invalid ticker");
+  }
   return ticker;
 }
 
-export async function translateResource<T>(
-  database: D1Database,
-  locale: Locale | null,
-  resource: TranslatedResource,
+export async function readIssuerCalendar(
+  db: D1Database,
   ticker: string,
-  value: T,
-  scope = "",
-): Promise<T> {
-  if (!locale || !value) return value;
-  const table = await readTranslationTable(database, locale, resource, ticker.trim().toUpperCase(), scope);
-  return localize(resource, value, table);
-}
-
-export async function readIssuerCalendar(database: D1Database, ticker: string, options: { includeNames?: boolean } = {}) {
-  return (await readFiscalFocus(database, ticker, options)).issuers.get(ticker.trim().toUpperCase()) ?? {
+  options: { includeNames?: boolean } = {},
+): Promise<IssuerCalendar> {
+  const map = await readFiscalFocus(db, ticker, options).catch(() => null);
+  return map?.issuers.get(ticker.trim().toUpperCase()) ?? {
     fiscalYearEndMonth: null,
     name: null,
     annualForm: null,
   };
 }
 
-/** A filing as the reports feature's display switch leaves it for readers: the filing itself, none of the model's writing. */
+/** Translation system removed; returns value as-is. */
+export async function translateResource<T>(
+  _db: D1Database,
+  _locale: Locale | null,
+  _kind: string,
+  _ticker: string,
+  value: T,
+): Promise<T> {
+  return value;
+}
+
 export function withoutSummary(filing: PublicSecFiling): PublicSecFiling {
   return {
-    accessionNumber: filing.accessionNumber,
-    ticker: filing.ticker,
-    companyName: filing.companyName,
-    form: filing.form,
-    filingDate: filing.filingDate,
-    reportDate: filing.reportDate,
-    description: filing.description,
-    edgarUrl: filing.edgarUrl,
-    documentUrl: filing.documentUrl,
-    provenance: filing.provenance,
+    ...filing,
     summary: null,
+    publicationId: null,
+    publicationTitle: null,
+    publicationSummary: null,
+    publishedAt: null,
     analysisStatus: "not_collected",
-    reportVersion: null,
-    periodId: null,
-    analysisSchemaVersion: null,
-    contentRevision: null,
-    analysisRun: { state: "none", updatedAt: null, errorCode: null },
   };
 }

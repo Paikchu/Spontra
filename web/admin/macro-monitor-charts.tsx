@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
-import type { MacroYieldCurvePoint } from "@/src/agents/market/macro/contract";
+import type { MacroYieldCurvePoint } from "@/src/foundation/macro/contract";
 import { ChartContainer, ChartTooltip } from "@/web/shared/ui/chart";
 
 const FREQUENCY_LABEL_ZH: Record<string, string> = {

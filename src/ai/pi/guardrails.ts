@@ -160,7 +160,7 @@ export function evaluateBeforeTool(
     state.stats.blockedDuplicates += 1;
     return {
       block:
-        "System Warning [action-dedup]: Duplicate call blocked (identical arguments repeated with no workspace change). Change parameters, inspect a different file, or proceed with available data.",
+        "系统提示 [重复调用拦截]：检测到连续使用相同参数重复调用工具且工作区无新变化。请调整查询参数、读取其他资料，或基于现有信息推进研究与写作。",
     };
   }
 
@@ -214,14 +214,14 @@ export function evaluateAfterTool(
     state.stats.stopReason = "consecutive_errors";
     return {
       tripCircuit: true,
-      appendWarning: `\n\n[System Circuit Breaker: ${state.consecutiveErrors} consecutive tool/exec failures reached. Stopping run to prevent unproductive retries.]`,
+      appendWarning: `\n\n[系统熔断：连续 ${state.consecutiveErrors} 次工具调用失败，已终止继续重试。]`,
     };
   }
 
   if (state.consecutiveErrors >= config.consecutiveErrorWarn) {
     state.stats.errorCircuitWarnings += 1;
     return {
-      appendWarning: `\n\n[System Circuit Breaker: ${state.consecutiveErrors} consecutive tool/exec failures. Stop repeating the failing approach — inspect the exact file/schema once, simplify your code, or conclude cleanly by writing your verified deliverables (or explicit insufficient-data gaps) as specified in /workspace/CONTRACT.md.]`,
+      appendWarning: `\n\n[系统提示：已连续 ${state.consecutiveErrors} 次工具调用失败。请停止重复失败的操作，检查参数或直接基于已掌握的资料收束并撰写中文报告（明确说明数据局限）。]`,
     };
   }
 
@@ -274,7 +274,7 @@ export function evaluateTurnProgress(
   if (state.zeroDeltaTurns >= config.stagnationWarnTurns) {
     state.stats.stagnationWarnings += 1;
     return {
-      steerMessage: `System Warning [stagnation]: No new workspace files or outputs detected across the last ${state.zeroDeltaTurns} turns. Stop exploratory probes and write your final deliverables (or conclude honestly with explicit insufficient-data gaps per /workspace/CONTRACT.md).`,
+      steerMessage: `系统提示 [进度停滞]：已连续 ${state.zeroDeltaTurns} 轮未产生新研究资料或输出变化。请停止发散性试探，直接整理已核实发现并撰写 /workspace/out/report.md（对尚无证据的问题请坦诚说明局限）。`,
     };
   }
 

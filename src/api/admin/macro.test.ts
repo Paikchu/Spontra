@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { MACRO_SERIES_CATALOG, type MacroAdminSeriesPointsResponse } from "../../agents/market/macro/index.ts";
+import { MACRO_SERIES_CATALOG, type MacroAdminSeriesPointsResponse } from "../../foundation/macro/index.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 import { createAdminSession } from "./auth.ts";
 import { handleAdminGatewayRequest } from "./gateway.ts";
