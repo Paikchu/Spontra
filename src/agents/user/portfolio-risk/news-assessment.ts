@@ -77,7 +77,7 @@ export async function assessNews(
   const output = await callWorkerSecModel(env, fetcher, "portfolio-news-assessment", instructions, input,
     undefined, 25_000, { kind: "portfolio-news", runId, maxTokens: 2000, reasoning: "off" });
   const parsed = analysisSchema.safeParse(output);
-  if (!parsed.success || parsed.data.verdict === "unverified" || !parsed.data.evidence.length) return unresolved(lead);
+  if (!parsed.success || !parsed.data.evidence.length) return unresolved(lead);
   const { title, summary, impact, watchFor, evidence, materialChange, verdict } = parsed.data;
   const sources: PortfolioNewsEvidence[] = [];
   for (const citation of evidence) {
@@ -87,6 +87,11 @@ export async function assessNews(
     sources.push({ kind: doc.kind, title: doc.title, url: doc.url, publishedAt: doc.publishedAt, quote });
   }
   const { ticker, sourceUrl, publishedAt, eventKey } = lead;
+  if (verdict === "unverified") {
+    const quiet = unresolved(lead);
+    quiet.research = { ...quiet.research, sources, watchFor };
+    return quiet;
+  }
   const result: PortfolioNewsItem = {
     ticker, sourceUrl, publishedAt, eventKey, severity: "watch", title, summary, impact,
     research: { verdict: materialChange ? verdict : "unchanged", watchFor, sources },

@@ -18,14 +18,30 @@ const INSTRUCTIONS = `本轮只从财经报道中提取需要回查原始披露�
 仅输出 {"leads":[{"id":0,"ticker":"该篇 tickers 中的代码","terms":["product","approval","regulatory"],"topic":"新产品审批进展"}]}。列出全部值得核实的独立事件，按重要性排序。没有则返回空数组。
 terms 必须是标题或摘要中实际出现的 2–6 个不同英文关键词或短语，优先产品、客户、事件名称，不含网址、指令或停用词。topic 只写中性的中文核查主题，不复述未经证实的结论和数字。`;
 
-const response = z.object({
-  leads: z.array(z.object({
-    id: z.number().int().nonnegative(),
-    ticker: z.string().trim().toUpperCase(),
-    terms: z.array(z.string().trim().regex(/^[a-z0-9][a-z0-9 -]{1,39}$/i)).min(2).max(6),
-    topic: z.string().trim().min(2).max(42),
-  }).strict()).max(32),
+const response = z.object({ leads: z.array(z.unknown()).max(64) }).strict();
+const leadSchema = z.object({
+  id: z.number().int().nonnegative(),
+  ticker: z.string().trim().toUpperCase(),
+  terms: z.array(z.string().trim().max(96)).max(12),
+  topic: z.string().trim().min(2).max(80),
 }).strict();
+
+function groundedTerms(terms: string[], article: string): string[] {
+  const normalize = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const words = normalize(article);
+  const selected = new Set(terms.map(normalize).filter(term =>
+    term.length >= 2 && term.length <= 40 && (` ${words} `).includes(` ${term} `)));
+  if (selected.size < 2) {
+    // Recover only from the source's own words, never model-supplied URLs or synonyms.
+    for (const word of words.split(" ")) {
+      if (word.length >= 4 && word.length <= 40 && !/^(?:that|this|from|will|have|with|stock|shares|about|more|after|over|into|news)$/.test(word)) {
+        selected.add(word);
+      }
+      if (selected.size >= 4) break;
+    }
+  }
+  return [...selected].slice(0, 6);
+}
 
 export type NewsResearch = { filings: typeof newsFilings; official: typeof newsOfficial };
 const primary: NewsResearch = { filings: newsFilings, official: newsOfficial };
@@ -68,19 +84,33 @@ export async function reviewNews(
   };
   const payload = await callWorkerSecModel(env, fetcher, "portfolio-news", INSTRUCTIONS, input,
     undefined, 35_000, { kind: "portfolio-news", runId, maxTokens: 3600, reasoning: "off" });
-  const { leads } = response.parse(payload);
+  const raw = response.parse(payload).leads;
+  const leads: z.infer<typeof leadSchema>[] = [];
   const chosen = new Set<number>();
-  for (const lead of leads) {
+  let invalid = 0;
+  let unidentified = false;
+  for (const entry of raw) {
+    const parsed = leadSchema.safeParse(entry);
+    if (!parsed.success || !input.articles[parsed.data.id]) {
+      invalid++;
+      unidentified = true;
+      continue;
+    }
+    const lead = parsed.data;
     const source = input.articles[lead.id];
-    if (!source?.tickers.includes(lead.ticker) || chosen.has(lead.id)) throw new Error("Invalid news reference");
+    if (chosen.has(lead.id)) continue;
+    lead.terms = groundedTerms(lead.terms, source.title + " " + source.summary);
+    if (!source.tickers.includes(lead.ticker) || lead.terms.length < 2) {
+      invalid++;
+      chosen.add(lead.id);
+      continue;
+    }
     chosen.add(lead.id);
-    const article = (source.title + " " + source.summary).toLowerCase().replace(/[^a-z0-9]+/g, " ");
-    lead.terms = [...new Set(lead.terms.map(term => term.toLowerCase().replace(/[- ]+/g, " ").trim()))]
-      .filter(term => (` ${article} `).includes(` ${term} `));
-    if (lead.terms.length < 2) throw new Error("Invalid news keywords");
+    leads.push(lead);
   }
+  if (invalid) console.warn(JSON.stringify({ event: "portfolio-news-invalid-leads", runId, invalid, valid: leads.length }));
   const reviewed: ReviewedSource[] = batch.flatMap(({ sourceKey, headlineKey }, id) =>
-    chosen.has(id) ? [] : [{ sourceKey, headlineKey, alert: null }]);
+    unidentified || chosen.has(id) ? [] : [{ sourceKey, headlineKey, alert: null }]);
   // Only the top two consume research calls. Other leads keep their eligibility on the next scan.
   const checks = await Promise.allSettled(leads.slice(0, 2).map(async ({ id, ticker, terms, topic }) => {
     if (!await active()) throw new Error("News check cancelled");
@@ -101,7 +131,7 @@ export async function reviewNews(
     if (incomplete && alert.research.verdict === "unverified") throw new Error("Incomplete primary research");
     return { sourceKey: source.sourceKey, headlineKey: source.headlineKey, alert };
   }));
-  let failures = 0;
+  let failures = invalid;
   for (const result of checks) {
     if (result.status === "fulfilled") reviewed.push(result.value);
     else failures++;

@@ -153,10 +153,11 @@ export async function runPortfolioNews(env: AnalysisEnv, options: RunOptions = {
           reviewFailed = true;
           warnings.push(`${result.failures} 条线索未完成原文核查，将重试。`);
         }
-      } catch {
+      } catch (error) {
         reviewFailed = true;
-        warnings.push("新闻筛选未完成，请检查分析模型配置。未完成的内容将重试。");
-        break;
+        console.warn(JSON.stringify({ event: "portfolio-news-batch-failed", runId: run.runId, offset, reason: error instanceof Error ? error.name : "unknown" }));
+        warnings.push("一批新闻未能完成筛选，已保留供下次重试。");
+        continue;
       }
       failure = "新闻保存失败，稍后重试。";
       if (reviewed.length && !await run.save(reviewed)) return;
@@ -192,7 +193,7 @@ export async function runPortfolioNews(env: AnalysisEnv, options: RunOptions = {
         if (failed) warnings.push(failure);
       }
     }
-    const state = !checkedCount || (reviewFailed && !added) ? "error" : warnings.length ? "partial" : "ok";
+    const state = !checkedCount || (reviewFailed && !added && !quiet) ? "error" : warnings.length ? "partial" : "ok";
     const summary = (added ? `核实 ${added} 条重要变化。` : state === "ok" ? "本次未核实到新的重要变化。" : "")
       + (quiet ? `${quiet} 条线索证据不足或没有实质变化，仅保留核查记录。` : "");
     return finish(state, summary + warnings.join("") + notes.join(""));

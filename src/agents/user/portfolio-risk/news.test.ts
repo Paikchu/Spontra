@@ -387,3 +387,32 @@ test("disabled brokers are isolated, only separately verified symbols work for 2
   assert.deepEqual(queries.splice(0), ["BETA", "FIRST"]);
   assert.equal(db.prepare("SELECT count(*) AS n FROM portfolio_news_symbols").get()?.n, 0);
 });
+
+test("screening isolates malformed records and normalizes terms without discarding valid leads", async t => {
+  const { env, mock, run, sent, status, inputs } = await fixture(t);
+  await configurePortfolioNews(env, true);
+  mock.feed = ticker => new Response(`<rss><channel>${article(ticker, "Confirmed " + ticker)}</channel></rss>`);
+  mock.reports = [
+    { ...alert, id: 1, ticker: "BETA", sourceUrl: "https://untrusted.example.org" },
+    { ...alert, terms: ["Co.’s", "invented synonym", "https://foreign.example.org"] }, alert,
+  ];
+  assert.equal((await run())?.state, "partial");
+  assert.deepEqual(sent, ["ALPHA"]);
+  assert.equal((await status()).items.length, 1);
+  mock.reports = [{ ...alert, ticker: "BETA" }];
+  await run(now + HOUR / 2);
+  assert.deepEqual(sent, ["ALPHA", "BETA"]);
+  assert.equal(JSON.parse(inputs[1]).articles.length, 1);
+});
+
+test("unconfirmed news can retain a verified background passage without sending a notification", async t => {
+  const { env, mock, run, sent, status } = await fixture(t);
+  await configurePortfolioNews(env, true);
+  mock.assessment = { ...assessment, verdict: "unverified", materialChange: false };
+  await run();
+  const [item] = (await status()).items;
+  assert.equal(item.research.verdict, "unverified");
+  assert.equal(item.research.sources[0].quote, quote);
+  assert.doesNotMatch(item.summary, /已批准/);
+  assert.deepEqual(sent, []);
+});
