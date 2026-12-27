@@ -105,39 +105,68 @@ export function ResearchSkillsAdmin({
     : ["low", "medium", "high"];
 
   if (loading && !draft) {
-    return <p className="py-8 text-sm text-muted-foreground" role="status">正在加载 Skills 配置…</p>;
+    return (
+      <div className="grid min-w-0 gap-6 lg:grid-cols-[15.5rem_minmax(0,1fr)]" role="status" aria-label="正在加载 Skills 配置">
+        <div className="ra-list-pane divide-y divide-border">
+          {Array.from({ length: 4 }, (_, idx) => (
+            <div key={idx} className="space-y-1.5 p-3.5">
+              <span className="ra-skeleton-block h-3.5 w-24" />
+              <span className="ra-skeleton-block h-3 w-32" />
+            </div>
+          ))}
+        </div>
+        <div className="ra-surface space-y-4 p-6">
+          <span className="ra-skeleton-block h-5 w-44" />
+          <span className="ra-skeleton-block h-9 w-full" />
+          <span className="ra-skeleton-block h-40 w-full" />
+        </div>
+      </div>
+    );
   }
 
   return (
-    <div className="grid min-w-0 gap-6 lg:grid-cols-[15rem_minmax(0,1fr)]">
-      <aside className="flex flex-col gap-2">
-        <div className="text-xs font-semibold text-muted-foreground">已接入 Skills</div>
+    <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[15.5rem_minmax(0,1fr)] lg:gap-6">
+      <nav className="ra-segmented -mx-4 px-4 lg:hidden" aria-label="选择研究 Skill">
         {skills.map((s) => (
           <button
             key={s.skillId}
             type="button"
-            className={`flex flex-col items-start rounded-md border px-3 py-2.5 text-left transition ${
-              draft?.skillId === s.skillId
-                ? "border-primary bg-primary/5 text-foreground"
-                : "border-border bg-background text-muted-foreground hover:bg-muted/40"
-            }`}
+            aria-pressed={draft?.skillId === s.skillId}
             onClick={() => selectSkill(s.skillId)}
           >
-            <span className="text-sm font-medium text-foreground">{s.displayName}</span>
-            <span className="font-mono text-xs text-muted-foreground">{s.skillId} · v{s.version}</span>
+            {s.displayName}
+            <small>v{s.version}</small>
           </button>
         ))}
-        <p className="mt-2 text-xs leading-5 text-muted-foreground">
-          保存后生成新版本。已在运行的任务继续使用创建时的版本配置。工具权限上限由代码限定。
+      </nav>
+
+      <aside className="hidden flex-col gap-3 lg:sticky lg:top-[70px] lg:flex">
+        <div className="text-xs font-medium text-muted-foreground">已接入 Skills</div>
+        <div className="ra-list-pane">
+          {skills.map((s) => (
+            <button
+              key={s.skillId}
+              type="button"
+              className="ra-list-item"
+              data-selected={draft?.skillId === s.skillId}
+              onClick={() => selectSkill(s.skillId)}
+            >
+              <span className="text-[13px] font-semibold text-foreground">{s.displayName}</span>
+              <span className="font-mono text-xs text-muted-foreground">{s.skillId} · v{s.version}</span>
+            </button>
+          ))}
+        </div>
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          保存后生成新版本。已在运行的任务继续使用创建时的版本配置，工具权限上限由代码限定。
         </p>
       </aside>
 
       {draft && (
-        <section className="flex min-w-0 flex-col gap-5 rounded-lg border border-border bg-card p-5">
-          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
-            <div>
+        <section className="ra-surface ra-surface-mobile-bleed flex min-w-0 flex-col gap-5 p-4 sm:gap-6 sm:p-6">
+          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
+            <div className="space-y-1">
               <h2 className="text-base font-semibold text-foreground">{draft.displayName}</h2>
-              <p className="text-xs text-muted-foreground">
+              <p className="text-xs text-muted-foreground tabular-nums">
                 当前版本 v{draft.version} · 更新人 {draft.updatedBy} · {fmtDateTime(draft.createdAt)}
               </p>
             </div>
@@ -153,14 +182,14 @@ export function ResearchSkillsAdmin({
             </div>
           </header>
 
-          {error && <p className="ra-error ra-error-banner" role="alert">{error}</p>}
-          {notice && <p className="ra-notice" role="status">{notice}</p>}
+          {error && <p className="ra-error ra-error-banner mb-0!" role="alert">{error}</p>}
+          {notice && <p className="ra-notice mb-0!" role="status">{notice}</p>}
 
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             <label className="flex flex-col gap-1.5 text-xs">
               <span className="font-medium text-muted-foreground">使用模型（供应商 / 模型）</span>
               <select
-                className="h-9 rounded-md border border-input bg-background px-2 text-sm text-foreground"
+                className="ra-select w-full"
                 value={`${draft.providerId ?? ""}::${draft.modelId}`}
                 onChange={(e) => {
                   const [providerId, modelId] = e.target.value.split("::");
@@ -181,7 +210,7 @@ export function ResearchSkillsAdmin({
             <label className="flex flex-col gap-1.5 text-xs">
               <span className="font-medium text-muted-foreground">推理强度</span>
               <select
-                className="h-9 rounded-md border border-input bg-background px-2 text-sm text-foreground"
+                className="ra-select w-full"
                 value={draft.reasoningEffort}
                 onChange={(e) => setDraft({ ...draft, reasoningEffort: e.target.value })}
               >
@@ -191,10 +220,10 @@ export function ResearchSkillsAdmin({
               </select>
             </label>
 
-            <div className="flex items-center justify-between rounded-md border border-border px-3 py-2">
-              <div className="flex flex-col">
-                <span className="text-xs font-medium text-foreground">联网搜索与正文阅读</span>
-                <span className="text-[11px] text-muted-foreground">允许检索非 SEC 权威资料</span>
+            <div className="flex items-center justify-between gap-3 rounded-[var(--sp-radius-sm)] bg-muted/40 px-3.5 py-2">
+              <div className="flex flex-col gap-0.5">
+                <span className="text-[13px] font-medium text-foreground">联网搜索与正文阅读</span>
+                <span className="text-xs text-muted-foreground">允许检索非 SEC 权威资料</span>
               </div>
               <Switch
                 checked={draft.webSearchEnabled}
@@ -249,32 +278,34 @@ export function ResearchSkillsAdmin({
             </label>
           </div>
 
-          <label className="flex flex-col gap-1.5 text-xs">
-            <span className="font-medium text-muted-foreground">
-              默认研究目标模板（支持占位符 {"{{ticker}} {{companyName}}"}{draft.skillId === "earnings" && " {{form}} {{periodEnd}}"}）
-            </span>
-            {draft.skillId === "valuation" && <span className="text-muted-foreground">独立预测默认不联网。修改研究指令不会取消结构化输入、程序复算和独立审查。</span>}
-            {draft.skillId === "expectations" && <span className="text-muted-foreground">市场预期仅由管理员按股票代码手动发起。</span>}
-            <Textarea
-              rows={3}
-              value={draft.defaultObjective}
-              onChange={(e) => setDraft({ ...draft, defaultObjective: e.target.value })}
-            />
-          </label>
+          <div className="flex flex-col gap-4 border-t border-border pt-5">
+            <label className="flex flex-col gap-1.5 text-xs">
+              <span className="font-medium text-muted-foreground">
+                默认研究目标模板（支持占位符 {"{{ticker}} {{companyName}}"}{draft.skillId === "earnings" && " {{form}} {{periodEnd}}"}）
+              </span>
+              {draft.skillId === "valuation" && <span className="text-muted-foreground">独立预测默认不联网。修改研究指令不会取消结构化输入、程序复算和独立审查。</span>}
+              {draft.skillId === "expectations" && <span className="text-muted-foreground">市场预期仅由管理员按股票代码手动发起。</span>}
+              <Textarea
+                rows={3}
+                value={draft.defaultObjective}
+                onChange={(e) => setDraft({ ...draft, defaultObjective: e.target.value })}
+              />
+            </label>
 
-          <label className="flex flex-col gap-1.5 text-xs">
-            <span className="font-medium text-muted-foreground">中文研究指令（SKILL.md）</span>
-            <Textarea
-              rows={16}
-              className="font-mono text-xs leading-6"
-              value={draft.instructionsMd}
-              onChange={(e) => setDraft({ ...draft, instructionsMd: e.target.value })}
-            />
-            <span className="text-muted-foreground">
-              修改指令不会改变工具权限。联网工具受联网开关和搜索额度控制。
-              {draft.skillId === "business" && "自定义业务指令仍会核对引文并进行独立反方审查。只有内置报告模板会生成估值假设文件。"}
-            </span>
-          </label>
+            <label className="flex flex-col gap-1.5 text-xs">
+              <span className="font-medium text-muted-foreground">中文研究指令（SKILL.md）</span>
+              <Textarea
+                rows={16}
+                className="font-mono text-xs leading-6"
+                value={draft.instructionsMd}
+                onChange={(e) => setDraft({ ...draft, instructionsMd: e.target.value })}
+              />
+              <span className="text-muted-foreground">
+                修改指令不会改变工具权限。联网工具受联网开关和搜索额度控制。
+                {draft.skillId === "business" && "自定义业务指令仍会核对引文并进行独立反方审查。只有内置报告模板会生成估值假设文件。"}
+              </span>
+            </label>
+          </div>
         </section>
       )}
     </div>

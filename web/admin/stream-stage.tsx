@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Play, Refresh } from "reicon-react";
+import { ArrowLeft2, ArrowRight2, Play, Refresh } from "reicon-react";
 import type { ResearchPublicationDetail, ResearchRunRecord } from "@/src/agents/research/contract";
 import type { PublicSecFiling } from "@/src/foundation/sec-filings/filings-contract";
 import { Button } from "@/web/shared/ui/button";
@@ -24,6 +24,7 @@ export function AppStream({
   const [loading, setLoading] = useState(true);
   const [loadingPub, setLoadingPub] = useState(false);
   const [running, setRunning] = useState(false);
+  const [mobilePane, setMobilePane] = useState<"list" | "detail">("detail");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -95,10 +96,12 @@ export function AppStream({
     }
   }
 
+  const showMobileDetail = mobilePane === "detail" && Boolean(selectedFiling);
+
   return (
-    <div className="flex min-w-0 flex-col gap-4">
+    <div className="flex min-w-0 flex-col gap-3.5 sm:gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-muted-foreground">SEC 申报列表与 v2 中文 Markdown 财报分析报告。</p>
+        <p className="text-[13px] text-muted-foreground">SEC 定期与重大申报列表及中文财报解读。</p>
         <Button type="button" size="sm" variant="outline" onClick={() => void loadFilings()}>
           <Refresh size={14} aria-hidden="true" />
           刷新
@@ -107,38 +110,74 @@ export function AppStream({
       {error && <p className="ra-error ra-error-banner" role="alert">{error}</p>}
       {notice && <p className="ra-notice" role="status">{notice}</p>}
 
-      <div className="grid min-w-0 gap-5 xl:grid-cols-[20rem_minmax(0,1fr)]">
-        <aside className="flex max-h-[calc(100vh-14rem)] flex-col gap-2 overflow-y-auto pr-1">
+      {showMobileDetail && selectedFiling && (
+        <div className="ra-mobile-back-bar">
+          <button
+            type="button"
+            className="ra-mobile-back-btn"
+            onClick={() => setMobilePane("list")}
+          >
+            <ArrowLeft2 size={16} strokeWidth={1.7} aria-hidden="true" />
+            <span>全部申报 ({filings.length})</span>
+          </button>
+          <span className="ra-mobile-back-meta tabular-nums">
+            {selectedFiling.form} · {selectedFiling.filingDate}
+          </span>
+        </div>
+      )}
+
+      <div className="grid min-w-0 items-start gap-5 lg:grid-cols-[19rem_minmax(0,1fr)] xl:grid-cols-[20rem_minmax(0,1fr)]">
+        <aside
+          className={`ra-list-pane lg:sticky lg:top-[70px] lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto ${showMobileDetail ? "hidden lg:flex" : "flex"}`}
+          data-mobile-hidden={showMobileDetail ? "true" : undefined}
+        >
           {loading && !filings.length ? (
-            <p className="py-6 text-center text-xs text-muted-foreground">正在加载 SEC 申报…</p>
+            <div className="divide-y divide-border" role="status" aria-label="正在加载 SEC 申报">
+              {Array.from({ length: 5 }, (_, idx) => (
+                <div key={idx} className="space-y-2 p-3.5">
+                  <span className="ra-skeleton-block h-3.5 w-20" />
+                  <span className="ra-skeleton-block h-3 w-48" />
+                </div>
+              ))}
+            </div>
           ) : !filings.length ? (
-            <p className="py-6 text-center text-xs text-muted-foreground">暂无 SEC 申报记录</p>
+            <p className="py-10 text-center text-[13px] text-muted-foreground">暂无 SEC 申报记录</p>
           ) : filings.map((f) => (
             <button
               key={f.accessionNumber}
               type="button"
-              className={`flex flex-col items-start gap-1 rounded-md border px-3 py-2.5 text-left transition ${
-                selectedAccession === f.accessionNumber ? "border-primary bg-primary/5" : "border-border bg-card hover:bg-muted/40"
-              }`}
-              onClick={() => setSelectedAccession(f.accessionNumber)}
+              className="ra-list-item"
+              data-selected={selectedAccession === f.accessionNumber}
+              onClick={() => {
+                setSelectedAccession(f.accessionNumber);
+                setMobilePane("detail");
+                if (window.innerWidth < 1024) window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
             >
               <div className="flex w-full items-center justify-between gap-2">
-                <span className="font-mono text-xs font-semibold text-foreground">{f.form}</span>
-                <span className={`ra-badge ${f.publicationId ? "" : "opacity-60"}`} data-status={f.publicationId ? "reviewed" : ""}>
-                  {f.publicationId ? `已分析 ${f.reportVersion ?? ""}` : "未分析"}
+                <span className="text-[13px] font-semibold text-foreground">{f.form}</span>
+                <span className="flex items-center gap-1.5">
+                  <span className={`ra-badge ${f.publicationId ? "" : "opacity-65"}`} data-status={f.publicationId ? "reviewed" : ""}>
+                    {f.publicationId ? `已分析 ${f.reportVersion ?? ""}` : "未分析"}
+                  </span>
+                  <ArrowRight2 size={14} className="text-muted-foreground lg:hidden" aria-hidden="true" />
                 </span>
               </div>
-              <div className="line-clamp-2 text-xs text-foreground">{f.publicationTitle || f.description || f.form}</div>
-              <div className="text-[11px] text-muted-foreground">披露 {f.filingDate} · 报告期 {f.reportDate || "--"}</div>
+              <div className="line-clamp-2 text-[13px] leading-snug text-foreground/90">{f.publicationTitle || f.description || f.form}</div>
+              <div className="text-xs text-muted-foreground tabular-nums">披露 {f.filingDate} · 报告期 {f.reportDate || "--"}</div>
             </button>
           ))}
         </aside>
 
-        <section className="min-w-0 rounded-lg border border-border bg-card p-6">
+        <section className={`ra-surface ra-surface-mobile-bleed min-w-0 p-4 sm:p-6 ${showMobileDetail ? "block" : "hidden lg:block"}`}>
           {!selectedFiling ? (
-            <p className="py-12 text-center text-sm text-muted-foreground">请选择左侧申报查看详情</p>
+            <p className="py-14 text-center text-[13px] text-muted-foreground">请选择左侧申报查看详情</p>
           ) : loadingPub ? (
-            <p className="py-12 text-center text-sm text-muted-foreground">正在加载报告正文…</p>
+            <div className="space-y-3 py-4" role="status" aria-label="正在加载报告正文">
+              <span className="ra-skeleton-block h-5 w-60" />
+              <span className="ra-skeleton-block h-3.5 w-full max-w-xl" />
+              <span className="ra-skeleton-block h-3.5 w-4/5 max-w-lg" />
+            </div>
           ) : publication ? (
             <div className="flex flex-col gap-4">
               <div className="flex justify-end">
@@ -154,28 +193,25 @@ export function AppStream({
               />
             </div>
           ) : (
-            <div className="flex flex-col items-center justify-center gap-3 py-16 text-center">
+            <div className="flex flex-col items-center justify-center gap-3.5 py-16 text-center">
               <h3 className="text-base font-semibold">{selectedFiling.form} · {selectedFiling.accessionNumber}</h3>
-              <p className="max-w-md text-sm text-muted-foreground">
-                该申报尚未生成 v2 中文 Markdown 财报分析报告。披露日 {selectedFiling.filingDate}（报告期 {selectedFiling.reportDate || "--"}）。
+              <p className="max-w-md text-[13px] leading-relaxed text-muted-foreground">
+                该申报尚未生成中文财报分析报告。披露日 {selectedFiling.filingDate}（报告期 {selectedFiling.reportDate || "--"}）。
               </p>
-              <div className="flex flex-wrap items-center justify-center gap-2">
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                 <Button type="button" size="sm" disabled={running} onClick={() => void handleRerun(selectedFiling.accessionNumber)}>
                   <Play size={14} aria-hidden="true" />
                   {running ? "启动中…" : "立即运行财报分析"}
                 </Button>
                 {selectedFiling.edgarUrl && /^https:\/\//i.test(selectedFiling.edgarUrl) && (
-                  <a
-                    href={selectedFiling.edgarUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="rounded-md border border-border px-3 py-1.5 text-xs text-foreground hover:bg-muted"
-                  >
-                    查看 SEC 原文
-                  </a>
+                  <Button type="button" size="sm" variant="outline" asChild>
+                    <a href={selectedFiling.edgarUrl} target="_blank" rel="noopener noreferrer">
+                      查看 SEC 原文
+                    </a>
+                  </Button>
                 )}
               </div>
-              <p className="text-[11px] text-muted-foreground">最后检查：{fmtDateTime(selectedFiling.analysisRun?.updatedAt)}</p>
+              <p className="text-xs text-muted-foreground tabular-nums">最后检查：{fmtDateTime(selectedFiling.analysisRun?.updatedAt)}</p>
             </div>
           )}
         </section>

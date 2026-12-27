@@ -1,13 +1,17 @@
 import { Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from "react";
+import { CompanyLogo } from "@/web/shared/company-logo";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/web/shared/ui/command";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/web/shared/ui/dialog";
 import { SidebarInset, SidebarProvider } from "@/web/shared/ui/sidebar";
 import { Tabs, TabsList, TabsTrigger } from "@/web/shared/ui/tabs";
 import type { AiModelsTab } from "./ai-models";
-import { AppSidebar } from "./app-sidebar";
+import { AppSidebar, COMPANY_ITEMS } from "./app-sidebar";
 import { AdminPageHeader } from "./admin-header";
 import { AdminPageLoading } from "./admin-loading";
 import { AdminDisclosure, CompanyEmptyPicker } from "./admin-disclosure";
 import { AdminInbox, useInbox } from "./admin-messages";
 import { addressTicker } from "./address-ticker";
+import { useCompanySearch } from "./admin-utils";
 import { readPreference, savePreference, THEME_KEY } from "./preferences";
 
 const ResearchRunsAdmin = lazy(() => import("./research-runs").then((m) => ({ default: m.ResearchRunsAdmin })));
@@ -40,13 +44,13 @@ export type Section =
   | "models"
   | "messages";
 
-type Page = { path: string; title: string; global?: true };
+type Page = { path: string; title: string; navTitle?: string; global?: true };
 const PAGES: Record<Section, Page> = {
   "research-runs": { path: "/admin/research/runs", title: "研究任务", global: true },
   "research-reports": { path: "/admin/research/reports", title: "研究报告", global: true },
   "research-skills": { path: "/admin/research/skills", title: "Skills 管理", global: true },
   macro: { path: "/admin/macro", title: "宏观数据", global: true },
-  industry: { path: "/admin/industry", title: "行业研究（暂未开放）", global: true },
+  industry: { path: "/admin/industry", title: "行业研究", global: true },
   portfolio: { path: "/admin/portfolio", title: "持仓风控", global: true },
   stream: { path: "/admin/stream", title: "财报与动态" },
   business: { path: "/admin/business", title: "公司业务" },
@@ -57,6 +61,17 @@ const PAGES: Record<Section, Page> = {
   models: { path: "/admin/models", title: "模型配置", global: true },
   messages: { path: "/admin/messages", title: "消息与运维", global: true },
 };
+
+const QUICK_ROUTES: Section[] = [
+  "research-runs",
+  "research-reports",
+  "research-skills",
+  "macro",
+  "portfolio",
+  "directory",
+  "models",
+  "messages",
+];
 
 const SIDEBAR_KEY = "businessview-admin-sidebar";
 const RECENT_TICKERS_KEY = "businessview-admin-recent-tickers";
@@ -103,6 +118,93 @@ function fromLocation() {
   return { section, ticker, search };
 }
 
+function QuickSwitcherDialog({
+  open,
+  onOpenChange,
+  recentTickers,
+  onSelectTicker,
+  onSelectSection,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  recentTickers: string[];
+  onSelectTicker: (ticker: string) => void;
+  onSelectSection: (section: Section) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const current = useCompanySearch(query, { enabled: open, immediateEmpty: true });
+  const trimmed = query.trim().toLowerCase();
+  const matchedRoutes = QUICK_ROUTES.filter((id) =>
+    !trimmed || PAGES[id].title.toLowerCase().includes(trimmed) || id.includes(trimmed),
+  );
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => { onOpenChange(next); if (!next) setQuery(""); }}>
+      <DialogContent className="overflow-hidden p-0 sm:max-w-lg max-sm:top-3 max-sm:translate-y-0 max-sm:max-h-[calc(100dvh-1.5rem)]" showCloseButton={false}>
+        <DialogHeader className="sr-only">
+          <DialogTitle>快速跳转</DialogTitle>
+          <DialogDescription>搜索公司代码、公司名称或直接前往管理后台页面</DialogDescription>
+        </DialogHeader>
+        <Command shouldFilter={false}>
+          <CommandInput
+            aria-label="搜索公司或功能页面"
+            placeholder="输入股票代码、公司名或页面名称…"
+            value={query}
+            onValueChange={setQuery}
+          />
+          <CommandList>
+            <CommandEmpty>{!current ? "正在检索…" : "未找到匹配公司或页面"}</CommandEmpty>
+            {!trimmed && recentTickers.length > 0 && (
+              <CommandGroup heading="最近查看的公司">
+                {recentTickers.slice(0, 5).map((symbol) => (
+                  <CommandItem
+                    key={`recent:${symbol}`}
+                    value={`recent:${symbol}`}
+                    onSelect={() => { onSelectTicker(symbol); onOpenChange(false); setQuery(""); }}
+                  >
+                    <CompanyLogo symbol={symbol} />
+                    <span className="font-semibold text-foreground">{symbol}</span>
+                    <span className="ml-auto text-xs text-muted-foreground">进入公司研究</span>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            )}
+            {current && current.rows.length > 0 && (
+              <CommandGroup heading={trimmed ? "匹配公司" : "已开启公司"}>
+                {current.rows.slice(0, 8).map((c) => (
+                  <CommandItem
+                    key={`co:${c.ticker}`}
+                    value={`co:${c.ticker}`}
+                    onSelect={() => { onSelectTicker(c.ticker); onOpenChange(false); setQuery(""); }}
+                  >
+                    <CompanyLogo symbol={c.ticker} />
+                    <span className="w-16 shrink-0 font-semibold text-foreground">{c.ticker}</span>
+                    <span className="truncate text-muted-foreground">{c.name}</span>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            )}
+            {matchedRoutes.length > 0 && (
+              <CommandGroup heading="页面导航">
+                {matchedRoutes.map((id) => (
+                  <CommandItem
+                    key={`route:${id}`}
+                    value={`route:${id}`}
+                    onSelect={() => { onSelectSection(id); onOpenChange(false); setQuery(""); }}
+                  >
+                    <span className="font-medium text-foreground">{PAGES[id].title}</span>
+                    <span className="ml-auto font-mono text-xs text-muted-foreground">{PAGES[id].path}</span>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            )}
+          </CommandList>
+        </Command>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function BusinessViewAdmin() {
   const [address, setAddress] = useState(fromLocation);
   const [error, setError] = useState("");
@@ -110,6 +212,7 @@ export function BusinessViewAdmin() {
   const [stageRefresh, setStageRefresh] = useState(0);
   const [recentTickers, setRecentTickers] = useState<string[]>(() => recordRecentTicker(loadRecentTickers(), fromLocation().ticker));
   const [sidebarOpen, setSidebarOpen] = useState(() => readPreference(SIDEBAR_KEY) !== "collapsed");
+  const [quickOpen, setQuickOpen] = useState(false);
   const { section, ticker, search } = address;
   const page = PAGES[section];
   const { inbox, read } = useInbox();
@@ -130,6 +233,17 @@ export function BusinessViewAdmin() {
   }, []);
 
   useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setQuickOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  useEffect(() => {
     document.title = page.global || !ticker ? `${page.title} · Spontra` : `${ticker} · ${page.title} · Spontra`;
   }, [page.global, page.title, ticker]);
 
@@ -145,6 +259,11 @@ export function BusinessViewAdmin() {
     setAddress({ section: next, ticker: symbol, search: query });
     setError("");
     window.scrollTo(0, 0);
+  }
+
+  function selectTicker(symbol: string) {
+    if (page.global) go("stream", symbol);
+    else if (symbol !== ticker) go(section, symbol);
   }
 
   function handleSidebarOpenChange(next: boolean) {
@@ -166,6 +285,7 @@ export function BusinessViewAdmin() {
   const auth = { onUnauthorized, onAuthenticated };
   const params = new URLSearchParams(search);
   const modelsTab: AiModelsTab = section === "models" && params.get("tab") === "tools" ? "tools" : "providers";
+  const showCompanyRibbon = !page.global && Boolean(ticker);
 
   function setModelsTab(next: AiModelsTab) {
     const nextParams = new URLSearchParams(search);
@@ -246,33 +366,60 @@ export function BusinessViewAdmin() {
         ticker={ticker}
         pages={PAGES}
         navigate={(next) => go(next)}
-        selectTicker={(symbol) => {
-          if (page.global) go("stream", symbol);
-          else if (symbol !== ticker) go(section, symbol);
-        }}
+        selectTicker={selectTicker}
         unread={inbox?.unread ?? 0}
         light={light}
         toggleTheme={toggleTheme}
       />
       <SidebarInset className="min-w-0 bg-background" aria-label={page.title}>
-        <div className="ra-shell-body min-w-0 px-4 pb-6 md:px-7 xl:px-9">
-          {section !== "directory" && (
-            <AdminPageHeader className="ra-shell-header" title={page.title} ticker={page.global ? undefined : ticker}>
-              {section === "models" && (
-                <Tabs
-                  className="ml-auto shrink-0"
-                  value={modelsTab}
-                  onValueChange={(value) => setModelsTab(value === "tools" ? "tools" : "providers")}
-                >
-                  <TabsList aria-label="模型配置视图切换">
-                    <TabsTrigger value="providers">供应商</TabsTrigger>
-                    <TabsTrigger value="tools">按功能</TabsTrigger>
-                  </TabsList>
-                </Tabs>
-              )}
-            </AdminPageHeader>
+        <div className="ra-shell-body min-w-0 px-4 pb-8 md:px-7 xl:px-9">
+          <AdminPageHeader
+            className="ra-shell-header"
+            title={page.title}
+            ticker={page.global ? undefined : ticker}
+            hasRibbon={showCompanyRibbon}
+            onPickCompany={!page.global && ticker ? () => setQuickOpen(true) : undefined}
+            onOpenQuickSwitcher={() => setQuickOpen(true)}
+          >
+            {section === "models" && (
+              <Tabs
+                className="shrink-0"
+                value={modelsTab}
+                onValueChange={(value) => setModelsTab(value === "tools" ? "tools" : "providers")}
+              >
+                <TabsList aria-label="模型配置视图切换">
+                  <TabsTrigger value="providers">供应商</TabsTrigger>
+                  <TabsTrigger value="tools">按功能</TabsTrigger>
+                </TabsList>
+              </Tabs>
+            )}
+          </AdminPageHeader>
+
+          {showCompanyRibbon && (
+            <nav className="ra-company-ribbon" aria-label={`${ticker} 研究维度切换`}>
+              {COMPANY_ITEMS.map(([key, Icon]) => {
+                const targetPath = `${PAGES[key].path}?${new URLSearchParams({ ticker })}`;
+                return (
+                  <a
+                    key={key}
+                    href={targetPath}
+                    className="ra-company-ribbon-tab"
+                    aria-current={section === key ? "page" : undefined}
+                    onClick={(event) => {
+                      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                      event.preventDefault();
+                      go(key, ticker);
+                    }}
+                  >
+                    <Icon size={14} strokeWidth={1.6} aria-hidden="true" />
+                    <span>{PAGES[key].title}</span>
+                  </a>
+                );
+              })}
+            </nav>
           )}
-          {error && <p role="alert" className="mb-4 text-sm">{error}</p>}
+
+          {error && <p role="alert" className="ra-error ra-error-banner">{error}</p>}
           <div key={`${section}:${page.global ? "" : ticker}`} className="ra-main" data-section={section}>
             <Suspense fallback={<AdminPageLoading />}>
               {content ?? (
@@ -287,6 +434,13 @@ export function BusinessViewAdmin() {
           </div>
         </div>
       </SidebarInset>
+      <QuickSwitcherDialog
+        open={quickOpen}
+        onOpenChange={setQuickOpen}
+        recentTickers={recentTickers}
+        onSelectTicker={selectTicker}
+        onSelectSection={(next) => go(next)}
+      />
     </SidebarProvider>
   );
 }

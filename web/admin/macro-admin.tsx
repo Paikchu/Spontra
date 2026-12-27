@@ -445,24 +445,21 @@ const scheduleSummary = useMemo(() => {
   }, [status?.config, status?.recentRuns]);
 
   return (
-    <div className="bbg-terminal space-y-4">
-      <header className="bbg-panel flex flex-col gap-3 p-3.5 lg:flex-row lg:items-center lg:justify-between">
+    <div className="bbg-terminal space-y-5">
+      <header className="bbg-panel flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
         <div className="min-w-0 space-y-1">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <span className="bbg-mnemonic">MACRO</span>
-            <h2 className="text-sm font-semibold text-[var(--bbg-ink)]">
-              {MACRO_CHART_GROUPS.length} 类多线原生监控工作台（共 {healthCounts.total || 98} 项 · 8 个上游数据源）
-            </h2>
-          </div>
-          <p className="bbg-mono text-[11px] text-[var(--bbg-muted)]">
+          <h2 className="text-[15px] font-semibold text-foreground">
+            {MACRO_CHART_GROUPS.length} 类宏观监控工作台（共 {healthCounts.total || 98} 项 · 8 个上游数据源）
+          </h2>
+          <p className="text-xs text-muted-foreground tabular-nums">
             {latestObservedDate
-              ? `AS OF ${latestObservedDate} · 启用 ${healthCounts.enabled}/${healthCounts.total} · 正常 ${healthCounts.ok} · 报错/待同步 ${healthCounts.errorOrStale}${scheduleSummary ? ` · ${scheduleSummary}` : ""}`
+              ? `截至 ${latestObservedDate} · 启用 ${healthCounts.enabled}/${healthCounts.total} · 正常 ${healthCounts.ok} · 报错/待同步 ${healthCounts.errorOrStale}${scheduleSummary ? ` · ${scheduleSummary}` : ""}`
               : `尚无观察点位，请点击「同步数据」拉取全部 8 个原生数据源${scheduleSummary ? ` · ${scheduleSummary}` : ""}`}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="w-full sm:w-64">
+        <div className="flex flex-wrap items-center gap-2 xl:shrink-0 xl:flex-nowrap">
+          <div className="w-full sm:w-48">
             <Input
               ref={searchInputRef}
               type="search"
@@ -476,16 +473,15 @@ const scheduleSummary = useMemo(() => {
               }}
               placeholder="搜索代码 / 品类 / 数据源 (/)"
               aria-label="搜索宏观监控指标"
-              className="bbg-mono h-8 border-[var(--bbg-border)] bg-[var(--bbg-well)] text-xs text-[var(--bbg-ink)]"
             />
           </div>
 
-          <div className="flex items-center gap-1 rounded-[3px] border border-[var(--bbg-border)] bg-[var(--bbg-well)] p-0.5" role="group" aria-label="时间窗口切换">
+          <div className="flex items-center gap-0.5 rounded-[var(--sp-radius-sm)] border border-border bg-muted/60 p-0.5" role="group" aria-label="时间窗口切换">
             {RANGE_OPTIONS.map(opt => (
               <button
                 key={opt.id}
                 type="button"
-                className="bbg-btn bbg-mono border-0"
+                className="bbg-btn border-0"
                 data-active={chartRange === opt.id}
                 onClick={() => handleRangeChange(opt.id)}
               >
@@ -498,9 +494,9 @@ const scheduleSummary = useMemo(() => {
             <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
             刷新
           </Button>
-          <Button variant="secondary" size="sm" onClick={() => void handleSync()} disabled={syncing}>
+          <Button variant="default" size="sm" onClick={() => void handleSync()} disabled={syncing}>
             <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
-            {syncing ? "同步中..." : "同步数据"}
+            {syncing ? "同步中…" : "同步数据"}
           </Button>
         </div>
       </header>

@@ -198,6 +198,6 @@ export function FinancialStatementsInspector({ ticker, documents, onUnauthorized
     {table && <><nav className="fs-tabs" aria-label="报表类别">{categories.map(kind => <button type="button" key={kind} aria-pressed={kind === category} onClick={() => chooseCategory(kind)}>{STATEMENT_CATEGORY_LABELS[kind]}</button>)}</nav>
       {categoryTables.length > 1 && <div className="fs-table-picker"><label htmlFor={`${titleId}-table`}>{category && STATEMENT_CATEGORY_LABELS[category]}</label><Select value={tableId} onValueChange={chooseTable}><SelectTrigger id={`${titleId}-table`} aria-label="报表" className="w-72 max-w-full"><SelectValue /></SelectTrigger><SelectContent>{categoryTables.map((candidate, index) => <SelectItem key={candidate.id} value={candidate.id}>{translateStatementLabel(candidate.section)}{categoryTables.filter(other => other.section === candidate.section).length > 1 ? ` · 表 ${index + 1}` : ""}</SelectItem>)}</SelectContent></Select></div>}
       {reader(false)}</>}
-    <dialog ref={dialog} className="fs-expanded" aria-labelledby={`${titleId}-expanded`} onCancel={() => setExpanded(false)} onClose={() => setExpanded(false)}>{expanded && reader(true)}</dialog>
+    <dialog ref={dialog} className="fs-expanded" aria-labelledby={`${titleId}-expanded`} onCancel={() => setExpanded(false)} onClose={() => setExpanded(false)} onClick={e => { if (e.target === e.currentTarget) setExpanded(false); }}>{expanded && reader(true)}</dialog>
   </section>;
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Refresh } from "reicon-react";
+import { ArrowLeft2, ArrowRight2, Refresh } from "reicon-react";
 import type {
   ResearchPublicationDetail,
   ResearchPublicationSummary,
@@ -27,6 +27,7 @@ export function ResearchReportsAdmin({
   const [tickerFilter, setTickerFilter] = useState("");
   const [list, setList] = useState<ResearchPublicationSummary[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(initialPublicationId ?? null);
+  const [mobilePane, setMobilePane] = useState<"list" | "detail">(() => (initialPublicationId ? "detail" : "list"));
   const [detail, setDetail] = useState<ResearchPublicationDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -90,15 +91,18 @@ export function ResearchReportsAdmin({
     return () => { active = false; window.clearTimeout(t); };
   }, [selectedId, loadDetail]);
 
+  const showMobileDetail = mobilePane === "detail" && Boolean(selectedId);
+
   return (
-    <div className="flex min-w-0 flex-col gap-4">
+    <div className="flex min-w-0 flex-col gap-4 sm:gap-5">
       <div className="flex flex-wrap items-center gap-2">
         <select
           aria-label="按类型筛选"
-          className="h-9 rounded-md border border-input bg-background px-2 text-sm text-foreground"
+          className="ra-select max-sm:min-w-0 max-sm:flex-1"
           value={skillFilter}
           onChange={(e) => {
             clearSelection();
+            setMobilePane("list");
             setSkillFilter(e.target.value as "" | ResearchSkillId);
           }}
         >
@@ -106,16 +110,19 @@ export function ResearchReportsAdmin({
           <ResearchSkillOptions />
         </select>
         <Input
-          className="w-40"
-          placeholder="筛选 Ticker…"
+          className="min-w-0 flex-1 sm:w-44 sm:flex-none"
+          placeholder="筛选代码…"
           value={tickerFilter}
           onChange={(e) => {
             const ticker = e.target.value.toUpperCase();
-            if (ticker !== tickerFilter) clearSelection();
+            if (ticker !== tickerFilter) {
+              clearSelection();
+              setMobilePane("list");
+            }
             setTickerFilter(ticker);
           }}
         />
-        <Button type="button" variant="outline" size="sm" onClick={() => void loadList()}>
+        <Button type="button" variant="outline" onClick={() => void loadList()}>
           <Refresh size={14} aria-hidden="true" />
           刷新
         </Button>
@@ -123,22 +130,49 @@ export function ResearchReportsAdmin({
 
       {error && <p className="ra-error ra-error-banner" role="alert">{error}</p>}
 
-      <div className="grid min-w-0 gap-5 xl:grid-cols-[20rem_minmax(0,1fr)]">
-        <aside className="flex max-h-[calc(100vh-14rem)] flex-col gap-2 overflow-y-auto pr-1">
+      {showMobileDetail && (
+        <div className="ra-mobile-back-bar">
+          <button
+            type="button"
+            className="ra-mobile-back-btn"
+            onClick={() => setMobilePane("list")}
+          >
+            <ArrowLeft2 size={16} strokeWidth={1.7} aria-hidden="true" />
+            <span>报告列表 ({list.length})</span>
+          </button>
+          {detail && (
+            <span className="ra-mobile-back-meta tabular-nums">
+              {detail.ticker} · v{detail.versionNumber}
+            </span>
+          )}
+        </div>
+      )}
+
+      <div className="grid min-w-0 items-start gap-5 lg:grid-cols-[19rem_minmax(0,1fr)] xl:grid-cols-[20rem_minmax(0,1fr)]">
+        <aside
+          className={`ra-list-pane lg:sticky lg:top-[70px] lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto ${showMobileDetail ? "hidden lg:flex" : "flex"}`}
+          data-mobile-hidden={showMobileDetail ? "true" : undefined}
+        >
           {loading && !list.length ? (
-            <p className="py-6 text-center text-xs text-muted-foreground">正在加载报告列表…</p>
+            <div className="divide-y divide-border" role="status" aria-label="正在加载报告列表">
+              {Array.from({ length: 5 }, (_, idx) => (
+                <div key={idx} className="space-y-2 p-3.5">
+                  <span className="ra-skeleton-block h-3.5 w-24" />
+                  <span className="ra-skeleton-block h-3 w-48" />
+                </div>
+              ))}
+            </div>
           ) : !list.length ? (
-            <p className="py-6 text-center text-xs text-muted-foreground">暂无已发布的 v2 研究报告</p>
+            <p className="py-10 text-center text-[13px] text-muted-foreground">暂无已发布的研究报告</p>
           ) : list.map((item) => (
             <button
               key={item.publicationId}
               type="button"
-              className={`flex flex-col items-start gap-1 rounded-md border px-3 py-2.5 text-left transition ${
-                selectedId === item.publicationId
-                  ? "border-primary bg-primary/5"
-                  : "border-border bg-card hover:bg-muted/40"
-              }`}
+              className="ra-list-item"
+              data-selected={selectedId === item.publicationId}
               onClick={() => {
+                setMobilePane("detail");
+                if (window.innerWidth < 1024) window.scrollTo({ top: 0, behavior: "smooth" });
                 if (selectedId === item.publicationId) return;
                 detailRequest.current++;
                 setDetail(null);
@@ -146,18 +180,19 @@ export function ResearchReportsAdmin({
               }}
             >
               <div className="flex w-full items-center justify-between gap-2">
-                <span className="font-mono text-xs font-semibold text-foreground">{item.ticker}</span>
-                <span className="text-[11px] text-muted-foreground">
-                  {skillLabels[item.skillId].short} · v{item.versionNumber}
+                <span className="text-[13px] font-semibold text-foreground">{item.ticker}</span>
+                <span className="flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
+                  <span>{skillLabels[item.skillId].short} · v{item.versionNumber}</span>
+                  <ArrowRight2 size={14} className="lg:hidden" aria-hidden="true" />
                 </span>
               </div>
-              <div className="line-clamp-2 text-xs font-medium text-foreground">{item.title}</div>
-              <div className="text-[11px] text-muted-foreground">{fmtDateTime(item.publishedAt)}</div>
+              <div className="line-clamp-2 text-[13px] leading-snug text-foreground/90">{item.title}</div>
+              <div className="text-xs text-muted-foreground tabular-nums">{fmtDateTime(item.publishedAt)}</div>
             </button>
           ))}
         </aside>
 
-        <section className="min-w-0 rounded-lg border border-border bg-card p-6">
+        <section className={`ra-surface ra-surface-mobile-bleed min-w-0 p-4 sm:p-6 ${showMobileDetail ? "block" : "hidden lg:block"}`}>
           {detail ? (
             <ResearchMarkdownReader
               publication={detail}
@@ -165,7 +200,7 @@ export function ResearchReportsAdmin({
               onOpenRun={onOpenRun}
             />
           ) : (
-            <div className="py-16 text-center text-sm text-muted-foreground">选择左侧报告阅读正文</div>
+            <div className="py-16 text-center text-[13px] text-muted-foreground">选择左侧报告阅读正文</div>
           )}
         </section>
       </div>

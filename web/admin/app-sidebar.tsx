@@ -3,6 +3,7 @@ import spontraIcon from "./spontra-icon.png";
 import { useState } from "react";
 import { Activity, Bell, Book, BriefcaseDollar, Building, ChartLine, ChevronDown, Cpu, FileText, Globe, Grid2, Layers, Menu, Moon, Search, Settings, SidebarLeft, Sliders, Sun, TagPrice } from "reicon-react";
 import { cn } from "cn";
+import { CompanyLogo } from "@/web/shared/company-logo";
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarRail, useSidebar } from "@/web/shared/ui/sidebar";
 import { Button } from "@/web/shared/ui/button";
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/web/shared/ui/command";
@@ -16,25 +17,22 @@ const RESEARCH_ITEMS = [
   ["research-skills", Sliders],
 ] as const;
 
-const MARKET_ITEMS = [
-  ["macro", Globe],
-  ["industry", Grid2],
-] as const;
-
-const COMPANY_ITEMS = [
+export const COMPANY_ITEMS = [
   ["stream", Activity],
   ["business", ChartLine],
   ["financials", Layers],
   ["valuation", TagPrice],
+  ["company", Building],
 ] as const;
 
-const SERVICE_ITEMS = [
+const MARKET_ITEMS = [
+  ["macro", Globe],
   ["portfolio", BriefcaseDollar],
+  ["industry", Grid2],
 ] as const;
 
 const SYSTEM_ITEMS = [
   ["directory", Settings],
-  ["company", Building],
   ["models", Cpu],
   ["messages", Bell],
 ] as const;
@@ -47,7 +45,7 @@ export function AdminSidebarToggle({ mobileOnly = false }: { mobileOnly?: boolea
     <Button
       type="button"
       variant="ghost"
-      size="icon"
+      size="icon-sm"
       className="ra-sidebar-toggle"
       aria-label="切换侧边栏"
       aria-expanded={expanded}
@@ -55,25 +53,30 @@ export function AdminSidebarToggle({ mobileOnly = false }: { mobileOnly?: boolea
       onClick={toggleSidebar}
     >
       {mobileOnly ? (
-        <Menu size={18} strokeWidth={1.5} aria-hidden="true" />
+        <Menu size={18} strokeWidth={1.6} aria-hidden="true" />
       ) : (
-        <SidebarLeft size={18} strokeWidth={1.5} aria-hidden="true" />
+        <SidebarLeft size={17} strokeWidth={1.6} aria-hidden="true" />
       )}
     </Button>
   );
 }
 
 type Props = {
-  section: Section; ticker: string; pages: Record<Section, { title: string; path: string }>;
-  navigate: (section: Section) => void; selectTicker: (ticker: string) => void;
+  section: Section;
+  ticker: string;
+  pages: Record<Section, { title: string; path: string; navTitle?: string }>;
+  navigate: (section: Section) => void;
+  selectTicker: (ticker: string) => void;
   unread: number;
-  light: boolean; toggleTheme: () => void;
+  light: boolean;
+  toggleTheme: () => void;
 };
 
 export function AppSidebar({ section, ticker, pages, navigate, selectTicker, unread, light, toggleTheme }: Props) {
   const { state, isMobile, setOpenMobile } = useSidebar();
   const collapsed = !isMobile && state === "collapsed";
-  const [open, setOpen] = useState(false), [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
   const current = useCompanySearch(query, { enabled: open });
   const tickerQuery = ticker ? `?${new URLSearchParams({ ticker })}` : "";
   const companyPickerLabel = ticker ? `切换公司（${ticker}）` : "搜索公司";
@@ -82,12 +85,14 @@ export function AppSidebar({ section, ticker, pages, navigate, selectTicker, unr
     return (
       <SidebarMenu className="ra-nav-list" aria-label={label}>
         {items.map(([key, Icon]) => {
+          const displayTitle = pages[key].navTitle ?? pages[key].title;
           const itemLabel = key === "messages" && unread > 0
-            ? `${pages[key].title} (${unread})`
-            : pages[key].title;
+            ? `${displayTitle} (${unread})`
+            : displayTitle;
+          const muted = key === "industry";
           return (
             <SidebarMenuItem key={key}>
-              <SidebarMenuButton asChild className="ra-nav-row" tooltip={itemLabel} isActive={section === key}>
+              <SidebarMenuButton asChild className={cn("ra-nav-row", muted && "opacity-70")} tooltip={itemLabel} isActive={section === key}>
                 <a
                   href={pages[key].path + tickerQuery}
                   aria-current={section === key ? "page" : undefined}
@@ -99,8 +104,8 @@ export function AppSidebar({ section, ticker, pages, navigate, selectTicker, unr
                     setOpenMobile(false);
                   }}
                 >
-                  <Icon size={17} strokeWidth={1.6} aria-hidden="true" />
-                  <span className="group-data-[collapsible=icon]:hidden">{pages[key].title}</span>
+                  <Icon size={16} strokeWidth={1.6} aria-hidden="true" />
+                  <span className="group-data-[collapsible=icon]:hidden">{displayTitle}</span>
                 </a>
               </SidebarMenuButton>
               {key === "messages" && unread > 0 && (
@@ -116,21 +121,17 @@ export function AppSidebar({ section, ticker, pages, navigate, selectTicker, unr
   return (
     <Sidebar collapsible="icon">
       <SidebarHeader className="ra-nav-header">
-        <div className="flex min-w-0 items-center gap-2 group-data-[collapsible=icon]:hidden">
-          <img src={spontraIcon} width="24" height="24" alt="" className="size-6 shrink-0 rounded-md" />
-          <strong className="truncate text-[15px] font-semibold">Spontra</strong>
+        <div className="ra-brand-mark group-data-[collapsible=icon]:hidden">
+          <img src={spontraIcon} width="24" height="24" alt="" className="size-6 shrink-0 rounded-[6px]" />
+          <strong className="ra-brand-wordmark truncate">Spontra</strong>
         </div>
         <AdminSidebarToggle />
       </SidebarHeader>
       <SidebarContent asChild>
         <nav className="ra-nav" aria-label="管理后台">
           <SidebarGroup className="ra-nav-group" role="group" aria-labelledby="ra-nav-research">
-            <SidebarGroupLabel className="ra-nav-label" id="ra-nav-research">研究中心</SidebarGroupLabel>
+            <SidebarGroupLabel className="ra-nav-label" id="ra-nav-research">研究工作台</SidebarGroupLabel>
             {renderItems(RESEARCH_ITEMS)}
-          </SidebarGroup>
-          <SidebarGroup className="ra-nav-group" role="group" aria-labelledby="ra-nav-market">
-            <SidebarGroupLabel className="ra-nav-label" id="ra-nav-market">市场数据</SidebarGroupLabel>
-            {renderItems(MARKET_ITEMS)}
           </SidebarGroup>
           <SidebarGroup className="ra-nav-group" role="group" aria-labelledby="ra-nav-company">
             <SidebarGroupLabel className="ra-nav-label" id="ra-nav-company">公司研究</SidebarGroupLabel>
@@ -143,14 +144,18 @@ export function AppSidebar({ section, ticker, pages, navigate, selectTicker, unr
                   aria-label={companyPickerLabel}
                   title={collapsed ? companyPickerLabel : undefined}
                 >
-                  <Search size={17} strokeWidth={1.6} aria-hidden="true" />
-                  <span className="truncate group-data-[collapsible=icon]:hidden">{ticker || "搜索公司"}</span>
-                  <ChevronDown size={14} strokeWidth={1.6} className="ml-auto group-data-[collapsible=icon]:hidden" aria-hidden="true" />
+                  {ticker ? (
+                    <CompanyLogo symbol={ticker} />
+                  ) : (
+                    <Search size={15} strokeWidth={1.6} aria-hidden="true" />
+                  )}
+                  <span className="truncate group-data-[collapsible=icon]:hidden">{ticker || "选择或搜索公司"}</span>
+                  <ChevronDown size={14} strokeWidth={1.6} className="ml-auto shrink-0 text-muted-foreground group-data-[collapsible=icon]:hidden" aria-hidden="true" />
                 </Button>
               </PopoverTrigger>
-              <PopoverContent className="w-76 max-w-[calc(100vw-2rem)] p-0 shadow-none" align="start">
+              <PopoverContent className="w-80 max-w-[calc(100vw-2rem)] p-0" align="start">
                 <Command shouldFilter={false}>
-                  <CommandInput aria-label="输入 Ticker 或公司名" placeholder="Ticker 或公司名" value={query} onValueChange={setQuery} />
+                  <CommandInput aria-label="输入代码或公司名" placeholder="搜索代码或公司名…" value={query} onValueChange={setQuery} />
                   <CommandList>
                     <CommandEmpty>{!current ? "搜索中…" : current.failed ? "无法读取公司目录" : "无匹配公司"}</CommandEmpty>
                     {current?.rows.map((c) => (
@@ -159,7 +164,8 @@ export function AppSidebar({ section, ticker, pages, navigate, selectTicker, unr
                         value={c.ticker}
                         onSelect={() => { selectTicker(c.ticker); setOpen(false); setQuery(""); setOpenMobile(false); }}
                       >
-                        <span className="w-14 shrink-0 font-semibold">{c.ticker}</span>
+                        <CompanyLogo symbol={c.ticker} />
+                        <span className="w-14 shrink-0 font-semibold text-foreground">{c.ticker}</span>
                         <span className="truncate text-muted-foreground">{c.name}</span>
                       </CommandItem>
                     ))}
@@ -169,9 +175,9 @@ export function AppSidebar({ section, ticker, pages, navigate, selectTicker, unr
             </Popover>
             {renderItems(COMPANY_ITEMS, "公司研究")}
           </SidebarGroup>
-          <SidebarGroup className="ra-nav-group" role="group" aria-labelledby="ra-nav-service">
-            <SidebarGroupLabel className="ra-nav-label" id="ra-nav-service">用户服务</SidebarGroupLabel>
-            {renderItems(SERVICE_ITEMS)}
+          <SidebarGroup className="ra-nav-group" role="group" aria-labelledby="ra-nav-market">
+            <SidebarGroupLabel className="ra-nav-label" id="ra-nav-market">市场与组合</SidebarGroupLabel>
+            {renderItems(MARKET_ITEMS)}
           </SidebarGroup>
           <SidebarGroup className="ra-nav-group" role="group" aria-labelledby="ra-nav-admin">
             <SidebarGroupLabel className="ra-nav-label" id="ra-nav-admin">系统管理</SidebarGroupLabel>
@@ -184,11 +190,11 @@ export function AppSidebar({ section, ticker, pages, navigate, selectTicker, unr
           <SidebarMenuItem>
             <SidebarMenuButton
               className="ra-nav-row"
-              tooltip={light ? "深色外观" : "浅色外观"}
-              aria-label={light ? "深色外观" : "浅色外观"}
+              tooltip={light ? "切换深色外观" : "切换浅色外观"}
+              aria-label={light ? "切换深色外观" : "切换浅色外观"}
               onClick={toggleTheme}
             >
-              {light ? <Moon size={17} strokeWidth={1.6} aria-hidden="true" /> : <Sun size={17} strokeWidth={1.6} aria-hidden="true" />}
+              {light ? <Moon size={16} strokeWidth={1.6} aria-hidden="true" /> : <Sun size={16} strokeWidth={1.6} aria-hidden="true" />}
               <span className="truncate group-data-[collapsible=icon]:hidden">{light ? "深色外观" : "浅色外观"}</span>
             </SidebarMenuButton>
           </SidebarMenuItem>

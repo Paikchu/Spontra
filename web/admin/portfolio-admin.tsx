@@ -233,26 +233,44 @@ export function PortfolioAdmin({ onUnauthorized, onAuthenticated, onOpenCompany 
 
   if (loading && !dashboard) {
     return (
-      <div className="rounded-lg border border-border bg-card p-6 text-sm text-muted-foreground">
-        正在从 SnapTrade Personal 实时拉取账户、持仓、订单与流水…
+      <div className="flex flex-col gap-5" role="status" aria-label="正在加载持仓风控面板">
+        <div className="ra-surface flex items-center justify-between p-5">
+          <div className="space-y-2">
+            <span className="ra-skeleton-block h-4 w-56" />
+            <span className="ra-skeleton-block h-3 w-80" />
+          </div>
+          <span className="ra-skeleton-block h-8 w-36" />
+        </div>
+        <div className="ra-surface grid divide-y divide-border md:grid-cols-2 xl:grid-cols-4 xl:divide-x xl:divide-y-0">
+          {Array.from({ length: 4 }, (_, i) => (
+            <div key={i} className="space-y-2 p-5">
+              <span className="ra-skeleton-block h-3 w-28" />
+              <span className="ra-skeleton-block h-7 w-36" />
+              <span className="ra-skeleton-block h-3 w-40" />
+            </div>
+          ))}
+        </div>
       </div>
     );
   }
 
   return (
     <div className="flex flex-col gap-6">
-      <section className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-border bg-card p-4">
-        <div className="flex flex-col gap-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <BriefcaseDollar size={18} strokeWidth={1.6} aria-hidden="true" />
-            <span className="text-sm font-semibold">SnapTrade Personal 只读组合控制台</span>
-            <span className="rounded-full bg-secondary px-2.5 py-0.5 text-xs text-secondary-foreground">
+      <section className="ra-surface flex flex-wrap items-center justify-between gap-4 p-4 sm:px-5">
+        <div className="flex flex-col gap-1.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <BriefcaseDollar size={17} strokeWidth={1.6} className="text-muted-foreground" aria-hidden="true" />
+            <span className="text-sm font-semibold text-foreground">SnapTrade Personal 只读组合控制台</span>
+            <span
+              className="ra-badge"
+              data-status={dashboard?.cache?.refreshing ? "running" : dashboard?.cache?.source === "stale-cache" ? "caution" : "reviewed"}
+            >
               {dashboard?.cache?.refreshing
-                ? "后台同步中…"
+                ? "后台同步中"
                 : dashboard?.cache?.source === "cache"
-                  ? "D1 缓存命中"
+                  ? "缓存命中"
                   : dashboard?.cache?.source === "stale-cache"
-                    ? "D1 缓存 · 待更新"
+                    ? "缓存待更新"
                     : "实时拉取"}
             </span>
           </div>
@@ -344,36 +362,30 @@ export function PortfolioAdmin({ onUnauthorized, onAuthenticated, onOpenCompany 
             }`}
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <span
-                  className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
-                    isUninvertingOnly
-                      ? "border-[var(--caution)]/35 bg-[var(--caution-soft)] text-[var(--caution)]"
-                      : "border-[var(--danger)]/35 bg-[var(--danger-soft)] text-[var(--danger)]"
-                  }`}
-                >
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="ra-badge" data-status={isUninvertingOnly ? "caution" : "failed"}>
                   {badgeText}
                 </span>
                 <span className="text-sm font-semibold">{headline}</span>
               </div>
               {isCurveAlert && (mc.curveSlope10y2yBps != null || mc.curveSlope10y3mBps != null) && (
-                <span className={`text-xs font-mono font-semibold ${isUninvertingOnly ? "text-[var(--caution)]" : "text-[var(--danger)]"}`}>
-                  {mc.curveSlope10y2yBps != null ? `10Y-2Y ${Math.round(mc.curveSlope10y2yBps)}bps` : ""}
-                  {mc.curveSlope10y3mBps != null ? `${mc.curveSlope10y2yBps != null ? " · " : ""}10Y-3M ${Math.round(mc.curveSlope10y3mBps)}bps` : ""}
+                <span className={`text-xs font-semibold tabular-nums ${isUninvertingOnly ? "text-[var(--caution)]" : "text-[var(--danger)]"}`}>
+                  {mc.curveSlope10y2yBps != null ? `10Y-2Y ${Math.round(mc.curveSlope10y2yBps)} bps` : ""}
+                  {mc.curveSlope10y3mBps != null ? `${mc.curveSlope10y2yBps != null ? " · " : ""}10Y-3M ${Math.round(mc.curveSlope10y3mBps)} bps` : ""}
                 </span>
               )}
             </div>
-            <div className="grid gap-3 md:grid-cols-3 text-xs leading-relaxed">
-              <div className="rounded-md bg-background/80 p-2.5">
-                <div className="font-semibold">说明了什么</div>
+            <div className="grid divide-y divide-border/70 border-t border-border/70 pt-2.5 text-[13px] leading-relaxed md:grid-cols-3 md:divide-x md:divide-y-0">
+              <div className="py-2 md:py-0 md:pr-4">
+                <div className="text-xs font-semibold text-foreground">说明了什么</div>
                 <p className="mt-1 text-muted-foreground">{whatItMeans}</p>
               </div>
-              <div className="rounded-md bg-background/80 p-2.5">
-                <div className="font-semibold">对仓位的影响</div>
+              <div className="py-2 md:px-4 md:py-0">
+                <div className="text-xs font-semibold text-foreground">对仓位的影响</div>
                 <p className="mt-1 text-muted-foreground">{portfolioImpact}</p>
               </div>
-              <div className="rounded-md bg-background/80 p-2.5">
-                <div className="font-semibold">对公司估值的影响</div>
+              <div className="py-2 md:py-0 md:pl-4">
+                <div className="text-xs font-semibold text-foreground">对公司估值的影响</div>
                 <p className="mt-1 text-muted-foreground">{valuationImpact}</p>
               </div>
             </div>
@@ -458,7 +470,7 @@ npx wrangler secret put SNAPTRADE_CONSUMER_KEY`}
                       </div>
                     </div>
                     {acct.allocationPct !== null && (
-                      <span className="shrink-0 rounded-full bg-secondary px-2 py-0.5 text-xs font-medium tabular-nums">
+                      <span className="shrink-0 text-xs font-semibold text-muted-foreground tabular-nums">
                         占比 {acct.allocationPct.toFixed(1)}%
                       </span>
                     )}
@@ -498,13 +510,13 @@ npx wrangler secret put SNAPTRADE_CONSUMER_KEY`}
                     </div>
                   )}
 
-                  <div className="flex items-center justify-between border-t border-border pt-2 text-[11px] text-muted-foreground">
+                  <div className="flex items-center justify-between border-t border-border pt-2.5 text-xs text-muted-foreground tabular-nums">
                     <span>持仓头寸：{acct.positionsCount} 笔</span>
                     <span>券商更新：{fmtDateTime(acct.balancesAsOf ?? acct.positionsAsOf)}</span>
                   </div>
 
                   {acct.partialErrors.length > 0 && (
-                    <div className="rounded bg-[var(--danger-soft)] px-2 py-1 text-[11px] text-[var(--danger)]">
+                    <div className="rounded-[var(--sp-radius-xs)] bg-[var(--danger-soft)] px-2.5 py-1.5 text-xs text-[var(--danger)]">
                       {acct.partialErrors.join("；")}
                     </div>
                   )}
@@ -516,49 +528,52 @@ npx wrangler secret put SNAPTRADE_CONSUMER_KEY`}
       )}
 
       {dashboard?.snapshot && (
-        <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-          <div className="rounded-lg border border-border bg-card p-4">
+        <section className="ra-surface grid grid-cols-2 md:grid-cols-2 xl:grid-cols-4 xl:divide-x xl:divide-border">
+          <div className="border-r border-b border-border p-3.5 sm:p-5 xl:border-r-0 xl:border-b-0">
             <div className="text-xs text-muted-foreground">估算总净资产（{dashboard.baseCurrency}）</div>
-            <div className="mt-1 text-2xl font-semibold tabular-nums">
+            <div className="mt-1.5 text-xl font-semibold tracking-[-0.025em] tabular-nums sm:text-2xl">
               {fmtMoney(dashboard.snapshot.exposure.netEquity, dashboard.baseCurrency)}
             </div>
-            <div className="mt-1 text-xs text-muted-foreground tabular-nums">
+            <div className="mt-1.5 text-xs text-muted-foreground tabular-nums">
               现金 {fmtMoney(dashboard.snapshot.exposure.cashTotal, dashboard.baseCurrency)}（{dashboard.snapshot.exposure.cashWeightPct.toFixed(1)}%）
             </div>
           </div>
 
-          <div className="rounded-lg border border-border bg-card p-4">
+          <div className="border-b border-border p-3.5 sm:p-5 xl:border-b-0">
             <div className="text-xs text-muted-foreground">总敞口 / 净敞口</div>
-            <div className="mt-1 text-2xl font-semibold tabular-nums">
+            <div className="mt-1.5 text-xl font-semibold tracking-[-0.025em] tabular-nums sm:text-2xl">
               {fmtMoney(dashboard.snapshot.exposure.grossExposure, dashboard.baseCurrency)}
             </div>
-            <div className="mt-1 text-xs text-muted-foreground tabular-nums">
+            <div className="mt-1.5 text-xs text-muted-foreground tabular-nums">
               净敞口 {fmtMoney(dashboard.snapshot.exposure.netExposure, dashboard.baseCurrency)} · Beta {dashboard.snapshot.exposure.factorExposures.portfolio_beta ?? "—"}
             </div>
           </div>
 
-          <div className="rounded-lg border border-border bg-card p-4">
-            <div className="text-xs text-muted-foreground">集中度（Top1 / Top5 / HHI）</div>
-            <div className="mt-1 text-2xl font-semibold tabular-nums">
+          <div className="border-r border-border p-3.5 sm:p-5 xl:border-r-0">
+            <div className="text-xs text-muted-foreground">集中度（Top1 / Top5）</div>
+            <div className="mt-1.5 text-xl font-semibold tracking-[-0.025em] tabular-nums sm:text-2xl">
               {dashboard.snapshot.exposure.top1WeightPct.toFixed(1)}% / {dashboard.snapshot.exposure.top5WeightPct.toFixed(1)}%
             </div>
-            <div className="mt-1 text-xs text-muted-foreground tabular-nums">
-              HHI {dashboard.snapshot.exposure.hhi.toFixed(0)} · 期权名义 {fmtMoney(dashboard.snapshot.exposure.optionNotional, dashboard.baseCurrency)}
+            <div className="mt-1.5 text-xs text-muted-foreground tabular-nums">
+              HHI {dashboard.snapshot.exposure.hhi.toFixed(0)} · 期权 {fmtMoney(dashboard.snapshot.exposure.optionNotional, dashboard.baseCurrency)}
             </div>
           </div>
 
           {dashboard.snapshot.margin && (
-            <div className="rounded-lg border border-border bg-card p-4">
-              <div className="flex items-center justify-between gap-2">
+            <div className="p-3.5 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <span className="text-xs text-muted-foreground">保证金安全边际</span>
-                <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${MARGIN_STATUS_META[dashboard.snapshot.margin.status]?.toneClass ?? ""}`}>
+                <span
+                  className="ra-badge"
+                  data-status={dashboard.snapshot.margin.status === "healthy" ? "reviewed" : dashboard.snapshot.margin.status === "watch" ? "caution" : "failed"}
+                >
                   {MARGIN_STATUS_META[dashboard.snapshot.margin.status]?.label ?? dashboard.snapshot.margin.status}
                 </span>
               </div>
-              <div className="mt-1 text-2xl font-semibold tabular-nums">
+              <div className="mt-1.5 text-xl font-semibold tracking-[-0.025em] tabular-nums sm:text-2xl">
                 {fmtMoney(dashboard.snapshot.margin.excessLiquidity, dashboard.baseCurrency)}
               </div>
-              <div className="mt-1 text-xs text-muted-foreground tabular-nums">
+              <div className="mt-1.5 text-xs text-muted-foreground tabular-nums">
                 维持估计 {fmtMoney(dashboard.snapshot.margin.maintenanceRequirement, dashboard.baseCurrency)} · 杠杆 {dashboard.snapshot.margin.leverageRatio.toFixed(2)}x
               </div>
             </div>
@@ -567,19 +582,19 @@ npx wrangler secret put SNAPTRADE_CONSUMER_KEY`}
       )}
 
       {dashboard?.snapshot && (
-        <section className="grid gap-4 lg:grid-cols-3">
-          <div className="rounded-lg border border-border bg-card p-4">
+        <section className="grid min-w-0 gap-4 lg:grid-cols-3">
+          <div className="ra-surface min-w-0 overflow-hidden p-4 sm:p-5">
             <h3 className="text-sm font-semibold">板块敞口权重</h3>
             {sectorChartData.length === 0 ? (
               <p className="mt-4 text-xs text-muted-foreground">暂无非现金持仓板块数据</p>
             ) : (
               <ChartContainer config={{ value: { label: "占比%" } }} className="mt-3 h-56 w-full">
-                <BarChart data={sectorChartData} layout="vertical" margin={{ left: 8, right: 16 }}>
+                <BarChart data={sectorChartData} layout="vertical" margin={{ left: 4, right: 16 }}>
                   <CartesianGrid strokeDasharray="3 3" horizontal={false} />
                   <XAxis type="number" unit="%" tick={{ fontSize: 11 }} />
-                  <YAxis type="category" dataKey="name" width={88} tick={{ fontSize: 11 }} />
+                  <YAxis type="category" dataKey="name" width={88} tick={{ fontSize: 12 }} />
                   <ChartTooltip content={<ChartTooltipContent />} />
-                  <Bar dataKey="value" radius={4}>
+                  <Bar dataKey="value" radius={4} isAnimationActive={false}>
                     {sectorChartData.map((entry) => (
                       <Cell key={entry.name} fill={entry.fill} />
                     ))}
@@ -589,7 +604,7 @@ npx wrangler secret put SNAPTRADE_CONSUMER_KEY`}
             )}
           </div>
 
-          <div className="rounded-lg border border-border bg-card p-4">
+          <div className="ra-surface min-w-0 overflow-hidden p-4 sm:p-5">
             <h3 className="text-sm font-semibold">资产类别配置</h3>
             {assetClassChartData.length === 0 ? (
               <p className="mt-4 text-xs text-muted-foreground">暂无资产数据</p>
@@ -597,7 +612,7 @@ npx wrangler secret put SNAPTRADE_CONSUMER_KEY`}
               <div className="mt-3 flex flex-col gap-3">
                 <ChartContainer config={{ value: { label: "占比%" } }} className="h-44 w-full">
                   <PieChart>
-                    <Pie data={assetClassChartData} dataKey="value" nameKey="name" innerRadius={40} outerRadius={68} paddingAngle={2}>
+                    <Pie data={assetClassChartData} dataKey="value" nameKey="name" innerRadius={42} outerRadius={68} paddingAngle={2} isAnimationActive={false}>
                       {assetClassChartData.map((entry) => (
                         <Cell key={entry.name} fill={entry.fill} />
                       ))}
@@ -605,10 +620,11 @@ npx wrangler secret put SNAPTRADE_CONSUMER_KEY`}
                     <ChartTooltip content={<ChartTooltipContent />} />
                   </PieChart>
                 </ChartContainer>
-                <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
+                <div className="flex flex-wrap gap-x-3.5 gap-y-1.5 text-xs">
                   {assetClassChartData.map((item) => (
-                    <span key={item.name} className="text-muted-foreground tabular-nums">
-                      {item.name} {item.value.toFixed(1)}%
+                    <span key={item.name} className="inline-flex items-center gap-1.5 text-muted-foreground tabular-nums">
+                      <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: item.fill }} aria-hidden="true" />
+                      <span>{item.name} {item.value.toFixed(1)}%</span>
                     </span>
                   ))}
                 </div>
@@ -616,15 +632,15 @@ npx wrangler secret put SNAPTRADE_CONSUMER_KEY`}
             )}
           </div>
 
-          <div className="rounded-lg border border-border bg-card p-4">
+          <div className="ra-surface min-w-0 overflow-hidden p-4 sm:p-5">
             <h3 className="text-sm font-semibold">情景压力测试预估回撤</h3>
             <ChartContainer config={{ drawdown: { label: "回撤%" } }} className="mt-3 h-56 w-full">
-              <BarChart data={stressChartData} margin={{ left: 0, right: 12 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                <XAxis dataKey="label" tick={{ fontSize: 10 }} interval={0} />
-                <YAxis unit="%" tick={{ fontSize: 11 }} />
+              <BarChart data={stressChartData} layout="vertical" margin={{ left: 4, right: 16 }}>
+                <CartesianGrid strokeDasharray="3 3" horizontal={false} />
+                <XAxis type="number" unit="%" tick={{ fontSize: 11 }} />
+                <YAxis type="category" dataKey="label" width={116} tick={{ fontSize: 11 }} />
                 <ChartTooltip content={<ChartTooltipContent />} />
-                <Bar dataKey="drawdown" fill="var(--danger)" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="drawdown" fill="var(--danger)" radius={[0, 4, 4, 0]} isAnimationActive={false} />
               </BarChart>
             </ChartContainer>
           </div>
@@ -637,7 +653,18 @@ npx wrangler secret put SNAPTRADE_CONSUMER_KEY`}
             <div className="flex items-center gap-2.5">
               <h2 className="text-base font-semibold">AI 仓位风控诊断</h2>
               {dashboard?.diagnosis && (
-                <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${RISK_RATING_META[dashboard.diagnosis.riskRating]?.toneClass ?? ""}`}>
+                <span
+                  className="ra-badge"
+                  data-status={
+                    dashboard.diagnosis.riskRating === "low"
+                      ? "reviewed"
+                      : dashboard.diagnosis.riskRating === "elevated"
+                        ? "caution"
+                        : dashboard.diagnosis.riskRating === "high"
+                          ? "failed"
+                          : "unreviewed"
+                  }
+                >
                   {RISK_RATING_META[dashboard.diagnosis.riskRating]?.label ?? dashboard.diagnosis.riskRating}
                 </span>
               )}
@@ -739,9 +766,9 @@ npx wrangler secret put SNAPTRADE_CONSUMER_KEY`}
               <TabsTrigger value="transactions">近期流水（{filteredTransactions.length}）</TabsTrigger>
             </TabsList>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex w-full items-center gap-2 sm:w-auto">
               <Select value={accountFilter} onValueChange={setAccountFilter}>
-                <SelectTrigger className="w-44">
+                <SelectTrigger className="min-w-0 flex-1 sm:w-44 sm:flex-none">
                   <SelectValue placeholder="按账户筛选" />
                 </SelectTrigger>
                 <SelectContent>
@@ -755,7 +782,7 @@ npx wrangler secret put SNAPTRADE_CONSUMER_KEY`}
               </Select>
 
               <Select value={assetFilter} onValueChange={setAssetFilter}>
-                <SelectTrigger className="w-36">
+                <SelectTrigger className="min-w-0 flex-1 sm:w-36 sm:flex-none">
                   <SelectValue placeholder="资产类型" />
                 </SelectTrigger>
                 <SelectContent>
@@ -792,16 +819,12 @@ npx wrangler secret put SNAPTRADE_CONSUMER_KEY`}
                         <TableRow key={pos.positionId}>
                           <TableCell>
                             <div className="flex flex-col">
-                              <div className="flex items-center gap-1.5 font-medium">
-                                <span>{pos.displaySymbol}</span>
-                                <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] text-secondary-foreground">
+                              <div className="flex items-center gap-2 font-medium">
+                                <span className="font-semibold text-foreground">{pos.displaySymbol}</span>
+                                <span className="text-xs text-muted-foreground">
                                   {ASSET_CLASS_LABEL[pos.assetType] ?? pos.assetType}
+                                  {pos.cashEquivalent ? " · 计入现金" : ""}
                                 </span>
-                                {pos.cashEquivalent && (
-                                  <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                                    计入现金
-                                  </span>
-                                )}
                               </div>
                               {pos.optionDetails ? (
                                 <span className="text-xs text-muted-foreground">
@@ -826,7 +849,7 @@ npx wrangler secret put SNAPTRADE_CONSUMER_KEY`}
                           <TableCell className="text-right font-medium tabular-nums">
                             <div>{fmtMoney(pos.marketValue, pos.currency)}</div>
                             {pos.currency !== dashboard.baseCurrency && (
-                              <div className="text-[11px] text-muted-foreground">
+                              <div className="text-xs text-muted-foreground">
                                 ≈ {fmtMoney(pos.estimatedBaseMarketValue, dashboard.baseCurrency)}
                               </div>
                             )}

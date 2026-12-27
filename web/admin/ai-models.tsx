@@ -749,7 +749,7 @@ export function AiModels({
                           <span className="text-xs leading-snug text-foreground">
                             {effortsText(p.supportedEfforts)}
                           </span>
-                          <span className="text-[11px] leading-tight text-muted-foreground">
+                          <span className="text-xs leading-tight text-muted-foreground">
                             {EFFORT_SOURCE_LABEL[p.effortSource]}
                           </span>
                         </div>
@@ -761,7 +761,7 @@ export function AiModels({
                               <span className="text-xs leading-snug text-foreground">
                                 {KEY_SOURCE_LABEL[p.keySource]}
                               </span>
-                              <span className="truncate font-mono text-[11px] leading-tight text-muted-foreground">
+                              <span className="truncate font-mono text-xs leading-tight text-muted-foreground">
                                 …{p.keyHint || "已配置"}
                               </span>
                             </>
@@ -852,18 +852,18 @@ export function AiModels({
                     </span>
                   </div>
                   <div className="am-platform-meta">
-                    <span className="text-[11px] leading-tight text-muted-foreground">提供方</span>
-                    <span className="text-xs leading-snug text-foreground">{item.provider}</span>
+                    <span className="text-xs leading-tight text-muted-foreground">提供方</span>
+                    <span className="text-[13px] leading-snug text-foreground">{item.provider}</span>
                   </div>
                   <div className="am-platform-meta">
-                    <span className="text-[11px] leading-tight text-muted-foreground">模型名</span>
+                    <span className="text-xs leading-tight text-muted-foreground">模型名</span>
                     <span className="truncate font-mono text-xs font-medium text-foreground" title={item.modelName}>
                       {item.modelName}
                     </span>
                   </div>
                   <div className="am-platform-meta">
-                    <span className="text-[11px] leading-tight text-muted-foreground">用途</span>
-                    <span className="text-xs leading-snug text-muted-foreground">{item.purpose}</span>
+                    <span className="text-xs leading-tight text-muted-foreground">用途</span>
+                    <span className="text-[13px] leading-snug text-muted-foreground">{item.purpose}</span>
                   </div>
                 </li>
               ))}

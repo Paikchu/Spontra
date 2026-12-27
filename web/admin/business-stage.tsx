@@ -81,13 +81,10 @@ export function AppBusiness({
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0 space-y-1">
-          <p className="text-sm">客户为什么买这些产品？公司靠什么赚钱？哪些变化会加深或削弱它的护城河？</p>
-          <p className="text-xs text-muted-foreground">
-            开启「公司业务」或财报更新后，系统会自动分析。也可以手动重新运行。
-          </p>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-[13px] text-muted-foreground">
+          梳理产品价值、商业模式与护城河变化。开启「公司业务」或财报更新后自动分析，也可手动触发。
+        </p>
         <div className="flex items-center gap-2">
           <Button type="button" size="sm" variant="outline" onClick={() => void load()}>
             <Refresh size={14} aria-hidden="true" />
@@ -103,9 +100,14 @@ export function AppBusiness({
       {error && <p className="ra-error ra-error-banner" role="alert">{error}</p>}
       {notice && <p className="ra-notice" role="status">{notice}</p>}
 
-      <section className="min-w-0 rounded-lg border border-border bg-card p-6">
+      <section className="ra-surface ra-surface-mobile-bleed min-w-0 p-4 sm:p-6">
         {loading ? (
-          <p className="py-12 text-center text-sm text-muted-foreground">正在加载公司业务分析报告…</p>
+          <div className="space-y-3 py-4" role="status" aria-label="正在加载公司业务分析报告">
+            <span className="ra-skeleton-block h-5 w-64" />
+            <span className="ra-skeleton-block h-3.5 w-full max-w-2xl" />
+            <span className="ra-skeleton-block h-3.5 w-5/6 max-w-xl" />
+            <span className="ra-skeleton-block h-3.5 w-2/3 max-w-md" />
+          </div>
         ) : publication ? (
           <ResearchMarkdownReader
             publication={publication}
@@ -115,8 +117,8 @@ export function AppBusiness({
         ) : (
           <div className="flex flex-col items-center justify-center gap-3 py-16 text-center">
             <h3 className="text-base font-semibold">{ticker} 暂无公司业务分析报告</h3>
-            <p className="max-w-md text-sm text-muted-foreground">
-              点击「重新运行业务分析」，开始研究 {ticker} 的主要产品、客户和竞争优势。
+            <p className="max-w-md text-[13px] leading-relaxed text-muted-foreground">
+              点击右上角「重新运行业务分析」，开始研究 {ticker} 的主要产品、客户和竞争优势。
             </p>
           </div>
         )}

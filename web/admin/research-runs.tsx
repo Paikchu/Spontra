@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Play, Plus, Refresh, Stop, Trash } from "reicon-react";
+import { ArrowLeft2, Play, Plus, Refresh, Stop, Trash } from "reicon-react";
 import type {
   ResearchPlanItem,
   ResearchRunRecord,
@@ -47,6 +47,7 @@ export function ResearchRunsAdmin({
   const [runs, setRuns] = useState<ResearchRunRecord[]>([]);
   const [skillFilter, setSkillFilter] = useState<ResearchSkillId | "">("");
   const [selectedId, setSelectedId] = useState<string | null>(initialRunId ?? null);
+  const [mobilePane, setMobilePane] = useState<"list" | "detail">(() => (initialRunId ? "detail" : "list"));
   const [loadedDetail, setDetail] = useState<ResearchRunRecord | null>(null);
   const detail = loadedDetail?.runId === selectedId ? loadedDetail : null;
   const [steps, setSteps] = useState<ResearchStepRecord[]>([]);
@@ -232,18 +233,24 @@ export function ResearchRunsAdmin({
     }
   }
 
+  const showMobileDetail = mobilePane === "detail" && Boolean(detail);
+
   return (
-    <div className="flex min-w-0 flex-col gap-5">
+    <div className="flex min-w-0 flex-col gap-4 sm:gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-xs text-muted-foreground">
-          市场预期和首版估值由管理员发起。已覆盖公司可开启估值自动复核。
+        <p className="text-[13px] text-muted-foreground">
+          市场预期和首版估值由管理员发起，已覆盖公司可开启估值自动复核。
         </p>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
           <select
             aria-label="按研究类型筛选任务"
-            className="h-8 rounded-md border border-input bg-background px-2 text-sm text-foreground"
+            className="ra-select max-sm:min-w-0 max-sm:flex-1"
+            data-size="sm"
             value={skillFilter}
-            onChange={(e) => changeFilter(e.target.value as ResearchSkillId | "")}
+            onChange={(e) => {
+              setMobilePane("list");
+              changeFilter(e.target.value as ResearchSkillId | "");
+            }}
           >
             <option value="">全部类型</option>
             <ResearchSkillOptions />
@@ -266,37 +273,68 @@ export function ResearchRunsAdmin({
       {error && !createOpen && <p className="ra-error ra-error-banner" role="alert">{error}</p>}
       {notice && <p className="ra-notice" role="status">{notice}</p>}
 
-      <div className="grid min-w-0 gap-5 xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
-        <section className="min-w-0 overflow-x-auto rounded-lg border border-border">
+      {showMobileDetail && detail && (
+        <div className="ra-mobile-back-bar">
+          <button
+            type="button"
+            className="ra-mobile-back-btn"
+            onClick={() => setMobilePane("list")}
+          >
+            <ArrowLeft2 size={16} strokeWidth={1.7} aria-hidden="true" />
+            <span>任务列表 ({runs.length})</span>
+          </button>
+          <span className="ra-badge" data-status={STATUS_META[detail.status].badge}>
+            {detail.ticker} · {STATUS_META[detail.status].label}
+          </span>
+        </div>
+      )}
+
+      <div className="grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(0,21rem)_minmax(0,1fr)] xl:grid-cols-[minmax(0,22.5rem)_minmax(0,1fr)]">
+        <section className={`ra-surface min-w-0 overflow-hidden lg:sticky lg:top-[70px] lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto ${showMobileDetail ? "hidden lg:block" : "block"}`}>
           <Table>
-            <TableHeader>
+            <TableHeader className="sticky top-0 z-10 bg-card">
               <TableRow>
                 <TableHead>任务</TableHead>
                 <TableHead>状态</TableHead>
-                <TableHead>触发</TableHead>
+                <TableHead className="text-right">触发</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {loading && !runs.length ? (
-                <TableRow><TableCell colSpan={3} className="py-8 text-center text-xs text-muted-foreground">加载中…</TableCell></TableRow>
+                Array.from({ length: 5 }, (_, idx) => (
+                  <TableRow key={idx}>
+                    <TableCell colSpan={3} className="py-3">
+                      <div className="space-y-1.5">
+                        <span className="ra-skeleton-block h-3.5 w-28" />
+                        <span className="ra-skeleton-block h-3 w-40" />
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))
               ) : !runs.length ? (
-                <TableRow><TableCell colSpan={3} className="py-8 text-center text-xs text-muted-foreground">暂无研究任务</TableCell></TableRow>
+                <TableRow><TableCell colSpan={3} className="py-10 text-center text-[13px] text-muted-foreground">暂无研究任务</TableCell></TableRow>
               ) : runs.map((run) => {
                 const meta = STATUS_META[run.status];
+                const isSelected = selectedId === run.runId;
                 return (
                   <TableRow
                     key={run.runId}
-                    className={selectedId === run.runId ? "cursor-pointer bg-muted/60" : "cursor-pointer hover:bg-muted/30"}
-                    onClick={() => setSelectedId(run.runId)}
+                    data-state={isSelected ? "selected" : undefined}
+                    className={`cursor-pointer ${isSelected ? "shadow-[inset_3px_0_0_var(--primary)]" : ""}`}
+                    onClick={() => {
+                      setSelectedId(run.runId);
+                      setMobilePane("detail");
+                      if (window.innerWidth < 1024) window.scrollTo({ top: 0, behavior: "smooth" });
+                    }}
                   >
-                    <TableCell>
-                      <div className="flex flex-col">
-                        <span className="font-mono text-xs font-semibold">{run.ticker} · {skillLabels[run.skillId].short}</span>
-                        <span className="text-[11px] text-muted-foreground">{fmtDateTime(run.createdAt)}</span>
+                    <TableCell className="py-3">
+                      <div className="flex flex-col gap-0.5">
+                        <span className="text-[13px] font-semibold text-foreground">{run.ticker} · {skillLabels[run.skillId].short}</span>
+                        <span className="text-xs text-muted-foreground tabular-nums">{fmtDateTime(run.createdAt)}</span>
                       </div>
                     </TableCell>
-                    <TableCell><span className="ra-badge" data-status={meta.badge}>{meta.label}</span></TableCell>
-                    <TableCell className="text-xs text-muted-foreground">{run.triggerMode === "auto" ? "自动" : "手动"}</TableCell>
+                    <TableCell className="py-3"><span className="ra-badge" data-status={meta.badge}>{meta.label}</span></TableCell>
+                    <TableCell className="py-3 text-right text-xs text-muted-foreground">{run.triggerMode === "auto" ? "自动" : "手动"}</TableCell>
                   </TableRow>
                 );
               })}
@@ -305,23 +343,23 @@ export function ResearchRunsAdmin({
         </section>
 
         {detail ? (
-          <section className="flex min-w-0 flex-col gap-5 rounded-lg border border-border bg-card p-5">
-            <header className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-3">
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-base font-semibold">
+          <section className={`ra-surface ra-surface-mobile-bleed min-w-0 flex-col divide-y divide-border p-4 sm:p-6 ${showMobileDetail ? "flex" : "hidden lg:flex"}`}>
+            <header className="flex flex-wrap items-start justify-between gap-3 pb-4">
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-3">
+                  <h2 className="text-base font-semibold tracking-[-0.015em]">
                     {detail.ticker} · {skillLabels[detail.skillId].name}
                   </h2>
                   <span className="ra-badge" data-status={STATUS_META[detail.status].badge}>
                     {STATUS_META[detail.status].label}
                   </span>
                 </div>
-                <p className="mt-1 font-mono text-[11px] text-muted-foreground">
+                <p className="font-mono text-xs text-muted-foreground break-all">
                   {detail.runId} · Skill v{detail.skillVersion}
                   {detail.skillId === "earnings" && detail.accessionNumber ? ` · ${detail.accessionNumber}` : ""}
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {detail.publicationId && onOpenPublication && (
                   <Button type="button" size="sm" variant="outline" onClick={() => onOpenPublication(detail.publicationId!)}>
                     阅读报告
@@ -342,37 +380,39 @@ export function ResearchRunsAdmin({
               </div>
             </header>
 
-            <div className="grid gap-3 sm:grid-cols-4">
-              <div className="rounded-md border border-border bg-muted/20 p-3">
-                <div className="text-[11px] text-muted-foreground">执行耗时</div>
-                <div className="mt-1 font-mono text-sm font-semibold tabular-nums">{fmtDuration(detail.executionMs)}</div>
+            <div className="grid grid-cols-2 gap-y-3 py-4 sm:grid-cols-4 sm:divide-x sm:divide-border sm:gap-y-0">
+              <div className="pr-3 sm:pr-4">
+                <div className="text-xs text-muted-foreground">执行耗时</div>
+                <div className="mt-1 text-base font-semibold tabular-nums">{fmtDuration(detail.executionMs)}</div>
               </div>
-              <div className="rounded-md border border-border bg-muted/20 p-3">
-                <div className="text-[11px] text-muted-foreground">模型调用</div>
-                <div className="mt-1 font-mono text-sm font-semibold tabular-nums">{detail.modelCalls} 次</div>
+              <div className="border-l border-border pl-3 sm:px-4">
+                <div className="text-xs text-muted-foreground">模型调用</div>
+                <div className="mt-1 text-base font-semibold tabular-nums">{detail.modelCalls} 次</div>
               </div>
-              <div className="rounded-md border border-border bg-muted/20 p-3">
-                <div className="text-[11px] text-muted-foreground">Token 消耗</div>
-                <div className="mt-1 font-mono text-sm font-semibold tabular-nums">{detail.tokensUsed.toLocaleString("en-US")}</div>
+              <div className="border-t border-border pt-3 pr-3 sm:border-t-0 sm:px-4 sm:pt-0">
+                <div className="text-xs text-muted-foreground">Token 消耗</div>
+                <div className="mt-1 text-base font-semibold tabular-nums">{detail.tokensUsed.toLocaleString("en-US")}</div>
               </div>
-              <div className="rounded-md border border-border bg-muted/20 p-3">
-                <div className="text-[11px] text-muted-foreground">搜索 / 补查轮次</div>
-                <div className="mt-1 font-mono text-sm font-semibold tabular-nums">
-                  {detail.searchesUsed} 次 · 第 {detail.followupRound}/{detail.maxFollowupRounds} 轮
+              <div className="border-t border-l border-border pt-3 pl-3 sm:border-t-0 sm:pt-0 sm:pl-4">
+                <div className="text-xs text-muted-foreground">搜索 / 补查轮次</div>
+                <div className="mt-1 text-base font-semibold tabular-nums">
+                  {detail.searchesUsed} 次 · {detail.followupRound}/{detail.maxFollowupRounds} 轮
                 </div>
               </div>
             </div>
 
             {detail.progressSummary && (
-              <div className="rounded-md border border-border bg-muted/30 px-3 py-2 text-sm text-foreground">
-                {detail.progressSummary}
+              <div className="py-4">
+                <div className="rounded-[var(--sp-radius-sm)] bg-muted/45 px-3.5 py-2.5 text-[13px] leading-relaxed text-foreground">
+                  {detail.progressSummary}
+                </div>
               </div>
             )}
 
-            <div className="flex flex-col gap-2">
+            <div className="flex flex-col gap-3 py-5">
               <h3 className="text-sm font-semibold">研究计划</h3>
               {detail.status === "awaiting_plan_approval" ? (
-                <div className="flex flex-col gap-2 rounded-md border border-amber-500/40 bg-amber-500/5 p-3">
+                <div className="flex flex-col gap-2.5 rounded-[var(--sp-radius-sm)] border border-[var(--caution)]/35 bg-[var(--caution-soft)]/50 p-4">
                   <p className="text-xs text-muted-foreground">等待管理员确认期间不计入研究执行预算。可增删或修改研究问题后点击启动。</p>
                   {planDraft.map((item, idx) => (
                     <div key={item.id} className="flex items-center gap-2">
@@ -382,7 +422,7 @@ export function ResearchRunsAdmin({
                       />
                       <Button
                         type="button"
-                        size="icon"
+                        size="icon-sm"
                         variant="ghost"
                         aria-label="删除问题"
                         onClick={() => setPlanDraft((prev) => prev.filter((_, i) => i !== idx))}
@@ -421,10 +461,10 @@ export function ResearchRunsAdmin({
                   </div>
                 </div>
               ) : (
-                <ul className="space-y-1.5 rounded-md border border-border p-3 text-sm">
+                <ul className="space-y-2 text-[13px] leading-relaxed">
                   {(detail.plan?.items ?? []).map((item) => (
-                    <li key={item.id} className="flex items-start gap-2">
-                      <span className="mt-0.5 font-mono text-xs text-muted-foreground">
+                    <li key={item.id} className="flex items-start gap-2.5">
+                      <span className={`mt-0.5 text-xs font-semibold ${item.status === "done" ? "text-[var(--gain)]" : item.status === "in_progress" ? "text-primary" : "text-muted-foreground"}`}>
                         {item.status === "done" ? "✓" : item.status === "in_progress" ? "●" : item.status === "skipped" ? "–" : "○"}
                       </span>
                       <div className="min-w-0">
@@ -432,7 +472,7 @@ export function ResearchRunsAdmin({
                           {item.goal}
                         </span>
                         {item.addedInRound ? (
-                          <span className="ml-2 text-[11px] text-primary">（第 {item.addedInRound} 轮补查）</span>
+                          <span className="ml-2 text-xs text-primary">（第 {item.addedInRound} 轮补查）</span>
                         ) : null}
                       </div>
                     </li>
@@ -442,17 +482,17 @@ export function ResearchRunsAdmin({
             </div>
 
             {detail.sourcesRead.length > 0 && (
-              <div className="flex flex-col gap-2">
+              <div className="flex flex-col gap-2.5 py-5">
                 <h3 className="text-sm font-semibold">已读取资料（{detail.sourcesRead.length}）</h3>
-                <ul className="flex flex-wrap gap-2 text-xs">
+                <ul className="flex flex-wrap gap-x-4 gap-y-1.5 text-[13px]">
                   {detail.sourcesRead.map((s, idx) => (
-                    <li key={`${s.title}-${idx}`} className="rounded-md border border-border bg-muted/20 px-2.5 py-1">
+                    <li key={`${s.title}-${idx}`}>
                       {s.url && /^https:\/\//i.test(s.url) ? (
-                        <a href={s.url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">
+                        <a href={s.url} target="_blank" rel="noopener noreferrer" className="text-primary underline-offset-3 hover:underline">
                           {s.title}
                         </a>
                       ) : (
-                        <span>{s.title}</span>
+                        <span className="text-muted-foreground">{s.title}</span>
                       )}
                     </li>
                   ))}
@@ -460,68 +500,68 @@ export function ResearchRunsAdmin({
               </div>
             )}
 
-            <div className="flex flex-col gap-2">
+            <div className="flex flex-col gap-2.5 pt-5">
               <h3 className="text-sm font-semibold">执行活动日志</h3>
-              <ul className="max-h-72 space-y-1.5 overflow-y-auto rounded-md border border-border bg-muted/15 p-3 text-xs">
+              <ul className="max-h-80 divide-y divide-border/60 overflow-y-auto text-[13px]">
                 {steps.length === 0 ? (
-                  <li className="text-muted-foreground">暂无执行活动记录</li>
+                  <li className="py-3 text-muted-foreground">暂无执行活动记录</li>
                 ) : steps.map((st) => (
-                  <li key={st.seq} className="flex items-start justify-between gap-3 border-b border-border/40 pb-1 last:border-0">
-                    <span className="text-foreground">{st.summary}</span>
-                    <time className="shrink-0 font-mono text-[11px] text-muted-foreground">{fmtDateTime(st.createdAt)}</time>
+                  <li key={st.seq} className="flex items-start justify-between gap-4 py-2">
+                    <span className="leading-relaxed text-foreground">{st.summary}</span>
+                    <time className="shrink-0 text-xs text-muted-foreground tabular-nums">{fmtDateTime(st.createdAt)}</time>
                   </li>
                 ))}
               </ul>
             </div>
           </section>
         ) : (
-          <div className="flex items-center justify-center rounded-lg border border-dashed border-border p-12 text-sm text-muted-foreground">
-            选择左侧任务查看进度
+          <div className="ra-surface hidden min-h-64 items-center justify-center p-12 text-[13px] text-muted-foreground lg:flex">
+            选择左侧研究任务查看执行详情
           </div>
         )}
       </div>
 
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="max-w-lg max-sm:max-h-[90dvh] max-sm:overflow-y-auto">
           <DialogHeader>
             <DialogTitle>发起研究任务</DialogTitle>
             <DialogDescription>选择研究类型和公司。未填写研究目标时使用该类型的默认模板。</DialogDescription>
           </DialogHeader>
-          <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-3.5">
             {error && <p className="ra-error" role="alert">{error}</p>}
-            <label className="flex flex-col gap-1 text-xs">
+            <label className="flex flex-col gap-1.5 text-xs">
               <span className="font-medium text-muted-foreground">研究类型</span>
               <select
-                className="h-9 rounded-md border border-input bg-background px-2 text-sm text-foreground"
+                className="ra-select w-full"
                 value={newSkill}
                 onChange={(e) => setNewSkill(e.target.value as ResearchSkillId)}
               >
                 <ResearchSkillOptions showId />
               </select>
             </label>
-            <label className="flex flex-col gap-1 text-xs">
+            <label className="flex flex-col gap-1.5 text-xs">
               <span className="font-medium text-muted-foreground">公司代码（Ticker）</span>
-              <Input placeholder="例如：AAPL" value={newTicker} onChange={(e) => setNewTicker(e.target.value.toUpperCase())} />
+              <Input placeholder="输入美股股票代码…" value={newTicker} onChange={(e) => setNewTicker(e.target.value.toUpperCase())} />
             </label>
             {newSkill === "earnings" && (
-              <label className="flex flex-col gap-1 text-xs">
+              <label className="flex flex-col gap-1.5 text-xs">
                 <span className="font-medium text-muted-foreground">SEC 申报编号（留空则选最新）</span>
                 <Input placeholder="0000000000-00-000000" value={newAccession} onChange={(e) => setNewAccession(e.target.value)} />
               </label>
             )}
-            <label className="flex flex-col gap-1 text-xs">
+            <label className="flex flex-col gap-1.5 text-xs">
               <span className="font-medium text-muted-foreground">自定义研究目标（可选）</span>
               <Textarea rows={3} value={newObjective} onChange={(e) => setNewObjective(e.target.value)}
                 placeholder={newSkill === "expectations" ? "当前股价已反映哪些经营预期和风险？接下来哪些事件可能改变预期？" : undefined} />
             </label>
-            <label className="flex flex-col gap-1 text-xs">
+            <label className="flex flex-col gap-1.5 text-xs">
               <span className="font-medium text-muted-foreground">补充参考链接（可选，仅支持 HTTPS）</span>
               <Input placeholder="https://..." value={newRefUrl} onChange={(e) => setNewRefUrl(e.target.value)} />
             </label>
-            <div className="flex items-center justify-between rounded-md border border-border px-3 py-2">
-              <div className="flex flex-col">
-                <span className="text-xs font-medium">先暂停等待人工确认计划</span>
-                <span className="text-[11px] text-muted-foreground">开启后停在「待确认计划」，确认前不计执行预算</span>
+            <div className="flex items-center justify-between gap-3 rounded-[var(--sp-radius-sm)] bg-muted/45 px-3.5 py-2.5">
+              <div className="flex flex-col gap-0.5">
+                <span className="text-[13px] font-medium">先暂停等待人工确认计划</span>
+                <span className="text-xs text-muted-foreground">开启后停在「待确认计划」，确认前不计执行预算</span>
               </div>
               <Switch checked={pauseForApproval} onCheckedChange={setPauseForApproval} />
             </div>

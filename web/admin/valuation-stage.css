@@ -13,20 +13,39 @@
   flex-wrap: wrap;
 }
 .valuation-tabs {
-  gap: 24px;
+  gap: 22px;
+  border-bottom: 1px solid var(--border);
 }
 .valuation-tabs button {
+  position: relative;
   background: transparent;
-  padding: 9px 0;
-  font-size: 14px;
+  padding: 8px 1px 10px;
+  font-size: var(--sp-text-ui);
+  font-weight: 500;
   color: var(--muted-foreground);
-  border-bottom: 2px solid transparent;
+  border-bottom: 0;
   cursor: pointer;
+  transition: color var(--sp-duration-fast) var(--sp-ease);
+}
+.valuation-tabs button::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  border-block-end: 2px solid var(--primary);
+  opacity: 0;
+  transform: scaleX(0.6);
+  transition: opacity var(--sp-duration-fast) var(--sp-ease), transform var(--sp-duration-base) var(--sp-ease);
+}
+.valuation-tabs button:hover {
+  color: var(--foreground);
 }
 .valuation-tabs button[aria-pressed="true"] {
   color: var(--foreground);
-  font-weight: 650;
-  border-bottom-color: var(--gain);
+  text-shadow: 0 0 0.01px currentColor;
+}
+.valuation-tabs button[aria-pressed="true"]::after {
+  opacity: 1;
+  transform: scaleX(1);
 }
 .valuation-actions {
   display: flex;
@@ -48,7 +67,9 @@
   height: 32px;
 }
 .valuation-history:focus-within {
-  outline: 2px solid var(--gain);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--sp-radius-sm);
 }
 .valuation-dates {
   position: absolute;
@@ -118,8 +139,9 @@
 .value-page button:focus-visible,
 .value-page summary:focus-visible,
 .valuation-disclosure summary:focus-visible {
-  outline: 2px solid var(--gain);
-  outline-offset: 3px;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--sp-radius-xs);
 }
 .value-grid {
   display: grid;
@@ -338,9 +360,21 @@
 }
 .valuation-disclosure {
   border-top: 1px solid var(--border);
-  font-size: 14px;
+  font-size: var(--sp-text-body);
   line-height: 1.7;
-  padding: 10px 0;
+  padding: 12px 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .valuation-disclosure::details-content,
+  .value-signals details::details-content {
+    interpolate-size: allow-keywords;
+    overflow: clip;
+    transition: block-size var(--sp-duration-base) var(--sp-ease), content-visibility var(--sp-duration-base) allow-discrete;
+  }
+  .valuation-disclosure:not([open])::details-content,
+  .value-signals details:not([open])::details-content {
+    block-size: 0;
+  }
 }
 .valuation-disclosure p {
   margin: 8px 0;
@@ -355,9 +389,13 @@
   .value-grid > * {
     padding: 18px 0;
   }
+  .value-ticks {
+    margin: 0 56px 6px 10px;
+  }
   .value-ticks button {
     padding: 0;
-    font-size: 11px;
+    font-size: 12px;
+    min-height: 44px;
   }
   .value-top > div strong {
     font-size: 20px;
@@ -365,6 +403,18 @@
   .value-line {
     flex-wrap: wrap;
     gap: 5px;
+  }
+  .value-cases {
+    gap: 6px;
+  }
+  .value-cases button {
+    min-height: 62px;
+    padding: 8px 4px;
+    border-radius: var(--sp-radius-sm);
+    transition: background-color var(--sp-duration-fast) var(--sp-ease);
+  }
+  .value-cases button[aria-pressed="true"] {
+    background: color-mix(in oklab, currentColor 8%, transparent);
   }
   .value-cases strong {
     font-size: 18px;

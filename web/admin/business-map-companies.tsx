@@ -1,4 +1,3 @@
-import {AdminPageHeader} from './admin-header';
 import './directory.css';
 import { Switch } from "@/web/shared/ui/switch";
 import { Popover, PopoverContent, PopoverTrigger } from "@/web/shared/ui/popover";
@@ -213,15 +212,15 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
   const globalPausedLabel=data&&!data.scheduledAnalysis?'定时分析默认关闭，单独设置的公司优先使用自己的配置':'';
   return <section className={companyTicker?'bm-admin':'bm-admin dir'} aria-label="公司">
     {!companyTicker&&<>
-      <AdminPageHeader title="数据与生成" className="dir-header">
-        <div className="dir-summary">{directory&&directory.pages>1&&items.some(x=>x.jobs.length>0)&&<small>本页</small>}{(['failed','attention','queued','run'] as const).map(tone=>{
+      <div className="dir-bar">
+        <div className="dir-summary">{directory&&directory.pages>1&&items.some(x=>x.jobs.length>0)&&<small className="text-xs text-muted-foreground">本页</small>}{(['failed','attention','queued','run'] as const).map(tone=>{
           const n=items.flatMap(item=>item.jobs).filter(j=>j.tone===tone).length;
           const Icon=JOB_ICON[tone];
           return (n||filter===tone)?<button key={tone} data-tone={tone} aria-pressed={filter===tone} title={directory&&directory.pages>1?'仅统计和筛选本页任务':'筛选任务'} onClick={()=>{setFilter(filter===tone?'':tone);select(null)}}><Icon size={15}/>{JOB_LABEL[tone]} {n}{filter===tone&&<X size={13}/>}</button>:null;
         })}</div>
-        <div className="dir-global" title={globalPausedLabel}><button className="ra-icon-button" onClick={()=>setRefresh(n=>n+1)} disabled={!!busy} aria-label="刷新"><RefreshCw size={17}/></button>
+        <div className="dir-global" title={globalPausedLabel}><button className="ra-icon-button" onClick={()=>setRefresh(n=>n+1)} disabled={!!busy} aria-label="刷新"><RefreshCw size={16}/></button>
         <GlobalControls data={data} pausedCount={globalPaused} onFeature={(f,on)=>void switchFeature(null,f,on)} onScheduled={on=>void switchScheduledAnalysis(null,on)}/></div>
-      </AdminPageHeader>
+      </div>
       <div className="dir-tools">
         <div className="dir-tabs">{scopes.map(([id,label,count])=><button key={id} aria-pressed={(query?'all':scope)===id} onClick={()=>{setTyped('');setQuery('');setScope(id);setPage(1);setFilter('');select(null)}}>{label}{count!==null&&data&&<small>{count}</small>}</button>)}</div>
         <label className="dir-find"><Search size={16}/><input type="search" aria-label="搜索公司" placeholder="搜索代码或公司名" value={typed} onChange={e=>{setTyped(e.target.value.toUpperCase());setFilter('');select(null)}}/></label>

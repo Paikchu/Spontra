@@ -762,25 +762,25 @@ export function TradingViewMultiChart({
         )}
       </div>
 
-      <details className="bbg-well px-2.5 py-1.5 text-xs">
-        <summary className="bbg-mono flex cursor-pointer items-center justify-between gap-2 select-none text-[11px] text-[var(--bbg-muted)]">
-          <span>
+      <details className="bbg-well px-3 py-2 text-xs">
+        <summary className="flex cursor-pointer items-center justify-between gap-2 select-none text-xs text-muted-foreground">
+          <span className="tabular-nums">
             序列明细与开关 ({groupRows.length} 项) · 正常 {healthMeta.okCount}/{groupRows.length}
             {healthMeta.latestDate ? ` · 最新 ${healthMeta.latestDate}` : ""}
           </span>
-          <span className="text-[10px] text-[var(--bbg-amber)]">展开启停 / GP 详情</span>
+          <span className="font-medium text-primary">展开启停 / 详情</span>
         </summary>
-        <div className="mt-2 overflow-x-auto">
-          <table className="bbg-mono w-full text-left text-[11px]">
+        <div className="mt-2.5 overflow-x-auto">
+          <table className="w-full text-left text-xs tabular-nums">
             <thead>
-              <tr className="border-b border-[var(--bbg-border)] text-[var(--bbg-muted)]">
-                <th className="py-1 pr-2 font-medium">启用</th>
-                <th className="py-1 pr-2 font-medium">代码 / 指标</th>
-                <th className="py-1 pr-2 font-medium text-right">最新值</th>
-                <th className="py-1 pr-2 font-medium text-right">单期 Δ</th>
-                <th className="py-1 pr-2 font-medium text-right">3Y Z / 分位</th>
-                <th className="py-1 pr-2 font-medium">日期 · 状态</th>
-                <th className="py-1 font-medium text-right">操作</th>
+              <tr className="border-b border-border text-muted-foreground">
+                <th className="py-1.5 pr-2 font-medium">启用</th>
+                <th className="py-1.5 pr-2 font-medium">代码 / 指标</th>
+                <th className="py-1.5 pr-2 font-medium text-right">最新值</th>
+                <th className="py-1.5 pr-2 font-medium text-right">单期 Δ</th>
+                <th className="py-1.5 pr-2 font-medium text-right">3Y Z / 分位</th>
+                <th className="py-1.5 pr-2 font-medium">日期 · 状态</th>
+                <th className="py-1.5 font-medium text-right">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -790,8 +790,8 @@ export function TradingViewMultiChart({
                 const effectiveRange = effectiveRangeBySeries?.[entry.seriesId];
                 const autoWidened = effectiveRange === "3y" && chartRange !== "3y";
                 return (
-                  <tr key={entry.seriesId} className="border-b border-[var(--bbg-border)]/50 last:border-b-0">
-                    <td className="py-1.5 pr-2">
+                  <tr key={entry.seriesId} className="border-b border-border/50 last:border-b-0">
+                    <td className="py-2 pr-2">
                       {row && onToggleSeries ? (
                         <Switch
                           checked={row.enabled}
@@ -801,42 +801,37 @@ export function TradingViewMultiChart({
                         />
                       ) : "—"}
                     </td>
-                    <td className="py-1.5 pr-2">
-                      <div className="flex items-center gap-1.5">
-                        <span className="inline-block size-2 shrink-0 rounded-[1px]" style={{ backgroundColor: color }} />
-                        <span className="font-semibold text-[var(--bbg-amber)]">{row?.sourceSeriesCode ?? entry.seriesId}</span>
-                        <span className="font-sans text-[var(--bbg-ink)]">{row?.titleZh ?? entry.shortLabel}</span>
+                    <td className="py-2 pr-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="inline-block size-2 shrink-0 rounded-full" style={{ backgroundColor: color }} />
+                        <span className="font-mono font-semibold text-primary">{row?.sourceSeriesCode ?? entry.seriesId}</span>
+                        <span className="text-foreground">{row?.titleZh ?? entry.shortLabel}</span>
                         {row && (
-                          <span className="rounded-[2px] border border-[var(--bbg-border)] px-1 text-[9px] text-[var(--bbg-muted)]">
-                            {frequencyShortCode(row.frequency)}
-                          </span>
-                        )}
-                        {autoWidened && (
-                          <span className="rounded-[2px] border border-[var(--bbg-border)] px-1 text-[9px] text-[var(--bbg-cyan)]">
-                            3Y
+                          <span className="text-xs text-muted-foreground">
+                            · {frequencyShortCode(row.frequency)}{autoWidened ? " · 3Y" : ""}
                           </span>
                         )}
                       </div>
                       {row?.lastError && (
-                        <div className="mt-0.5 text-[10px] text-[var(--bbg-down)]">ERR: {row.lastError}</div>
+                        <div className="mt-0.5 text-xs text-[var(--danger)]">ERR: {row.lastError}</div>
                       )}
                     </td>
-                    <td className="py-1.5 pr-2 text-right font-semibold text-[var(--bbg-ink)]">
+                    <td className="py-2 pr-2 text-right font-semibold text-foreground">
                       {row ? fmtMacroMetric(row.latestValue, row.unit) : "—"}
                     </td>
-                    <td className={`py-1.5 pr-2 text-right ${deltaDirectionClass(row?.deltaAbs)}`}>
+                    <td className={`py-2 pr-2 text-right ${deltaDirectionClass(row?.deltaAbs)}`}>
                       {row ? fmtMacroSignedDelta(row.deltaAbs, row.unit) : "—"}
                     </td>
-                    <td className="py-1.5 pr-2 text-right text-[var(--bbg-muted)]">
+                    <td className="py-2 pr-2 text-right text-muted-foreground">
                       {row?.zScore3y != null ? `${row.zScore3y.toFixed(2)}σ` : "—"} · {row?.pctRank3y != null ? `${Math.round(row.pctRank3y)}%` : "—"}
                     </td>
-                    <td className="py-1.5 pr-2 text-[var(--bbg-muted)]">
+                    <td className="py-2 pr-2 text-muted-foreground">
                       <span>{row?.latestDate ?? "PENDING"}</span> ·{" "}
-                      <span className={row?.lastError || row?.status === "error" ? "text-[var(--bbg-down)]" : row?.status === "ok" ? "text-[var(--bbg-up)]" : ""}>
+                      <span className={row?.lastError || row?.status === "error" ? "text-[var(--danger)]" : row?.status === "ok" ? "text-[var(--gain)]" : ""}>
                         {row ? (row.lastError ? "ERR" : row.status.toUpperCase()) : "—"}
                       </span>
                     </td>
-                    <td className="py-1.5 text-right">
+                    <td className="py-2 text-right">
                       <div className="inline-flex items-center gap-1">
                         {onToggleCompSeries && (
                           <button
@@ -853,7 +848,7 @@ export function TradingViewMultiChart({
                           className="bbg-btn"
                           onClick={() => onInspectSeries(entry.seriesId, row?.titleZh ?? entry.shortLabel)}
                         >
-                          GP
+                          走势
                         </button>
                       </div>
                     </td>

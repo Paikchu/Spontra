@@ -167,13 +167,10 @@ export function MacroMonitorTab({
   const handleToggleCustomSeries = onToggleCustomSeries;
   return (
         <TabsContent value="monitor" className="space-y-4 pt-2">
-          <section className="space-y-1.5" aria-label="核心基准实时报价带">
+          <section className="space-y-2" aria-label="核心基准实时报价带">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="bbg-mnemonic">BTMM</span>
-                <span className="text-xs font-medium text-[var(--bbg-muted)]">美债、政策利率、信用与美元流动性基准原生报价（点击打开 GP 详情图）</span>
-              </div>
-              <span className="bbg-mono text-[11px] text-[var(--bbg-muted)]">{BENCHMARK_TAPE.length} TICKERS</span>
+              <h3 className="text-[13px] font-semibold text-foreground">核心基准报价</h3>
+              <span className="text-xs text-muted-foreground">点击任意指标查看历史走势</span>
             </div>
             <div className="bbg-tape" tabIndex={0}>
               {BENCHMARK_TAPE.map(item => {
@@ -185,11 +182,11 @@ export function MacroMonitorTab({
                     onClick={() => setInspectSeries({ id: item.seriesId, title: row?.titleZh ?? item.ticker })}
                     className="bbg-tape-item"
                   >
-                    <span className="bbg-mono text-[10px] font-semibold text-[var(--bbg-amber)]">{item.ticker}</span>
-                    <span className="bbg-mono text-[13px] font-semibold text-[var(--bbg-ink)]">
+                    <span className="text-xs font-medium text-muted-foreground">{item.ticker}</span>
+                    <span className="text-sm font-semibold text-foreground tabular-nums">
                       {row ? fmtMacroMetric(row.latestValue, row.unit) : "—"}
                     </span>
-                    <span className={`bbg-mono text-[10px] ${deltaDirectionClass(row?.deltaAbs)}`}>
+                    <span className={`text-xs tabular-nums ${deltaDirectionClass(row?.deltaAbs)}`}>
                       {row ? fmtMacroSignedDelta(row.deltaAbs, row.unit) : "—"}
                     </span>
                   </button>
@@ -198,13 +195,10 @@ export function MacroMonitorTab({
             </div>
           </section>
 
-          <section className="grid gap-3 lg:grid-cols-12" aria-label="收益率曲线与 TradingView 多线主工作台">
-            <div className="bbg-panel lg:col-span-5 flex flex-col gap-3 p-3.5">
+          <section className="grid gap-4 lg:grid-cols-12" aria-label="收益率曲线与多线主工作台">
+            <div className="bbg-panel lg:col-span-5 flex flex-col gap-3 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="bbg-mnemonic">CRVF</span>
-                  <h3 className="text-sm font-semibold text-[var(--bbg-ink)]">美债截面收益率曲线 (3M–30Y)</h3>
-                </div>
+                <h3 className="text-sm font-semibold text-foreground">美债截面收益率曲线 (3M–30Y)</h3>
                 <div className="flex items-center gap-1" role="group" aria-label="曲线历史对比基准">
                   {([
                     ["off", "单期"],
@@ -215,7 +209,7 @@ export function MacroMonitorTab({
                     <button
                       key={opt}
                       type="button"
-                      className="bbg-btn bbg-mono"
+                      className="bbg-btn"
                       data-active={curveCompare === opt}
                       onClick={() => handleCurveCompareChange(opt)}
                     >
@@ -233,14 +227,14 @@ export function MacroMonitorTab({
               />
 
               <div className="bbg-well min-w-0 overflow-x-auto" tabIndex={0}>
-                <Table className="bbg-mono text-[11px]">
+                <Table className="text-xs">
                   <TableHeader>
-                    <TableRow className="border-[var(--bbg-border)] hover:bg-transparent">
-                      <TableHead className="h-7 px-2 text-[var(--bbg-muted)]">期限</TableHead>
-                      <TableHead className="h-7 px-2 text-right text-[var(--bbg-muted)]">收益率</TableHead>
-                      <TableHead className="h-7 px-2 text-right text-[var(--bbg-muted)]">单期 Δ</TableHead>
-                      <TableHead className="h-7 px-2 text-right text-[var(--bbg-muted)]">较基准</TableHead>
-                      <TableHead className="h-7 px-2 text-right text-[var(--bbg-muted)]">3Y 分位</TableHead>
+                    <TableRow className="border-border hover:bg-transparent">
+                      <TableHead className="h-8 px-2.5 text-muted-foreground">期限</TableHead>
+                      <TableHead className="h-8 px-2.5 text-right text-muted-foreground">收益率</TableHead>
+                      <TableHead className="h-8 px-2.5 text-right text-muted-foreground">单期 Δ</TableHead>
+                      <TableHead className="h-8 px-2.5 text-right text-muted-foreground">较基准</TableHead>
+                      <TableHead className="h-8 px-2.5 text-right text-muted-foreground">3Y 分位</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -255,20 +249,20 @@ export function MacroMonitorTab({
                       return (
                         <TableRow
                           key={spec.seriesId}
-                          className="cursor-pointer border-[var(--bbg-border)]/60 hover:bg-[var(--bbg-panel-elevated)]"
+                          className="cursor-pointer border-border/60 hover:bg-muted/50"
                           onClick={() => setInspectSeries({ id: spec.seriesId, title: row?.titleZh ?? `UST ${spec.label}` })}
                         >
-                          <TableCell className="py-1 px-2 font-semibold text-[var(--bbg-amber)]">{spec.label}</TableCell>
-                          <TableCell className="py-1 px-2 text-right text-[var(--bbg-ink)]">
+                          <TableCell className="py-1.5 px-2.5 font-semibold text-primary">{spec.label}</TableCell>
+                          <TableCell className="py-1.5 px-2.5 text-right text-foreground tabular-nums">
                             {row?.latestValue != null ? `${row.latestValue.toFixed(2)}%` : "—"}
                           </TableCell>
-                          <TableCell className={`py-1 px-2 text-right ${deltaDirectionClass(deltaBps)}`}>
+                          <TableCell className={`py-1.5 px-2.5 text-right tabular-nums ${deltaDirectionClass(deltaBps)}`}>
                             {deltaBps != null ? `${deltaBps > 0 ? "+" : ""}${deltaBps.toFixed(1)}bp` : "—"}
                           </TableCell>
-                          <TableCell className={`py-1 px-2 text-right ${deltaDirectionClass(vsBaseBps)}`}>
+                          <TableCell className={`py-1.5 px-2.5 text-right tabular-nums ${deltaDirectionClass(vsBaseBps)}`}>
                             {vsBaseBps != null ? `${vsBaseBps > 0 ? "+" : ""}${vsBaseBps.toFixed(1)}bp` : "—"}
                           </TableCell>
-                          <TableCell className="py-1 px-2 text-right text-[var(--bbg-muted)]">
+                          <TableCell className="py-1.5 px-2.5 text-right text-muted-foreground tabular-nums">
                             {row?.pctRank3y != null ? `${Math.round(row.pctRank3y)}%` : "—"}
                           </TableCell>
                         </TableRow>
@@ -278,22 +272,22 @@ export function MacroMonitorTab({
                 </Table>
               </div>
 
-              <div className="flex flex-wrap gap-1.5 text-[11px]">
+              <div className="flex flex-wrap gap-1.5 text-xs">
                 {CURVE_SPREADS.map(sp => {
                   const row = seriesById.get(sp.seriesId);
                   const inCustom = heroMode === "custom" && customSeriesIds.includes(sp.seriesId);
                   return (
                     <div
                       key={sp.seriesId}
-                      className="bbg-well bbg-mono inline-flex items-center overflow-hidden"
+                      className="bbg-well inline-flex items-center overflow-hidden"
                     >
                       <button
                         type="button"
                         onClick={() => setInspectSeries({ id: sp.seriesId, title: row?.titleZh ?? `${sp.label} 利差` })}
-                        className="px-2 py-1 text-left transition-colors hover:bg-[var(--bbg-panel-elevated)]"
+                        className="px-2.5 py-1 text-left transition-colors hover:bg-muted/60"
                       >
-                        <span className="text-[var(--bbg-muted)]">{sp.label} </span>
-                        <span className={`font-semibold ${deltaDirectionClass(row?.latestValue)}`}>
+                        <span className="text-muted-foreground">{sp.label} </span>
+                        <span className={`font-semibold tabular-nums ${deltaDirectionClass(row?.latestValue)}`}>
                           {row?.latestValue != null ? `${Math.round(row.latestValue)}bps` : "—"}
                         </span>
                       </button>
@@ -301,7 +295,7 @@ export function MacroMonitorTab({
                         type="button"
                         aria-label={inCustom ? `从主图移除 ${sp.label}` : `主图叠加 ${sp.label}`}
                         onClick={() => handleToggleCustomSeries(sp.seriesId)}
-                        className="border-l border-[var(--bbg-border)] px-1.5 py-1 text-[var(--bbg-muted)] hover:bg-[var(--bbg-panel-elevated)] hover:text-[var(--bbg-amber)]"
+                        className="border-l border-border px-2 py-1 text-muted-foreground hover:bg-muted/60 hover:text-primary"
                       >
                         {inCustom ? "✓" : "+"}
                       </button>
@@ -311,10 +305,9 @@ export function MacroMonitorTab({
               </div>
             </div>
 
-            <div className="lg:col-span-7 min-w-0 flex flex-col gap-2" aria-label="TradingView 主叠加图工作台">
-              <div className="bbg-panel flex flex-wrap items-center justify-between gap-2 px-3.5 py-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="bbg-mnemonic mr-1">TV CHART</span>
+            <div className="lg:col-span-7 min-w-0 flex flex-col gap-3" aria-label="多线主叠加图工作台">
+              <div className="bbg-panel flex flex-col gap-2 px-3.5 py-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-4">
+                <div className="ra-hscroll flex items-center gap-1.5 sm:flex-wrap sm:overflow-visible">
                   {HERO_FAVORITE_GROUPS.map(item => (
                     <button
                       key={item.id}
@@ -343,7 +336,8 @@ export function MacroMonitorTab({
                     onChange={e => {
                       if (e.target.value) handleToggleCustomSeries(e.target.value);
                     }}
-                    className="bbg-mono h-7 max-w-[200px] rounded-[3px] border border-[var(--bbg-border)] bg-[var(--bbg-well)] px-2 text-[11px] text-[var(--bbg-ink)]"
+                    className="ra-select max-w-[220px]"
+                    data-size="sm"
                   >
                     <option value="">+ 自定义叠加指标…</option>
                     {availableCustomAdd.map(s => (
@@ -380,14 +374,11 @@ export function MacroMonitorTab({
           </section>
 
           <section className="space-y-4" aria-label="品类多线图表区">
-            <div className="bbg-panel p-3.5 space-y-3">
+            <div className="bbg-panel p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="bbg-mnemonic">ECST · 品类合并视图</span>
-                  <h3 className="text-sm font-semibold text-[var(--bbg-ink)]">
-                    同类多线原生图表（当前显示 {filteredGroups.length} 图 · {coveredSeriesCount} / {healthCounts.total} 项指标）
-                  </h3>
-                </div>
+                <h3 className="text-sm font-semibold text-foreground">
+                  同类多线图表（当前显示 {filteredGroups.length} 图 · {coveredSeriesCount} / {healthCounts.total} 项指标）
+                </h3>
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="flex flex-wrap gap-1" role="group" aria-label="按数据源状态筛选">
                     {([
@@ -406,7 +397,7 @@ export function MacroMonitorTab({
                       </button>
                     ))}
                   </div>
-                  <div className="flex items-center gap-0.5 rounded-[3px] border border-[var(--bbg-border)] bg-[var(--bbg-well)] p-0.5">
+                  <div className="flex items-center gap-0.5 rounded-[var(--sp-radius-sm)] border border-border bg-muted/60 p-0.5">
                     <button
                       type="button"
                       className="bbg-btn border-0"
@@ -427,7 +418,7 @@ export function MacroMonitorTab({
                 </div>
               </div>
 
-              <div className="flex flex-wrap gap-1.5" role="group" aria-label="按资产与宏观看板分类筛选">
+              <div className="ra-hscroll flex items-center gap-1.5 sm:flex-wrap sm:overflow-visible" role="group" aria-label="按资产与宏观看板分类筛选">
                 <button
                   type="button"
                   className="bbg-btn"
@@ -544,36 +535,36 @@ export function MacroMonitorTab({
                           </TableCell>
                           <TableCell>
                             <div className="flex items-center gap-1.5">
-                              <span className="font-semibold text-[var(--bbg-amber)]">{row.sourceSeriesCode}</span>
-                              <span className="font-sans font-medium text-[var(--bbg-ink)]">{row.titleZh}</span>
+                              <span className="font-mono text-xs font-semibold text-primary">{row.sourceSeriesCode}</span>
+                              <span className="font-medium text-foreground">{row.titleZh}</span>
                             </div>
-                            <div className="text-[11px] text-[var(--bbg-muted)]">{row.seriesId}</div>
+                            <div className="font-mono text-xs text-muted-foreground">{row.seriesId}</div>
                           </TableCell>
-                          <TableCell className="text-[11px]">
-                            <div className="text-[var(--bbg-ink)]">{row.sourceName}</div>
-                            <div className="text-[var(--bbg-muted)]">{frequencyLabelZh(row.frequency)}</div>
+                          <TableCell className="text-xs">
+                            <div className="text-foreground">{row.sourceName}</div>
+                            <div className="text-muted-foreground">{frequencyLabelZh(row.frequency)}</div>
                           </TableCell>
                           <TableCell>
                             <SeriesSparkline points={pts} title={row.titleZh} />
                           </TableCell>
-                          <TableCell className="text-right font-semibold text-[var(--bbg-ink)]">
+                          <TableCell className="text-right font-semibold text-foreground tabular-nums">
                             {fmtMacroMetric(row.latestValue, row.unit)}
                           </TableCell>
-                          <TableCell className={`text-right ${deltaDirectionClass(row.deltaAbs)}`}>
+                          <TableCell className={`text-right tabular-nums ${deltaDirectionClass(row.deltaAbs)}`}>
                             {fmtMacroSignedDelta(row.deltaAbs, row.unit)}
                           </TableCell>
-                          <TableCell className="text-right text-[var(--bbg-muted)]">
+                          <TableCell className="text-right text-muted-foreground tabular-nums">
                             {row.zScore3y != null ? `${row.zScore3y.toFixed(2)}σ` : "—"}
                           </TableCell>
-                          <TableCell className="text-right text-[var(--bbg-muted)]">
+                          <TableCell className="text-right text-muted-foreground tabular-nums">
                             {row.pctRank3y != null ? `${Math.round(row.pctRank3y)}%` : "—"}
                           </TableCell>
-                          <TableCell className="text-[11px] text-[var(--bbg-muted)]">{row.latestDate ?? "—"}</TableCell>
-                          <TableCell className="text-[11px]">
+                          <TableCell className="text-xs text-muted-foreground tabular-nums">{row.latestDate ?? "—"}</TableCell>
+                          <TableCell className="text-xs">
                             {row.lastError ? (
-                              <span className="text-[var(--bbg-down)]">ERR: {row.lastError.slice(0, 28)}</span>
+                              <span className="text-[var(--danger)]">ERR: {row.lastError.slice(0, 28)}</span>
                             ) : (
-                              <span className={row.status === "ok" ? "text-[var(--bbg-up)]" : "text-[var(--bbg-muted)]"}>
+                              <span className={row.status === "ok" ? "text-[var(--gain)]" : "text-muted-foreground"}>
                                 {statusCode}
                               </span>
                             )}

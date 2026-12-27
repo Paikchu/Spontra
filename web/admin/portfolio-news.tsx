@@ -77,11 +77,11 @@ function NewsRow({ item, asOf }: { item: PortfolioNewsItem; asOf: number }) {
   const verdict = verified || research?.verdict === "unchanged" ? research.verdict : "unverified";
   const complete = research?.verdict === verdict;
   return (
-    <li className="space-y-1.5 border-t border-border pt-3 text-xs leading-relaxed wrap-anywhere">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="rounded bg-secondary px-1.5 py-0.5 font-mono font-medium">{item.ticker}</span>
-        <span className="text-muted-foreground">{verdictLabels[verdict]}{!verified && " · 仅后台记录"}</span>
-        <h3 className="min-w-0 flex-1 basis-48 text-sm font-medium">{complete ? item.title : "报道缺少完整核查记录"}</h3>
+    <li className="space-y-1.5 border-t border-border pt-3.5 text-[13px] leading-relaxed wrap-anywhere">
+      <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+        <span className="font-semibold text-foreground">{item.ticker}</span>
+        <span className="text-xs text-muted-foreground">{verdictLabels[verdict]}{!verified && " · 仅后台记录"}</span>
+        <h3 className="min-w-0 flex-1 basis-48 text-sm font-semibold text-foreground">{complete ? item.title : "报道缺少完整核查记录"}</h3>
       </div>
       {complete && <p>{item.summary}</p>}
       {verified && <p><span className="mr-2 font-medium">可能影响</span>{item.impact}</p>}
@@ -175,14 +175,14 @@ export function PortfolioNews({ configured, onUnauthorized, standalone = false }
   }
 
   return (
-    <section aria-label="持仓新闻" className={`flex min-w-0 flex-col gap-3 rounded-lg border border-border bg-card p-4 ${standalone ? "sm:p-6 [&_button]:min-h-11 [&_summary]:py-2 [&_li]:text-sm [&_li]:pt-5 [&_h3]:text-base" : ""}`}>
+    <section aria-label="持仓新闻" className={`flex min-w-0 flex-col gap-3.5 rounded-[var(--sp-radius-md)] border border-border bg-card p-5 ${standalone ? "sm:p-6 [&_button]:min-h-10 [&_summary]:py-2 [&_li]:text-sm [&_li]:pt-5 [&_h3]:text-base" : ""}`}>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          {standalone ? <h1>持仓新闻</h1> : <h2 className="text-sm font-semibold">持仓新闻</h2>}
-          <div role="status" className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          {standalone ? <h1 className="text-[22px] leading-tight font-semibold tracking-[-0.02em]">持仓新闻</h1> : <h2 className="text-sm font-semibold">持仓新闻</h2>}
+          <div role="status" className="flex flex-wrap items-center gap-2.5 text-xs text-muted-foreground">
             {status ? (
               <>
-                <span className={`rounded-full px-2.5 py-0.5 ${warning ? "bg-[var(--caution-soft)] text-[var(--caution)]" : "bg-secondary text-secondary-foreground"}`}>
+                <span className="ra-badge" data-status={error ? "caution" : running ? "running" : warning ? "caution" : status.state === "ok" ? "reviewed" : "unreviewed"}>
                   {error ? "状态待确认" : running ? "检查中" : stateLabels[status.state]}
                 </span>
                 {status.checkedAt && (
