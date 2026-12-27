@@ -745,3 +745,169 @@ test("normalizes QQQ and DRAM ETFs across etf/other/stock instrument kinds with 
   assert.equal(dramLegs[1]!.assetType, "etf");
   assert.equal(dramLegs[1]!.weightPct, -10);
 });
+
+test("classifies trust-named and directory-flagged ETFs and ETF options without misclassifying operating companies", () => {
+  const fetched: SnapTradeFetchedPortfolio = {
+    retrievedAt: "2026-12-10T16:00:00.000Z",
+    connections: [
+      { id: "conn-1", brokerage: { slug: "IBKR", name: "IBKR", display_name: "IBKR" }, type: "read", disabled: false },
+    ],
+    partialFailures: [],
+    accounts: [
+      {
+        account: {
+          kind: "investment",
+          id: "acct-mixed",
+          connection_id: "conn-1",
+          display_name: "Mixed Main",
+          masked_account_number: "****4444",
+          is_paper: false,
+        } as never,
+        balances: {
+          account_id: "acct-mixed",
+          cash_or_margin: "cash",
+          net_value: { amount: "50000.00", currency: "USD" },
+          cash: [{ currency: "USD", amount: "10000.00" }],
+          buying_power: null,
+          margin: null,
+          data_freshness: { as_of: "2026-12-10T15:59:00.000Z" },
+        },
+        positionsAsOf: "2026-12-10T15:59:00.000Z",
+        recentOrdersAsOf: "2026-12-10T15:59:00.000Z",
+        positions: [
+          {
+            units: "100",
+            price: "30",
+            cost_basis: "28",
+            currency: "USD",
+            instrument: {
+              kind: "stock",
+              id: "etf-slv",
+              symbol: "SLV",
+              raw_symbol: "SLV",
+              description: "iShares Silver Trust",
+              currency: "USD",
+            },
+          },
+          {
+            units: "50",
+            price: "100",
+            cost_basis: "99",
+            currency: "USD",
+            instrument: {
+              kind: "stock",
+              id: "etf-flagged",
+              symbol: "FUNDA",
+              raw_symbol: "FUNDA",
+              description: "Custom Commodity Basket",
+              currency: "USD",
+            },
+          },
+          {
+            units: "2",
+            price: "5",
+            cost_basis: "4",
+            currency: "USD",
+            instrument: {
+              kind: "option",
+              id: "opt-funda",
+              symbol: "FUNDA 270115C110",
+              raw_symbol: "FUNDA 270115C110",
+              option_type: "call",
+              strike_price: "110",
+              expiration_date: "2027-01-15",
+              multiplier: "100",
+              currency: "USD",
+              underlying: { kind: "stock", symbol: "FUNDA", raw_symbol: "FUNDA" },
+            } as never,
+          },
+          {
+            units: "40",
+            price: "150",
+            cost_basis: "140",
+            currency: "USD",
+            instrument: {
+              kind: "stock",
+              id: "eq-reit",
+              symbol: "DLR",
+              raw_symbol: "DLR",
+              description: "Digital Realty Trust, Inc.",
+              currency: "USD",
+            },
+          },
+          {
+            units: "100",
+            price: "20",
+            cost_basis: "18",
+            currency: "USD",
+            instrument: {
+              kind: "stock",
+              id: "eq-ivz",
+              symbol: "IVZ",
+              raw_symbol: "IVZ",
+              description: "Invesco Ltd.",
+              currency: "USD",
+            },
+          },
+          {
+            units: "10",
+            price: "15",
+            cost_basis: "14",
+            currency: "USD",
+            instrument: {
+              kind: "cef",
+              id: "cef-pdi",
+              symbol: "PDI",
+              raw_symbol: "PDI",
+              description: "PIMCO Dynamic Income Fund",
+              currency: "USD",
+            },
+          },
+          {
+            units: "5",
+            price: "100",
+            cost_basis: "95",
+            currency: "USD",
+            instrument: {
+              kind: "tokenized_asset",
+              id: "tok-etf",
+              symbol: "SGOV",
+              description: "iShares 0-3 Month Treasury Bond",
+              underlying_instrument: {
+                kind: "etf",
+                id: "u-sgov",
+                symbol: "SGOV",
+                raw_symbol: "SGOV",
+              },
+            } as never,
+          },
+        ],
+        recentOrders: [],
+        transactions: null,
+      },
+    ],
+  };
+
+  const result = normalizePersonalPortfolio({
+    fetched,
+    baseCurrency: "USD",
+    fxRatesToBase: { USD: 1 },
+    enrichments: {
+      FUNDA: { ticker: "FUNDA", sector: null, beta: null, researchLink: null, isEtf: true },
+    },
+  });
+
+  const snap = result.snapshot!;
+  const byId = new Map(snap.positions.map((p) => [p.displaySymbol, p]));
+
+  assert.equal(byId.get("SLV")?.assetType, "etf");
+  assert.equal(byId.get("SLV")?.sector, "指数与 ETF");
+  assert.equal(byId.get("FUNDA")?.assetType, "etf");
+  assert.equal(byId.get("FUNDA")?.sector, "指数与 ETF");
+  assert.equal(byId.get("FUNDA 270115C110")?.assetType, "option");
+  assert.equal(byId.get("FUNDA 270115C110")?.sector, "指数与 ETF");
+  assert.equal(byId.get("DLR")?.assetType, "equity");
+  assert.equal(byId.get("IVZ")?.assetType, "equity");
+  assert.equal(byId.get("PDI")?.assetType, "etf");
+  assert.equal(byId.get("SGOV")?.assetType, "etf");
+});

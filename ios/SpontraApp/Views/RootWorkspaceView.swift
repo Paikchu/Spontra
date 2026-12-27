@@ -685,47 +685,55 @@ struct CompanyLogoView: View {
     var size: CGFloat = 28
     var cornerRadius: CGFloat = 8
 
-    @State private var loadedRemoteImage: UIImage?
+    @State private var loadedAsset: TickerIconAsset?
     @State private var loadedTicker: String?
 
     private var normalizedTicker: String {
-        ticker.uppercased()
+        TickerIconCache.normalizedKey(ticker)
     }
 
     init(ticker: String, size: CGFloat = 28, cornerRadius: CGFloat = 8) {
         self.ticker = ticker
         self.size = size
         self.cornerRadius = cornerRadius
-        let key = ticker.uppercased()
-        if UIImage(named: key) == nil, let cached = TickerIconCache.shared.cachedImage(for: key) {
-            self._loadedRemoteImage = State(initialValue: cached)
+        let key = TickerIconCache.normalizedKey(ticker)
+        if let cached = TickerIconCache.shared.cachedAsset(for: key) {
+            self._loadedAsset = State(initialValue: cached)
             self._loadedTicker = State(initialValue: key)
         }
     }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let bundledImage = UIImage(named: normalizedTicker)
-        let remoteImage: UIImage? = (loadedTicker == normalizedTicker ? loadedRemoteImage : nil)
-            ?? (bundledImage == nil ? TickerIconCache.shared.cachedImage(for: normalizedTicker) : nil)
+        let resolvedAsset: TickerIconAsset? = (loadedTicker == normalizedTicker ? loadedAsset : nil)
+            ?? TickerIconCache.shared.cachedAsset(for: normalizedTicker)
 
         ZStack {
-            if let bundledImage {
-                Image(uiImage: bundledImage)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: size, height: size)
-                    .clipShape(shape)
-            } else if let remoteImage {
-                let usesDarkPlate = TickerIconCache.shared.prefersDarkPlate(for: remoteImage, ticker: normalizedTicker)
-                shape
-                    .fill(usesDarkPlate ? DesignTokens.Colors.logoDarkPlate : Color.white)
-                    .frame(width: size, height: size)
-
-                Image(uiImage: remoteImage)
-                    .resizable()
-                    .scaledToFit()
-                    .padding(size * 0.14)
+            if let asset = resolvedAsset {
+                switch asset.presentation {
+                case .fullBleed:
+                    Image(uiImage: asset.image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: size, height: size)
+                        .clipShape(shape)
+                case .lightSurface:
+                    shape
+                        .fill(Color.white)
+                        .frame(width: size, height: size)
+                    Image(uiImage: asset.image)
+                        .resizable()
+                        .scaledToFit()
+                        .padding(size * 0.14)
+                case .darkSurface:
+                    shape
+                        .fill(DesignTokens.Colors.logoDarkPlate)
+                        .frame(width: size, height: size)
+                    Image(uiImage: asset.image)
+                        .resizable()
+                        .scaledToFit()
+                        .padding(size * 0.14)
+                }
             } else {
                 monogramFallback(shape: shape)
             }
@@ -737,15 +745,15 @@ struct CompanyLogoView: View {
                 .strokeBorder(DesignTokens.Colors.glassBorder, lineWidth: 0.75)
         )
         .task(id: normalizedTicker) {
-            guard bundledImage == nil else { return }
-            if let cached = TickerIconCache.shared.cachedImage(for: normalizedTicker) {
-                loadedRemoteImage = cached
+            guard !normalizedTicker.isEmpty else { return }
+            if let cached = TickerIconCache.shared.cachedAsset(for: normalizedTicker) {
+                loadedAsset = cached
                 loadedTicker = normalizedTicker
                 return
             }
-            let fetched = await TickerIconCache.shared.image(for: normalizedTicker)
+            let fetched = await TickerIconCache.shared.asset(for: normalizedTicker)
             if !Task.isCancelled {
-                loadedRemoteImage = fetched
+                loadedAsset = fetched
                 loadedTicker = normalizedTicker
             }
         }
@@ -761,7 +769,7 @@ struct CompanyLogoView: View {
                         endPoint: .bottomTrailing
                     )
                 )
-            Text(String(ticker.prefix(2)))
+            Text(String(normalizedTicker.prefix(2)))
                 .font(.system(size: max(9, size * 0.34), weight: .bold, design: .rounded).monospacedDigit())
                 .foregroundStyle(.white)
         }
@@ -813,13 +821,6 @@ private struct HoldingAssetStageView: View {
 
     private var legs: [PortfolioPositionDTO] {
         store.positionsForTicker(normalizedTicker)
-    }
-
-    private var isETF: Bool {
-        if let sidebarItem = store.sidebarCompanies.first(where: { $0.company.ticker.uppercased() == normalizedTicker }) {
-            return sidebarItem.isETF
-        }
-        return legs.contains(where: SpontraStore.isETFPosition)
     }
 
     private var displayTitle: String {
@@ -938,15 +939,6 @@ private struct HoldingAssetStageView: View {
                 Text(displayTitle)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
-
-                if isETF {
-                    Text("ETF")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(DesignTokens.Colors.techCyan)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(DesignTokens.Colors.techCyan.opacity(0.14), in: Capsule())
-                }
             }
 
             HStack(alignment: .firstTextBaseline, spacing: 10) {

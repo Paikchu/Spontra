@@ -427,7 +427,7 @@ struct WorkspaceSidebar: View {
         let title = if hasWatched && hasHeldOnly {
             "自选与持仓"
         } else if !hasWatched && hasHeldOnly {
-            "持仓标的"
+            "持仓个股"
         } else {
             "自选公司"
         }
@@ -897,7 +897,9 @@ struct TickerWatchlistManagerSheet: View {
                                         }
                                         Text(
                                             company.latestPeriod == nil && company.revenue == nil
-                                                ? "ETF / 持仓标的 · 实时行情"
+                                                ? (store.portfolioWeightByTicker[company.ticker.uppercased()] != nil
+                                                    ? "持仓个股 · 实时行情"
+                                                    : "自选个股 · 实时行情")
                                                 : "\(company.formattedFiscalLabel) · 营收 \(FinanceFormat.compactMoney(company.revenue?.value, currency: company.revenue?.currency ?? "USD"))"
                                         )
                                             .font(.caption2.monospacedDigit())

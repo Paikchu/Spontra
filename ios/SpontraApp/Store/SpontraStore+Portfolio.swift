@@ -139,9 +139,15 @@ extension SpontraStore {
                             etag: etag,
                             owner: self.normalizedAccountOwner
                         )
-                        let tickers = dashboard.snapshot?.positions.map(\.ticker) ?? []
+                        let tickers = dashboard.snapshot?.positions.map(Self.resolvedPositionTicker) ?? []
                         if !tickers.isEmpty {
                             TickerIconCache.shared.prefetch(tickers: tickers)
+                        }
+                        if self.activeDestination == .company,
+                           !self.selectedTicker.isEmpty,
+                           self.isExcludedFromStockLists(self.selectedTicker),
+                           let fallback = self.sidebarCompanies.first?.company.ticker ?? self.companies.first?.ticker {
+                            self.selectedTicker = fallback
                         }
                         if serverRefreshing {
                             self.schedulePortfolioSWRFollowUp()

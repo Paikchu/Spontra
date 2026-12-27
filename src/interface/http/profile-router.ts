@@ -221,7 +221,9 @@ export async function handleProfileRequest(
 
   if (item) {
     const result = await updateUserWatchlist(db, identity, item[1]!, method === "PUT" ? "add" : "remove");
-    return result === "invalid_ticker" ? json({ error: "Invalid ticker" }, 400) : json(result);
+    if (result === "invalid_ticker") return json({ error: "Invalid ticker" }, 400);
+    if (result === "etf_not_supported") return json({ error: "自选仅支持个股，不支持添加 ETF。" }, 400);
+    return json(result);
   }
 
   if (method === "PATCH") {

@@ -1,4 +1,5 @@
 import { canonicalTicker } from "../../../foundation/financials/runtime/policy.ts";
+import { securities } from "../../../lib/catalog/issuer-directory.ts";
 import { readYahooChart, YAHOO_HEADERS, yahooChartUrl, yahooSymbol } from "../../../foundation/financials/market/yahoo.ts";
 import { readEventsResponse } from "../../../foundation/sec-filings/index.ts";
 import {
@@ -315,6 +316,7 @@ export async function loadPortfolioTickerEnrichments(
   let coveredResults: Array<{ ticker: string }> = [];
   let sectorResults: Array<{ cache_key: string; payload: string }> = [];
   let filingResults: Array<{ ticker: string; form: string; filing_date: string }> = [];
+  const lookupSecurityPromise = securities(db).catch(() => () => null);
 
   try {
     const [coveredRes, sectorRes, filingRes] = await db.batch([coveredStmt, sectorStmt, filingStmt]);
@@ -331,6 +333,7 @@ export async function loadPortfolioTickerEnrichments(
     sectorResults = sectorRes.results;
     filingResults = filingRes.results;
   }
+  const lookupSecurity = await lookupSecurityPromise;
 
   const coveredSet = new Set(coveredResults.map((r) => r.ticker));
   const sectorMap = new Map<string, string>();
@@ -383,6 +386,7 @@ export async function loadPortfolioTickerEnrichments(
         sector: sectorMap.get(ticker) ?? null,
         beta: null,
         researchLink,
+        isEtf: Boolean(lookupSecurity(ticker)?.etf),
       };
     }),
   );

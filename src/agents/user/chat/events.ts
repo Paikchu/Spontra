@@ -1,5 +1,6 @@
 import type { MacroSignal, MacroValuationPack, MacroYieldCurveAnalysis } from "../../../foundation/macro/index.ts";
 import { getResearchPublication } from "../../../interface/services/research.ts";
+import { securities } from "../../../lib/catalog/issuer-directory.ts";
 import { assertPortfolioOwnerAccess, readPortfolioDashboard } from "../portfolio-risk/service.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import { getUserAgentStub, type UserAgentNamespace, type UserAgentRpcStub } from "./binding.ts";
@@ -57,16 +58,20 @@ export async function registerUserAgentSubscriber(
 async function loadWatchlistsByUser(db: D1Database, userSubs: readonly string[]): Promise<Map<string, string[]>> {
   const map = new Map<string, string[]>();
   if (!userSubs.length) return map;
-  const rows = await db
-    .prepare(
-      `SELECT profile_id, ticker FROM app_profile_watchlist
-       WHERE profile_id IN (SELECT value FROM json_each(?))
-       ORDER BY added_at DESC, ticker`,
-    )
-    .bind(JSON.stringify([...new Set(userSubs)]))
-    .all<{ profile_id: string; ticker: string }>()
-    .catch(() => ({ results: [] as Array<{ profile_id: string; ticker: string }> }));
+  const [rows, lookup] = await Promise.all([
+    db
+      .prepare(
+        `SELECT profile_id, ticker FROM app_profile_watchlist
+         WHERE profile_id IN (SELECT value FROM json_each(?))
+         ORDER BY added_at DESC, ticker`,
+      )
+      .bind(JSON.stringify([...new Set(userSubs)]))
+      .all<{ profile_id: string; ticker: string }>()
+      .catch(() => ({ results: [] as Array<{ profile_id: string; ticker: string }> })),
+    securities(db).catch(() => () => null),
+  ]);
   for (const row of rows.results) {
+    if (lookup(row.ticker)?.etf) continue;
     const list = map.get(row.profile_id) ?? [];
     list.push(row.ticker);
     map.set(row.profile_id, list);

@@ -31,6 +31,7 @@ export type TickerEnrichment = {
   sector: string | null;
   beta: number | null;
   researchLink: PortfolioResearchLink | null;
+  isEtf?: boolean;
 };
 
 export type NormalizePersonalPortfolioInput = {
@@ -52,8 +53,13 @@ export type NormalizedPersonalPortfolioResult = {
   transactionsTotalCount: number | null;
 };
 
-const EQUITY_LIKE_KINDS = new Set(["stock", "preferred_stock", "adr", "mutualfund", "cef"]);
-const ETF_DESCRIPTION_PATTERN = /(^|[\s(/\-,])(etf|etp|etn|exchange[\s-]+traded[\s-]+fund)($|[\s)/\-,])/i;
+const EQUITY_LIKE_KINDS = new Set(["stock", "preferred_stock", "adr"]);
+const ETF_DESCRIPTION_PATTERN =
+  /(^|[\s(/\-,])(etf|etp|etn|exchange[\s-]+traded[\s-]+(?:fund|product|note)|index[\s-]+fund|mutual[\s-]+fund|closed[\s-]+end[\s-]+fund|ucits|ishares|spdr|proshares|direxion|roundhill|vaneck|wisdomtree|krane\s*shares|yieldmax)($|[\s)/\-,])|\b(?:invesco|vanguard|schwab|fidelity|first\s+trust|global\s+x)\b.*\b(?:trust|fund|shares|etf)\b|\b(?:silver|gold|bitcoin|ether|ethereum|treasury\s+bond)\s+trust\b/i;
+
+export function isEtfDescription(description: string | null | undefined): boolean {
+  return Boolean(description && ETF_DESCRIPTION_PATTERN.test(description));
+}
 
 export function normalizeSymbolTicker(rawSymbol: string | null | undefined): string {
   if (!rawSymbol) return "";
@@ -78,13 +84,23 @@ function roundPct(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
-function mapAssetType(instrument: Instrument): PortfolioAssetType {
+function mapAssetType(instrument: Instrument, isKnownEtf = false): PortfolioAssetType {
   const kind = instrument.kind.toLowerCase();
   if (kind === "option" || kind === "future_option") return "option";
-  if (kind === "etf") return "etf";
+  if (kind === "etf" || kind === "cef") return "etf";
   if (kind === "crypto") return "crypto";
   if (kind === "cash") return "cash";
   if (kind === "bond") return "bond";
+  if (kind === "tokenized_asset") {
+    const underlyingKind = strProp(asRecord(asRecord(instrument)?.underlying_instrument), "kind")?.toLowerCase();
+    if (underlyingKind === "etf" || isKnownEtf) return "etf";
+    if (underlyingKind === "stock") {
+      const description = strProp(instrument, "description");
+      return description && ETF_DESCRIPTION_PATTERN.test(description) ? "etf" : "equity";
+    }
+    return "other";
+  }
+  if (isKnownEtf) return "etf";
   const description = strProp(instrument, "description");
   if (description && ETF_DESCRIPTION_PATTERN.test(description)) {
     return "etf";
@@ -291,11 +307,18 @@ export function normalizePersonalPortfolio(input: NormalizePersonalPortfolioInpu
   }
 
   const underlyingPriceBaseMap = new Map<string, number>();
+  const etfTickersInPortfolio = new Set<string>();
+  for (const [ticker, enrichment] of Object.entries(enrichments)) {
+    if (enrichment?.isEtf) etfTickersInPortfolio.add(normalizeSymbolTicker(ticker));
+  }
   for (const bundle of input.fetched.accounts) {
     for (const pos of bundle.positions) {
-      const assetType = mapAssetType(pos.instrument);
+      const ticker = extractSymbolFromInstrument(pos.instrument);
+      const assetType = mapAssetType(pos.instrument, Boolean(ticker && enrichments[ticker]?.isEtf));
+      if (assetType === "etf" && ticker) {
+        etfTickersInPortfolio.add(ticker);
+      }
       if (assetType === "equity" || assetType === "etf") {
-        const ticker = extractSymbolFromInstrument(pos.instrument);
         const price = parseDecimal(pos.price);
         if (ticker && price !== null && price > 0) {
           const cur = pos.currency ?? extractCurrencyFromInstrument(pos.instrument) ?? baseCurrency;
@@ -388,7 +411,8 @@ export function normalizePersonalPortfolio(input: NormalizePersonalPortfolioInpu
       const units = parseDecimal(raw.units) ?? 0;
       if (units === 0) continue;
 
-      const assetType = mapAssetType(raw.instrument);
+      const rawSymbolTicker = extractSymbolFromInstrument(raw.instrument);
+      const assetType = mapAssetType(raw.instrument, Boolean(rawSymbolTicker && enrichments[rawSymbolTicker]?.isEtf));
       const posCurrency = (
         raw.currency ??
         extractCurrencyFromInstrument(raw.instrument) ??
@@ -439,16 +463,18 @@ export function normalizePersonalPortfolio(input: NormalizePersonalPortfolioInpu
           : null;
 
       const enrichment = enrichments[ticker];
-      const optionUnderlyingKind = isOption
-        ? strProp(asRecord(asRecord(raw.instrument)?.underlying), "kind")?.toLowerCase()
-        : undefined;
-      const sector = enrichment?.sector ?? (
-        assetType === "etf" || optionUnderlyingKind === "etf"
-          ? "指数与 ETF"
-          : assetType === "crypto"
-            ? "数字资产"
-            : null
+      const optionUnderlying = isOption ? asRecord(asRecord(raw.instrument)?.underlying) : null;
+      const optionUnderlyingKind = strProp(optionUnderlying, "kind")?.toLowerCase();
+      const optionUnderlyingDesc = strProp(optionUnderlying, "description");
+      const optionUnderlyingIsEtf = isOption && (
+        optionUnderlyingKind === "etf"
+        || etfTickersInPortfolio.has(ticker)
+        || Boolean(enrichment?.isEtf)
+        || (optionUnderlyingDesc ? ETF_DESCRIPTION_PATTERN.test(optionUnderlyingDesc) : false)
       );
+      const sector = assetType === "etf" || optionUnderlyingIsEtf
+        ? "指数与 ETF"
+        : (enrichment?.sector ?? (assetType === "crypto" ? "数字资产" : null));
       const beta = enrichment?.beta ?? defaultBetaForAsset(assetType, sector);
 
       let posDayPnl: number | null = null;

@@ -997,11 +997,11 @@ struct PortfolioStageView: View {
 
     private func positionRow(_ pos: PortfolioPositionDTO) -> some View {
         let covered = pos.researchLink?.covered == true
-        let canOpen = covered || SpontraStore.isSidebarHeldPosition(pos)
+        let canOpen = covered || store.isIndividualStockPosition(pos)
         let symbol = SpontraStore.resolvedPositionTicker(pos)
         let content = VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                CompanyLogoView(ticker: pos.ticker, size: 32, cornerRadius: 8)
+                CompanyLogoView(ticker: symbol, size: 32, cornerRadius: 8)
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
@@ -1051,7 +1051,7 @@ struct PortfolioStageView: View {
                 HStack(spacing: 6) {
                     Image(systemName: covered ? "doc.text.magnifyingglass" : "chart.xyaxis.line")
                         .font(.caption2)
-                    Text(covered ? "查看公司动态与技术面" : "查看资产概览与技术面")
+                    Text(covered ? "查看公司动态与技术面" : "查看个股概览与技术面")
                         .font(.caption2.weight(.medium))
                     Spacer()
                     Image(systemName: "chevron.right")

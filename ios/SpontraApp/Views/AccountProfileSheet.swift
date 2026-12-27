@@ -125,12 +125,13 @@ struct AccountProfileSheet: View {
 
     private var watchlistSection: some View {
         Section("自选股") {
-            if let profile = store.account.profile {
-                if profile.watchlist.isEmpty {
+            if store.account.profile != nil {
+                let tickers = store.watchlistTickers
+                if tickers.isEmpty {
                     Text("还没有自选股")
                         .foregroundStyle(.secondary)
                 }
-                ForEach(profile.watchlist, id: \.self) { ticker in
+                ForEach(tickers, id: \.self) { ticker in
                     HStack(spacing: 10) {
                         CompanyLogoView(ticker: ticker, size: 25)
                         Text(ticker).font(.subheadline.weight(.semibold))

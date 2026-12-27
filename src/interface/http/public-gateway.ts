@@ -6,6 +6,7 @@ import { sha256 as sha256Hex } from "../../lib/sha256.ts";
 import { isResearchReportSkillId, type ResearchSkillId } from "../../agents/research/index.ts";
 import { getPublicCompanyFlowAndBusiness } from "../services/company/business.ts";
 import { getPublicEvents, getPublicFilingDetail, getPublicFilingDigests } from "../services/company/earnings.ts";
+import { normalizeLogoSymbol, resolveCompanyLogo } from "../services/company/logo.ts";
 import { getMarketDaily } from "../services/company/market.ts";
 import { getCompanyRevisions } from "../services/company/revisions.ts";
 import { homeLocale, unavailableHome } from "../services/home.ts";
@@ -21,7 +22,7 @@ const HOME_EDGE_SECONDS = 30;
 const security = {
   "x-content-type-options": "nosniff",
   "referrer-policy": "strict-origin-when-cross-origin",
-  "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://images.financialmodelingprep.com; connect-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+  "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://images.financialmodelingprep.com https://assets.parqet.com; connect-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
 };
 
 const isReadLimited = async (request: Request, env: SiteEnv) =>
@@ -323,6 +324,68 @@ export async function handlePublicGatewayRequest(
       response.headers.set("etag", `W/"${(await sha256Hex(JSON.stringify(digest))).slice(0, 32)}"`);
       if (cache && ctx) ctx.waitUntil(cache.put(key, response.clone()));
       return revalidated(request, response);
+    }
+
+    const logoMatch = url.pathname.match(/^\/api\/business\/v1\/companies\/([A-Za-z0-9][A-Za-z0-9.-]{0,15})\/logo$/);
+    if (logoMatch) {
+      if (request.method !== "GET" && request.method !== "HEAD") return json({ error: "Method not allowed" }, 405);
+      if (url.searchParams.size > 0) return json({ error: "Not found" }, 404);
+      const symbol = normalizeLogoSymbol(logoMatch[1]!);
+      if (!symbol) return json({ error: "Not found" }, 404);
+      try {
+        if (await isReadLimited(request, env)) {
+          return json({ error: "Too many requests" }, 429);
+        }
+      } catch {
+        return json({ error: "Read service unavailable" }, 503);
+      }
+
+      const cacheKey = new Request(`${url.origin}/api/business/v1/companies/${encodeURIComponent(symbol)}/logo`, { method: "GET" });
+      const cached = await cache?.match(cacheKey);
+      if (cached) {
+        const etag = cached.headers.get("etag");
+        if (etag && matchesEtag(request.headers.get("if-none-match"), etag)) {
+          return new Response(null, {
+            status: 304,
+            headers: {
+              "x-content-type-options": "nosniff",
+              etag,
+              "cache-control": cached.headers.get("cache-control") ?? "public, max-age=604800, stale-while-revalidate=86400",
+            },
+          });
+        }
+        return request.method === "HEAD" ? new Response(null, { status: cached.status, headers: cached.headers }) : cached;
+      }
+
+      const resolved = await resolveCompanyLogo(symbol, { db: env.DB });
+      if (!resolved) {
+        const miss = new Response(null, {
+          status: 404,
+          headers: {
+            "x-content-type-options": "nosniff",
+            "cache-control": "public, max-age=300",
+          },
+        });
+        if (cache && ctx) ctx.waitUntil(cache.put(cacheKey, miss.clone()));
+        return miss;
+      }
+
+      const logoHeaders: Record<string, string> = {
+        "content-type": resolved.contentType,
+        "cache-control": "public, max-age=604800, stale-while-revalidate=86400",
+        etag: resolved.etag,
+        "x-content-type-options": "nosniff",
+        "x-logo-source": resolved.source,
+      };
+      const bodyBytes = resolved.bytes.buffer instanceof ArrayBuffer
+        ? resolved.bytes.buffer.slice(resolved.bytes.byteOffset, resolved.bytes.byteOffset + resolved.bytes.byteLength)
+        : new Uint8Array(resolved.bytes).buffer;
+      const response = new Response(bodyBytes, { status: 200, headers: logoHeaders });
+      if (cache && ctx) ctx.waitUntil(cache.put(cacheKey, response.clone()));
+      if (matchesEtag(request.headers.get("if-none-match"), resolved.etag)) {
+        return new Response(null, { status: 304, headers: logoHeaders });
+      }
+      return request.method === "HEAD" ? new Response(null, { status: 200, headers: logoHeaders }) : response;
     }
 
     const match = url.pathname.match(/^\/api\/business\/v1\/companies\/([A-Z][A-Z0-9.-]{0,11})(\/revision|\/events|\/filings|\/filings\/(?:\d{10}-\d{2}-\d{6}|(?:earnings|event):[A-Za-z0-9][A-Za-z0-9._-]{0,119})|\/market-daily|\/valuation(?:\/.*)?)?$/);

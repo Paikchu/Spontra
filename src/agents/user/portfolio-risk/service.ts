@@ -3,6 +3,7 @@ import {
   resolveSnapTradePersonalConfig,
   type SnapTradePersonalSdk,
 } from "../../../foundation/brokerage/index.ts";
+import { securities } from "../../../lib/catalog/issuer-directory.ts";
 import { sha256 } from "../../../lib/sha256.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import {
@@ -15,7 +16,7 @@ import {
   type PortfolioMarketContext,
   type PortfolioPartialFailure,
 } from "./contract.ts";
-import { computePortfolioMacroStressTests, normalizePersonalPortfolio } from "./engine.ts";
+import { computePortfolioMacroStressTests, isEtfDescription, normalizePersonalPortfolio, normalizeSymbolTicker } from "./engine.ts";
 import {
   loadPortfolioTickerEnrichments,
   readPortfolioMarketContext,
@@ -377,12 +378,56 @@ function computeAgeSeconds(syncedAt: string, nowMs: number, fallback: number | n
   return Number.isFinite(syncedAtMs) ? Math.max(0, Math.floor((nowMs - syncedAtMs) / 1000)) : fallback;
 }
 
+async function reconcileCachedPortfolioEtfs(
+  db: D1Database | undefined,
+  payload: PortfolioCachedPayload | undefined,
+): Promise<PortfolioCachedPayload | undefined> {
+  if (!db || !payload?.snapshot?.positions?.length) return payload;
+  const lookup = await securities(db).catch(() => () => null);
+  const etfTickers = new Set<string>();
+  for (const pos of payload.snapshot.positions) {
+    const symbol = normalizeSymbolTicker(pos.optionDetails?.underlyingTicker || pos.ticker);
+    if (!symbol) continue;
+    if (pos.assetType === "etf" || lookup(symbol)?.etf || isEtfDescription(pos.description)) {
+      etfTickers.add(symbol);
+    }
+  }
+  if (!etfTickers.size) return payload;
+
+  let changed = false;
+  const positions = payload.snapshot.positions.map((pos) => {
+    const symbol = normalizeSymbolTicker(pos.optionDetails?.underlyingTicker || pos.ticker);
+    if (!symbol || !etfTickers.has(symbol)) return pos;
+    if (pos.assetType === "option") {
+      if (pos.sector === "指数与 ETF") return pos;
+      changed = true;
+      return { ...pos, sector: "指数与 ETF" };
+    }
+    if (pos.assetType === "equity" || pos.assetType === "other") {
+      changed = true;
+      return { ...pos, assetType: "etf" as const, sector: "指数与 ETF" };
+    }
+    return pos;
+  });
+  if (!changed) return payload;
+  return {
+    ...payload,
+    snapshot: {
+      ...payload.snapshot,
+      positions,
+    },
+  };
+}
+
 async function finalizeDashboard(
   input: Parameters<typeof assembleDashboard>[0],
   payloadHash?: string,
+  db?: D1Database,
 ): Promise<{ dashboard: PortfolioDashboardResponse; etag: string }> {
-  const dashboard = assembleDashboard(input);
-  const etag = await computePortfolioDashboardEtag(dashboard, payloadHash);
+  const payload = await reconcileCachedPortfolioEtfs(db, input.payload);
+  const dashboard = assembleDashboard({ ...input, payload });
+  const effectiveHash = payload === input.payload ? payloadHash : await sha256(JSON.stringify(payload));
+  const etag = await computePortfolioDashboardEtag(dashboard, effectiveHash);
   return { dashboard, etag };
 }
 
@@ -480,7 +525,7 @@ export async function readPortfolioDashboard(
           ageSeconds: computeAgeSeconds(cachedRecord.syncedAt, nowMs, null),
           lastSyncError: cachedRecord.lastSyncError,
         },
-      }, cachedRecord.payloadHash);
+      }, cachedRecord.payloadHash, env.DB);
     }
     const outcome = await syncPortfolioCache(env, config, {
       existing: cachedRecord,
@@ -502,7 +547,7 @@ export async function readPortfolioDashboard(
         ageSeconds: computeAgeSeconds(outcome.syncedAt, nowMs, 0),
         lastSyncError: outcome.lastSyncError,
       },
-    }, outcome.payloadHash);
+    }, outcome.payloadHash, env.DB);
   }
 
   if (cachedRecord) {
@@ -528,7 +573,7 @@ export async function readPortfolioDashboard(
           ageSeconds,
           lastSyncError: cachedRecord.lastSyncError,
         },
-      }, cachedRecord.payloadHash);
+      }, cachedRecord.payloadHash, env.DB);
     }
 
     let refreshing = syncAlreadyInProgress;
@@ -568,7 +613,7 @@ export async function readPortfolioDashboard(
         ageSeconds,
         lastSyncError: cachedRecord.lastSyncError,
       },
-    }, cachedRecord.payloadHash);
+    }, cachedRecord.payloadHash, env.DB);
   }
 
   const outcome = await syncPortfolioCache(env, config, {
