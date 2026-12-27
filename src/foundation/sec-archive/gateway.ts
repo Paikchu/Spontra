@@ -7,6 +7,43 @@ const COMPANY_FACTS_MAX_BYTES = 20_000_000;
 
 export type GatewayOptions = { fetcher?: typeof fetch; delayMs?: number };
 
+// Bound the decoded stream as well as Content-Length. Only one large filing is read at a time per batch.
+export function boundedEdgarFetch(fetcher: typeof fetch, options: { maxBytes?: number; signal?: AbortSignal } = {}): typeof fetch {
+  let paused = false;
+  let deadline = 0;
+  let next = 0;
+  return async (url, init) => {
+    options.signal?.throwIfAborted();
+    if (paused) throw new Error("SEC batch paused");
+    deadline ||= Date.now() + 35_000;
+    const wait = next - Date.now();
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error("SEC batch timed out");
+    next = Date.now() + 250;
+    const timeout = AbortSignal.timeout(Math.min(7_000, remaining));
+    const response = await fetcher(url, {
+      ...init, redirect: "manual", signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
+    });
+    if (response.status === 429 || response.status === 403) paused = true;
+    const path = new URL(String(url)).pathname;
+    const limit = options.maxBytes ?? (path.includes("/companyfacts/") ? 12 * 1024 * 1024 : 2 * 1024 * 1024);
+    if (!response.ok || !response.body || Number(response.headers.get("content-length")) > limit) {
+      await response.body?.cancel();
+      throw new Error("SEC response unavailable");
+    }
+    let size = 0;
+    const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        size += chunk.byteLength;
+        if (size > limit) throw new Error("SEC payload too large");
+        controller.enqueue(chunk);
+      },
+    }));
+    return new Response(body);
+  };
+}
+
 export type MaterialEdgarReader = {
   index(cik: string, accession: string): Promise<string>;
   directory(cik: string, accession: string): Promise<string>;

@@ -122,6 +122,7 @@ extension SpontraStore {
         briefingChanges = AgentBriefingChanges()
         scrollToThreadItemId = nil
         briefingAnalysis = nil
+        privateResearch = nil
         isHomeBriefingSheetPresented = false
         agentGuardrails = []
         agentLastSeq = 0
@@ -520,6 +521,7 @@ extension SpontraStore {
         isHomeBriefingSheetPresented = false
         companyLookupSheet = nil
         activeResearchPublicationId = nil
+        privateResearch = nil
         isMenuOpen = false
         scrollToThreadItemId = nil
         activeDestination = .home
@@ -638,6 +640,10 @@ extension SpontraStore {
         case .companyStream(let ticker):
             selectCompany(ticker.uppercased())
             isHomeBriefingSheetPresented = false
+        case .privateResearch(let reportId):
+            guard account.isSignedIn else { return }
+            isHomeBriefingSheetPresented = false
+            privateResearch = PrivateResearchRoute(id: reportId, generation: account.sessionGeneration)
         case .marketReport:
             isHomeBriefingSheetPresented = false
             archivedReportAlertMessage = "该历史报告已清理，当前版本仅展示新版中文 Markdown 研究报告。"

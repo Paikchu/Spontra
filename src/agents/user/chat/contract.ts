@@ -42,6 +42,7 @@ export type UserToolStepSummary = {
 };
 
 export type UserBriefingTarget =
+  | { kind: "private_research"; reportId: string }
   | {
       kind: "research_publication";
       publicationId: string;
@@ -342,6 +343,7 @@ export type UserAgentStateResponse = {
 };
 
 export type GuardVerdict = {
+  research?: import("../../research/index.ts").ResearchBrief;
   allowed: boolean;
   category: string;
   reason: string;

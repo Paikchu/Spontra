@@ -182,3 +182,34 @@ struct AgentSyncTests {
         #expect(edits.confirmed == nil)
     }
 }
+
+extension AgentSyncTests {
+    @Test func privateResearchCardKeepsTheCorrectIDWithoutCachingTheFullReport() throws {
+        let payload = """
+        {"kind":"report_link","cardId":"pr_a","title":"研究","badge":"深度研究","summary":"已核对 2 处 SEC 原文",
+         "target":{"kind":"private_research","reportId":"pr_a"}}
+        """
+        let decoder = JSONDecoder()
+        let card = try decoder.decode(UserAgentCardDTO.self, from: Data(payload.utf8))
+        guard case let .reportLink(link) = card else {
+            Issue.record("私有深研入口应该是报告卡片")
+            return
+        }
+        #expect(link.target == .privateResearch(reportId: "pr_a"))
+        let saved = try JSONEncoder().encode(card)
+        #expect(try decoder.decode(UserAgentCardDTO.self, from: saved) == card)
+        #expect(!String(decoding: saved, as: UTF8.self).contains("findings"))
+    }
+
+    @Test func privateResearchSourceRejectsUnrelatedDocumentAndDomain() throws {
+        func original(_ host: String, _ directory: String) throws -> URL? {
+            let url = try #require(URL(string: "https://\(host)/Archives/edgar/data/12/\(directory)/report.htm"))
+            return PrivateResearchReport.Source(id: 2, ticker: "TEST", form: "10-Q", filingDate: "2026-11-01",
+                                               reportDate: "2026-09-30", accessionNumber: "0000000012-26-000001",
+                                               url: url, text: "Source").original
+        }
+        #expect(try original("www.sec.gov", "000000001226000001") != nil)
+        #expect(try original("www.sec.gov", "000000001226000002") == nil)
+        #expect(try original("www.sec.gov.example.org", "000000001226000001") == nil)
+    }
+}

@@ -148,6 +148,11 @@ struct RootWorkspaceView: View {
                     .presentationDragIndicator(.visible)
             }
         }
+        .sheet(item: $bindableStore.privateResearch) { route in
+            PrivateResearchView(route: route)
+                .environment(store)
+                .presentationDragIndicator(.visible)
+        }
         .alert("历史报告已清理", isPresented: Binding(
             get: { store.archivedReportAlertMessage != nil },
             set: { if !$0 { store.archivedReportAlertMessage = nil } }

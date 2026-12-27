@@ -131,6 +131,7 @@ final class SpontraStore {
     var briefingAnalysis: BriefingAnalysisRoute?
     var isHomeBriefingSheetPresented: Bool = false
     var activeResearchPublicationId: String?
+    var privateResearch: PrivateResearchRoute?
     var archivedReportAlertMessage: String?
     var pendingOpenAccession: PendingFilingTarget?
     var guardrailCardDecisions: [String: String] = [:]

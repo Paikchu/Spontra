@@ -212,6 +212,18 @@ final class SpontraAccount: PushAccount {
         return state
     }
 
+    func fetchPrivateResearch(id: String) async throws -> PrivateResearchReport {
+        #if DEBUG
+        if Self.isAgentPreview, let report = AgentPreviewFixtures.research, report.id == id { return report }
+        #endif
+        let generation = sessionGeneration
+        let report = try await withAuthorizedSession { session in
+            try await client.fetchPrivateResearch(session: session, id: id)
+        }
+        try checkSession(generation)
+        return report
+    }
+
     func fetchThreadItem(id: String) async throws -> UserThreadItemDTO? {
         let generation = sessionGeneration
         let state = try await withAuthorizedSession { session in

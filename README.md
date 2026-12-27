@@ -33,11 +33,11 @@ Spontra 把上市公司的公开资料整理成中文研究报告。登录后，
 
 ## 个人助手
 
-**UserAgent 为每位用户保留一个长期会话。** 它读取已发布的研报，不能修改研究工作区。它可以保存个人风控规则，调仓工具只在快照上模拟，不能向券商下单。持仓所有者可以在后台开启[持仓新闻](docs/portfolio-snaptrade.md#持仓新闻)，重要动态会进入个人助手简报。
+**UserAgent 为每位用户保留一个长期会话。** 它按需查询研报、SEC 申报和原文段落。复杂的行业判断或公司分析由单独的 ResearchAgent 实例完成。聊天先返回受理消息，研究完成后显示简报和个人报告入口。详细材料留在私有研究实例中。它可以保存个人风控规则，调仓工具只在快照上模拟，不能向券商下单。持仓所有者可以在后台开启[持仓新闻](docs/portfolio-snaptrade.md#持仓新闻)，重要动态会进入个人助手简报。
 
-[![UserAgent 的消息检查和流式回复、九个可调用工具、权限、简报来源与各用户独立的存储。](docs/architecture/user-agent.excalidraw.svg)](docs/architecture/user-agent.excalidraw.svg)
+[![UserAgent 的消息检查和流式回复、十个可调用工具、权限、简报来源与各用户独立的存储。](docs/architecture/user-agent.excalidraw.svg)](docs/architecture/user-agent.excalidraw.svg)
 
-[消息入口](src/interface/http/profile-router.ts) → [个人会话](src/agents/user/chat/durable-agent.ts) → [工具清单](src/agents/user/chat/tools.ts) · [主动简报](src/agents/user/chat/events.ts) · [持仓接入](docs/portfolio-snaptrade.md)
+[私有深度研究](docs/architecture/README.md#私有深度研究) · [消息入口](src/interface/http/profile-router.ts) → [个人会话](src/agents/user/chat/durable-agent.ts) → [工具清单](src/agents/user/chat/tools.ts) · [主动简报](src/agents/user/chat/events.ts) · [持仓接入](docs/portfolio-snaptrade.md)
 
 ## 本地验证
 

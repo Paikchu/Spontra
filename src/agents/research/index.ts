@@ -61,3 +61,5 @@ export {
 } from "./store/runs.ts";
 export { getResearchSkill, listResearchSkillIds, renderObjectiveTemplate, RESEARCH_SKILLS } from "./skills/registry.ts";
 export { launchResearchRun, getResearchAgentStub, type ResearchAgentNamespace, type ResearchAgentRpcStub } from "./binding.ts";
+export { INQUIRY_ID, INQUIRY_TIMEOUT, type InquiryRequest, type InquiryStatus, type InquiryReport, type ResearchBrief } from "./inquiry/contract.ts";
+export { getInquiryAgent } from "./reader.ts";

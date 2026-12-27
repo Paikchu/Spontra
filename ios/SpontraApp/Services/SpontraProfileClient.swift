@@ -81,7 +81,7 @@ enum PortfolioFetchResult: Sendable {
 
 @MainActor
 final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationContextProviding {
-    private static let agentCapabilities = "macro_signal"
+    private static let agentCapabilities = "macro_signal,private_research"
     private static let origin: URL = {
         let fallback = URL(string: "https://account.businessview.info")!
         #if DEBUG
@@ -230,6 +230,18 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
             timeout: 75,
             decodeContext: "持仓诊断数据"
         )
+    }
+
+    func fetchPrivateResearch(session: ProfileSession, id: String) async throws -> PrivateResearchReport {
+        guard id.range(of: "^pr_[a-f0-9]{32}$", options: .regularExpression) != nil else {
+            throw ProfileLoginError.invalidResponse
+        }
+        let report: PrivateResearchReport = try await authenticatedJSON(
+            session: session, subpath: "agent/research", pathComponents: [id],
+            reload: true, decodeContext: "私有研究报告"
+        )
+        guard report.id == id else { throw ProfileLoginError.invalidResponse }
+        return report
     }
 
     func fetchAgentState(

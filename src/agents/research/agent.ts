@@ -1,3 +1,5 @@
+import { privateInquiry } from "./inquiry/state.ts";
+import type { InquiryRequest } from "./inquiry/contract.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 import {
@@ -170,6 +172,46 @@ export class ResearchAgent extends Agent<Env> {
     if (!row || row.stopped !== 1) {
       this.lifecycle.use(this.harness);
     }
+  }
+
+  private inquiryRunning = false;
+
+  async startInquiry(input: InquiryRequest) {
+    if (this.name !== "INQUIRY:" + input.id || this.analysisEnv.SEC_AI_ENABLED === "false") throw new Error("Research unavailable");
+    const status = privateInquiry(this.ctx.storage.sql).start(input);
+    if (status.status === "pending") {
+      await this.schedule(1, "runInquiry", input.owner, { idempotent: true, retry: { maxAttempts: 2 } });
+    }
+    return status;
+  }
+
+  async runInquiry(owner: string) {
+    if (this.inquiryRunning) return;
+    this.inquiryRunning = true;
+    try {
+      await privateInquiry(this.ctx.storage.sql).execute(this.analysisEnv, owner);
+    } finally {
+      this.inquiryRunning = false;
+    }
+  }
+
+  async inquiryStatus(owner: string) {
+    return privateInquiry(this.ctx.storage.sql).status(owner);
+  }
+
+  async inquiryReport(owner: string) {
+    return privateInquiry(this.ctx.storage.sql).report(owner);
+  }
+
+  async inquirySection(owner: string, section?: number) {
+    const report = await this.inquiryReport(owner);
+    if (!report) return null;
+    const { id, title, summary, asOf, findings, counterpoint, sources, unknowns, watch } = report;
+    const sections = [...findings, counterpoint];
+    if (!section) return { id, title, summary, asOf, unknowns, watch,
+      toc: sections.map((f, i) => ({ sectionIndex: i + 1, heading: f.heading })) };
+    const finding = sections[section - 1];
+    return finding ? { id, title, asOf, finding, sources: sources.filter(s => finding.refs.includes(s.id)) } : null;
   }
 
   private safeName(): string {

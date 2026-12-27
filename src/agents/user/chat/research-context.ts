@@ -1,0 +1,29 @@
+import type { Message } from "@earendil-works/pi-ai";
+
+const transientTools = new Set(["read_sec_filing", "read_company_research", "read_research_report", "web_search", "web_fetch"]);
+
+// Only a receipt enters Pi history (including compaction). Restore the actual
+// excerpts for the calling turn, not the next question or a different run.
+export class TurnResearchContext {
+  private readonly results = new Map<string, string>();
+
+  record(name: string, callId: string, text: string) {
+    if (!transientTools.has(name)) return text;
+    const receipt = "research:" + crypto.randomUUID();
+    this.results.set(callId + receipt, text);
+    return JSON.stringify({ receipt, note: "资料仅供当轮核对，后续需要时请重新查询。" });
+  }
+
+  restore(messages: readonly Message[]): Message[] {
+    return messages.map(m => {
+      if (m.role !== "toolResult" || !transientTools.has(m.toolName)) return m;
+      const part = m.content[0];
+      let receipt: unknown;
+      if (part?.type === "text") {
+        try { receipt = JSON.parse(part.text)?.receipt; } catch { /* pre-upgrade tool results */ }
+      }
+      const value = typeof receipt === "string" ? this.results.get(m.toolCallId + receipt) : undefined;
+      return { ...m, content: [{ type: "text", text: value ?? "此前的研究材料已省略，请按需重新查询。" }] };
+    });
+  }
+}

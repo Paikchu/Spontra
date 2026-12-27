@@ -66,7 +66,7 @@
 
 ## UserAgent
 
-[![用户消息、主动事件、九个工具及其权限](user-agent.excalidraw.svg)](user-agent.excalidraw.svg)
+[![用户消息、主动事件、十个工具及其权限](user-agent.excalidraw.svg)](user-agent.excalidraw.svg)
 
 [账户接口](../../src/interface/http/profile-router.ts) 在 `account.businessview.info` 校验 Cloudflare Access 身份，加载自选股并检查持仓权限。[实例名](../../src/agents/user/chat/binding.ts) 使用用户标识摘要的前 32 位。同一用户的聊天复用 `ROOT_SESSION`。
 
@@ -79,7 +79,8 @@
 | [工具](../../src/agents/user/chat/tools.ts) | 它能做什么 | 读取或修改什么 |
 | --- | --- | --- |
 | `read_company_research` | 查公司有哪些已发布研究和最新动态 | D1 中的财报、公司业务、公司估值、市场预期报告摘要与目录，以及 SEC 事件 |
-| `read_research_report` | 按编号读短报告、长报告目录或某个章节。读取业务报告的「估值假设与验证信号」章节时可按页获取结构化假设 | 通过[报告服务](../../src/interface/services/research.ts) 读 D1 和 R2，不能改稿或发起新研究 |
+| `read_sec_filing` | 列申报、按英文短语查原文或续读指定段落 | 按股票、表单和申报编号查 D1、R2，缺材料时尝试只读 SEC 主文件。原文和表格都按外部数据处理 |
+| `read_research_report` | 按编号读短报告、长报告目录或某个章节。读取业务报告的「估值假设与验证信号」章节时可按页获取结构化假设 | 通过[报告服务](../../src/interface/services/research.ts) 读 D1 和 R2。私有报告用 `pr_` 编号读本人的摘要或单节证据 |
 | `attach_report_card` | 在对话中附带跳转入口 | 报告、申报、公司动态、宏观或持仓的卡片 |
 | `read_macro_monitor` | 读收益率曲线、风险信号、估值参数及历史序列 | [宏观数据快照](../../src/foundation/macro/reader.ts)，可附提醒卡片 |
 | `get_portfolio_snapshot` | 查看持仓、敞口、压力测试和风险诊断 | 限持仓账户所有者，默认读取快照，可要求只读刷新 |
@@ -89,6 +90,16 @@
 | `web_fetch` | 获取公开网页正文节选 | DeepSeek Fetch，需要服务密钥。网页内容按不可信资料处理 |
 
 [主动简报](../../src/agents/user/chat/events.ts) 有三种来源。报告发布按自选或授权持仓筛选。宏观同步检查个人规则，有显著信号时还可以展示影响卡片。持仓预热成功后检查风控红线，触发新风险时可通过 `user-briefing` 生成解读。券商断连只在侧边栏的持仓旁标记，不生成主动消息或简报。并非每个事件都调用模型。分发会限制订阅者数量，个人实例还会去重并限制提醒频率。
+
+### 私有深度研究
+
+- [分流](../../src/agents/user/chat/guard.ts)使用既有金融检查模型。单个数字、定义、明确要求简答、组合操作或具体的报告追问保留普通问答。争议性行业判断和需要多期材料的公司分析可返回研究范围和简短问题。分流依据是核实问题所需的工作量。模型可能误判，不能保证每次相同。
+- [受理](../../src/agents/user/chat/inquiry.ts)把用户摘要标识和消息编号映射到唯一的私有报告编号。每人最多同时两项。只传研究问题、范围、标识和资料截止时间，不传整段对话、用户资料或账户快照。聊天先结束本轮流式响应，用户可继续提问。
+- [ResearchAgent](../../src/agents/research/inquiry/state.ts) 在独立的 `INQUIRY:{id}` 实例内调度研究。使用公司业务研究的模型配置，按[私有研究流程](../../src/agents/research/inquiry/analyze.ts)独立选公司和搜索词，查定期申报，生成报告，再另发一次审查请求。最多六家公司，每家最多两份可读文件。行业判断必须引用不同 SEC 发行人的原文，单公司问题必须引用计划中的主角。审查失败或写作被截断时最多修订一轮，超过八分钟不再交付报告。模型费用按实际调用计入 `ai_usage`。
+- [申报查询](../../src/foundation/filing-material/query.ts)优先使用准备好的材料。无相符索引时可从 SEC 目录查公司和最近申报。没有材料快照时对首份申报尝试财务归档或 [EDGAR 主文件](../../src/foundation/filing-material/on-demand.ts)。在线路径只读主 HTML，限制 4 MiB，不启动材料准备或公开发布。缺少材料、仅读取主文件、未命中或访问受限都会明确说明。已有索引可能滞后，研究范围不涵盖全部申报。
+- [会话存储](../../src/agents/user/chat/research-context.ts)对公司研究、申报及网页工具仅持久化收据。当轮模型可用原文，下一轮须按需再查。长期会话保留用户对话、偏好、简报和入口。个人研究完成时，下次读取状态或发送消息会取回简报及卡片。只取回一次，旧客户端仅显示简报。
+- [账户接口](../../src/interface/http/profile-router.ts)的 `GET /api/profile/v1/agent/research/{id}` 在 Access 身份验证和报告所有者校验后返回私有内容。报告不会加入公开研报、发布事件或订阅推送。iOS [详情页](../../ios/SpontraApp/Views/PrivateResearchView.swift) 按需载入，每项可展开原文并去 SEC 查证。
+- 本地执行 `npm run test:chat-research` 使用临时数据库、两类真实 Agent 和模拟模型，核对分流、续读、引用、重放、权限、跨轮上下文和公开研报隔离。脚本的 `--live` 为另行选择的付费模式，需要本地 SEC 测试材料和 OpenRouter 凭据。
 
 ## 更新图和代码
 

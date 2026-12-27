@@ -27,6 +27,7 @@ enum UserBriefingTargetDTO: Codable, Equatable, Sendable {
     case filing(ticker: String, filingKey: String, accessionNumber: String?)
     case valuation(ticker: String)
     case companyStream(ticker: String)
+    case privateResearch(reportId: String)
     case marketReport(researchKind: String, reportId: String)
     case macroStage(focusTab: String?, seriesId: String?, signalId: String?)
     case portfolio
@@ -57,6 +58,8 @@ enum UserBriefingTargetDTO: Codable, Equatable, Sendable {
             self = .valuation(ticker: try c.decode(String.self, forKey: .ticker))
         case "company_stream":
             self = .companyStream(ticker: try c.decode(String.self, forKey: .ticker))
+        case "private_research":
+            self = .privateResearch(reportId: try c.decode(String.self, forKey: .reportId))
         case "market_report":
             self = .marketReport(
                 researchKind: try c.decodeIfPresent(String.self, forKey: .researchKind) ?? "macro",
@@ -95,6 +98,9 @@ enum UserBriefingTargetDTO: Codable, Equatable, Sendable {
         case .companyStream(let ticker):
             try c.encode("company_stream", forKey: .kind)
             try c.encode(ticker, forKey: .ticker)
+        case .privateResearch(let reportId):
+            try c.encode("private_research", forKey: .kind)
+            try c.encode(reportId, forKey: .reportId)
         case .marketReport(let researchKind, let reportId):
             try c.encode("market_report", forKey: .kind)
             try c.encode(researchKind, forKey: .researchKind)
@@ -253,6 +259,43 @@ struct GuardrailProposalCardDTO: Codable, Equatable, Sendable {
     let rationale: String
     let guardrail: UserRiskGuardrailInputDTO
     let decision: String
+}
+
+struct PrivateResearchReport: Decodable, Sendable, Identifiable {
+    struct Finding: Decodable, Sendable {
+        let heading: String
+        let analysis: String
+        let refs: [Int]
+    }
+
+    struct Source: Decodable, Sendable, Identifiable {
+        let id: Int
+        let ticker: String
+        let form: String
+        let filingDate: String
+        let reportDate: String
+        let accessionNumber: String
+        let url: URL
+        let text: String
+
+        var original: URL? {
+            guard url.scheme == "https", url.host == "www.sec.gov", url.user == nil, url.password == nil,
+                  url.port == nil, url.path.hasPrefix("/Archives/edgar/data/"),
+                  url.path.contains("/" + accessionNumber.replacingOccurrences(of: "-", with: "") + "/") else { return nil }
+            return url
+        }
+    }
+
+    let id: String
+    let title: String
+    let asOf: String
+    let summary: String
+    let findings: [Finding]
+    let counterpoint: Finding
+    let unknowns: String
+    let watch: String
+    let sources: [Source]
+    let gaps: [String]
 }
 
 struct ReportLinkCardDTO: Codable, Equatable, Sendable {
@@ -521,7 +564,25 @@ enum AgentPreviewFixtures {
         ISO8601DateFormatter().string(from: Date().addingTimeInterval(-minutesAgo * 60))
     }
 
+    static var research: PrivateResearchReport? {
+        guard let data = ProcessInfo.processInfo.environment["SPONTRA_PREVIEW_RESEARCH"]?.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(PrivateResearchReport.self, from: data)
+    }
+
     static var initialItems: [UserThreadItemDTO] {
+        if let report = research {
+            let link = ReportLinkCardDTO(cardId: report.id, badge: "深度研究", title: report.title,
+                                         summary: "已核对 \(report.sources.count) 处 SEC 原文", ticker: nil,
+                                         publishedAt: report.asOf, target: .privateResearch(reportId: report.id))
+            return [
+                UserThreadItemDTO(seq: 1, itemId: "prompt", clientMessageId: "preview", role: "user", status: "completed",
+                                  bubbles: [.init(bubbleId: "question", text: "算力过剩论是真是假？", emphasis: nil)],
+                                  cards: [], attachments: [], createdAt: iso(minutesAgo: 2)),
+                UserThreadItemDTO(seq: 2, itemId: "result", clientMessageId: nil, role: "assistant", status: "completed",
+                                  bubbles: [.init(bubbleId: "summary", text: report.summary, emphasis: nil)],
+                                  cards: [.reportLink(link)], attachments: [], createdAt: iso(minutesAgo: 1))
+            ]
+        }
         var items: [UserThreadItemDTO] = []
         let pairs: [(String, [String])] = [
             ("帮我看看 NVDA 现在的估值位置", [

@@ -1,5 +1,5 @@
 import type { AnalysisEnv } from "../../../operations.ts";
-import { edgarListings, materialEdgarReader, type EdgarListings, type MaterialEdgarReader } from "../../../foundation/sec-archive/index.ts";
+import { boundedEdgarFetch, edgarListings, materialEdgarReader, type EdgarListings, type MaterialEdgarReader } from "../../../foundation/sec-archive/index.ts";
 import { edgarArchiveCik, secArchiveRoot } from "../../../foundation/sec-archive/sec-sources.ts";
 import { parseSecSubmissions, type SecFiling } from "../../../foundation/sec-filings/sec/sec.ts";
 import { parseExhibitIndex } from "../../../foundation/sec-filings/sec-events/workflow.ts";
@@ -22,41 +22,6 @@ function unverified(local: MacroCompanyEvidence): MacroCompanyEvidence {
   return {
     ...local, status: local.status === "current" ? "partial" : local.status,
     gaps: [...local.gaps, "未能从 SEC 在线核实触发时的最新披露，仅保留站内已知资料。"],
-  };
-}
-
-// Bound the decoded stream as well as Content-Length. Only one large filing is read at a time per batch.
-function boundedFetcher(fetcher: typeof fetch): typeof fetch {
-  let paused = false;
-  let deadline = 0;
-  let next = 0;
-  return async (url, init) => {
-    if (paused) throw new Error("SEC batch paused");
-    deadline ||= Date.now() + 35_000;
-    const wait = next - Date.now();
-    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) throw new Error("SEC batch timed out");
-    next = Date.now() + 250;
-    const response = await fetcher(url, {
-      ...init, redirect: "manual", signal: AbortSignal.timeout(Math.min(7_000, remaining)),
-    });
-    if (response.status === 429 || response.status === 403) paused = true;
-    const path = new URL(String(url)).pathname;
-    const limit = path.includes("/companyfacts/") ? 12 * 1024 * 1024 : 2 * 1024 * 1024;
-    if (!response.ok || !response.body || Number(response.headers.get("content-length")) > limit) {
-      await response.body?.cancel();
-      throw new Error("SEC response unavailable");
-    }
-    let size = 0;
-    const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, controller) {
-        size += chunk.byteLength;
-        if (size > limit) throw new Error("SEC payload too large");
-        controller.enqueue(chunk);
-      },
-    }));
-    return new Response(body);
   };
 }
 
@@ -143,7 +108,7 @@ async function readUpdate(
 }
 
 export function createMacroEdgarReader(env: AnalysisEnv, fetcher: typeof fetch = fetch) {
-  const options = { fetcher: boundedFetcher(fetcher), delayMs: 0 };
+  const options = { fetcher: boundedEdgarFetch(fetcher), delayMs: 0 };
   const listings = env.SEC_USER_AGENT?.trim() ? edgarListings(env, options) : null;
   const documents = listings ? materialEdgarReader(env.SEC_USER_AGENT, options) : null;
   let directory: Promise<unknown> | undefined;

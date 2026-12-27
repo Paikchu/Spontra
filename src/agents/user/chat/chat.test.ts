@@ -380,6 +380,23 @@ describe("user/chat provider routing and financial guard", () => {
     }
   });
 
+  it("delegates short research questions but respects opt-outs, a failed guard, and personal context", async () => {
+    const research = { scope: "industry", topic: "算力供需如何变化？" };
+    const classify = (text: string, options: Record<string, unknown> = {}, personal = false) => evaluateFinancialDomainGuard({
+      env: { DEEPSEEK_API_KEY: "test-official" } as AnalysisEnv, text,
+      attachments: personal ? [{ kind: "portfolio_snapshot", label: "持仓" }] : [],
+      fetcher: async () => sseJsonResponse({ allowed: true, category: "industry_supply_chain", research, ...options }),
+    });
+    const question = "算力过剩论是真是假？";
+    assert.deepEqual((await classify(question)).research, research);
+    for (const options of [{ allowed: false }, { research: null }, { research: {} }, { category: "portfolio_risk" },
+      { research: { ...research, topic: "我的持仓成本" } }]) {
+      assert.equal((await classify(question, options)).research, undefined);
+    }
+    assert.equal((await classify("不要深度研究，" + question)).research, undefined);
+    assert.equal((await classify(question, {}, true)).research, undefined);
+  });
+
   it("still uses virtual Muse when only an OpenRouter key is available", async () => {
     let requestedUrl = "";
     const captured: { body: Record<string, unknown> | null } = { body: null };

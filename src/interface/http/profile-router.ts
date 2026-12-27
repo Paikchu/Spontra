@@ -14,6 +14,8 @@ import {
   diagnoseLivePortfolio,
   readPortfolioDashboard,
 } from "../../agents/user/portfolio-risk/index.ts";
+import { getInquiryAgent } from "../../agents/research/reader.ts";
+import { sha256 } from "../../lib/sha256.ts";
 import { verifyAccessClaims } from "../../foundation/auth/cloudflare-access.ts";
 import { readUserProfile, updateUserDisplayName, updateUserWatchlist } from "../services/user/profile.ts";
 import type { InterfaceReadEnv, SiteContext } from "../types.ts";
@@ -62,6 +64,7 @@ export async function handleProfileRequest(
   const item = /^\/api\/profile\/v1\/watchlist\/([A-Z0-9.-]{1,12})$/.exec(pathname);
   const isPortfolioGet = pathname === `${root}/portfolio`;
   const isPortfolioDiagnose = pathname === `${root}/portfolio/diagnose`;
+  const inquiry = /^\/api\/profile\/v1\/agent\/research\/(pr_[a-f0-9]{32})$/.exec(pathname);
   const isAgentState = pathname === `${root}/agent/state`;
   const isMacroPush = pathname === `${root}/agent/macro-push`;
   const isAgentMessages = pathname === `${root}/agent/messages`;
@@ -73,6 +76,7 @@ export async function handleProfileRequest(
   const isAgentSimulate = pathname === `${root}/agent/simulate`;
 
   const isAgentRoute =
+    Boolean(inquiry) ||
     isAgentState ||
     isAgentMessages ||
     isAgentAbort ||
@@ -87,7 +91,7 @@ export async function handleProfileRequest(
   }
 
   const method = request.method;
-  if (isPortfolioGet || isAgentState) {
+  if (isPortfolioGet || isAgentState || inquiry) {
     if (method !== "GET") return json({ error: "Method not allowed" }, 405);
   } else if (isPortfolioDiagnose || isAgentMessages || isAgentAbort || isAgentBriefingsReadAll || isAgentSimulate) {
     if (method !== "POST") return json({ error: "Method not allowed" }, 405);
@@ -114,6 +118,15 @@ export async function handleProfileRequest(
   }
 
   const identity = { id: sub, email };
+  if (inquiry) {
+    try {
+      const agent = await getInquiryAgent(env, inquiry[1]!);
+      const report = await agent.inquiryReport((await sha256(sub)).slice(0, 24));
+      return report ? json(report) : json({ error: "报告不存在或不可访问。" }, 404);
+    } catch {
+      return json({ error: "研究报告服务暂不可用。" }, 503);
+    }
+  }
 
   if (isMacroPush) {
     if (method === "PUT" && env.PUBLIC_READ_LIMIT &&
@@ -289,6 +302,11 @@ async function handleAgentRoute(input: {
       }
       const state = await stub.readState(caller, threadItemId ? { threadItemId }
         : beforeSeq === undefined ? { afterSeq, limit } : { beforeSeq, limit });
+      if (!clientCaps.includes("private_research")) {
+        for (const item of state.items) {
+          item.cards = item.cards.filter(c => c.kind !== "report_link" || c.target.kind !== "private_research");
+        }
+      }
       return json(supportsMacroSignalCard ? state : adaptUserAgentStateForLegacyClient(state));
     }
 
