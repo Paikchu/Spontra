@@ -219,8 +219,8 @@ struct RootWorkspaceView: View {
                 case .macro:
                     MacroStageView()
                 case .company:
-                    if store.isCoveredCompany(store.selectedTicker) {
-                        TabView(selection: companySubView) {
+                    TabView(selection: companySubView) {
+                        if store.isCoveredCompany(store.selectedTicker) {
                             Tab(value: CompanySubView.valuation) {
                                 ValuationStageView()
                             } label: {
@@ -243,15 +243,28 @@ struct RootWorkspaceView: View {
                                     .renderingMode(.template)
                                     .accessibilityLabel("业务")
                             }
+                        } else {
+                            Tab(value: CompanySubView.stream) {
+                                HoldingAssetStageView(ticker: store.selectedTicker)
+                                    .id(store.selectedTicker)
+                            } label: {
+                                Image(systemName: store.companySubView == .stream ? "briefcase.fill" : "briefcase")
+                                    .accessibilityLabel("资产概览")
+                            }
                         }
-                        .tabViewStyle(.tabBarOnly)
-                        .modifier(NativeTabBarMinimizeModifier())
-                        .tint(DesignTokens.Colors.textPrimary)
-                        .sensoryFeedback(.selection, trigger: store.companySubView)
-                    } else {
-                        HoldingAssetStageView(ticker: store.selectedTicker)
-                            .id(store.selectedTicker)
+                        Tab(value: CompanySubView.technical) {
+                            TechnicalStageView(ticker: store.selectedTicker)
+                                .id(store.selectedTicker)
+                        } label: {
+                            Image(store.companySubView == .technical ? "dock-technical-solid" : "dock-technical-outline")
+                                .renderingMode(.template)
+                                .accessibilityLabel("技术面")
+                        }
                     }
+                    .tabViewStyle(.tabBarOnly)
+                    .modifier(NativeTabBarMinimizeModifier())
+                    .tint(DesignTokens.Colors.textPrimary)
+                    .sensoryFeedback(.selection, trigger: store.companySubView)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -278,7 +291,7 @@ struct RootWorkspaceView: View {
         let isCompany = store.activeDestination == .company
         let currentTicker = store.selectedTicker
         let isCovered = store.isCoveredCompany(currentTicker)
-        let canRefreshCompany = isCompany && (!isCovered || store.companySubView == .stream || store.companySubView == .valuation)
+        let canRefreshCompany = isCompany && (!isCovered || store.companySubView != .businessMap)
         let portraitTopPadding: CGFloat = 2
 
         return HStack(alignment: isHome ? .top : .center) {
@@ -327,7 +340,9 @@ struct RootWorkspaceView: View {
                     if canRefreshCompany {
                         Button {
                             DesignTokens.lightImpact()
-                            if store.isCoveredCompany(currentTicker) {
+                            if store.companySubView == .technical {
+                                Task { await store.loadMarketDaily(ticker: currentTicker, force: true) }
+                            } else if store.isCoveredCompany(currentTicker) {
                                 store.refreshCompany(ticker: currentTicker)
                             } else {
                                 Task {
@@ -336,7 +351,11 @@ struct RootWorkspaceView: View {
                                 }
                             }
                         } label: {
-                            Label(store.isCoveredCompany(currentTicker) ? "刷新当前公司" : "刷新行情与持仓", systemImage: "arrow.clockwise")
+                            Label(
+                                store.companySubView == .technical ? "刷新技术面行情" :
+                                    (isCovered ? "刷新当前公司" : "刷新行情与持仓"),
+                                systemImage: "arrow.clockwise"
+                            )
                         }
                     }
                 }
@@ -956,7 +975,8 @@ private struct HoldingAssetStageView: View {
     }
 
     private func trendSection(market: LiveMarketDailyDTO) -> some View {
-        let bars = market.bars
+        let start = TradingDay.offset(market.bars.last?.time ?? "", .month, by: -6) ?? ""
+        let bars = market.bars.drop { $0.time < start }
         let closes = bars.map(\.close)
         let minClose = closes.min() ?? 0
         let maxClose = closes.max() ?? 0

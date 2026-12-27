@@ -1,4 +1,4 @@
-import type { DailyPriceBar, LiveMarketDaily, MarketSessionState } from "../market-daily-contract.ts";
+import type { DailyHistoryRange, DailyPriceBar, LiveMarketDaily, MarketSessionState } from "../market-daily-contract.ts";
 
 const YAHOO_CHART_ENDPOINT = "https://query1.finance.yahoo.com/v8/finance/chart";
 export const YAHOO_NEWS_ENDPOINT = "https://feeds.finance.yahoo.com/rss/2.0/headline";
@@ -50,7 +50,7 @@ function sessionStateOf(meta: Record<string, unknown>, nowSec: number): MarketSe
   const periods = record(meta.currentTradingPeriod);
   const inWindow = (window: unknown) => {
     const r = record(window);
-    return positive(r.start) && positive(r.end) && nowSec >= r.start && nowSec <= r.end;
+    return positive(r.start) && positive(r.end) && nowSec >= r.start && nowSec < r.end;
   };
   if (inWindow(periods.regular)) return "regular";
   if (inWindow(periods.pre)) return "pre";
@@ -58,9 +58,19 @@ function sessionStateOf(meta: Record<string, unknown>, nowSec: number): MarketSe
   return "closed";
 }
 
-export async function readYahooDailyBars(ticker: string, fetcher: typeof fetch = fetch, now = new Date()): Promise<LiveMarketDaily | null> {
+function shareVolume(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+// The extra year warms up the 200-session average before the visible 52-week chart.
+export async function readYahooDailyBars(
+  ticker: string,
+  fetcher: typeof fetch = fetch,
+  now = new Date(),
+  range: DailyHistoryRange = "6mo",
+): Promise<LiveMarketDaily | null> {
   const symbol = yahooSymbol(ticker.trim().toUpperCase());
-  const url = yahooChartUrl(symbol, { range: "6mo", interval: "1d" });
+  const url = yahooChartUrl(symbol, { range, interval: "1d" });
   let body: unknown;
   try {
     const response = await fetcher(url.href, { headers: YAHOO_HEADERS, signal: AbortSignal.timeout(8000) });
@@ -70,12 +80,15 @@ export async function readYahooDailyBars(ticker: string, fetcher: typeof fetch =
 
   const result = record((record(record(body).chart).result as unknown[] | undefined)?.[0]);
   const meta = record(result.meta);
+  const returnedSymbol = text(meta.symbol);
+  if (returnedSymbol && yahooSymbol(returnedSymbol.toUpperCase()) !== symbol) return null;
   const times = Array.isArray(result.timestamp) ? result.timestamp : [];
   const quote = record((record(result.indicators).quote as unknown[] | undefined)?.[0]);
   const opens = Array.isArray(quote.open) ? quote.open : [];
   const highs = Array.isArray(quote.high) ? quote.high : [];
   const lows = Array.isArray(quote.low) ? quote.low : [];
   const closes = Array.isArray(quote.close) ? quote.close : [];
+  const volumes = Array.isArray(quote.volume) ? quote.volume : [];
 
   const timeZone = text(meta.exchangeTimezoneName) ?? "America/New_York";
   let formatter: Intl.DateTimeFormat;
@@ -89,7 +102,7 @@ export async function readYahooDailyBars(ticker: string, fetcher: typeof fetch =
   for (let i = 0; i < times.length; i++) {
     const t = times[i];
     const c = closes[i];
-    if (!positive(t) || !positive(c)) continue;
+    if (!positive(t) || t * 1000 > now.getTime() || !positive(c)) continue;
     const o = positive(opens[i]) ? opens[i] : c;
     const h = positive(highs[i]) ? highs[i] : Math.max(o, c);
     const l = positive(lows[i]) ? lows[i] : Math.min(o, c);
@@ -100,18 +113,22 @@ export async function readYahooDailyBars(ticker: string, fetcher: typeof fetch =
       high: Math.max(h, o, c),
       low: Math.min(l, o, c),
       close: c,
+      volume: shareVolume(volumes[i]) ?? byDate.get(date)?.volume ?? null,
     });
   }
 
   const regPrice = positive(meta.regularMarketPrice) ? meta.regularMarketPrice : null;
   const regTime = positive(meta.regularMarketTime) ? meta.regularMarketTime : null;
-  if (regPrice != null && regTime != null) {
+  if (regPrice != null && regTime != null && regTime * 1000 <= now.getTime()) {
     const liveDate = formatter.format(new Date(regTime * 1000));
     const existing = byDate.get(liveDate);
     const dayOpen = existing?.open ?? (positive(meta.regularMarketOpen) ? meta.regularMarketOpen : regPrice);
     const dayHigh = Math.max(existing?.high ?? regPrice, positive(meta.regularMarketDayHigh) ? meta.regularMarketDayHigh : regPrice, dayOpen, regPrice);
     const dayLow = Math.min(existing?.low ?? regPrice, positive(meta.regularMarketDayLow) ? meta.regularMarketDayLow : regPrice, dayOpen, regPrice);
-    byDate.set(liveDate, { time: liveDate, open: dayOpen, high: dayHigh, low: dayLow, close: regPrice });
+    byDate.set(liveDate, {
+      time: liveDate, open: dayOpen, high: dayHigh, low: dayLow, close: regPrice,
+      volume: existing?.volume ?? shareVolume(meta.regularMarketVolume),
+    });
   }
 
   const bars = [...byDate.values()].sort((a, b) => a.time.localeCompare(b.time));
@@ -121,17 +138,24 @@ export async function readYahooDailyBars(ticker: string, fetcher: typeof fetch =
   const raw52Low = positive(meta.fiftyTwoWeekLow) ? meta.fiftyTwoWeekLow : null;
   const raw52High = positive(meta.fiftyTwoWeekHigh) ? meta.fiftyTwoWeekHigh : null;
   const has52Week = raw52Low != null && raw52High != null && raw52High > raw52Low;
+  const nowSec = Math.floor(now.getTime() / 1000);
+  const marketState = sessionStateOf(meta, nowSec);
+  const regularEnd = record(record(meta.currentTradingPeriod).regular).end;
+  // After the close, the provider can already be quoting the next trading period.
+  const lastBarIsPartial = last.time === formatter.format(now)
+    && (!positive(regularEnd) || (regularEnd > nowSec && formatter.format(new Date(regularEnd * 1000)) === last.time));
 
   return {
     schemaVersion: "market-daily.v1",
     ticker: ticker.trim().toUpperCase(),
     currency: text(meta.currency),
-    livePrice: regPrice ?? last.close,
+    livePrice: last.close,
     liveDate: last.time,
     previousClose: prev,
     fiftyTwoWeekLow: has52Week ? raw52Low : null,
     fiftyTwoWeekHigh: has52Week ? raw52High : null,
-    marketState: sessionStateOf(meta, Math.floor(now.getTime() / 1000)),
+    marketState,
+    lastBarIsPartial,
     bars,
   };
 }

@@ -95,16 +95,36 @@ struct DailyPriceBarDTO: Decodable, Sendable {
     let high: Double
     let low: Double
     let close: Double
+    let volume: Double?
 }
 
 struct LiveMarketDailyDTO: Decodable, Sendable {
     let schemaVersion: String?
+    let ticker: String?
     let currency: String?
     let livePrice: Double?
+    let liveDate: String?
+    let marketState: String?
+    let lastBarIsPartial: Bool?
     let previousClose: Double?
     let fiftyTwoWeekLow: Double?
     let fiftyTwoWeekHigh: Double?
     let bars: [DailyPriceBarDTO]
+
+    func isValid(for symbol: String) -> Bool {
+        let canonical = symbol.uppercased().replacingOccurrences(of: "-", with: ".")
+        guard schemaVersion == "market-daily.v1", !bars.isEmpty,
+              ticker == nil || ticker?.uppercased().replacingOccurrences(of: "-", with: ".") == canonical
+        else { return false }
+        var previous = ""
+        for bar in bars {
+            guard bar.time.count == 10, bar.time > previous, bar.low > 0,
+                  bar.low <= min(bar.open, bar.close), bar.high >= max(bar.open, bar.close),
+                  bar.high.isFinite else { return false }
+            previous = bar.time
+        }
+        return true
+    }
 
     var fiftyTwoWeekBounds: ClosedRange<Double>? {
         guard let low = fiftyTwoWeekLow, let high = fiftyTwoWeekHigh,

@@ -97,7 +97,13 @@ actor SpontraAPIClient {
 
     func fetchMarketDaily(ticker: String) async throws -> (value: LiveMarketDailyDTO, data: Data) {
         let encoded = ticker.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ticker
-        return try await request("/api/business/v1/companies/\(encoded)/market-daily")
+        let path = "/api/business/v1/companies/\(encoded)/market-daily"
+        do {
+            return try await request(path + "?range=2y")
+        } catch SpontraAPIError.httpStatus(404) {
+            // Older gateways reject the range parameter. Display only the history they provide.
+            return try await request(path)
+        }
     }
 
     func fetchFilings(

@@ -193,40 +193,44 @@ extension SpontraStore {
         let key = ticker.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         guard !key.isEmpty else { return }
 
+        if let current = marketDailyTasks[key] {
+            await current.value
+            return
+        }
+        let task = Task { await refreshDailyBars(key, force: force) }
+        marketDailyTasks[key] = task
+        await task.value
+        marketDailyTasks[key] = nil
+    }
+
+    private func refreshDailyBars(_ key: String, force: Bool) async {
         let cacheKey = marketDailyCacheKey(key)
         if marketDailyByTicker[key] == nil,
            let cached = await diskCache.loadAsync(LiveMarketDailyDTO.self, forKey: cacheKey),
-           cached.value.schemaVersion == "market-daily.v1",
-           !cached.value.bars.isEmpty,
-           marketDailyByTicker[key] == nil {
+           cached.value.isValid(for: key) {
             marketDailyByTicker[key] = cached.value
-            marketDailyStatusByTicker[key] = "ready"
+            marketDailyStatusByTicker[key] = .ready
         }
-
-        let cachedMeta = await diskCache.metaAsync(forKey: cacheKey)
-        if !force,
-           marketDailyByTicker[key] != nil,
-           let cachedMeta,
-           Date().timeIntervalSince(cachedMeta.savedAt) < marketDailyTTL {
+        if !force, marketDailyByTicker[key] != nil,
+           marketDailyStatusByTicker[key] == .ready,
+           let meta = await diskCache.metaAsync(forKey: cacheKey),
+           Date().timeIntervalSince(meta.savedAt) < marketDailyTTL {
             return
         }
 
-        if marketDailyByTicker[key] == nil {
-            marketDailyStatusByTicker[key] = "loading"
-        }
+        marketDailyStatusByTicker[key] = .loading
         do {
             let (body, data) = try await api.fetchMarketDaily(ticker: key)
-            if body.schemaVersion == "market-daily.v1", !body.bars.isEmpty {
-                marketDailyByTicker[key] = body
-                marketDailyStatusByTicker[key] = "ready"
-                diskCache.saveRaw(data, forKey: cacheKey)
-            } else if marketDailyByTicker[key] == nil {
-                marketDailyStatusByTicker[key] = "unavailable"
+            guard body.isValid(for: key) else {
+                marketDailyStatusByTicker[key] = .failed
+                return
             }
+            marketDailyByTicker[key] = body
+            marketDailyStatusByTicker[key] = .ready
+            diskCache.saveRaw(data, forKey: cacheKey)
         } catch {
-            if marketDailyByTicker[key] == nil {
-                marketDailyStatusByTicker[key] = "unavailable"
-            }
+            // Keep the last known series visible, but never label a failed refresh as up to date.
+            marketDailyStatusByTicker[key] = .failed
         }
     }
 

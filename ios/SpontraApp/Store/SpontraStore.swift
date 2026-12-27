@@ -15,6 +15,7 @@ enum CompanySubView: Hashable {
     case valuation
     case stream
     case businessMap
+    case technical
 }
 
 struct SidebarCompanyItem: Identifiable, Hashable {
@@ -195,7 +196,8 @@ final class SpontraStore {
     }
 
     var marketDailyByTicker: [String: LiveMarketDailyDTO] = [:]
-    var marketDailyStatusByTicker: [String: String] = [:]
+    var marketDailyStatusByTicker: [String: FeedPhase] = [:]
+    @ObservationIgnored var marketDailyTasks: [String: Task<Void, Never>] = [:]
     var streamBlocksByTicker: [String: [CompanyStreamBlock]] = [:]
     var filingDetailsByKey: [String: FilingDetailAPIResponse] = [:]
 
@@ -527,6 +529,9 @@ final class SpontraStore {
             case "businessMap":
                 activeDestination = .company
                 companySubView = .businessMap
+            case "technical":
+                activeDestination = .company
+                companySubView = .technical
             default:
                 break
             }
@@ -619,8 +624,9 @@ final class SpontraStore {
     }
 
     func selectCompany(_ ticker: String) {
+        let keepTechnical = activeDestination == .company && companySubView == .technical
         selectedTicker = ticker
-        companySubView = .stream
+        companySubView = keepTechnical ? .technical : .stream
         activeDestination = .company
         withAnimation(DesignTokens.Motion.transitionSpring) {
             isMenuOpen = false
@@ -636,7 +642,7 @@ final class SpontraStore {
 
     func filingsCacheKey(_ ticker: String) -> String { "company_\(ticker)_filings_v4" }
     func eventsCacheKey(_ ticker: String) -> String { "company_\(ticker)_events_v2" }
-    func marketDailyCacheKey(_ ticker: String) -> String { "company_\(ticker)_market_daily" }
+    func marketDailyCacheKey(_ ticker: String) -> String { "company_\(ticker)_market_daily_2y" }
     func filingDetailCacheKey(_ ticker: String, _ accession: String) -> String { "filing_detail_v2_\(ticker)_\(accession)" }
 
     func sortedCompanies(_ raw: [HomeCompanyDTO]) -> [HomeCompanyDTO] {
@@ -737,10 +743,9 @@ final class SpontraStore {
         let upper = ticker.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         if marketDailyByTicker[upper] == nil,
            let cachedDaily = diskCache.load(LiveMarketDailyDTO.self, forKey: marketDailyCacheKey(upper)),
-           cachedDaily.value.schemaVersion == "market-daily.v1",
-           !cachedDaily.value.bars.isEmpty {
+           cachedDaily.value.isValid(for: upper) {
             marketDailyByTicker[upper] = cachedDaily.value
-            marketDailyStatusByTicker[upper] = "ready"
+            marketDailyStatusByTicker[upper] = .ready
         }
     }
 

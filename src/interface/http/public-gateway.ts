@@ -326,8 +326,9 @@ export async function handlePublicGatewayRequest(
     const match = url.pathname.match(/^\/api\/business\/v1\/companies\/([A-Z][A-Z0-9.-]{0,11})(\/revision|\/events|\/filings|\/filings\/(?:\d{10}-\d{2}-\d{6}|(?:earnings|event):[A-Za-z0-9][A-Za-z0-9._-]{0,119})|\/market-daily|\/valuation(?:\/.*)?)?$/);
     const detail = match?.[2]?.startsWith("/filings/") ? match[2].slice("/filings/".length) : null;
     const isValuation = Boolean(match?.[2]?.startsWith("/valuation"));
-    const allowed = match?.[2] === "/revision" || match?.[2] === "/market-daily"
-      ? new Set<string>()
+    const isMarketDaily = match?.[2] === "/market-daily";
+    const allowed = match?.[2] === "/revision" || isMarketDaily
+      ? new Set<string>(isMarketDaily ? ["range"] : [])
       : detail
         ? new Set(["lang", "rev", "cfg"])
         : isValuation
@@ -378,12 +379,17 @@ export async function handlePublicGatewayRequest(
       return response;
     }
 
-    if (match[2] === "/market-daily") {
-      const cacheKey = new Request(`${url.origin}/api/business/v1/companies/${ticker}/market-daily`, { method: "GET" });
+    if (isMarketDaily) {
+      const range = url.searchParams.get("range") ?? "6mo";
+      if ((range !== "6mo" && range !== "2y") || url.searchParams.getAll("range").length > 1) {
+        return json({ error: "Unsupported market range" }, 400);
+      }
+      const suffix = range === "2y" ? "?range=2y" : "";
+      const cacheKey = new Request(`${url.origin}/api/business/v1/companies/${ticker}/market-daily${suffix}`, { method: "GET" });
       const hit = await cache?.match(cacheKey);
       if (hit) return hit;
       try {
-        const body = await getMarketDaily(ticker);
+        const body = await getMarketDaily(ticker, fetch, new Date(), range);
         if (!body || body.schemaVersion !== "market-daily.v1" || !Array.isArray(body.bars)) {
           return json({ error: "Market data temporarily unavailable" }, 503);
         }
