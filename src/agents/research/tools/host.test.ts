@@ -1,6 +1,9 @@
 import type { WorkspaceRuntimeValue } from "@cloudflare/computer";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { test } from "node:test";
+import type { AnalysisEnv } from "../../../operations.ts";
 import type { ResearchPlan, ResearchSkillConfig } from "../contract.ts";
 import { buildDefaultSkillConfig } from "../store/skills.ts";
 import { buildResearchHostModules, emptyWorkspaceWebState } from "./host.ts";
@@ -14,7 +17,7 @@ const business = buildDefaultSkillConfig({} as never, "business");
 const replacement = [{ line: "企业云", industry: "cloud", models: ["usage"] }];
 const item = { id: "q1", goal: "确认客户", status: "done" as const };
 
-function fixture(skill: ResearchSkillConfig) {
+function fixture(skill: ResearchSkillConfig, env = {} as AnalysisEnv) {
   let plan: ResearchPlan = {
     summary: "初始计划",
     items: [{ ...item, findings: ["已有结论"], openQuestions: ["未知"], sources: ["原文"], addedInRound: 1 }],
@@ -24,7 +27,7 @@ function fixture(skill: ResearchSkillConfig) {
   const state = emptyWorkspaceWebState();
   const localDocs: Parameters<typeof buildResearchHostModules>[0]["localDocs"] = [];
   const host = buildResearchHostModules({
-    env: {} as never,
+    env,
     skill,
     ticker: "TEST",
     runId: "test",
@@ -69,6 +72,54 @@ function fixture(skill: ResearchSkillConfig) {
     (await host.research!.updatePlan!([patch], {} as never)) as { ok: boolean; method?: string };
   return { read: () => plan, update, written, host, state, recorded };
 }
+
+test("news refreshes cached searches and pages after ten minutes without changing other research", async t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  db.exec(readFileSync(new URL("../../../../migrations/0011_web_search_cache.sql", import.meta.url), "utf8"));
+  const bucket = new Map<string, string>();
+  const env = {
+    DEEPSEEK_API_KEY: "offline",
+    DB: { prepare: (sql: string) => ({
+      bind: (...args: SQLInputValue[]) => ({
+        first: async () => db.prepare(sql).get(...args) ?? null,
+        run: async () => {},
+      }),
+    }) },
+    SEC_FILINGS: {
+      put: async (key: string, text: string) => { bucket.set(key, text); },
+      get: async (key: string) => bucket.has(key) ? { text: async () => bucket.get(key)! } : null,
+    },
+  } as unknown as AnalysisEnv;
+  const url = "https://ir.example.org/updates";
+  let now = Date.parse("2026-01-01"), searches = 0, reads = 0;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "fetch", async (input: string) => {
+    if (input === url) return new Response(`Release ${++reads}. `.repeat(60));
+    assert.ok(input.endsWith("/tools/search"));
+    return Response.json({ results: [
+      { title: `Result ${++searches}`, url, snippet: "New release", date: null, rerank_score: 1 },
+    ] });
+  });
+  const news = buildDefaultSkillConfig({} as never, "news");
+  const check = async (skill: ResearchSkillConfig, expected: number) => {
+    const { host, state } = fixture(skill, env);
+    await host.web!.search!(["issuer updates"], {} as never);
+    await host.web!.read!(["h1"], {} as never);
+    assert.equal(state.hits[0].title, "Result " + expected);
+    const page = Object.values(state.fetched)[0];
+    assert.equal(page.finalUrl, url);
+    assert.ok(page.text.startsWith(`Release ${expected}.`));
+  };
+  await check(business, 1);
+  await check(news, 2);
+  now += 10 * 60_000 - 1;
+  await check(news, 2);
+  now += 2;
+  await check(news, 3);
+  await check(business, 1);
+  assert.deepEqual([searches, reads], [3, 3]);
+});
 
 test("reclassifying a business retains questions, evidence and follow-up progress", async () => {
   const { read, update, written } = fixture(business);

@@ -39,7 +39,7 @@ export type ResearchSkillDefinition = {
   id: ResearchSkillId;
   tools: SkillTools;
   displayName: string;
-  subjectKey(params: { ticker: string; accessionNumber?: string | null }): string;
+  subjectKey(params: { ticker: string; accessionNumber?: string | null; sourceFingerprint?: string | null }): string;
   reportIssue?(markdown: string, skill: ResearchSkillConfig, web: WorkspaceWebState, canResearch?: boolean): string | null;
   prepareWorkspace(
     env: AnalysisEnv,
@@ -49,6 +49,7 @@ export type ResearchSkillDefinition = {
       objective: string;
       referenceInputs: ResearchReferenceInput[];
       runId: string;
+      triggerMode?: "admin" | "auto";
       researchDate?: string;
       journal?: ResearchJournal;
       restoring?: boolean;
@@ -116,6 +117,8 @@ function createWebTools(ctx: ResearchHostContext, names: SkillTools["web"]): Res
     operationId: runId,
     asOf: ctx.researchCutoff,
     ticker,
+    // Live news must not inherit day-old search results or evict longer-lived research pages.
+    cache: skill.skillId === "news" ? { scope: `news:${ticker}`, maxAgeMs: 10 * 60_000 } : undefined,
     ...researchWebLimits(skill),
   };
 

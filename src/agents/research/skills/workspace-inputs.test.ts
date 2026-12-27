@@ -69,7 +69,7 @@ function derivedWith(quarter: CapitalQuarter): MapDerived {
   };
 }
 
-test("all research skills mount published income figures and matching capital data in currency units", async () => {
+test("report skills mount matching financials while short news tasks receive event context only", async () => {
   assert.deepEqual(checkCompleteFlow(flow), { complete: true, reasons: [] });
   const db = {
     prepare(sql: string) {
@@ -91,6 +91,16 @@ test("all research skills mount published income figures and matching capital da
   const env = { DB: db, SEC_USER_AGENT: "test", SEC_FILINGS: {} as R2Bucket };
   const snapshot = await captureSnapshot(env, flow.ticker, new Date("2026-11-12"), async () => new Response(null, { status: 503 }));
   for (const skill of Object.values(RESEARCH_SKILLS)) {
+    if (skill.id === "news") {
+      const event = { ticker: flow.ticker, title: "CEO interview", url: "https://example.org/news", publishedAt: snapshot.asOf };
+      const workspace = await skill.prepareWorkspace(env, {
+        runId: "news", ticker: flow.ticker, objective: "check headline",
+        referenceInputs: [{ kind: "text", label: "news", content: JSON.stringify(event) }],
+      });
+      assert.deepEqual(workspace.workspaceFiles.map(file => file.path), ["/workspace/in/news.json"]);
+      assert.equal(JSON.parse(workspace.contextSummary).article.title, event.title);
+      continue;
+    }
     const workspace = await skill.prepareWorkspace(env, {
       journal: { get: key => key === "snapshot" ? JSON.stringify(snapshot) : key === "valuation" ? JSON.stringify({
         basis:{ticker:flow.ticker,asOf:snapshot.asOf,business:{drivers:{ticker:flow.ticker,drivers:[]}}},

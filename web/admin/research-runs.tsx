@@ -15,6 +15,10 @@ import { Textarea } from "@/web/shared/ui/textarea";
 import { adminApi } from "./admin-api";
 import { fmtDateTime, isAdminUnauthorized } from "./admin-utils";
 import { ResearchSkillOptions, skillLabels } from "./research-skill-options";
+import type { NewsFinding } from "@/src/agents/research/news-contract";
+import { NewsFindingView, newsUrl } from "./news-finding";
+
+type ResearchRunDetail = ResearchRunRecord & { newsResult?: NewsFinding | null };
 
 const STATUS_META: Record<ResearchRunRecord["status"], { label: string; badge: string }> = {
   planning: { label: "制定计划中", badge: "queued" },
@@ -25,6 +29,23 @@ const STATUS_META: Record<ResearchRunRecord["status"], { label: string; badge: s
   failed: { label: "失败", badge: "failed" },
   cancelled: { label: "已取消", badge: "" },
 };
+
+function statusLabel(run: ResearchRunRecord) {
+  if (run.skillId === "news") {
+    if (run.status === "planning") return "准备材料";
+    if (run.status === "writing") return "整理结论";
+  }
+  return STATUS_META[run.status].label;
+}
+
+function newsHeadline(run: ResearchRunRecord): string {
+  const ref = run.skillId === "news" && run.referenceInputs?.find(item => item.kind === "text" && item.label === "news");
+  if (!ref) return "";
+  try {
+    const title = JSON.parse(ref.content)?.title;
+    return typeof title === "string" ? title : "";
+  } catch { return ""; }
+}
 
 function fmtDuration(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
@@ -48,7 +69,7 @@ export function ResearchRunsAdmin({
   const [skillFilter, setSkillFilter] = useState<ResearchSkillId | "">("");
   const [selectedId, setSelectedId] = useState<string | null>(initialRunId ?? null);
   const [mobilePane, setMobilePane] = useState<"list" | "detail">(() => (initialRunId ? "detail" : "list"));
-  const [loadedDetail, setDetail] = useState<ResearchRunRecord | null>(null);
+  const [loadedDetail, setDetail] = useState<ResearchRunDetail | null>(null);
   const detail = loadedDetail?.runId === selectedId ? loadedDetail : null;
   const [steps, setSteps] = useState<ResearchStepRecord[]>([]);
   const lastSeqRef = useRef(0);
@@ -64,6 +85,9 @@ export function ResearchRunsAdmin({
   const [newAccession, setNewAccession] = useState("");
   const [newObjective, setNewObjective] = useState("");
   const [newRefUrl, setNewRefUrl] = useState("");
+  const [newsTitle, setNewsTitle] = useState("");
+  const [newsSummary, setNewsSummary] = useState("");
+  const [newsTime, setNewsTime] = useState("");
   const [pauseForApproval, setPauseForApproval] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -94,11 +118,11 @@ export function ResearchRunsAdmin({
     const request = ++detailRequest.current;
     const afterSeq = reset ? 0 : lastSeqRef.current;
     try {
-      const res = await adminApi<{ run: ResearchRunRecord; steps: ResearchStepRecord[]; lastSeq: number }>(
+      const res = await adminApi<{ run: ResearchRunRecord; steps: ResearchStepRecord[]; lastSeq: number; newsResult?: NewsFinding | null }>(
         `research/runs/${encodeURIComponent(runId)}?afterSeq=${afterSeq}`,
       );
       if (request !== detailRequest.current) return;
-      setDetail(res.run);
+      setDetail({ ...res.run, newsResult: res.newsResult });
       // A newly submitted run can first return a plan on a later poll.
       // Seed the editor once and keep manual edits on subsequent polls.
       if (reset || (res.run.status === "awaiting_plan_approval" && draftOwner.current !== runId)) {
@@ -155,6 +179,12 @@ export function ResearchRunsAdmin({
 
   async function handleCreate() {
     if (!newTicker.trim()) { setError("请输入公司代码（Ticker）"); return; }
+    const published = Date.parse(newsTime);
+    if (newSkill === "news") {
+      if (!newsTitle.trim()) { setError("请输入新闻标题。"); return; }
+      if (!newsUrl(newRefUrl.trim())) { setError("请输入公开的 HTTPS 新闻链接。"); return; }
+      if (!Number.isFinite(published) || published > Date.now()) { setError("请填写不晚于当前时间的报道发布时间。"); return; }
+    }
     setSubmitting(true);
     setError("");
     setNotice("");
@@ -169,20 +199,25 @@ export function ResearchRunsAdmin({
           ticker: newTicker.trim().toUpperCase(),
           accessionNumber: newSkill === "earnings" && newAccession.trim() ? newAccession.trim() : null,
           objective: newObjective.trim() || undefined,
-          referenceInputs: refs,
-          pauseForPlanApproval: pauseForApproval,
+          ...(newSkill === "news"
+            ? { news: { title: newsTitle.trim(), summary: newsSummary.trim(), url: newRefUrl.trim(), publishedAt: new Date(published).toISOString() } }
+            : { referenceInputs: refs, pauseForPlanApproval: pauseForApproval }),
         }),
       });
       setCreateOpen(false);
       setNewObjective("");
       setNewAccession("");
       setNewRefUrl("");
+      setNewsTitle("");
+      setNewsSummary("");
+      setNewsTime("");
+      setMobilePane("detail");
       if (skillFilter && skillFilter !== newSkill) changeFilter(newSkill, res.run.runId);
       else {
         setSelectedId(res.run.runId);
         await loadRuns();
       }
-      setNotice(res.reused ? `已复用进行中的任务：${res.run.runId}` : `已创建研究任务：${res.run.runId}`);
+      setNotice(res.reused ? `已复用现有任务 ${res.run.runId}` : `已创建研究任务 ${res.run.runId}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -240,6 +275,7 @@ export function ResearchRunsAdmin({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-[13px] text-muted-foreground">
           市场预期和首版估值由管理员发起，已覆盖公司可开启估值自动复核。
+          新闻调研按事件复用，点击任务查看结论和来源。
         </p>
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
           <select
@@ -284,7 +320,7 @@ export function ResearchRunsAdmin({
             <span>任务列表 ({runs.length})</span>
           </button>
           <span className="ra-badge" data-status={STATUS_META[detail.status].badge}>
-            {detail.ticker} · {STATUS_META[detail.status].label}
+            {detail.ticker} · {statusLabel(detail)}
           </span>
         </div>
       )}
@@ -330,10 +366,11 @@ export function ResearchRunsAdmin({
                     <TableCell className="py-3">
                       <div className="flex flex-col gap-0.5">
                         <span className="text-[13px] font-semibold text-foreground">{run.ticker} · {skillLabels[run.skillId].short}</span>
+                        {run.skillId === "news" && <span className="line-clamp-2 max-w-44 text-xs whitespace-normal wrap-anywhere">{newsHeadline(run)}</span>}
                         <span className="text-xs text-muted-foreground tabular-nums">{fmtDateTime(run.createdAt)}</span>
                       </div>
                     </TableCell>
-                    <TableCell className="py-3"><span className="ra-badge" data-status={meta.badge}>{meta.label}</span></TableCell>
+                    <TableCell className="py-3"><span className="ra-badge" data-status={meta.badge}>{statusLabel(run)}</span></TableCell>
                     <TableCell className="py-3 text-right text-xs text-muted-foreground">{run.triggerMode === "auto" ? "自动" : "手动"}</TableCell>
                   </TableRow>
                 );
@@ -351,7 +388,7 @@ export function ResearchRunsAdmin({
                     {detail.ticker} · {skillLabels[detail.skillId].name}
                   </h2>
                   <span className="ra-badge" data-status={STATUS_META[detail.status].badge}>
-                    {STATUS_META[detail.status].label}
+                    {statusLabel(detail)}
                   </span>
                 </div>
                 <p className="font-mono text-xs text-muted-foreground break-all">
@@ -374,11 +411,20 @@ export function ResearchRunsAdmin({
                 {["failed", "cancelled"].includes(detail.status) && (
                   <Button type="button" size="sm" disabled={submitting} onClick={() => void handleAction("retry")}>
                     <Refresh size={14} aria-hidden="true" />
-                    重试
+                    {detail.skillId === "news" && detail.triggerMode === "auto" ? "改为手动重试" : "重试"}
                   </Button>
                 )}
               </div>
             </header>
+
+            {detail.skillId === "news" && (
+              <div className="space-y-1 py-4 text-[13px] leading-relaxed text-muted-foreground wrap-anywhere">
+                <p>报道线索 · {newsHeadline(detail)}</p>
+                {detail.triggerMode === "admin" && <p>手动调研仅供查看，不触发持仓提醒。</p>}
+                {detail.triggerMode === "auto" && ["failed", "cancelled"].includes(detail.status) &&
+                  <p>手动重试会创建独立任务，不触发持仓提醒。</p>}
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-y-3 py-4 sm:grid-cols-4 sm:divide-x sm:divide-border sm:gap-y-0">
               <div className="pr-3 sm:pr-4">
@@ -394,14 +440,19 @@ export function ResearchRunsAdmin({
                 <div className="mt-1 text-base font-semibold tabular-nums">{detail.tokensUsed.toLocaleString("en-US")}</div>
               </div>
               <div className="border-t border-l border-border pt-3 pl-3 sm:border-t-0 sm:pt-0 sm:pl-4">
-                <div className="text-xs text-muted-foreground">搜索 / 补查轮次</div>
+                <div className="text-xs text-muted-foreground">{detail.skillId === "news" ? "搜索次数" : "搜索 / 补查轮次"}</div>
                 <div className="mt-1 text-base font-semibold tabular-nums">
-                  {detail.searchesUsed} 次 · {detail.followupRound}/{detail.maxFollowupRounds} 轮
+                  {detail.searchesUsed} 次{detail.skillId !== "news" && ` · ${detail.followupRound}/${detail.maxFollowupRounds} 轮`}
                 </div>
               </div>
             </div>
 
-            {detail.progressSummary && (
+            {detail.newsResult && (
+              <section className="min-w-0 py-4" aria-label="新闻调研结果">
+                <NewsFindingView item={detail.newsResult} />
+              </section>
+            )}
+            {!detail.newsResult && detail.progressSummary && (
               <div className="py-4">
                 <div className="rounded-[var(--sp-radius-sm)] bg-muted/45 px-3.5 py-2.5 text-[13px] leading-relaxed text-foreground">
                   {detail.progressSummary}
@@ -409,7 +460,7 @@ export function ResearchRunsAdmin({
               </div>
             )}
 
-            <div className="flex flex-col gap-3 py-5">
+            {detail.skillId !== "news" && <div className="flex flex-col gap-3 py-5">
               <h3 className="text-sm font-semibold">研究计划</h3>
               {detail.status === "awaiting_plan_approval" ? (
                 <div className="flex flex-col gap-2.5 rounded-[var(--sp-radius-sm)] border border-[var(--caution)]/35 bg-[var(--caution-soft)]/50 p-4">
@@ -479,7 +530,7 @@ export function ResearchRunsAdmin({
                   ))}
                 </ul>
               )}
-            </div>
+            </div>}
 
             {detail.sourcesRead.length > 0 && (
               <div className="flex flex-col gap-2.5 py-5">
@@ -522,12 +573,16 @@ export function ResearchRunsAdmin({
       </div>
 
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent className="max-w-lg max-sm:max-h-[90dvh] max-sm:overflow-y-auto">
+        <DialogContent className="max-h-[90dvh] max-w-lg overflow-y-auto">
           <DialogHeader>
             <DialogTitle>发起研究任务</DialogTitle>
-            <DialogDescription>选择研究类型和公司。未填写研究目标时使用该类型的默认模板。</DialogDescription>
+            <DialogDescription>
+              {newSkill === "news"
+                ? "提交一条公开报道，研究助手会直接给出结论。手动调研不触发持仓提醒，请勿填写个人信息。"
+                : "选择研究类型和公司。未填写研究目标时使用该类型的默认模板。"}
+            </DialogDescription>
           </DialogHeader>
-          <div className="flex flex-col gap-3.5">
+          <div className="flex min-w-0 flex-col gap-3.5">
             {error && <p className="ra-error" role="alert">{error}</p>}
             <label className="flex flex-col gap-1.5 text-xs">
               <span className="font-medium text-muted-foreground">研究类型</span>
@@ -549,26 +604,42 @@ export function ResearchRunsAdmin({
                 <Input placeholder="0000000000-00-000000" value={newAccession} onChange={(e) => setNewAccession(e.target.value)} />
               </label>
             )}
+            {newSkill === "news" && (
+              <>
+                <label className="flex flex-col gap-1.5 text-xs">
+                  <span className="font-medium text-muted-foreground">新闻标题</span>
+                  <Input value={newsTitle} onChange={(e) => setNewsTitle(e.target.value)} maxLength={320} />
+                </label>
+                <label className="flex flex-col gap-1.5 text-xs">
+                  <span className="font-medium text-muted-foreground">报道发布时间（浏览器本地时间）</span>
+                  <Input type="datetime-local" value={newsTime} onChange={(e) => setNewsTime(e.target.value)} />
+                </label>
+                <label className="flex flex-col gap-1.5 text-xs">
+                  <span className="font-medium text-muted-foreground">新闻摘要（可选）</span>
+                  <Textarea rows={2} value={newsSummary} onChange={(e) => setNewsSummary(e.target.value)} maxLength={900} />
+                </label>
+              </>
+            )}
             <label className="flex flex-col gap-1.5 text-xs">
               <span className="font-medium text-muted-foreground">自定义研究目标（可选）</span>
               <Textarea rows={3} value={newObjective} onChange={(e) => setNewObjective(e.target.value)}
                 placeholder={newSkill === "expectations" ? "当前股价已反映哪些经营预期和风险？接下来哪些事件可能改变预期？" : undefined} />
             </label>
             <label className="flex flex-col gap-1.5 text-xs">
-              <span className="font-medium text-muted-foreground">补充参考链接（可选，仅支持 HTTPS）</span>
+              <span className="font-medium text-muted-foreground">{newSkill === "news" ? "新闻原文链接（HTTPS）" : "补充参考链接（可选，仅支持 HTTPS）"}</span>
               <Input placeholder="https://..." value={newRefUrl} onChange={(e) => setNewRefUrl(e.target.value)} />
             </label>
-            <div className="flex items-center justify-between gap-3 rounded-[var(--sp-radius-sm)] bg-muted/45 px-3.5 py-2.5">
+            {newSkill !== "news" && <div className="flex items-center justify-between gap-3 rounded-[var(--sp-radius-sm)] bg-muted/45 px-3.5 py-2.5">
               <div className="flex flex-col gap-0.5">
                 <span className="text-[13px] font-medium">先暂停等待人工确认计划</span>
                 <span className="text-xs text-muted-foreground">开启后停在「待确认计划」，确认前不计执行预算</span>
               </div>
               <Switch checked={pauseForApproval} onCheckedChange={setPauseForApproval} />
-            </div>
+            </div>}
             <div className="flex justify-end gap-2 pt-2">
               <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>取消</Button>
               <Button type="button" disabled={submitting} onClick={() => void handleCreate()}>
-                {submitting ? "创建中…" : pauseForApproval ? "生成研究计划" : "立即开始研究"}
+                {submitting ? "创建中…" : newSkill !== "news" && pauseForApproval ? "生成研究计划" : "立即开始研究"}
               </Button>
             </div>
           </div>

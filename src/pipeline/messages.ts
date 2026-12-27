@@ -17,7 +17,11 @@ const TICKER = /^(?:\*|[A-Z][A-Z0-9.-]{0,11})$/;
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 
 export function readEventMessage(body: unknown): EventMessage | null {
-  if (!record(body) || body.v !== 1 || body.kind !== "event" || typeof body.id !== "string" || typeof body.ticker !== "string" || !TICKER.test(body.ticker)) return null;
+  if (!record(body) || body.v !== 1 || body.kind !== "event" || typeof body.id !== "string" || typeof body.ticker !== "string") return null;
+  if (body.type === "news.researched") {
+    if (!/^[A-Z0-9][A-Z0-9.-]{0,15}$/.test(body.ticker) || !record(body.detail)
+      || typeof body.detail.runId !== "string" || !/^res_news_[A-Z0-9.-]+_[\w-]{1,64}$/.test(body.detail.runId)) return null;
+  } else if (!TICKER.test(body.ticker)) return null;
   if (!EVENT_TYPES.includes(body.type as EventType)) return null;
   if (body.task !== null && !TASK_NAMES.includes(body.task as TaskName)) return null;
   return body as EventMessage;

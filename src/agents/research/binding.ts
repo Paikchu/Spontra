@@ -5,6 +5,10 @@ import { getResearchSkill, renderObjectiveTemplate } from "./skills/registry.ts"
 import type { AnalysisEnv } from "../../operations.ts";
 import { aiToolEnvironment } from "../../ai/config.ts";
 import { readFiscalFocus } from "../../foundation/sec-filings/index.ts";
+import { sha256 } from "../../lib/sha256.ts";
+import type { NewsLead } from "./news-contract.ts";
+import { parseNewsLead } from "./skills/news/index.ts";
+import { getNewsRunResult, reusableNewsRun } from "./store/news.ts";
 
 export type ResearchAgentRpcStub = {
   startRun(spec: ResearchRunLaunchSpec): Promise<{ ok: boolean; status: string }>;
@@ -32,6 +36,7 @@ export async function launchResearchRun(
   env: AnalysisEnv,
   input: {
     skillId: ResearchSkillId;
+    news?: NewsLead;
     ticker: string;
     accessionNumber?: string | null;
     form?: string | null;
@@ -47,10 +52,22 @@ export async function launchResearchRun(
   if (!env.DB) throw new Error("D1 binding unavailable");
   const ticker = input.ticker.trim().toUpperCase();
   const skillDef = getResearchSkill(input.skillId);
-  const subjectKey = skillDef.subjectKey({ ticker, accessionNumber: input.accessionNumber });
+  const news = input.skillId === "news" ? parseNewsLead(ticker, input.news, input.referenceInputs) : null;
+  const sourceFingerprint = news ? await sha256(news.url) : input.sourceFingerprint ?? null;
+  const key = skillDef.subjectKey({ ticker, accessionNumber: input.accessionNumber, sourceFingerprint });
+  // An operator's prompt and typed excerpt must not seed the automatic delivery cache.
+  const subjectKey = news && input.triggerMode === "admin" ? `manual:${key}` : key;
 
   const active = await findActiveRunBySubject(env.DB, subjectKey);
-  if (active && (!input.parentRunId || input.skillId === "valuation")) {
+  if (news) {
+    if (active && (await getNewsRunResult(env.DB, active.runId))?.status !== "failed") {
+      return { run: active, reused: true };
+    }
+    if (!input.parentRunId) {
+      const existing = await reusableNewsRun(env.DB, subjectKey);
+      if (existing) return { run: existing, reused: true };
+    }
+  } else if (active && (!input.parentRunId || input.skillId === "valuation")) {
     return { run: active, reused: true };
   }
 
@@ -73,13 +90,13 @@ export async function launchResearchRun(
     skillId: input.skillId,
     skillVersion: skillConfig.version,
     triggerMode: input.triggerMode,
-    pauseForPlanApproval: input.triggerMode === "admin" && Boolean(input.pauseForPlanApproval),
+    pauseForPlanApproval: !news && input.triggerMode === "admin" && Boolean(input.pauseForPlanApproval),
     subjectKey,
     ticker,
     accessionNumber: input.skillId === "earnings" ? input.accessionNumber ?? null : null,
-    sourceFingerprint: input.sourceFingerprint ?? null,
+    sourceFingerprint,
     objective,
-    referenceInputs: input.referenceInputs ?? [],
+    referenceInputs: news ? [{ kind: "text", label: "news", content: JSON.stringify(news) }] : input.referenceInputs ?? [],
     parentRunId: input.parentRunId ?? null,
   };
 
@@ -87,18 +104,23 @@ export async function launchResearchRun(
   try {
     run = await createResearchRunRow(env.DB, spec, skillConfig.maxFollowupRounds);
   } catch (error) {
-    if (input.skillId === "valuation" && String(error).includes("UNIQUE constraint failed")) {
+    if ((news || input.skillId === "valuation") && String(error).includes("UNIQUE constraint failed")) {
       const raced = await findActiveRunBySubject(env.DB, subjectKey);
       if (raced) return { run: raced, reused: true };
+      if (news) {
+        const completed = await reusableNewsRun(env.DB, subjectKey);
+        if (completed) return { run: completed, reused: true };
+      }
     }
     throw error;
   }
   try {
     const stub = await getResearchAgentStub(env, runId);
     if (!stub) throw new Error("RESEARCH_AGENTS Durable Object binding is not configured");
-    await stub.startRun(spec);
+    const started = await stub.startRun(spec);
+    if (news && !started.ok) throw new Error("新闻调研未能启动");
   } catch (error) {
-    if (spec.skillId === "valuation") {
+    if (spec.skillId === "valuation" || news) {
       const current = await getResearchRun(env.DB, runId);
       if (current?.status === "planning" && !current.plan) {
         await syncResearchRunProjection(env.DB, runId, {

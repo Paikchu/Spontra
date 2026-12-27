@@ -1,5 +1,12 @@
-export const RESEARCH_SKILL_IDS = ["earnings", "business", "expectations", "valuation"] as const;
+export const RESEARCH_REPORT_SKILL_IDS = ["earnings", "business", "expectations", "valuation"] as const;
+export const RESEARCH_SKILL_IDS = [...RESEARCH_REPORT_SKILL_IDS, "news"] as const;
 export type ResearchSkillId = (typeof RESEARCH_SKILL_IDS)[number];
+
+export function isResearchReportSkillId(value: unknown): value is (typeof RESEARCH_REPORT_SKILL_IDS)[number] {
+  return RESEARCH_REPORT_SKILL_IDS.some((id) => id === value);
+}
+
+export const NEWS_SKILL_LIMITS = { maxWallMs: 180_000, maxTokens: 96_000, maxSearches: 5 } as const;
 
 export function isResearchSkillId(value: unknown): value is ResearchSkillId {
   return RESEARCH_SKILL_IDS.some((id) => id === value);

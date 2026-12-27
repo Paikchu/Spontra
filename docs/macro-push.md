@@ -2,11 +2,11 @@
 
 登录后，在个人资料页分别开启「宏观预警推送」和「持仓新闻推送」。后者仅对持仓所有者显示，需先开启[持仓新闻监控](portfolio-snaptrade.md#持仓新闻)。两类通知使用同一台设备的 Apple 推送服务（APNs）令牌，各自独立选择。关闭最后一项或退出账号才解除设备登记。
 
-分析先写入个人会话和站内简报。宏观提醒保留原有文案。新闻仅在新增的重大事实或官方澄清通过原文核实、引用校验和复核后通知一次。待核实、无变化、重复事件及写入失败不发送。锁屏标题为「持仓新闻」，正文为「有新的核查结果，点开查看分析。」。点按后，App 核对账户和订阅，按消息 ID 从私有接口加载对应分析，内容可见后才标为已读。
+分析先写入个人会话和站内简报。宏观提醒保留原有文案。ResearchAgent 调研公开事件。UserAgent 复查持仓后，对已核实的进展、澄清或具体可信的报道提醒一次。报道缺少官方确认时，简报会标明「媒体报道，尚待官方确认」。依据不足、无变化、重复事件及写入失败均不发送。锁屏标题为「持仓新闻」，正文为「有新的核查结果，点开查看分析。」。点按后，App 核对账户和订阅，按消息 ID 从私有接口加载对应分析，内容可见后才标为已读。
 
 ## 运行前配置
 
-1. 按项目现有的 D1 迁移流程应用 `0094_macro_push_devices.sql` 和 `0097_portfolio_news_push.sql`。存量设备只保留原来的宏观订阅。新闻开关默认为关闭。
+1. 按项目现有的 D1 迁移流程应用 `0094_macro_push_devices.sql`、`0097_portfolio_news_push.sql` 和 `0099_news_research.sql`。存量设备只保留原来的宏观订阅。新闻开关默认为关闭。
 2. 在 Apple Developer 为 `com.spontra.ios` 开启 Push Notifications，更新签名配置。检查最终签名产物的 `aps-environment`。本项目 Debug 上报 `sandbox`，Release 上报 `production`，分发方式应与实际签名一致。
 3. 在 Apple Developer [创建 APNs 签名密钥](https://developer.apple.com/help/account/manage-keys/create-a-private-key/)，限制为需要的应用及环境。按下表将所需值放入 Worker Secrets。如需使用未跟踪的 `.dev.vars` 测试，请在独立的本地配置中把 APNs 所需变量加入 `secrets.required`，以免 Wrangler 过滤。私钥可用完整的多行 `.p8` 文本或将换行写为 `\n`，不要把凭证写入代码、日志或示例文件。
 
@@ -44,3 +44,5 @@ APNs 自定义字段仅含 `kind`（与订阅类型一致）、`accountTag`（�
 - 使用已获准的测试账号和真机分别检查开发环境与 TestFlight。确认设备显示已登记，锁屏无持仓、金额、个人红线或邮箱，点按可打开对应分析。切换账号后，再点旧通知应被忽略。
 - 查看 `macro-apple-push` 事件的汇总计数。`accepted` 表示 APNs 返回 200，设备可能因离线、通知设置或系统策略未展示。请求设置 `apns-expiration=0`，Apple 不会为离线设备长期保留提醒。
 - `removed` 为已清理的失效绑定，清理时核对注册版本，防止迟到响应误删新设备。`failed` 包含签名错误、数据库或网络故障及其他拒收，当前不自动重试。`skipped` 表示环境缺少凭证或发送条件不满足。响应处理参考 [Apple 的错误说明](https://developer.apple.com/documentation/usernotifications/handling-notification-responses-from-apns)。
+
+运行 `npm run test:news-research` 可以在本地 workerd 中使用临时数据库、模拟新闻、模型和公告，测试新闻采集、短任务、查原文、轮次上限、手动隔离、个人简报与去重。测试不会联系真实设备。

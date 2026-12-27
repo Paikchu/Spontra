@@ -21,7 +21,7 @@ Spontra 把上市公司的公开资料整理成中文研究报告。登录后，
 
 ## 研究助手
 
-**ResearchAgent 每次负责一项研究。** [公司业务分析](docs/business-research.md)、[独立估值](docs/company-valuation.md)和[市场预期研究](docs/market-expectations.md)按公司组织，财报分析还要区分每一份申报的编号。研究工作区接收公司材料，不接入个人会话或持仓工具。
+**ResearchAgent 每次负责一项研究。** [公司业务分析](docs/business-research.md)、[独立估值](docs/company-valuation.md)和[市场预期研究](docs/market-expectations.md)按公司组织，财报分析还要区分每一份申报的编号。[新闻调研](src/agents/research/skills/news/SKILL.md)按标的和报道链接复用简短结论，优先查公司原始披露。研究工作区接收公司材料，不接入个人会话或持仓工具。
 
 公司业务研究通过通用的 `codemode:web` 搜索和阅读网页，专用模块 `codemode:business` 只提供 `collectEvidence` 来定位原句。发布前，ResearchAgent 会另发一次或多次独立审查请求，核对证据是否支持最终稿中的判断。审查未通过时，读者仍能看到上一版报告。
 
@@ -33,7 +33,7 @@ Spontra 把上市公司的公开资料整理成中文研究报告。登录后，
 
 ## 个人助手
 
-**UserAgent 为每位用户保留一个长期会话。** 它按需查询研报、SEC 申报和原文段落。复杂的行业判断或公司分析由单独的 ResearchAgent 实例完成。聊天先返回受理消息，研究完成后显示简报和个人报告入口。详细材料留在私有研究实例中。它可以保存个人风控规则，调仓工具只在快照上模拟，不能向券商下单。持仓所有者可以在后台开启[持仓新闻](docs/portfolio-snaptrade.md#持仓新闻)，重要动态会进入个人助手简报。
+**UserAgent 为每位用户保留一个长期会话。** 它按需查询研报、SEC 申报和原文段落。复杂的行业判断或公司分析由单独的 ResearchAgent 实例完成。聊天先返回受理消息，研究完成后显示简报和个人报告入口。详细材料留在私有研究实例中。它可以保存个人风控规则，调仓工具只在快照上模拟，不能向券商下单。持仓所有者可以在后台开启[持仓新闻](docs/portfolio-snaptrade.md#持仓新闻)。个人助手在发送前重新核对持仓，把重要动态和个人仓位、持有理由放在同一份简报中。仅有媒体报道时会标明尚待官方确认。
 
 [![UserAgent 的消息检查和流式回复、十个可调用工具、权限、简报来源与各用户独立的存储。](docs/architecture/user-agent.excalidraw.svg)](docs/architecture/user-agent.excalidraw.svg)
 

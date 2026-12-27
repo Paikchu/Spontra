@@ -3,6 +3,7 @@ import { outboxStatement } from "../../../pipeline/outbox.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import {
   AI_RESEARCH_DISCLAIMER,
+  isResearchReportSkillId,
   type ResearchPublicationDetail,
   type ResearchPublicationSummary,
   type ResearchPublicationVersionInfo,
@@ -108,6 +109,7 @@ export async function publishMarkdownReport(
     publishedAt?: string;
   },
 ): Promise<{ ok: true; publication: ResearchPublicationDetail } | { ok: false; reason: string }> {
+  if (!isResearchReportSkillId(input.skillId)) return { ok: false, reason: "新闻调研结果仅保存在研究任务中。" };
   if (!env.DB) return { ok: false, reason: "D1 database unavailable" };
   const validation = validateMarkdownReport(input.rawMarkdown, input.skillId);
   if (!validation.ok) return validation;
@@ -302,7 +304,7 @@ export async function listPublishedResearch(
     limit?: number;
   } = {},
 ): Promise<ResearchPublicationSummary[]> {
-  const clauses: string[] = [];
+  const clauses: string[] = ["p.skill_id <> 'news'"];
   const binds: unknown[] = [];
   if (!filter.includeVersions) {
     clauses.push("c.publication_id = p.publication_id");
@@ -402,7 +404,7 @@ async function loadPublication(
         .first<PublicationRow>();
     }
   }
-  if (!row) return null;
+  if (!row || !isResearchReportSkillId(row.skill_id)) return null;
 
   const [bodyObj, versionsRes] = await Promise.all([
     env.SEC_FILINGS.get(row.body_r2_key),
@@ -412,7 +414,7 @@ async function loadPublication(
                 CASE WHEN c.publication_id = p.publication_id THEN 1 ELSE 0 END AS is_current
          FROM research_publications p
          LEFT JOIN research_current_publications c ON c.subject_key = p.subject_key
-         WHERE p.subject_key = ?
+         WHERE p.subject_key = ? AND p.skill_id <> 'news'
          ORDER BY p.version_number DESC
          LIMIT 30`,
       )

@@ -47,6 +47,7 @@ test("expectations use the existing read limiter and do not accept write or gene
   assert.equal((await handlePublicGatewayRequest(request("/expectations:ALPHA"), disabled)).status, 429);
   assert.equal((await handlePublicGatewayRequest(request("?skill=expectations", "POST"), env)).status, 405);
   assert.equal((await handlePublicGatewayRequest(request("?skill=unregistered"), env)).status, 400);
+  assert.equal((await handlePublicGatewayRequest(request("?skill=news"), env)).status, 400);
   assert.equal((await handlePublicGatewayRequest(request("/expectations:ALPHA?generate=1"), env)).status, 404);
   assert.deepEqual(queries, []);
 });

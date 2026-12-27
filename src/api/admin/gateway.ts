@@ -83,6 +83,8 @@ async function dispatchAdminApi(
   if (!path.length || !/^(research|financials|business-map|ai|macro|portfolio)$/.test(path[0]!) || path.length > (path[0] === "financials" || path[0] === "ai" ? 6 : path[0] === "business-map" ? 5 : 4)) {
     return json({ error: "Not found" }, 404);
   }
+  const owner = env.PORTFOLIO_OWNER_EMAIL?.trim().toLowerCase();
+  const portfolioOwner = Boolean(owner) && accessEmail.trim().toLowerCase() === owner;
   if (path[0] === "research") {
     const route = path.slice(1).join("/");
     const read = request.method === "GET" && /^(?:skills|runs|runs\/[A-Za-z0-9._:-]{1,128}|publications|publications\/[A-Za-z0-9._:-]{1,128})$/.test(route);
@@ -98,10 +100,9 @@ async function dispatchAdminApi(
       || (request.method === "PUT" && route === "news");
     if (!read && !write) return json({ error: "Not found" }, 404);
     if (route === "news" || route === "news/run") {
-      const owner = env.PORTFOLIO_OWNER_EMAIL?.trim().toLowerCase();
       if (!accessConfig(env)) return json({ error: "请使用持仓账户登录查看新闻。" }, 503);
       if (!owner) return json({ error: "请先配置持仓所有者邮箱。" }, 503);
-      if (accessEmail.trim().toLowerCase() !== owner) return json({ error: "仅持仓所有者可管理持仓新闻。" }, 403);
+      if (!portfolioOwner) return json({ error: "仅持仓所有者可管理持仓新闻。" }, 403);
     }
   }
   if (path[0] === "macro") {
@@ -154,7 +155,7 @@ async function dispatchAdminApi(
     }
     const target = new URL(`/admin/${path.map(encodeURIComponent).join("/")}`, "https://spontra-analysis.internal");
     target.search = new URL(request.url).search;
-    const internalRequest = markInternalAdminRequest(new Request(target, { method: request.method, headers, body }));
+    const internalRequest = markInternalAdminRequest(new Request(target, { method: request.method, headers, body }), portfolioOwner);
     const result = await dispatchBackend(internalRequest, env);
     if (![200, 202, 400, 401, 403, 404, 405, 409, 413, 429, 503].includes(result.status)) return json({ error: "研究服务不可用" }, 503);
     const responseHeaders: Record<string, string> = {

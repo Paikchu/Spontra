@@ -199,7 +199,7 @@ struct PushSettingsSection: View {
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
                 if store.agentHasPortfolioAccess {
-                    Text("持仓新闻仅在核实重要变化后提醒。开关只控制本机通知。")
+                    Text("持仓新闻有重要进展时提醒，待官方确认的报道会单独标明。开关只控制本机通知。")
                 }
                 Text(push.status)
             }

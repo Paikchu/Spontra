@@ -100,7 +100,8 @@ export function ResearchSkillsAdmin({
   const modelOptions = models?.modelOptions ?? [];
   const selectedOpt = modelOptions.find((o) => o.providerId === draft?.providerId && o.modelName === draft?.modelId)
     ?? modelOptions.find((o) => o.modelName === draft?.modelId);
-  const effortChoices = selectedOpt?.supportedEfforts?.length
+  const isNews = draft?.skillId === "news";
+  const effortChoices = isNews ? ["off", "low"] : selectedOpt?.supportedEfforts?.length
     ? selectedOpt.supportedEfforts
     : ["low", "medium", "high"];
 
@@ -233,13 +234,13 @@ export function ResearchSkillsAdmin({
             </div>
 
             <label className="flex flex-col gap-1.5 text-xs">
-              <span className="font-medium text-muted-foreground">最大研究时间（分钟）</span>
+              <span className="font-medium text-muted-foreground">最大研究时间（{isNews ? "秒" : "分钟"}）</span>
               <Input
                 type="number"
-                min={1}
-                max={60}
-                value={Math.round(draft.maxWallMs / 60_000)}
-                onChange={(e) => setDraft({ ...draft, maxWallMs: Math.max(1, Number(e.target.value) || 1) * 60_000 })}
+                min={isNews ? 15 : 1}
+                max={isNews ? 180 : 60}
+                value={Math.round(draft.maxWallMs / (isNews ? 1000 : 60_000))}
+                onChange={(e) => setDraft({ ...draft, maxWallMs: Math.max(1, Number(e.target.value) || 1) * (isNews ? 1000 : 60_000) })}
               />
             </label>
 
@@ -247,11 +248,11 @@ export function ResearchSkillsAdmin({
               <span className="font-medium text-muted-foreground">最大 Token 预算</span>
               <Input
                 type="number"
-                min={50000}
-                max={16000000}
-                step={100000}
+                min={isNews ? 8000 : 50000}
+                max={isNews ? 96000 : 16000000}
+                step={isNews ? 1000 : 100000}
                 value={draft.maxTokens}
-                onChange={(e) => setDraft({ ...draft, maxTokens: Number(e.target.value) || 50000 })}
+                onChange={(e) => setDraft({ ...draft, maxTokens: Number(e.target.value) || (isNews ? 8000 : 50000) })}
               />
             </label>
 
@@ -260,13 +261,13 @@ export function ResearchSkillsAdmin({
               <Input
                 type="number"
                 min={0}
-                max={100}
+                max={isNews ? 5 : 100}
                 value={draft.maxSearches}
                 onChange={(e) => setDraft({ ...draft, maxSearches: Number(e.target.value) || 0 })}
               />
             </label>
 
-            <label className="flex flex-col gap-1.5 text-xs">
+            {!isNews && <label className="flex flex-col gap-1.5 text-xs">
               <span className="font-medium text-muted-foreground">补充研究轮数（Follow-up）</span>
               <Input
                 type="number"
@@ -275,7 +276,7 @@ export function ResearchSkillsAdmin({
                 value={draft.maxFollowupRounds}
                 onChange={(e) => setDraft({ ...draft, maxFollowupRounds: Number(e.target.value) || 0 })}
               />
-            </label>
+            </label>}
           </div>
 
           <div className="flex flex-col gap-4 border-t border-border pt-5">
@@ -285,6 +286,7 @@ export function ResearchSkillsAdmin({
               </span>
               {draft.skillId === "valuation" && <span className="text-muted-foreground">独立预测默认不联网。修改研究指令不会取消结构化输入、程序复算和独立审查。</span>}
               {draft.skillId === "expectations" && <span className="text-muted-foreground">市场预期仅由管理员按股票代码手动发起。</span>}
+              {isNews && <span className="text-muted-foreground">新闻调研优先核对公司披露和监管资料，信息足够即结束，不另开补充研究。最长 180 秒、96,000 个 Token，最多搜索 5 次并读取 5 个网页。结果保存在研究任务中。</span>}
               <Textarea
                 rows={3}
                 value={draft.defaultObjective}

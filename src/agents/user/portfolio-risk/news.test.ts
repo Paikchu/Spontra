@@ -5,8 +5,9 @@ import test, { type TestContext } from "node:test";
 import type { AnalysisEnv } from "../../../operations.ts";
 import type { UserAgentRpcStub } from "../chat/binding.ts";
 import { PORTFOLIO_CACHE_SCHEMA_VERSION } from "./contract.ts";
-import { configurePortfolioNews, portfolioNewsStatus, runPortfolioNews } from "./news.ts";
-import type { PrimaryDocument } from "./news-assessment.ts";
+import { configurePortfolioNews, portfolioNewsStatus, runPortfolioNews, deliverNewsResearch } from "./news.ts";
+import type { NewsLead, NewsFinding } from "../../research/news-contract.ts";
+import { sha256 } from "../../../lib/sha256.ts";
 import { portfolioOwnerKey } from "./service.ts";
 import { HOUR } from "./news-store.ts";
 
@@ -22,16 +23,8 @@ const positions = [
   { ticker: "OLD", assetType: "equity", quantity: 0 },
   { ticker: "BETA", assetType: "etf", quantity: 2 },
 ];
-const alert = { id: 0, ticker: "ALPHA", terms: ["product", "approval"], topic: "产品审批进展" };
-const quote = "The regulator approved the new product for distribution.";
-const assessment = {
-  verdict: "confirmed", materialChange: true, title: "新产品获批", summary: "监管机构已批准该产品。",
-  impact: "上市时间可能提前。", watchFor: "关注首次发货的确认日期。", evidence: [{ id: 0, quote }],
-};
-const official: PrimaryDocument & { kind: "company" } = {
-  kind: "company", url: "https://ir.example.org/approval", title: "New product approval",
-  publishedAt: at(now - 3000), text: quote,
-};
+
+const feed = (items: string) => new Response(`<rss><channel>${items}</channel></rss>`);
 
 async function fixture(t: TestContext) {
   const db = new DatabaseSync(":memory:");
@@ -53,7 +46,8 @@ async function fixture(t: TestContext) {
   const key = await portfolioOwnerKey(env);
   function snapshot(overrides = {}, time = now) {
     const payload = { schemaVersion: PORTFOLIO_CACHE_SCHEMA_VERSION, ownerKey: key, partialFailures: [],
-      accounts: [{ isStale: false }], connections: [], snapshot: { status: "ready", positions }, ...overrides };
+      accounts: [{ accountId: "demo", isStale: false }], connections: [],
+      snapshot: { status: "ready", positions: positions.map(p => ({ ...p, accountId: "demo" })) }, ...overrides };
     db.prepare(`INSERT OR REPLACE INTO portfolio_cache
       (portfolio_key, schema_version, payload_json, payload_hash, retrieved_at, synced_at, expires_at, updated_at)
       VALUES ('owner', ?, ?, 'hash', ?, ?, ?, ?)`).run(payload.schemaVersion, JSON.stringify(payload), at(time), at(time), at(time + HOUR), at(time));
@@ -64,42 +58,45 @@ async function fixture(t: TestContext) {
 
   const queries: string[] = [];
   const sent: string[] = [];
-  const inputs: string[] = [];
+  const inputs: NewsLead[] = [];
+  const jobs = new Map<string, NewsLead>();
   const mock: {
-    reports: object[];
-    assessment: object;
-    official: () => Promise<(typeof official)[]>;
-    assessed: number;
-    audit: { supported: boolean; newDisclosure: boolean; material: boolean; neutral: boolean };
-    auditInputs: string[];
-    feed: (ticker: string) => Response | Promise<Response>;
-    deliver: (ticker: string) => boolean;
+    feed(ticker: string): Response | Promise<Response>;
+    deliver(ticker: string): boolean;
+    launch(lead: NewsLead): Promise<string>;
   } = {
-    reports: [alert],
-    assessment,
-    official: async () => [official],
-    assessed: 0,
-    audit: { supported: true, newDisclosure: true, material: true, neutral: true },
-    auditInputs: [],
-    feed: () => new Response(`<rss><channel>${article("story", "Product approved")}</channel></rss>`),
-    deliver: () => true,
+    feed: () => feed(article("story", "Product approved")),
+    deliver: (ticker: string) => !!ticker,
+    launch: async (lead: NewsLead) => {
+      const id = "res_" + inputs.length;
+      inputs.push(lead);
+      jobs.set(id, lead);
+      const hash = await sha256(lead.url);
+      db.prepare(`INSERT INTO research_runs
+        (run_id, skill_id, skill_version, trigger_mode, subject_key, ticker, source_fingerprint, objective, status, created_at, updated_at)
+        VALUES (?, 'news', 1, 'auto', ?, ?, ?, 'test', 'running', ?, ?)`)
+        .run(id, "news:" + lead.ticker + ":" + hash, lead.ticker, hash, at(Date.now()), at(Date.now()));
+      return id;
+    },
   };
+  async function complete(id: string, verdict: NewsFinding["research"]["verdict"] = "reported") {
+    const lead = jobs.get(id)!;
+    const hash = await sha256(lead.url);
+    const finding: NewsFinding = {
+      eventKey: "portfolio-news:" + hash, ticker: lead.ticker, title: "新进展", summary: "本次调研结果。",
+      impact: "上市可能提前。", sourceUrl: lead.url, publishedAt: lead.publishedAt, severity: "watch",
+      research: { verdict, watchFor: "关注下一次确认。", sources: [] },
+    };
+    db.prepare("INSERT INTO research_news_results VALUES (?, ?, ?, ?)").run(id, "news:" + lead.ticker + ":" + hash,
+      JSON.stringify(finding), at(now));
+    db.prepare("UPDATE research_runs SET status='completed' WHERE run_id = ?").run(id);
+  }
   const fetcher: typeof fetch = async (input, init) => {
     const request = new Request(input, init);
-    if (request.method === "GET") {
-      const ticker = new URL(request.url).searchParams.get("s")!;
-      queries.push(ticker);
-      return mock.feed(ticker);
-    }
-    const body = await request.json() as { messages: { content: string }[] };
-    const { documents, proposal } = JSON.parse(body.messages[1].content);
-    if (proposal) mock.auditInputs.push(body.messages[1].content);
-    else if (documents) mock.assessed++;
-    else inputs.push(body.messages[1].content);
-    const output = proposal ? mock.audit : documents ? mock.assessment : { leads: mock.reports };
-    const chunk = { choices: [{ index: 0, delta: { content: JSON.stringify(output) }, finish_reason: "stop" }],
-      usage: { prompt_tokens: 22, completion_tokens: 33 } };
-    return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+    assert.equal(request.method, "GET");
+    const ticker = new URL(request.url).searchParams.get("s")!;
+    queries.push(ticker);
+    return mock.feed(ticker);
   };
   const receiver: Pick<UserAgentRpcStub, "ingestProactiveEvent"> = {
     async ingestProactiveEvent(caller, event) {
@@ -111,54 +108,65 @@ async function fixture(t: TestContext) {
       return { accepted: true };
     },
   };
+  const resolveAgent = async () => receiver as UserAgentRpcStub;
   const run = (time = now, manual = false) => runPortfolioNews(env, {
-    now: time, manual, fetcher,
-    research: { filings: async () => [], official: async () => mock.official() },
-    resolveAgent: async () => receiver as UserAgentRpcStub,
+    now: time, manual, fetcher, launch: mock.launch, resolveAgent,
   });
-  return { db, env, snapshot, mock, queries, sent, inputs, run, status: () => portfolioNewsStatus(env, now) };
+  const notify = (id: string, time = now) => deliverNewsResearch(env, id, { now: time, resolveAgent });
+  const enable = (on = true) => configurePortfolioNews(env, on);
+  return { db, env, snapshot, mock, queries, sent, inputs, run, notify, complete, enable, fetcher, resolveAgent,
+    status: () => portfolioNewsStatus(env, now) };
 }
 
-test("opt-in monitoring coalesces overlapping runs, underlying symbols and stories, never exposing account data", async t => {
-  const { db, env, snapshot, mock, queries, sent, inputs, run, status } = await fixture(t);
+test("one public lead per article, never a model call or private holdings in the scan", async t => {
+  const { db, mock, queries, sent, inputs, run, status, enable, notify, complete } = await fixture(t);
   assert.equal((await status()).state, "disabled");
   await run(now, true);
   assert.deepEqual(queries, []);
-  await configurePortfolioNews(env, true);
-  mock.feed = ticker => new Response(`<rss><channel>
-    ${article(ticker, "Product approved")}${article("archived", "Old story", now - 25 * HOUR)}
-    ${article("future", "Future story", now + HOUR)}</channel></rss>`);
+  await enable();
+  db.exec("INSERT INTO portfolio_news_domains VALUES ('BETA','Gizmo Inc|Gizmo','example.org','/')");
+  mock.feed = ticker => feed(article(ticker, "Gizmo product approved") +
+    article("archived", "Old story", now - 25 * HOUR) + article("future", "Future story", now + HOUR));
   const results = await Promise.all([run(), run(now, true)]);
   assert.equal(results.filter(Boolean).length, 1);
   assert.deepEqual(queries, ["ALPHA", "BETA"]);
-  assert.deepEqual(sent, ["ALPHA"]);
-  const state = await status();
-  assert.equal(state.state, "ok");
-  assert.equal(state.totalCount, 2);
-  assert.equal(state.checkedCount, 2);
-  assert.equal(state.items[0].sourceUrl, "https://news.example.org/ALPHA");
-  assert.equal(state.items[0].publishedAt, at(now - 1000));
-  assert.equal(state.items[0].research.sources[0].url, official.url);
-  assert.equal(state.items[0].research.sources[0].quote, quote);
-  assert.equal(JSON.parse(inputs[0]).articles.length, 1);
-  assert.doesNotMatch(inputs[0], /Personal Broker|985647|72941|owner@|CONTRACT|private-key|OLD|Future story|Old story/);
-  assert.equal(db.prepare("SELECT input_tokens FROM ai_usage WHERE kind = 'portfolio-news'").get()?.input_tokens, 22);
+  assert.deepEqual(inputs, [{ ticker: "BETA", title: "Gizmo product approved", summary: "New product approval confirmed",
+    url: "https://news.example.org/ALPHA", publishedAt: at(now - 1000) }]);
+  assert.deepEqual(sent, []);
+  assert.equal((await status()).totalCount, 2);
+  assert.match((await status()).message, /1 条新闻等待/);
+  await complete("res_0");
+  await Promise.all([notify("res_0"), notify("res_0")]);
+  await notify("res_0");
+  assert.deepEqual(sent, ["BETA"]);
+  assert.equal((await status()).items[0].research.verdict, "reported");
+  assert.equal(db.prepare("SELECT count(*) AS n FROM portfolio_news_sources WHERE delivered_at IS NOT NULL").get()?.n, 1);
   await run(now + HOUR / 2);
   assert.equal(queries.length, 2);
-  snapshot({ snapshot: { status: "ready", positions: [positions[4]] } }, now + HOUR);
-  mock.feed = () => new Response(`<rss><channel>${article("syndicated", "Product approved")}</channel></rss>`);
+  mock.feed = () => feed(article("other", "gizmo  product approved"));
   await run(now + HOUR);
-  assert.deepEqual(queries, ["ALPHA", "BETA", "BETA"]);
   assert.equal(inputs.length, 1);
   assert.equal(sent.length, 1);
-  await configurePortfolioNews(env, false);
-  await run(now + 2 * HOUR);
-  assert.equal(queries.length, 3);
+  await enable(false);
+  await run(now + 8 * 24 * HOUR);
+  assert.equal(queries.length, 4);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM portfolio_news_sources").get()?.n, 0);
 });
 
-test("portfolio errors, disconnected accounts and owner changes cannot leak a cached portfolio", async t => {
-  const { env, snapshot, queries, run, status } = await fixture(t);
-  await configurePortfolioNews(env, true);
+test("the real launch path reuses an existing shared result without a second agent", async t => {
+  const { env, mock, fetcher, resolveAgent, complete, sent, enable, db } = await fixture(t);
+  await enable();
+  const id = await mock.launch({ ticker: "ALPHA", title: "Product approved", summary: "", url: "https://news.example.org/story",
+    publishedAt: at(now - 1000) });
+  await complete(id, "confirmed");
+  await runPortfolioNews(env, { now, fetcher, resolveAgent });
+  assert.deepEqual(sent, ["ALPHA"]);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM research_runs").get()?.n, 1);
+});
+
+test("portfolio errors, stale snapshots and owner changes cannot leak a cached portfolio", async t => {
+  const { env, snapshot, queries, run, status, enable } = await fixture(t);
+  await enable();
   for (const overrides of [{ partialFailures: [{ scope: "positions" }] }, { connections: [{ disabled: true, accountsCount: 1 }] },
     { snapshot: null }, { accounts: [{ isStale: true }], snapshot: { status: "ready", positions: [] } }]) {
     snapshot(overrides);
@@ -169,52 +177,37 @@ test("portfolio errors, disconnected accounts and owner changes cannot leak a ca
   snapshot();
   env.PORTFOLIO_OWNER_EMAIL = "new@example.org";
   assert.equal((await status()).enabled, false);
-  await configurePortfolioNews(env, true);
+  await enable();
   assert.equal((await run(now, true))?.state, "error");
   assert.deepEqual(queries, []);
   env.PORTFOLIO_OWNER_EMAIL = "owner@example.org";
   snapshot({ snapshot: { status: "ready", positions: [] } });
   assert.equal((await run(now, true))?.state, "ok");
-  assert.deepEqual(queries, []);
 });
 
-test("bad model references and failed feeds are visible and retryable, quiet results skip future inference", async t => {
-  const { env, mock, inputs, sent, run, status } = await fixture(t);
-  await configurePortfolioNews(env, true);
-  const good = mock.feed;
-  mock.feed = ticker => ticker === "BETA" ? new Response(null, { status: 429 }) : good(ticker);
-  for (const forged of [{ ticker: "BETA" }, { id: 17 }, { sourceUrl: "https://bad.example.org" }]) {
-    mock.reports = [{ ...alert, ...forged }];
-    assert.equal((await run(now, true))?.state, "error");
-    assert.equal((await status()).items.length, 0);
-  }
-  mock.reports = [];
-  assert.equal((await run(now, true))?.state, "partial");
-  assert.equal((await status()).checkedCount, 1);
-  mock.feed = good;
-  assert.equal((await run(now + HOUR / 2))?.state, "ok");
-  assert.equal(inputs.length, 4);
-  assert.deepEqual(sent, []);
-});
-
-test("delivery failure retries only the missing briefing, independently of model usage", async t => {
-  const { env, mock, sent, inputs, run, status } = await fixture(t);
-  await configurePortfolioNews(env, true);
-  mock.feed = ticker => new Response(`<rss><channel>${article(ticker, "Confirmed " + ticker)}</channel></rss>`);
-  mock.reports = [alert, { ...alert, id: 1, ticker: "BETA" }];
+test("pending results catch up at the next tick, independently of feed refresh and delivery retries", async t => {
+  const { mock, sent, inputs, run, status, queries, complete, enable } = await fixture(t);
+  await enable();
+  mock.feed = ticker => feed(article(ticker, "Latest " + ticker));
+  await run();
+  await complete("res_0", "clarified");
+  await complete("res_1", "confirmed");
   mock.deliver = ticker => ticker !== "ALPHA";
-  assert.equal((await run())?.state, "partial");
+  await run(now + HOUR / 6);
   assert.deepEqual(sent, ["ALPHA", "BETA"]);
   assert.equal((await status()).items.length, 2);
+  assert.match((await status()).message, /简报待重试/);
   mock.deliver = () => true;
-  assert.equal((await run(now + HOUR / 2))?.state, "ok");
+  await run(now + HOUR / 2);
   assert.deepEqual(sent, ["ALPHA", "BETA", "ALPHA"]);
-  assert.equal(inputs.length, 1);
+  assert.equal(inputs.length, 2);
+  assert.equal(queries.length, 2);
+  assert.equal((await status()).checkedAt, at(now));
 });
 
-test("pausing while a scan is reading news invalidates the run before model or delivery", async t => {
-  const { env, mock, run, inputs, sent, status } = await fixture(t);
-  await configurePortfolioNews(env, true);
+test("pausing while reading invalidates the scan and prevents a launch", async t => {
+  const { mock, run, inputs, sent, status, enable } = await fixture(t);
+  await enable();
   const good = mock.feed;
   let resume!: () => void;
   const wait = new Promise<void>(resolve => { resume = resolve; });
@@ -224,7 +217,7 @@ test("pausing while a scan is reading news invalidates the run before model or d
   const running = run();
   await stop;
   assert.equal((await status()).state, "running");
-  await configurePortfolioNews(env, false);
+  await enable(false);
   resume();
   await running;
   assert.equal((await status()).state, "disabled");
@@ -232,132 +225,82 @@ test("pausing while a scan is reading news invalidates the run before model or d
   assert.deepEqual(sent, []);
 });
 
-test("registration can catch up a pending alert without re-analyzing it, and ignores sold tickers", async t => {
-  const { db, env, snapshot, mock, run, inputs, sent } = await fixture(t);
-  db.exec("UPDATE user_agent_subscribers SET has_portfolio_access = 0 WHERE user_sub = 'one'");
-  await configurePortfolioNews(env, true);
-  mock.feed = ticker => new Response(`<rss><channel>${article(ticker, "Latest " + ticker)}</channel></rss>`);
-  mock.reports = [alert, { ...alert, id: 1, ticker: "BETA" }];
-  assert.equal((await run())?.state, "partial");
+test("a completion checks current subscription and holdings, then switches to a remaining relevant ticker", async t => {
+  const { snapshot, run, inputs, notify, sent, enable, complete } = await fixture(t);
+  await enable();
+  await run();
+  await complete("res_0");
+  await enable(false);
+  await notify("res_0");
   assert.deepEqual(sent, []);
-  db.exec("UPDATE user_agent_subscribers SET has_portfolio_access = 1 WHERE user_sub = 'one'");
-  snapshot({ snapshot: { status: "ready", positions: [positions[4]] } });
-  assert.equal((await run(now + HOUR / 2))?.state, "ok");
-  assert.deepEqual(sent, ["BETA"]);
+  await enable();
+  snapshot({ snapshot: { status: "ready", positions: [{ ...positions[4], accountId: "demo" }] } });
+  await notify("res_0");
   assert.equal(inputs.length, 1);
-  await configurePortfolioNews(env, false);
-  await run(now + 8 * 24 * HOUR);
-  assert.equal(db.prepare("SELECT count(*) AS n FROM portfolio_news_sources").get()?.n, 0);
+  await run(now + HOUR / 6);
+  assert.equal(inputs[1].ticker, "BETA");
+  await complete("res_1");
+  snapshot({ snapshot: { status: "ready", positions: [] } });
+  await notify("res_1");
+  await run(now + HOUR / 2);
+  assert.deepEqual(sent, []);
 });
 
 test("larger portfolios rotate instead of starving symbols after the per-run limit", async t => {
-  const { env, mock, snapshot, queries, run, inputs } = await fixture(t);
+  const { mock, snapshot, queries, run, inputs, enable } = await fixture(t);
   const tickers = Array.from({ length: 27 }, (_, i) => "TEST" + i);
-  snapshot({ snapshot: { status: "ready", positions: tickers.map(ticker => ({ ticker, quantity: 1, assetType: "equity" })) } });
-  mock.feed = () => new Response("<rss><channel><title>Empty</title></channel></rss>");
-  await configurePortfolioNews(env, true);
+  snapshot({ snapshot: { status: "ready", positions: tickers.map(ticker => ({ accountId: "demo", ticker, quantity: 1, assetType: "equity" })) } });
+  mock.feed = () => feed("");
+  await enable();
   assert.equal((await run())?.checkedCount, 24);
   assert.equal((await run(now + HOUR / 2))?.checkedCount, 3);
   assert.deepEqual(new Set(queries), new Set(tickers));
   assert.deepEqual(inputs, []);
 });
 
-test("a headline cannot trigger a briefing without recent, traceable, material primary evidence", async t => {
-  const { env, mock, sent, run, status } = await fixture(t);
-  await configurePortfolioNews(env, true);
-  const cases = [
-    { evidence: [{ id: 0, quote: "A fabricated disclosure that does not occur in the document." }] },
-    { evidence: [{ id: 9, quote }] },
-    { evidence: [] },
-    { title: "情况有变，立刻清仓" },
-    { impact: "建议买入" },
-    { materialChange: false },
-    { verdict: "unchanged" },
-    { verdict: "unverified" },
-  ];
-  for (const [i, variant] of cases.entries()) {
-    mock.feed = () => new Response(`<rss><channel>${article("event" + i, "Product approval " + i, now - 999 + i)}</channel></rss>`);
-    mock.assessment = { ...assessment, ...variant };
-    await run(now, true);
-    assert.ok(["unverified", "unchanged"].includes((await status()).items[0].research.verdict));
-    assert.deepEqual(sent, []);
-  }
-  mock.assessment = assessment;
-  mock.feed = () => new Response(`<rss><channel>${article("other", "Another update", now)}</channel></rss>`);
-  mock.official = async () => [{ ...official, publishedAt: at(now - 7 * 24 * HOUR) }];
-  await run(now, true);
-  assert.equal((await status()).items[0].research.verdict, "unverified");
-  assert.deepEqual(sent, []);
-});
-
-test("silence without originals, then one update when the issuer discloses a material change", async t => {
-  const { env, mock, sent, snapshot, run, status, inputs } = await fixture(t);
-  await configurePortfolioNews(env, true);
-  mock.official = async () => [];
+test("excess and failed jobs survive feed eviction, quiet outcomes never alert, cancelled jobs stay cancelled", async t => {
+  const { db, mock, queries, run, inputs, sent, complete, enable, status } = await fixture(t);
+  mock.feed = () => feed(Array.from({ length: 9 }, (_, i) => article("case" + i, "Case " + i, now - i)).join(""));
+  await enable();
   await run();
+  assert.equal(inputs.length, 6);
+  await complete("res_0", "unchanged");
+  await complete("res_1", "unverified");
+  db.exec("UPDATE research_runs SET status='failed' WHERE run_id='res_2'; UPDATE research_runs SET status='cancelled' WHERE run_id='res_3'");
+  await run(now + HOUR / 6);
+  assert.equal(inputs.length, 9);
   assert.deepEqual(sent, []);
-  assert.equal(mock.assessed, 0);
-  assert.equal((await status()).items[0].research.verdict, "unverified");
-  await run(now + HOUR / 2, true);
+  assert.equal((await status()).items.length, 2);
+  mock.feed = () => feed("");
+  await run(now + HOUR / 2);
+  assert.equal(inputs.length, 10);
+  assert.equal(inputs[9].url, inputs[2].url);
+  assert.equal(queries.length, 2);
+});
+
+test("repeated launch failures back off and stop without holding later stories", async t => {
+  const { mock, run, inputs, enable, status } = await fixture(t);
+  let attempts = 0;
+  const launch = mock.launch;
+  mock.launch = lead => {
+    if (lead.title === "Case 0") { attempts++; throw new Error("unavailable"); }
+    return launch(lead);
+  };
+  mock.feed = () => feed(article("fail", "Case 0") + article("ok", "Case 1"));
+  await enable();
+  await run();
+  await run(now + HOUR / 6);
+  await run(now + HOUR / 2);
+  await run(now + HOUR);
+  assert.equal(attempts, 3);
   assert.equal(inputs.length, 1);
-  snapshot({}, now + 6 * HOUR);
-  mock.official = async () => [{ ...official, publishedAt: at(now + 5 * HOUR) }];
-  await run(now + 6 * HOUR);
-  assert.equal(mock.assessed, 1);
-  assert.deepEqual(sent, ["ALPHA"]);
-  assert.equal((await status()).items.length, 1);
-  assert.equal((await status()).items[0].research.verdict, "confirmed");
-});
-
-test("failed primary retrieval never becomes an empty confirmation or burns the next attempt", async t => {
-  const { env, mock, sent, run, status } = await fixture(t);
-  await configurePortfolioNews(env, true);
-  mock.official = async () => { throw new Error("source offline"); };
-  assert.equal((await run())?.state, "error");
-  assert.equal((await status()).items.length, 0);
-  assert.deepEqual(sent, []);
-  mock.official = async () => [official];
-  await run(now + HOUR / 2);
-  assert.deepEqual(sent, ["ALPHA"]);
-});
-
-test("headline-blind audit suppresses status inflation, repeated disclosures and pressure to trade", async t => {
-  const { env, mock, sent, run, status } = await fixture(t);
-  await configurePortfolioNews(env, true);
-  for (const [i, field] of (["supported", "neutral", "newDisclosure", "material"] as const).entries()) {
-    mock.feed = () => new Response(`<rss><channel>${article("report" + i, "Panic headline " + i, now - 200 + i)}</channel></rss>`);
-    mock.audit = { supported: true, neutral: true, newDisclosure: true, material: true, [field]: false };
-    await run(now, true);
-    const [item] = (await status()).items;
-    assert.equal(item.research.verdict, i < 2 ? "unverified" : "unchanged");
-    assert.deepEqual(sent, []);
-  }
-  assert.equal(mock.auditInputs.length, 4);
-  for (const input of mock.auditInputs) {
-    assert.doesNotMatch(input, /Panic headline|New product approval confirmed|news.example.org/);
-    assert.ok(input.includes(quote));
-  }
-});
-
-test("excess material stories remain eligible in the next scan without another alert for a prior story", async t => {
-  const { env, mock, run, sent, inputs } = await fixture(t);
-  await configurePortfolioNews(env, true);
-  mock.feed = () => new Response("<rss><channel>" +
-    [0, 1, 2].map(i => article("case" + i, "Case number " + i, now - i)).join("") + "</channel></rss>");
-  mock.reports = [0, 1, 2].map(id => ({ ...alert, id }));
-  assert.equal((await run())?.state, "partial");
-  assert.equal(sent.length, 2);
-  mock.reports = [alert];
-  await run(now + HOUR / 2);
-  assert.equal(JSON.parse(inputs[1]).articles.length, 1);
-  assert.equal(JSON.parse(inputs[1]).articles[0].title, "Case number 2");
-  assert.equal(sent.length, 3);
+  assert.match((await status()).message, /1 条新闻调研失败/);
 });
 
 test("disabled brokers are isolated, only separately verified symbols work for 24h, and reconnection clears them", async t => {
   const { db, env, snapshot, mock, run, queries } = await fixture(t);
   await configurePortfolioNews(env, true);
-  mock.reports = [];
+  mock.feed = () => feed("");
   const data = (disabled: boolean) => ({
     connections: [{ connectionId: "paused", brokerageName: "Example", disabled, accountsCount: 1 }],
     accounts: [{ accountId: "a", connectionId: "paused", isStale: disabled }, { accountId: "b", connectionId: "live" }],
@@ -388,31 +331,87 @@ test("disabled brokers are isolated, only separately verified symbols work for 2
   assert.equal(db.prepare("SELECT count(*) AS n FROM portfolio_news_symbols").get()?.n, 0);
 });
 
-test("screening isolates malformed records and normalizes terms without discarding valid leads", async t => {
-  const { env, mock, run, sent, status, inputs } = await fixture(t);
-  await configurePortfolioNews(env, true);
-  mock.feed = ticker => new Response(`<rss><channel>${article(ticker, "Confirmed " + ticker)}</channel></rss>`);
-  mock.reports = [
-    { ...alert, id: 1, ticker: "BETA", sourceUrl: "https://untrusted.example.org" },
-    { ...alert, terms: ["Co.’s", "invented synonym", "https://foreign.example.org"] }, alert,
-  ];
-  assert.equal((await run())?.state, "partial");
+test("a missing subscriber cannot lose a result, and unassociated or mismatched run events cannot notify", async t => {
+  const { db, mock, run, notify, sent, enable, complete, status } = await fixture(t);
+  mock.feed = ticker => feed(article(ticker, "Latest " + ticker));
+  await enable();
+  await run();
+  await complete("res_0");
+  await complete("res_1");
+  db.exec("UPDATE user_agent_subscribers SET has_portfolio_access=0 WHERE user_sub='one'");
+  await notify("unlinked");
+  assert.equal((await status()).items.length, 0);
+  await notify("res_0");
+  assert.match((await status()).message, /简报待重试/);
+  db.exec("UPDATE user_agent_subscribers SET has_portfolio_access=1 WHERE user_sub='one'");
+  db.exec("UPDATE research_news_results SET result_json=json_set(result_json, '$.eventKey', 'foreign') WHERE run_id='res_1'");
+  await notify("res_1");
+  assert.deepEqual(sent, []);
+  await run(now + HOUR / 2);
   assert.deepEqual(sent, ["ALPHA"]);
   assert.equal((await status()).items.length, 1);
-  mock.reports = [{ ...alert, ticker: "BETA" }];
-  await run(now + HOUR / 2);
-  assert.deepEqual(sent, ["ALPHA", "BETA"]);
-  assert.equal(JSON.parse(inputs[1]).articles.length, 1);
 });
 
-test("unconfirmed news can retain a verified background passage without sending a notification", async t => {
-  const { env, mock, run, sent, status } = await fixture(t);
-  await configurePortfolioNews(env, true);
-  mock.assessment = { ...assessment, verdict: "unverified", materialChange: false };
+test("expired results cannot be delivered after an outage even when the matching position is still held", async t => {
+  const { run, snapshot, notify, sent, enable, complete, status } = await fixture(t);
+  await enable();
   await run();
-  const [item] = (await status()).items;
-  assert.equal(item.research.verdict, "unverified");
-  assert.equal(item.research.sources[0].quote, quote);
-  assert.doesNotMatch(item.summary, /已批准/);
+  await complete("res_0");
+  snapshot({}, now + 25 * HOUR);
+  await notify("res_0", now + 25 * HOUR);
   assert.deepEqual(sent, []);
+  assert.equal((await status()).items.length, 0);
+});
+
+test("a full page of disconnected accounts cannot starve current holdings and can resume after reconnect", async t => {
+  const { db, env, snapshot, mock, inputs, run, enable } = await fixture(t);
+  await enable();
+  const owner = await portfolioOwnerKey(env);
+  const enqueue = db.prepare(`INSERT INTO portfolio_news_sources
+    (owner_key, source_key, headline_key, reviewed_at, candidate_json) VALUES (?, ?, ?, ?, ?)`);
+  for (let i = 0; i < 32; i++) {
+    const lead = { ticker: "OLD", url: "https://news.example.org/old-" + i, title: "Old broker " + i,
+      summary: "", publishedAt: at(now - 5000) };
+    enqueue.run(owner, await sha256(lead.url), await sha256(lead.title), now - 1000, JSON.stringify({ lead, alternatives: [] }));
+  }
+  const data = (disabled: boolean) => ({
+    connections: [{ connectionId: "old", brokerageName: "Example", disabled, accountsCount: 1 }],
+    accounts: [{ accountId: "a", connectionId: "old", isStale: disabled }, { accountId: "b", connectionId: "live" }],
+    snapshot: { status: "ready", positions: [
+      { ...positions[0], ticker: "OLD", accountId: "a" }, { ...positions[4], accountId: "b" },
+    ] },
+  });
+  snapshot(data(true));
+  await run();
+  assert.deepEqual(inputs.map(lead => lead.ticker), ["BETA"]);
+  const deferred = db.prepare("SELECT count(*) AS n FROM portfolio_news_sources WHERE next_retry > ?").get(now)?.n;
+  assert.equal(deferred, 31);
+  mock.feed = () => feed("");
+  await run(now + HOUR / 6);
+  assert.equal(inputs.length, 1);
+  snapshot(data(false), now + HOUR / 2);
+  await run(now + HOUR / 2);
+  assert.deepEqual(inputs.slice(1).map(lead => lead.ticker), Array(6).fill("OLD"));
+});
+
+test("an administrator run or mismatched association cannot be delivered, even with a forged matching event key", async t => {
+  for (const mutation of [
+    "UPDATE research_runs SET trigger_mode = 'admin'",
+    "UPDATE research_runs SET source_fingerprint = 'mismatch'",
+    "UPDATE research_runs SET subject_key = 'manual:news:ALPHA:x'",
+    "UPDATE research_news_results SET subject_key = 'unrelated'",
+    "UPDATE research_news_results SET result_json = json_set(result_json, '$.sourceUrl', 'https://news.example.org/unrelated')",
+  ]) {
+    const { db, sent, enable, run, complete, notify } = await fixture(t);
+    await enable();
+    await run();
+    await complete("res_0");
+    db.exec(mutation);
+    await notify("res_0");
+    assert.deepEqual(sent, [], mutation);
+    const job = db.prepare("SELECT research_run_id, next_retry, delivered_at FROM portfolio_news_sources").get()!;
+    assert.equal(job.research_run_id, null);
+    assert.ok(Number(job.next_retry) > now);
+    assert.equal(job.delivered_at, null);
+  }
 });

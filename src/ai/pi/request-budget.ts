@@ -41,7 +41,11 @@ export function researchBudgetNotice(sql: SqlStorage, operation: string, limit: 
   return undefined;
 }
 
-export function installProviderRequestGate(models: Models, resolve: (sessionId: string | undefined) => Promise<ProviderRequestGate>) {
+export function installProviderRequestGate(
+  models: Models,
+  resolve: (sessionId: string | undefined) => Promise<ProviderRequestGate>,
+  maxOutputTokens: () => number = () => 16384,
+) {
   const stream = models.streamSimple.bind(models);
   models.streamSimple = (model, context, options) => {
     const send = options?.fetch ?? globalThis.fetch;
@@ -52,7 +56,7 @@ export function installProviderRequestGate(models: Models, resolve: (sessionId: 
         : 0),
     );
     const remainingWindow = model.contextWindow - input - OUTPUT_HEADROOM_TOKENS;
-    const desiredMax = Math.min(options?.maxTokens ?? model.maxTokens, model.maxTokens, 16384);
+    const desiredMax = Math.min(options?.maxTokens ?? model.maxTokens, model.maxTokens, maxOutputTokens());
     const maxTokens = remainingWindow >= MIN_COMPLETION_TOKENS
       ? Math.max(MIN_COMPLETION_TOKENS, Math.min(desiredMax, remainingWindow))
       : 0;

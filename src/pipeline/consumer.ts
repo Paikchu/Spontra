@@ -27,6 +27,16 @@ export async function handlePipelineQueue(batch: MessageBatch<unknown>, env: Ana
     try {
       const result = await routeEvents(env, events);
       console.log(JSON.stringify({ event: "pipeline-route", ...result }));
+      const newsRuns = new Set(events.flatMap(e => e.type === "news.researched" && e.detail?.runId ? [e.detail.runId] : []));
+      if (newsRuns.size) {
+        const { deliverNewsResearch } = await import("../agents/user/portfolio-risk/index.ts");
+        for (const runId of newsRuns) {
+          await deliverNewsResearch(env, runId).catch(() => {
+            // The monitor retains this association for catch-up on the next scheduled wake.
+            console.warn(JSON.stringify({ event: "portfolio-news-delivery-pending", runId }));
+          });
+        }
+      }
       try {
         const { dispatchPipelineEventsToUserAgents } = await import("../agents/user/chat/index.ts");
         const fanout = await dispatchPipelineEventsToUserAgents(env, events.filter((event) => event.detail?.mode !== "accession-only"));

@@ -7,6 +7,7 @@ import type { ResearchSkillId } from "../../research/contract.ts";
 import { isProactiveResearchSkill, type UserProactiveEventInput } from "./contract.ts";
 import type { UserAgentCallerContext } from "./durable-agent.ts";
 import type { PortfolioNewsItem } from "../portfolio-risk/contract.ts";
+import { newsSubscriber } from "../portfolio-risk/news-personalization.ts";
 import { buildMacroSignalDedupKeys } from "./macro-impact.ts";
 
 type SubscriberRow = {
@@ -92,13 +93,10 @@ async function listSubscribers(
 export async function portfolioNewsRecipient(
   env: UserAgentEventEnv,
   resolve = getUserAgentStub,
-): Promise<((item: PortfolioNewsItem) => Promise<boolean>) | null> {
+): Promise<((item: PortfolioNewsItem) => Promise<"delivered" | "skipped" | "failed">) | null> {
   const owner = env.PORTFOLIO_OWNER_EMAIL?.trim().toLowerCase();
   if (!env.DB || !owner) return null;
-  const sub = await env.DB.prepare(
-    `SELECT user_sub, email, display_name, has_portfolio_access FROM user_agent_subscribers
-     WHERE has_portfolio_access = 1 AND lower(trim(email)) = ? ORDER BY last_seen_at DESC LIMIT 1`,
-  ).bind(owner).first<SubscriberRow>();
+  const sub = await newsSubscriber(env.DB, owner);
   if (!sub || !assertPortfolioOwnerAccess(env, sub.email).allowed) return null;
   const stub = await resolve(env, sub.user_sub);
   if (!stub) return null;
@@ -108,8 +106,9 @@ export async function portfolioNewsRecipient(
     watchlist: watchlists.get(sub.user_sub) ?? [], hasPortfolioAccess: true,
   };
   return async item => {
-    const result = await stub.ingestProactiveEvent(caller, { kind: "portfolio_news", ...item });
-    return result.accepted || Boolean(result.briefingId);
+    const result = await stub.ingestProactiveEvent(caller, { ...item, kind: "portfolio_news" }).catch(() => null);
+    if (!result || result.retryable) return "failed";
+    return result.accepted || result.briefingId ? "delivered" : "skipped";
   };
 }
 

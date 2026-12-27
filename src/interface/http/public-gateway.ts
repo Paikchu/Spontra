@@ -3,7 +3,7 @@ import { LAYERS, type Layer } from "../../foundation/policy/features-contract.ts
 import { DISPLAY_CONFIG_TOKEN, REVISION, type MapResource, type MapRevisions } from "../../foundation/publishing/revisions-contract.ts";
 import { isLocale, type Locale } from "../../lib/locale.ts";
 import { sha256 as sha256Hex } from "../../lib/sha256.ts";
-import { isResearchSkillId, type ResearchSkillId } from "../../agents/research/index.ts";
+import { isResearchReportSkillId, type ResearchSkillId } from "../../agents/research/index.ts";
 import { getPublicCompanyFlowAndBusiness } from "../services/company/business.ts";
 import { getPublicEvents, getPublicFilingDetail, getPublicFilingDigests } from "../services/company/earnings.ts";
 import { getMarketDaily } from "../services/company/market.ts";
@@ -195,7 +195,7 @@ export async function handlePublicGatewayRequest(
         const skillRaw = url.searchParams.get("skill");
         let skillId: ResearchSkillId | undefined;
         if (skillRaw !== null) {
-          if (!isResearchSkillId(skillRaw)) return json({ error: "Invalid skill" }, 400);
+          if (!isResearchReportSkillId(skillRaw)) return json({ error: "Invalid skill" }, 400);
           skillId = skillRaw;
         }
         const tickerRaw = url.searchParams.get("ticker");

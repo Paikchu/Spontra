@@ -1,17 +1,25 @@
 import type { PortfolioNewsItem, PortfolioNewsStatus } from "./contract.ts";
-import type { ReviewedSource } from "./news-review.ts";
-import { canDeliverNews } from "./news-assessment.ts";
+import type { QueuedStory } from "./news-review.ts";
 
 export const HOUR = 3_600_000;
 type Watch = {
   enabled: number;
   lease_until: number;
+  next_check: number;
   cursor: number;
   checked_at: string | null;
   checked_count: number;
   total_count: number;
   state: PortfolioNewsStatus["state"];
   message: string;
+};
+
+export type NewsJob = {
+  source_key: string;
+  candidate_json: string;
+  research_run_id: string | null;
+  attempts: number;
+  next_retry: number;
 };
 
 export async function readNewsStatus(db: D1Database, owner: string, now: number): Promise<PortfolioNewsStatus> {
@@ -22,10 +30,23 @@ export async function readNewsStatus(db: D1Database, owner: string, now: number)
     `SELECT alert_json FROM portfolio_news_sources WHERE owner_key = ? AND alert_json IS NOT NULL
      AND reviewed_at >= ? ORDER BY json_extract(alert_json, '$.publishedAt') DESC LIMIT 12`,
   ).bind(owner, now - 7 * 24 * HOUR).all<{ alert_json: string }>();
+  const counts = enabled && await db.prepare(
+    `SELECT count(*) FILTER (WHERE candidate_json IS NOT NULL) AS pending,
+            count(*) FILTER (WHERE candidate_json IS NOT NULL AND alert_json IS NOT NULL) AS unsent,
+            count(*) FILTER (WHERE next_retry < 0) AS failed
+     FROM portfolio_news_sources WHERE owner_key = ? AND reviewed_at >= ?`,
+  ).bind(owner, now - 24 * HOUR).first<{ pending: number; unsent: number; failed: number }>();
+  const notes = [];
+  if (counts) {
+    if (counts.pending > counts.unsent) notes.push(`${counts.pending - counts.unsent} 条新闻等待调研或正在处理。`);
+    if (counts.unsent) notes.push(`${counts.unsent} 条简报待重试，请确认已登录个人助手。`);
+    if (counts.failed) notes.push(`过去一天有 ${counts.failed} 条新闻调研失败。`);
+  }
   return {
     enabled,
-    state: !enabled ? "disabled" : running ? "running" : watch.state,
-    message: !enabled ? "" : running ? "正在检查持仓新闻。" : watch.message,
+    state: !enabled ? "disabled" : running ? "running"
+      : watch.state === "ok" && counts && (counts.unsent || counts.failed) ? "partial" : watch.state,
+    message: !enabled ? "" : running ? "正在检查持仓新闻。" : watch.message + notes.join(""),
     checkedAt: watch?.checked_at ?? null,
     checkedCount: watch?.checked_count ?? 0,
     totalCount: watch?.total_count ?? 0,
@@ -50,57 +71,45 @@ export async function claimNewsRun(db: D1Database, owner: string, now: number, m
   const runId = crypto.randomUUID();
   const claim = await db.prepare(
     `UPDATE portfolio_news_watch SET run_id = ?, lease_until = ?
-     WHERE owner_key = ? AND enabled = 1 AND lease_until <= ? AND (next_check <= ? OR ? = 1)
-     RETURNING cursor`,
-  ).bind(runId, now + 9 * 60_000, owner, now, now, Number(manual)).first<{ cursor: number }>();
+     WHERE owner_key = ? AND enabled = 1 AND lease_until <= ?
+       AND (next_check <= ? OR ? = 1 OR EXISTS (
+         SELECT 1 FROM portfolio_news_sources WHERE owner_key = ? AND candidate_json IS NOT NULL AND next_retry <= ?
+       ))
+     RETURNING cursor, next_check, checked_count, total_count`,
+  ).bind(runId, now + 9 * 60_000, owner, now, now, Number(manual), owner, now).first<Watch>();
   if (!claim) return null;
-
+  const scan = manual || claim.next_check <= now;
   const active = "SELECT 1 FROM portfolio_news_watch WHERE owner_key = ? AND run_id = ? AND enabled = 1";
   return {
     runId,
+    scan,
     cursor: claim.cursor,
-    async active() {
-      return !!await db.prepare(active).bind(owner, runId).first();
-    },
-    async history() {
+    checkedCount: claim.checked_count,
+    totalCount: claim.total_count,
+    async seen() {
       const { results } = await db.prepare(
-        `SELECT source_key, headline_key, alert_json, delivered_at, reviewed_at FROM portfolio_news_sources
-         WHERE owner_key = ? ORDER BY reviewed_at DESC`,
-      ).bind(owner).all<{
-        source_key: string; headline_key: string; alert_json: string | null; delivered_at: number | null; reviewed_at: number;
-      }>();
-      const seen = new Set<string>();
-      const recent: PortfolioNewsItem[] = [];
-      const pending: PortfolioNewsItem[] = [];
-      for (const row of results) {
-        const item = row.alert_json ? JSON.parse(row.alert_json) as PortfolioNewsItem : null;
-        if (item?.research?.verdict === "unverified" && row.reviewed_at <= now - 6 * HOUR) continue;
-        seen.add(row.source_key);
-        seen.add(row.headline_key);
-        if (!item || !canDeliverNews(item, now)) continue;
-        recent.push(item);
-        if (!row.delivered_at && Date.parse(item.publishedAt) >= now - 24 * HOUR) pending.push(item);
+        "SELECT source_key, headline_key FROM portfolio_news_sources WHERE owner_key = ?",
+      ).bind(owner).all<{ source_key: string; headline_key: string }>();
+      return new Set(results.flatMap(row => [row.source_key, row.headline_key]));
+    },
+    async enqueue(stories: QueuedStory[]) {
+      // Keep small batches even when several hundred stories arrive at once.
+      for (let offset = 0; offset < stories.length; offset += 48) {
+        await db.prepare(
+          `INSERT INTO portfolio_news_sources (owner_key, source_key, headline_key, reviewed_at, candidate_json)
+           SELECT ?, json_extract(value,'$.sourceKey'), json_extract(value,'$.headlineKey'), ?, json_extract(value,'$.candidate')
+           FROM json_each(?) WHERE EXISTS (${active})
+           ON CONFLICT(owner_key, source_key) DO NOTHING`,
+        ).bind(owner, now, JSON.stringify(stories.slice(offset, offset + 48)), owner, runId).run();
       }
-      return { seen, recent, pending };
-    },
-    async save(reviewed: ReviewedSource[]) {
-      // One statement commits the fingerprints and corresponding pending briefings together.
-      const saved = await db.prepare(
-        `INSERT INTO portfolio_news_sources (owner_key, source_key, headline_key, reviewed_at, alert_json)
-         SELECT ?, json_extract(value,'$.sourceKey'), json_extract(value,'$.headlineKey'), ?, json_extract(value,'$.alert')
-         FROM json_each(?) WHERE EXISTS (${active})
-         ON CONFLICT(owner_key, source_key) DO UPDATE SET reviewed_at = excluded.reviewed_at,
-           alert_json = coalesce(excluded.alert_json, portfolio_news_sources.alert_json)
-         WHERE json_extract(portfolio_news_sources.alert_json, '$.research.verdict') = 'unverified'`,
-      ).bind(owner, now, JSON.stringify(reviewed), owner, runId).run();
-      return !!saved.meta.changes;
-    },
-    async markDelivered(item: PortfolioNewsItem) {
-      await db.prepare(
-        "UPDATE portfolio_news_sources SET delivered_at = ? WHERE owner_key = ? AND source_key = ?",
-      ).bind(now, owner, item.eventKey.slice("portfolio-news:".length)).run();
     },
     async finish(status: Pick<PortfolioNewsStatus, "state" | "message" | "checkedCount" | "totalCount">, cursor: number) {
+      if (!scan && status.state !== "error") {
+        // Processing a pending result must not postpone the next RSS scan or inflate its coverage.
+        await db.prepare("UPDATE portfolio_news_watch SET run_id = NULL, lease_until = 0 WHERE owner_key = ? AND run_id = ?")
+          .bind(owner, runId).run();
+        return;
+      }
       const next = now + (status.state === "ok" ? HOUR : 20 * 60_000);
       await db.prepare(
         `UPDATE portfolio_news_watch SET run_id = NULL, lease_until = 0, next_check = ?, cursor = ?,
@@ -108,6 +117,50 @@ export async function claimNewsRun(db: D1Database, owner: string, now: number, m
          WHERE owner_key = ? AND run_id = ?`,
       ).bind(next, cursor, new Date(now).toISOString(), status.checkedCount, status.totalCount,
         status.state, status.message, owner, runId).run();
+    },
+  };
+}
+
+export function newsJobs(db: D1Database, owner: string, now: number, lease: string | null) {
+  const active = "SELECT 1 FROM portfolio_news_watch WHERE owner_key = ? AND enabled = 1 AND (? IS NULL OR run_id = ?)";
+  const guard = `owner_key = ? AND source_key = ? AND research_run_id IS ? AND candidate_json IS NOT NULL
+    AND next_retry = ? AND EXISTS (${active})`;
+  const keys = (job: NewsJob) => [owner, job.source_key, job.research_run_id, job.next_retry, owner, lease, lease];
+  return {
+    async active() {
+      return !!await db.prepare(active).bind(owner, lease, lease).first();
+    },
+    async load(tickers: string[], runId?: string) {
+      const { results } = await db.prepare(
+        `SELECT source_key, candidate_json, research_run_id, attempts, next_retry FROM portfolio_news_sources
+         WHERE owner_key = ? AND candidate_json IS NOT NULL AND next_retry <= ?
+         AND (? IS NULL OR research_run_id = ?)
+         ORDER BY json_extract(candidate_json, '$.lead.ticker') IN (SELECT value FROM json_each(?)) DESC,
+           research_run_id IS NULL, max(next_retry, reviewed_at), rowid LIMIT 32`,
+      ).bind(owner, now, runId ?? null, runId ?? null, JSON.stringify(tickers)).all<NewsJob>();
+      return results;
+    },
+    async update(job: NewsJob, runId: string | null, retryAt: number, attempts: number, candidate = job.candidate_json) {
+      const saved = await db.prepare(
+        `UPDATE portfolio_news_sources SET research_run_id = ?, next_retry = ?, attempts = ?, candidate_json = ?
+         WHERE ${guard}`,
+      ).bind(runId, retryAt, attempts, candidate, ...keys(job)).run();
+      if (saved.meta.changes) {
+        job.research_run_id = runId;
+        job.next_retry = retryAt;
+        job.candidate_json = candidate;
+        job.attempts = attempts;
+        return true;
+      }
+      return false;
+    },
+    async complete(job: NewsJob, item: PortfolioNewsItem | null, outcome: "delivered" | "skipped" | "retry" | "failed") {
+      await db.prepare(
+        `UPDATE portfolio_news_sources SET reviewed_at = ?, alert_json = ?, delivered_at = ?, next_retry = ?,
+           candidate_json = CASE WHEN ? THEN candidate_json ELSE NULL END WHERE ${guard}`,
+      ).bind(now, item ? JSON.stringify(item) : null, outcome === "delivered" ? now : null,
+        outcome === "retry" ? now + 10 * 60_000 : outcome === "failed" ? -1 : 0,
+        Number(outcome === "retry"), ...keys(job)).run();
     },
   };
 }

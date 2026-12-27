@@ -1,0 +1,100 @@
+import { z } from "zod";
+import type { WorkspaceWebState } from "../../../../ai/computer/contract.ts";
+import { parseModelJson } from "../../../../ai/model-stream.ts";
+import { publicUrl } from "../../../../ai/web-search/validation.ts";
+import { stripInstructions } from "../../../../ai/web-search/read-page.ts";
+import type { NewsEvidence, NewsFinding } from "../../news-contract.ts";
+import type { SourceDocument } from "../business/evidence.ts";
+import type { NewsContext } from "./index.ts";
+
+const draft = z.object({
+  verdict: z.enum(["confirmed", "clarified", "reported", "unverified", "unchanged"]),
+  title: z.string().optional(),
+  summary: z.string().trim().min(1),
+  impact: z.string().optional(),
+  watchFor: z.string().optional(),
+  severity: z.enum(["high", "watch"]).catch("watch"),
+  sources: z.array(z.unknown()).catch([]),
+});
+const citation = z.union([
+  z.string().transform((id) => ({ id, quote: "" })),
+  z.object({ id: z.string(), quote: z.string().catch("") }),
+]);
+
+function clean(value: string | undefined, max: number): string {
+  return stripInstructions(value ?? "")
+    .replace(/[\p{Cc}\p{Cf}\s]+/gu, " ")
+    .trim()
+    .slice(0, max);
+}
+
+function webKind(url: string, context: NewsContext): NewsEvidence["kind"] {
+  const u = new URL(url);
+  if (context.issuers.some((s) => s.host === u.hostname && u.pathname.startsWith(s.path_prefix))) return "company";
+  if (/\.(?:gov|gov\.cn|gov\.uk)$/.test(u.hostname)) return "regulator";
+  return "media";
+}
+
+/** Bind links to the host's source ledger. A model may omit a quote or paraphrase in its own summary. */
+export function newsFinding(
+  raw: string,
+  fingerprint: string,
+  context: NewsContext,
+  web: WorkspaceWebState,
+  filings: SourceDocument[],
+): NewsFinding {
+  const { lead } = context;
+  const value = draft.parse(parseModelJson(raw));
+  const docs = [
+    ...context.passages.map((p) => ({ ...p, kind: "filing" as const })),
+    ...filings.flatMap((f) =>
+      f.url && f.text.trim() ? [{ ...f, kind: "filing" as const, url: f.url, publishedAt: f.date ?? "" }] : [],
+    ),
+    ...Object.values(web.fetched).map((p) => ({
+      ...p,
+      url: p.finalUrl || p.url,
+      kind: p.finalUrl ? webKind(p.finalUrl, context) : ("media" as const),
+      publishedAt: p.publishedAt ?? "",
+    })),
+  ];
+  const sources: NewsEvidence[] = [];
+  for (const ref of value.sources.slice(0, 12)) {
+    const parsed = citation.safeParse(ref);
+    if (!parsed.success) continue;
+    const { id, quote } = parsed.data;
+    const doc = docs.find((d) => d.id === id || d.url === id);
+    if (!doc || sources.some((s) => s.url === doc.url)) continue;
+    let url: string;
+    try {
+      url = publicUrl(doc.url);
+    } catch {
+      continue;
+    }
+    const verbatim = clean(quote, 240);
+    sources.push({
+      kind: doc.kind,
+      title: clean(doc.title, 200) || new URL(url).hostname,
+      url,
+      publishedAt: doc.publishedAt,
+      quote: verbatim && doc.text.replace(/\s+/g, " ").includes(verbatim) ? verbatim : "",
+    });
+    if (sources.length >= 5) break;
+  }
+  let verdict = value.verdict;
+  if ((verdict === "confirmed" || verdict === "clarified") && !sources.some((s) => s.kind !== "media")) {
+    verdict = "reported";
+  }
+  const summary = clean(value.summary, 480);
+  if (!summary) throw new Error("新闻调研未返回有效结论。");
+  return {
+    eventKey: "portfolio-news:" + fingerprint,
+    ticker: lead.ticker,
+    sourceUrl: lead.url,
+    publishedAt: lead.publishedAt,
+    title: clean(value.title, 112) || "新闻进展",
+    summary,
+    impact: clean(value.impact, 360),
+    severity: value.severity,
+    research: { verdict, sources, watchFor: clean(value.watchFor, 240) },
+  };
+}

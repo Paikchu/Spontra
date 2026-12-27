@@ -45,7 +45,7 @@ export type UserAgentRpcStub = {
   ingestProactiveEvent(
     caller: UserAgentCallerContext,
     event: UserProactiveEventInput,
-  ): Promise<{ accepted: boolean; briefingId?: string; threadItemId?: string }>;
+  ): Promise<{ accepted: boolean; briefingId?: string; threadItemId?: string; retryable?: boolean }>;
 };
 
 export async function userAgentInstanceName(userSub: string): Promise<string> {

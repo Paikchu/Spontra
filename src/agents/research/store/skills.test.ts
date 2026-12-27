@@ -189,3 +189,39 @@ test("admin saves, restores and resets instructions without changing the run's d
   assert.equal(usesBuiltInBusinessReport(reset),true);
   assert.deepEqual(skillTools(reset),skillTools(initial));
 });
+
+test("news uses the fast model, pins its default version and enforces short research limits", async t => {
+  const { db, sql } = setup(t);
+  const models = { SEC_ANALYSIS_MODEL: "fast", SEC_REASONING_MODEL: "long" } as AnalysisEnv;
+  const initial = await getActiveResearchSkill(db, models, "news");
+  assert.equal(initial.modelId, "fast");
+  assert.equal(initial.reasoningEffort, "off");
+  assert.equal(initial.maxWallMs, 90_000);
+  assert.equal(initial.maxTokens, 48_000);
+  assert.equal(initial.maxSearches, 3);
+  assert.equal(initial.maxFollowupRounds, 0);
+  assert.equal(initial.instructionsMd, readFileSync(new URL("../skills/news/SKILL.md", import.meta.url), "utf8").trim());
+  assert.deepEqual(skillTools(initial).research, []);
+  assert.deepEqual(skillTools(initial).sec, ["readFiling"]);
+  assert.match(researchToolGuide(initial, true), /最多搜索 3 次，读取 3 个网页/);
+  const saved = await saveResearchSkill(db, models, "news", {
+    instructionsMd: "核实公告", reasoningEffort: "high", maxWallMs: 600_000, maxSearches: 99,
+    maxTokens: 9_000_000, maxFollowupRounds: 5, webSearchEnabled: false,
+  });
+  assert.equal(saved.version, 2);
+  assert.equal(saved.instructionsMd, "核实公告");
+  assert.equal(saved.reasoningEffort, "off");
+  assert.equal(saved.maxWallMs, 180_000);
+  assert.equal(saved.maxTokens, 96_000);
+  assert.equal(saved.maxSearches, 5);
+  assert.equal(saved.maxFollowupRounds, 0);
+  assert.deepEqual(skillTools(saved).web, []);
+  assert.deepEqual(await getResearchSkillVersion(db, models, "news", 1), initial);
+  sql.prepare("UPDATE research_skills SET max_searches = 40, max_followup_rounds = 20 WHERE skill_id = ?").run("news");
+  assert.deepEqual(await getActiveResearchSkill(db, models, "news"), saved);
+  const reset = await saveResearchSkill(db, models, "news", { resetToDefault: true });
+  assert.equal(reset.version, 3);
+  assert.equal(reset.maxTokens, 48_000);
+  assert.equal(reset.instructionsMd, initial.instructionsMd);
+  assert.equal((await getActiveResearchSkill(db, models, "business")).modelId, "long");
+});

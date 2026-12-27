@@ -43,11 +43,12 @@ import {
 import { aiUsageFromMetrics, recordAiUsage } from "../../../ai/runs/usage.ts";
 import { stripInstructions } from "../../../ai/web-search/read-page.ts";
 import { publicUrl } from "../../../ai/web-search/validation.ts";
+import { normalizeTicker } from "../../../foundation/financials/runtime/policy.ts";
 import { sha256 } from "../../../lib/sha256.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import type { MacroValuationPack } from "../../../foundation/macro/index.ts";
 import type { PortfolioDashboardResponse } from "../portfolio-risk/index.ts";
-import { canDeliverNews } from "../portfolio-risk/news-assessment.ts";
+import { isNewsUpdate, newsHoldingContext, newsSubscriber } from "../portfolio-risk/news-personalization.ts";
 import { splitIntoDotsBubbles, stripTrailingPartialBubbleMarker } from "./bubbles.ts";
 import {
   isProactiveResearchSkill,
@@ -137,7 +138,7 @@ import { evaluateAndPersistGuardrails, loadPersonalizedMacroContext } from "./gu
 import { collectInquiries, delegateResearch, ensureInquiryLinks } from "./inquiry.ts";
 import { TurnResearchContext } from "./research-context.ts";
 import { UserAgentStore } from "./store.ts";
-import { ensureInvestmentTheses, handleThesisCommand } from "./investment-thesis.ts";
+import { ensureInvestmentTheses, handleThesisCommand, readInvestmentThesis } from "./investment-thesis.ts";
 import { companyPositions } from "./macro-company.ts";
 import { sendMacroPush, sendPortfolioNewsPush } from "./macro-push.ts";
 import {
@@ -175,7 +176,7 @@ function modelErrorCode(message: AssistantMessage): string | undefined {
 }
 
 type ProactiveEvent<Kind extends UserProactiveEventInput["kind"]> = Extract<UserProactiveEventInput, { kind: Kind }>;
-type BriefingDelivery = { accepted: boolean; briefingId?: string; threadItemId?: string };
+type BriefingDelivery = { accepted: boolean; briefingId?: string; threadItemId?: string; retryable?: boolean };
 
 // Legacy disconnects are status indicators now. Filter before LIMIT so they
 // cannot crowd real messages out of a page or re-enter the model context.
@@ -232,9 +233,8 @@ function inlineText(value: string): string {
   return value.replace(/[\\`*_[\]<>~&!]/g, "\\$&");
 }
 
-function newsSourceLink(label: string, rawUrl: string, publishedAt: string): string | null {
-  const published = Date.parse(publishedAt);
-  if (!Number.isFinite(published) || published > Date.now() || typeof rawUrl !== "string"
+function newsSourceLink(label: string, rawUrl: string, publishedAt?: string): string | null {
+  if (typeof rawUrl !== "string"
       || rawUrl.length > 4096 || /[\s\p{Cc}\p{Cf}\\<>]/u.test(rawUrl)) return null;
   let source: URL;
   try {
@@ -244,10 +244,14 @@ function newsSourceLink(label: string, rawUrl: string, publishedAt: string): str
   }
   if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(source.hostname)) return null;
   const link = source.href.replace(/\(/g, "%28").replace(/\)/g, "%29").replace(/&/g, "&amp;");
+  const reference = `[${label} · ${source.hostname}](${link})`;
+  if (!publishedAt) return reference;
+  const published = Date.parse(publishedAt);
+  if (!Number.isFinite(published) || published > Date.now()) return null;
   const time = /^\d{4}-\d{2}-\d{2}$/.test(publishedAt)
     ? publishedAt
     : "北京时间 " + new Date(published + 8 * 60 * 60_000).toISOString().slice(0, 16).replace("T", " ");
-  return `[${label} · ${source.hostname}](${link}) · ${time}`;
+  return `${reference} · ${time}`;
 }
 
 function parseToolArgs(raw: unknown): unknown {
@@ -1792,12 +1796,20 @@ ${macroContextBlock}${proactiveBlock}
     event: UserProactiveEventInput,
   ): Promise<BriefingDelivery> {
     if (event.kind === "portfolio_news") {
-      const { assertPortfolioOwnerAccess } = await import("../portfolio-risk/index.ts");
-      if (!caller.userId.trim() || !caller.hasPortfolioAccess || !assertPortfolioOwnerAccess(this.analysisEnv, caller.email).allowed) {
+      const { assertPortfolioOwnerAccess } = await import("../portfolio-risk/service.ts");
+      const env = this.analysisEnv;
+      if (!isNewsUpdate(event) || !caller.userId.trim() || !caller.hasPortfolioAccess || !assertPortfolioOwnerAccess(env, caller.email).allowed) {
         return { accepted: false };
       }
-      if (!canDeliverNews(event)) return { accepted: false };
-      const delivery = this.handlePortfolioNews(caller, event);
+      const { readNewsCoverage } = await import("../portfolio-risk/news-coverage.ts");
+      const coverage = await readNewsCoverage(env);
+      if (!coverage || !env.DB) return { accepted: false, retryable: true };
+      const context = newsHoldingContext(coverage, event.ticker);
+      if (!context) return coverage.alerts.length ? { accepted: false, retryable: true } : { accepted: false };
+      const current = await newsSubscriber(env.DB, caller.email, coverage);
+      if (!current) return { accepted: false, retryable: true };
+      if (current.user_sub !== caller.userId) return { accepted: false };
+      const delivery = this.handlePortfolioNews(caller, event, context);
       // Only the RPC that committed both records may notify. APNs failures never undo the briefing.
       if (delivery.accepted && delivery.briefingId && delivery.threadItemId) {
         const result = await sendPortfolioNewsPush(this.analysisEnv, {
@@ -1823,23 +1835,27 @@ ${macroContextBlock}${proactiveBlock}
     }
   }
 
-  private handlePortfolioNews(caller: UserAgentCallerContext, event: ProactiveEvent<"portfolio_news">): BriefingDelivery {
+  private handlePortfolioNews(caller: UserAgentCallerContext, event: ProactiveEvent<"portfolio_news">, context: string): BriefingDelivery {
     const { eventKey, ticker, research } = event;
-    const title = newsText(event.title, 96);
-    const summary = newsText(event.summary, 320);
-    const impact = newsText(event.impact, 240);
-    const watchFor = newsText(research.watchFor, 240);
+    const title = newsText(event.title, 112);
+    const summary = newsText(event.summary, 480);
+    const impact = newsText(event.impact, 360) || "对公司经营的具体影响仍需观察。";
+    const watchFor = newsText(research.watchFor, 240) || "关注公司或监管机构的下一次披露。";
     const report = newsSourceLink("报道", event.sourceUrl, event.publishedAt);
-    if (!title || !summary || !impact || !watchFor || !report
+    if (!title || !summary || !event.publishedAt || !report
         || !/^portfolio-news:[a-f0-9]{64}$/.test(eventKey) || !/^[A-Z0-9.-]{1,16}$/.test(ticker)) return { accepted: false };
 
-    const labels = { filing: "监管申报", company: "公司公告", regulator: "监管公告" };
-    const sources = research.sources.map(source => Object.hasOwn(labels, source.kind)
+    if (!Array.isArray(research.sources)) return { accepted: false };
+    const labels = { filing: "监管申报", company: "公司公告", regulator: "监管公告", media: "媒体报道" };
+    const sources = research.sources.map(source => source && Object.hasOwn(labels, source.kind)
       ? newsSourceLink(labels[source.kind], source.url, source.publishedAt)
       : null);
-    if (!sources.length || sources.includes(null)) return { accepted: false };
+    if (sources.includes(null)) return { accepted: false };
 
-    const verdict = research.verdict === "confirmed" ? "已核实" : "已澄清";
+    const reported = research.verdict === "reported" || !research.sources.some(s => s.kind !== "media");
+    const verdict = reported ? "媒体报道，尚待官方确认" : research.verdict === "confirmed" ? "已核实" : "已澄清";
+    const references = [...new Set(sources)];
+    if (!research.sources.some(s => s.url === event.sourceUrl)) references.push(report);
     const headline = `${ticker} · ${verdict} · ${title}`;
     const createdAt = new Date().toISOString();
     const threadItemId = `news_${crypto.randomUUID().slice(0, 12)}`;
@@ -1856,14 +1872,24 @@ ${macroContextBlock}${proactiveBlock}
         const prior = this.db().exec<BriefingRow>("SELECT * FROM user_briefings WHERE event_key = ?", eventKey).one();
         return { accepted: false, briefingId: prior.briefing_id, threadItemId: prior.thread_item_id ?? undefined };
       }
+      const symbol = normalizeTicker(ticker) || ticker;
+      const thesis = readInvestmentThesis(this.db(), symbol, new Date(event.publishedAt).toISOString());
+      const thesisText = thesis && newsText(thesis.text, 600);
+      const limit = this.listGuardrails().find(rule => rule.enabled && rule.kind === "max_single_weight"
+        && rule.ticker === symbol && Number.isFinite(rule.threshold));
+      const personal = [
+        inlineText(context),
+        limit ? `你为该标的设置的单票仓位上限为 ${limit.threshold}%。` : "",
+        thesisText ? `你在报道前记录的持有理由是「${inlineText(thesisText.length > 120 ? thesisText.slice(0, 120) + "…" : thesisText)}」。` : "",
+      ].filter(Boolean).join("\n");
       this.insertItem({
         itemId: threadItemId, clientMessageId: null, role: "assistant", origin: "proactive_event",
         status: "completed", createdAt, cards: [], toolSteps: [],
         attachments: [{ kind: "ticker", ticker, label: ticker }],
         bubbles: [
           { bubbleId: `${threadItemId}_fact`, text: `**${inlineText(headline)}**\n${inlineText(summary)}` },
-          { bubbleId: `${threadItemId}_impact`, text: `**可能影响**\n${inlineText(impact)}\n\n**接下来关注**\n${inlineText(watchFor)}` },
-          { bubbleId: `${threadItemId}_sources`, text: [...new Set(sources), report].join("\n\n") },
+          { bubbleId: `${threadItemId}_impact`, text: `**与你持仓的关系**\n${personal}\n\n**可能影响**\n${inlineText(impact)}\n\n**接下来关注**\n${inlineText(watchFor)}` },
+          { bubbleId: `${threadItemId}_sources`, text: references.join("\n\n") },
         ],
       });
       return { accepted: true, briefingId: briefing.briefingId, threadItemId };

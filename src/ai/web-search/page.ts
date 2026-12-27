@@ -39,7 +39,7 @@ async function body(response: Response): Promise<Uint8Array<ArrayBuffer>> {
   return all;
 }
 
-export async function readPageDirect(url: string, depth: "basic" | "advanced", options: DirectPageOptions): Promise<{ text: string; contentType: string; status: number }> {
+export async function readPageDirect(url: string, depth: "basic" | "advanced", options: DirectPageOptions): Promise<{ finalUrl: string; text: string; contentType: string; status: number }> {
   const fetcher = options.fetcher ?? fetch;
   let current = publicUrl(url), response: Response | undefined;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
@@ -69,7 +69,7 @@ export async function readPageDirect(url: string, depth: "basic" | "advanced", o
   const trimmed = text.trim();
   if (trimmed.length < MIN_CHARACTERS) throw new Unreadable("too-short", response.status, contentType);
   if (trimmed.length < 4_000 && BLOCKED.test(trimmed)) throw new Unreadable("blocked", response.status, contentType);
-  return { text: trimmed.slice(0, KEEP_CHARACTERS[depth]), contentType, status: response.status };
+  return { finalUrl: current, text: trimmed.slice(0, KEEP_CHARACTERS[depth]), contentType, status: response.status };
 }
 
 export class DirectPageProvider implements SearchProvider {
@@ -80,7 +80,7 @@ export class DirectPageProvider implements SearchProvider {
   constructor(inner: SearchProvider, options: DirectPageOptions) {
     this.inner = inner; this.options = options;
     this.id = inner.id;
-    this.contentId = `direct-page:v1+${inner.contentId ?? inner.id}`;
+    this.contentId = `direct-page:v2+${inner.contentId ?? inner.id}`;
   }
   search(request: SearchRequest): Promise<SearchData> { return this.inner.search(request); }
   async fetchContent(input: ContentRequest): Promise<ContentData> {
@@ -88,7 +88,7 @@ export class DirectPageProvider implements SearchProvider {
     try {
       const page = await readPageDirect(r.url, r.depth ?? "basic", this.options);
       this.options.record?.({ url: r.url, outcome: "direct", status: page.status, contentType: page.contentType, characters: page.text.length, durationMs: Date.now() - started });
-      return { kind: "content", url: r.url, text: page.text, format: "markdown", completeness: "unverified" };
+      return { kind: "content", url: r.url, finalUrl: page.finalUrl, text: page.text, format: "markdown", completeness: "unverified" };
     } catch (error) {
       if (error instanceof WebSearchError && (error.code === "invalid_request" || error.code === "archive_only")) throw error;
       const reason = error instanceof Unreadable ? error.message : error instanceof Error && error.name === "TimeoutError" ? "timeout" : "transport";

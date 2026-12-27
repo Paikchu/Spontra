@@ -8,6 +8,7 @@ import type { AnalysisEnv } from "../../operations.ts";
 import { createAdminSession } from "./auth.ts";
 import { handleAdminGatewayRequest } from "./gateway.ts";
 import { handlePortfolioAdminRequest } from "./portfolio.ts";
+import { handleResearchAdminRequest } from "./research.ts";
 import { PROFILE_HOST } from "../../lib/site.ts";
 
 const origin = "https://admin.example.test";
@@ -28,8 +29,8 @@ function assertion(email?: string) {
 function fixture(t: TestContext) {
   const db = new DatabaseSync(":memory:");
   t.after(() => db.close());
-  for (const name of ["0079_portfolio_cache", "0091_portfolio_news"]) {
-    db.exec(readFileSync(new URL(`../../../migrations/${name}.sql`, import.meta.url), "utf8"));
+  for (const name of ["0079_portfolio_cache", "0089_research_agent_v2", "0091_portfolio_news", "0099_news_research"]) {
+    db.exec(readFileSync(new URL(`../../../migrations/${name}.sql`, import.meta.url), "utf8").split("-- Drop retired legacy")[0]);
   }
   const prepare = (sql: string, args: SQLInputValue[] = []) => ({
     bind: (...values: SQLInputValue[]) => prepare(sql, values),
@@ -150,4 +151,35 @@ test("the owner can enable, run and pause news, with missing snapshots reported 
   assert.deepEqual(await status(), checked);
   assert.equal((await status("PUT", { enabled: false })).enabled, false);
   assert.equal((await request("POST")).status, 409);
+});
+
+test("only verified owners can see or retry news created by portfolio monitoring in Research Admin", async t => {
+  const { env, certs } = fixture(t);
+  const lead = { ticker: "DEMO", title: "Factory update", url: "https://example.org/news", publishedAt: "2025-01-01T00:00:00Z" };
+  const refs = [{ kind: "text", label: "news", content: JSON.stringify(lead) }];
+  await env.DB!.prepare(`INSERT INTO research_runs
+    (run_id, skill_id, skill_version, trigger_mode, subject_key, ticker, objective, status, created_at, updated_at, reference_inputs_json)
+    VALUES ('event', 'news', 1, 'auto', 'news:DEMO:story', 'DEMO', '核对公告', 'failed', '2025-01-01', '2025-01-01', ?)`)
+    .bind(JSON.stringify(refs)).run();
+  const view = (email?: string) => (path: string, method = "GET") =>
+    handleAdminGatewayRequest(new Request(`${origin}/api/admin/research/runs${path}`, {
+      method, headers: { origin, "cf-access-jwt-assertion": assertion(email), "cf-access-authenticated-user-email": owner },
+    }), env, handleResearchAdminRequest, certs);
+  for (const read of [view(), view("other@example.test")]) {
+    assert.deepEqual(await (await read("?skill=news")).json(), { runs: [] });
+    assert.equal((await read("/event")).status, 404);
+    assert.equal((await read("/event/retry", "POST")).status, 404);
+  }
+  const read = view(owner.toUpperCase());
+  const listed = await (await read("?skill=news")).json() as { runs: { runId: string }[] };
+  assert.deepEqual(listed.runs.map(r => r.runId), ["event"]);
+  assert.equal((await read("/event")).status, 200);
+  assert.equal((await read("/event/start", "POST")).status, 409);
+  // No engine is bound in this fixture. Inspect the standalone retry before any model is called.
+  await read("/event/retry", "POST");
+  const manual = await env.DB!.prepare("SELECT parent_run_id FROM research_runs WHERE trigger_mode='admin'").first();
+  assert.ok(manual);
+  assert.equal(manual.parent_run_id, null);
+  delete env.PORTFOLIO_OWNER_EMAIL;
+  assert.equal((await read("/event")).status, 404);
 });

@@ -182,7 +182,10 @@ export async function syncResearchRunProjection(
   if (patch.executionStartedAt !== undefined) { sets.push("execution_started_at = ?"); binds.push(patch.executionStartedAt); }
   if (patch.completedAt !== undefined) { sets.push("completed_at = ?"); binds.push(patch.completedAt); }
   binds.push(runId);
-  await db.prepare(`UPDATE research_runs SET ${sets.join(", ")} WHERE run_id = ?`).bind(...binds).run();
+  // A delayed alarm must not reopen a news run that another Worker has already settled.
+  const active = patch.status === undefined ? "" :
+    " AND (skill_id <> 'news' OR status IN ('planning','running','writing'))";
+  await db.prepare(`UPDATE research_runs SET ${sets.join(", ")} WHERE run_id = ?${active}`).bind(...binds).run();
 }
 
 export async function appendResearchStep(
@@ -251,11 +254,14 @@ export async function listResearchRuns(
     skillId?: ResearchSkillId;
     ticker?: string;
     status?: ResearchRunStatus;
+    includeAutomaticNews?: boolean;
     limit?: number;
   } = {},
 ): Promise<ResearchRunRecord[]> {
   const clauses: string[] = [];
   const binds: unknown[] = [];
+  // Even a list of monitored symbols can reveal holdings. Filter before applying the page limit.
+  if (!filter.includeAutomaticNews) clauses.push("(skill_id <> 'news' OR trigger_mode <> 'auto')");
   if (filter.skillId) { clauses.push("skill_id = ?"); binds.push(filter.skillId); }
   if (filter.ticker) { clauses.push("ticker = ?"); binds.push(filter.ticker.trim().toUpperCase()); }
   if (filter.status) { clauses.push("status = ?"); binds.push(filter.status); }

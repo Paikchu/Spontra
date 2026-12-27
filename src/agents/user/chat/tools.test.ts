@@ -74,8 +74,12 @@ test("only supported destinations can create new report cards", async t => {
   const report = { ticker: "ALPHA", badge: "报告", title: "业务分析", summary: "收入来源" };
   const rejected = await chat.run("attach_report_card", { ...report, kind: "valuation" });
   assert.ok(rejected.error);
+  const news = await chat.run("attach_report_card", {
+    ...report, kind: "research_publication", publicationId: business, skillId: "news",
+  });
+  assert.ok(news.error);
   assert.equal(chat.cards.length, 0);
-  assert.deepEqual(chat.progress, ["running", "error"]);
+  assert.deepEqual(chat.progress, ["running", "error", "running", "error"]);
   const added = await chat.run("attach_report_card", {
     ...report, kind: "research_publication", publicationId: business, skillId: "business",
   });

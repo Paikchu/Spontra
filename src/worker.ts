@@ -127,6 +127,7 @@ async function checkPortfolioNews(env: AnalysisEnv) {
   const result = await runPortfolioNews(env);
   if (result) console.log(JSON.stringify({
     event: "portfolio-news", state: result.state, checked: result.checkedCount, total: result.totalCount,
+    scanned: result.scanned, started: result.started, delivered: result.delivered, failed: result.failed,
   }));
 }
 

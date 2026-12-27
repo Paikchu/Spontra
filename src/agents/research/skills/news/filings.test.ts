@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import test, { type TestContext } from "node:test";
-import type { MaterialFiling, MaterialSource } from "../../../foundation/filing-material/contract.ts";
-import { parseMaterialHtml } from "../../../foundation/filing-material/runtime.ts";
-import { materialSnapshotKey, materialStateKey } from "../../../foundation/filing-material/store.ts";
-import { secArchiveRoot } from "../../../foundation/sec-archive/sec-sources.ts";
-import { sha256 } from "../../../lib/sha256.ts";
-import type { AnalysisEnv } from "../../../operations.ts";
-import { newsFilings } from "./news-filings.ts";
+import type { MaterialFiling, MaterialSource } from "../../../../foundation/filing-material/contract.ts";
+import { parseMaterialHtml } from "../../../../foundation/filing-material/runtime.ts";
+import { materialSnapshotKey, materialStateKey } from "../../../../foundation/filing-material/store.ts";
+import { secArchiveRoot } from "../../../../foundation/sec-archive/sec-sources.ts";
+import { sha256 } from "../../../../lib/sha256.ts";
+import type { AnalysisEnv } from "../../../../operations.ts";
+import { newsFilings } from "./filings.ts";
 
 const now = Date.parse("2026-11-20T17:46:00Z");
 

@@ -2,17 +2,18 @@ import { requireDb } from "../../../core.ts";
 import { resolveSnapTradePersonalConfig } from "../../../foundation/brokerage/index.ts";
 import { getYahooNews, type YahooNewsItem } from "../../../foundation/financials/market/yahoo-news.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
+import type { NewsLead, getNewsRunResult } from "../../research/index.ts";
 import { portfolioNewsRecipient } from "../chat/events.ts";
-import type { PortfolioCachedPayload, PortfolioNewsStatus, PortfolioPosition } from "./contract.ts";
-import { collectCandidates, reviewNews, type NewsResearch } from "./news-review.ts";
-import { canDeliverNews } from "./news-assessment.ts";
-import { claimNewsRun, HOUR, readNewsStatus, setNewsEnabled } from "./news-store.ts";
-import { readPortfolioCache } from "./store.ts";
+import type { PortfolioNewsStatus } from "./contract.ts";
+import { readNewsCoverage } from "./news-coverage.ts";
+import { isNewsUpdate } from "./news-personalization.ts";
+import { collectCandidates, type Candidate } from "./news-review.ts";
+import { claimNewsRun, HOUR, newsJobs, readNewsStatus, setNewsEnabled, type NewsJob } from "./news-store.ts";
 import { portfolioOwnerKey } from "./service.ts";
 
 const SYMBOLS_PER_RUN = 24;
-const BATCH_SIZE = 32;
-const MAX_BATCHES = 3;
+const STARTS_PER_TICK = 6;
+const MAX_ATTEMPTS = 3;
 
 export async function portfolioNewsStatus(env: AnalysisEnv, now = Date.now()) {
   return readNewsStatus(requireDb(env), await portfolioOwnerKey(env), now);
@@ -22,55 +23,6 @@ export async function configurePortfolioNews(env: AnalysisEnv, enabled: boolean)
   if (enabled && !resolveSnapTradePersonalConfig(env)) throw new Error("请先配置 SnapTrade 持仓连接。");
   await setNewsEnabled(requireDb(env), await portfolioOwnerKey(env), enabled);
   return portfolioNewsStatus(env);
-}
-
-function symbols(positions: PortfolioPosition[]): string[] {
-  const tickers = new Set<string>();
-  for (const pos of positions) {
-    if (!Number.isFinite(pos.quantity) || !pos.quantity || !["equity", "etf", "option"].includes(pos.assetType)) continue;
-    const ticker = (pos.optionDetails?.underlyingTicker || pos.ticker).trim().toUpperCase();
-    if (ticker && ticker !== "UNKNOWN") tickers.add(ticker);
-  }
-  return [...tickers].sort();
-}
-
-async function newsCoverage(db: D1Database, owner: string, payload: PortfolioCachedPayload, now: number) {
-  const alerts: string[] = [];
-  const notes: string[] = [];
-  const excluded = new Set<string>();
-  const temporary = new Set<string>();
-  const disabled = payload.connections.filter(c => c.disabled && c.accountsCount > 0);
-  const ids = disabled.map(c => c.connectionId);
-  // A recovered or removed connection must never fall back to an earlier list.
-  await db.prepare(`DELETE FROM portfolio_news_symbols WHERE owner_key = ?
-      AND connection_id NOT IN (SELECT value FROM json_each(?))`).bind(owner, JSON.stringify(ids)).run();
-  for (const connection of disabled) {
-    const accounts = payload.accounts.filter(a => a.connectionId === connection.connectionId);
-    if (!connection.connectionId || !accounts.length || accounts.some(a => !a.accountId)) {
-      throw new Error("Disconnected brokerage cannot be isolated");
-    }
-    for (const account of accounts) excluded.add(account.accountId);
-    const row = await db.prepare(`SELECT observed_at, tickers_json FROM portfolio_news_symbols
-      WHERE owner_key = ? AND connection_id = ? AND observed_at > ? AND observed_at <= ?`)
-      .bind(owner, connection.connectionId, now - 24 * HOUR, now)
-      .first<{ observed_at: number; tickers_json: string }>();
-    const list: unknown = row ? JSON.parse(row.tickers_json) : null;
-    const broker = connection.brokerageName || "券商";
-    if (!row || !Array.isArray(list) || !list.length || !list.every(t => typeof t === "string" && /^[A-Z0-9.-]{1,16}$/.test(t))) {
-      alerts.push(`${broker} 授权已停用，已跳过该账户，请在 SnapTrade 重新连接。`);
-      continue;
-    }
-    for (const ticker of list) temporary.add(ticker);
-    const expires = new Date(row.observed_at + 24 * HOUR + 8 * HOUR).toISOString().slice(5, 16).replace("T", " ");
-    notes.push(`${broker} 授权已停用，临时跟踪已核对的 ${list.length} 个标的至北京时间 ${expires}。请在 SnapTrade 重新连接以跟随调仓。`);
-  }
-  if (payload.accounts.some(a => !excluded.has(a.accountId) && a.isStale)) alerts.push("券商报告的账户数据可能滞后。");
-  const positions = payload.snapshot!.positions.filter(p => !excluded.has(p.accountId));
-  if (disabled.length && positions.some(p => !payload.accounts.some(a => a.accountId === p.accountId))) {
-    throw new Error("Unknown brokerage account");
-  }
-  const tickers = [...new Set([...symbols(positions), ...temporary])].sort();
-  return { tickers, alerts, notes };
 }
 
 async function getFeeds(tickers: string[], fetcher: typeof fetch) {
@@ -90,113 +42,160 @@ type RunOptions = {
   now?: number;
   fetcher?: typeof fetch;
   resolveAgent?: Parameters<typeof portfolioNewsRecipient>[1];
-  research?: NewsResearch;
+  launch?: (lead: NewsLead) => Promise<string>;
+  result?: typeof getNewsRunResult;
 };
+
+async function startNews(env: AnalysisEnv, lead: NewsLead) {
+  const { launchResearchRun } = await import("../../research/index.ts");
+  const { run } = await launchResearchRun(env, { skillId: "news", triggerMode: "auto", ticker: lead.ticker, news: lead });
+  return run.runId;
+}
+
+type Coverage = NonNullable<Awaited<ReturnType<typeof readNewsCoverage>>>;
+
+async function dispatch(
+  env: AnalysisEnv, coverage: Coverage, now: number, options: RunOptions, lease: string | null, runId?: string,
+) {
+  const db = requireDb(env);
+  const jobs = newsJobs(db, coverage.owner, now, lease);
+  const work = await jobs.load(coverage.tickers, runId);
+  const counts = { started: 0, delivered: 0, failed: 0 };
+  let recipient: ReturnType<typeof portfolioNewsRecipient> | undefined;
+
+  async function retry(job: NewsJob, attempts: number) {
+    counts.failed++;
+    if (attempts >= MAX_ATTEMPTS) await jobs.complete(job, null, "failed");
+    else await jobs.update(job, null, now + attempts * 10 * 60_000, attempts);
+  }
+
+  for (const job of work) {
+    if (!await jobs.active()) break;
+    const { lead, alternatives } = JSON.parse(job.candidate_json) as Candidate;
+    if (Date.parse(lead.publishedAt) < now - 24 * HOUR) {
+      await jobs.complete(job, null, "skipped");
+      continue;
+    }
+    if (!coverage.tickers.includes(lead.ticker)) {
+      const next = alternatives.find(ticker => coverage.tickers.includes(ticker));
+      if (next) {
+        const replacement: Candidate = { lead: { ...lead, ticker: next }, alternatives: alternatives.filter(t => t !== next) };
+        if (!await jobs.update(job, null, 0, 0, JSON.stringify(replacement))) continue;
+        lead.ticker = next;
+      } else {
+        // Partial coverage is not a sale. Park these rows instead of taking every slot on each tick.
+        if (coverage.alerts.length) await jobs.update(job, job.research_run_id, now + HOUR / 2, job.attempts);
+        else await jobs.complete(job, null, "skipped");
+        continue;
+      }
+    }
+    if (!job.research_run_id) {
+      // Event callbacks only settle the associated run. Only the lease holder starts research.
+      if (runId || counts.started >= STARTS_PER_TICK) continue;
+      counts.started++;
+      let id: string;
+      try {
+        id = await (options.launch ? options.launch(lead) : startNews(env, lead));
+      } catch {
+        await retry(job, job.attempts + 1);
+        continue;
+      }
+      if (!await jobs.update(job, id, 0, job.attempts + 1)) continue;
+    }
+
+    const id = job.research_run_id!;
+    const read = options.result ?? (await import("../../research/index.ts")).getNewsRunResult;
+    const state = await read(db, id, { ticker: lead.ticker, sourceFingerprint: job.source_key }).catch(() => undefined);
+    if (state === undefined) {
+      counts.failed++;
+      await jobs.update(job, id, now + 10 * 60_000, job.attempts);
+      continue;
+    }
+    if (!state || state.status === "failed") {
+      await retry(job, job.attempts);
+      continue;
+    }
+    if (state.status === "cancelled") {
+      await jobs.complete(job, null, "skipped");
+      continue;
+    }
+    if (state.status !== "completed") continue;
+    const finding = state.result;
+    if (!finding || finding.ticker !== lead.ticker || finding.sourceUrl !== lead.url ||
+        finding.eventKey !== "portfolio-news:" + job.source_key) {
+      await retry(job, job.attempts);
+      continue;
+    }
+    if (!isNewsUpdate(finding)) {
+      await jobs.complete(job, finding, "skipped");
+      continue;
+    }
+
+    // The outbox event and the cron fallback can race. Reserve delivery, then rely on the
+    // recipient's eventKey transaction to handle a crash after the RPC and before the receipt.
+    if (!await jobs.update(job, id, now + 5 * 60_000, job.attempts)) continue;
+    recipient ??= portfolioNewsRecipient(env, options.resolveAgent).catch(() => null);
+    const send = await recipient;
+    const result = send ? await send(finding).catch(() => "failed" as const) : "failed";
+    if (result === "delivered") counts.delivered++;
+    if (result === "failed") counts.failed++;
+    await jobs.complete(job, finding, result === "failed" ? "retry" : result);
+  }
+  return counts;
+}
+
+// The shared research event carries only the run ID. Resolve private links in the user layer.
+export async function deliverNewsResearch(env: AnalysisEnv, runId: string, options: RunOptions = {}): Promise<void> {
+  if (!runId) return;
+  const now = options.now ?? Date.now();
+  const coverage = await readNewsCoverage(env, now);
+  if (coverage) await dispatch(env, coverage, now, options, null, runId);
+}
 
 export async function runPortfolioNews(env: AnalysisEnv, options: RunOptions = {}) {
   if (!env.DB || !env.PORTFOLIO_OWNER_EMAIL?.trim()) return;
   const now = options.now ?? Date.now();
-  const fetcher = options.fetcher ?? fetch;
+  const db = env.DB;
   const owner = await portfolioOwnerKey(env);
-  const run = await claimNewsRun(env.DB, owner, now, !!options.manual);
+  const run = await claimNewsRun(db, owner, now, !!options.manual);
   if (!run) return;
-
   let cursor = run.cursor;
-  let totalCount = 0;
-  let checkedCount = 0;
+  let totalCount = run.totalCount;
+  let checkedCount = run.checkedCount;
   let failure = "读取持仓失败，请检查券商同步状态。";
-  const finish = async (state: PortfolioNewsStatus["state"], message: string) => {
+  const finish = async (state: PortfolioNewsStatus["state"], message: string, counts = { started: 0, delivered: 0, failed: 0 }) => {
     const result = { state, message, checkedCount, totalCount };
     await run.finish(result, cursor);
-    return result;
+    return { ...result, ...counts, scanned: run.scan };
   };
   try {
-    const cache = await readPortfolioCache(env.DB);
-    if (!resolveSnapTradePersonalConfig(env) || !cache || cache.payload.ownerKey !== owner || cache.lastSyncError ||
-        !Number.isFinite(Date.parse(cache.syncedAt)) || now - Date.parse(cache.syncedAt) > HOUR ||
-        cache.payload.snapshot?.status !== "ready" || !cache.payload.accounts.length ||
-        cache.payload.partialFailures.some(f => ["accounts", "positions", "connections"].includes(f.scope))) {
+    const coverage = await readNewsCoverage(env, now, run.scan);
+    if (!coverage) {
+      checkedCount = totalCount = 0;
       return finish("error", "持仓未同步、同步不完整或已过期。请刷新持仓，稍后会自动重试。");
     }
-    const { tickers, alerts: warnings, notes } = await newsCoverage(env.DB, owner, cache.payload, now);
-    totalCount = tickers.length;
-    if (!tickers.length) return warnings.length ? finish("error", warnings.join("") + "暂时无法确认是否空仓。")
-      : finish("ok", "当前没有需要监控的股票、ETF 或股票期权。");
-    if (cursor >= totalCount || totalCount <= SYMBOLS_PER_RUN) cursor = 0;
-    const selected = tickers.slice(cursor, cursor + SYMBOLS_PER_RUN);
-    const feeds = await getFeeds(selected, fetcher);
-    checkedCount = feeds.size;
-    if (checkedCount < selected.length) warnings.push(`${selected.length - checkedCount} 个标的的新闻源暂时不可用。`);
-    cursor = cursor + selected.length < totalCount ? cursor + selected.length : 0;
-    if (selected.length < totalCount) warnings.push("标的较多，按批次轮流检查。");
-
-    failure = "新闻记录读取失败，稍后重试。";
-    const { seen, recent, pending } = await run.history();
-    const candidates = await collectCandidates(feeds, seen, now);
-    let added = 0;
-    let quiet = 0;
-    let deferred = 0;
-    let reviewFailed = false;
-    for (let offset = 0; offset < candidates.length; offset += BATCH_SIZE) {
-      if (offset >= BATCH_SIZE * MAX_BATCHES) {
-        warnings.push("新增新闻较多，剩余内容将在后续检查中处理。");
-        break;
-      }
-      if (!await run.active()) return;
-      const batch = candidates.slice(offset, offset + BATCH_SIZE);
-      let reviewed;
-      try {
-        const result = await reviewNews(env, run.runId, batch, recent, fetcher, now, run.active, options.research);
-        reviewed = result.reviewed;
-        deferred += result.deferred;
-        if (result.failures) {
-          reviewFailed = true;
-          warnings.push(`${result.failures} 条线索未完成原文核查，将重试。`);
-        }
-      } catch (error) {
-        reviewFailed = true;
-        console.warn(JSON.stringify({ event: "portfolio-news-batch-failed", runId: run.runId, offset, reason: error instanceof Error ? error.name : "unknown" }));
-        warnings.push("一批新闻未能完成筛选，已保留供下次重试。");
-        continue;
-      }
-      failure = "新闻保存失败，稍后重试。";
-      if (reviewed.length && !await run.save(reviewed)) return;
-      for (const { alert } of reviewed) {
-        if (!alert) continue;
-        if (!canDeliverNews(alert, now)) {
-          quiet++;
-          continue;
-        }
-        added++;
-        pending.push(alert);
-        recent.unshift(alert);
-      }
+    const { tickers, alerts: warnings, notes } = coverage;
+    let summary = "";
+    if (run.scan) {
+      totalCount = tickers.length;
+      if (cursor >= totalCount || totalCount <= SYMBOLS_PER_RUN) cursor = 0;
+      const selected = tickers.slice(cursor, cursor + SYMBOLS_PER_RUN);
+      const feeds = await getFeeds(selected, options.fetcher ?? fetch);
+      checkedCount = feeds.size;
+      if (checkedCount < selected.length) warnings.push(`${selected.length - checkedCount} 个标的的新闻源暂时不可用。`);
+      cursor = cursor + selected.length < totalCount ? cursor + selected.length : 0;
+      if (selected.length < totalCount) warnings.push("标的较多，按批次轮流检查。");
+      failure = "保存新闻线索失败，稍后重试。";
+      const candidates = await collectCandidates(db, feeds, await run.seen(), now);
+      await run.enqueue(candidates);
+      if (!totalCount) summary = warnings.length ? "暂时无法确认是否空仓。" : "当前没有需要监控的股票、ETF 或股票期权。";
+      else if (checkedCount) summary = candidates.length ? `本轮新增 ${candidates.length} 条新闻线索。` : "本轮没有新增新闻。";
     }
-
-    if (deferred) warnings.push(`${deferred} 条线索尚待核查，下次将重新筛选仍在新闻源中的内容。`);
-    failure = "简报暂未送达，稍后重试。";
-    const outstanding = pending.filter(item => tickers.includes(item.ticker) && canDeliverNews(item, now));
-    if (outstanding.length) {
-      const send = await portfolioNewsRecipient(env, options.resolveAgent);
-      if (!send) {
-        warnings.push("请用持仓账户打开一次个人助手，以便接收简报。");
-      } else {
-        let failed = false;
-        for (const item of outstanding) {
-          if (!await run.active()) return;
-          if (!await send(item).catch(() => false)) {
-            failed = true;
-            continue;
-          }
-          await run.markDelivered(item);
-        }
-        if (failed) warnings.push(failure);
-      }
-    }
-    const state = !checkedCount || (reviewFailed && !added && !quiet) ? "error" : warnings.length ? "partial" : "ok";
-    const summary = (added ? `核实 ${added} 条重要变化。` : state === "ok" ? "本次未核实到新的重要变化。" : "")
-      + (quiet ? `${quiet} 条线索证据不足或没有实质变化，仅保留核查记录。` : "");
-    return finish(state, summary + warnings.join("") + notes.join(""));
+    failure = "新闻调研任务暂不可用，已保留进度，稍后重试。";
+    const result = await dispatch(env, coverage, now, options, run.runId);
+    if (result.failed) warnings.push(`${result.failed} 条任务处理异常。`);
+    const state = !checkedCount && warnings.length ? "error" : warnings.length ? "partial" : "ok";
+    return finish(state, summary + warnings.join("") + notes.join(""), result);
   } catch {
     return finish("error", failure);
   }

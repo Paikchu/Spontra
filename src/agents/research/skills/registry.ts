@@ -5,12 +5,14 @@ import { businessSkill } from "./business/index.ts";
 import { earningsSkill } from "./earnings/index.ts";
 import { valuationSkill } from "./valuation/index.ts";
 import { expectationsSkill } from "./expectations/index.ts";
+import { newsSkill } from "./news/index.ts";
 
 export const RESEARCH_SKILLS: Record<ResearchSkillId, ResearchSkillDefinition> = {
   business: businessSkill,
   earnings: earningsSkill,
   expectations: expectationsSkill,
   valuation: valuationSkill,
+  news: newsSkill,
 };
 
 export function getResearchSkill(skillId: ResearchSkillId): ResearchSkillDefinition {

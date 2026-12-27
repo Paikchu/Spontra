@@ -9,7 +9,7 @@ export const EVENT_TYPES = [
   "map.derived", "extract.published", "filings.indexed", "fundamentals.updated",
   "task.version_changed",
   "transcript.stored", "events.published",
-  "research.published", "valuation.review_requested",
+  "research.published", "news.researched", "valuation.review_requested",
   "presentation.unresolved",
   "feature.settings",
 ] as const;
@@ -25,6 +25,7 @@ export const TASK_NAMES = [
 export type TaskName = typeof TASK_NAMES[number];
 
 export type EventDetail = {
+  runId?: string;
   mode?: "accession-only";
   requestId?: string;
   form?: string;
@@ -131,7 +132,7 @@ export const SOURCES: Record<string, readonly EventType[]> = {
   "admin": ["company.added", "collection.requested", "maintenance.requested", "presentation.unresolved", "feature.settings"],
   "invocation": ["task.version_changed"],
   "filing-material-store": ["filing.material.requested"],
-  "research-agent": ["research.published"],
+  "research-agent": ["research.published", "news.researched"],
   "valuation-calendar": ["valuation.review_requested"],
 };
 

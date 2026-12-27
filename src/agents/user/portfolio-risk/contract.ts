@@ -1,28 +1,7 @@
 export type PortfolioAssetType = "equity" | "etf" | "option" | "cash" | "crypto" | "bond" | "other";
 
-export type PortfolioNewsEvidence = {
-  kind: "filing" | "company" | "regulator";
-  title: string;
-  url: string;
-  publishedAt: string;
-  quote: string;
-};
-
-export type PortfolioNewsItem = {
-  eventKey: string;
-  ticker: string;
-  title: string;
-  summary: string;
-  impact: string;
-  publishedAt: string;
-  sourceUrl: string;
-  severity: "watch" | "high";
-  research: {
-    verdict: "confirmed" | "clarified" | "unverified" | "unchanged";
-    watchFor: string;
-    sources: PortfolioNewsEvidence[];
-  };
-};
+export type PortfolioNewsEvidence = import("../../research/news-contract.ts").NewsEvidence;
+export type PortfolioNewsItem = import("../../research/news-contract.ts").NewsFinding;
 
 export type PortfolioNewsStatus = {
   enabled: boolean;

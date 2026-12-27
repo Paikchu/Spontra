@@ -12,6 +12,7 @@ export type WorkspaceWebPolicy = {
   operationId: string;
   ticker?: string;
   asOf?: string;
+  cache?: { scope: string; maxAgeMs: number };
   allowedDomains?: readonly string[];
   maxSearches: number;
   maxWebReads: number;
@@ -28,6 +29,9 @@ export type WorkspaceWebHit = {
 export type WorkspaceWebFetchedPage = {
   id: string;
   url: string;
+  /** Absent for legacy snapshots and readers with no verifiable destination. */
+  finalUrl?: string;
+  requestedUrl?: string;
   title: string;
   publishedAt: string | null;
   text: string;

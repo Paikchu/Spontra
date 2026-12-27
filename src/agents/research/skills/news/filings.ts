@@ -1,11 +1,11 @@
 import { z } from "zod";
-import type { MaterialIndexedBlock, MaterialState } from "../../../foundation/filing-material/contract.ts";
-import { materialStateKey, readMaterialSnapshot } from "../../../foundation/filing-material/store.ts";
-import { normalizeTicker } from "../../../foundation/financials/runtime/policy.ts";
-import { secArchiveRoot } from "../../../foundation/sec-archive/sec-sources.ts";
-import { D1SecRepository } from "../../../foundation/sec-filings/sec/d1.ts";
-import { sha256 } from "../../../lib/sha256.ts";
-import type { AnalysisEnv } from "../../../operations.ts";
+import type { MaterialIndexedBlock, MaterialState } from "../../../../foundation/filing-material/contract.ts";
+import { materialStateKey, readMaterialSnapshot } from "../../../../foundation/filing-material/store.ts";
+import { normalizeTicker } from "../../../../foundation/financials/runtime/policy.ts";
+import { secArchiveRoot } from "../../../../foundation/sec-archive/sec-sources.ts";
+import { D1SecRepository } from "../../../../foundation/sec-filings/sec/d1.ts";
+import { sha256 } from "../../../../lib/sha256.ts";
+import type { AnalysisEnv } from "../../../../operations.ts";
 
 type Citation = { kind: "filing"; title: string; url: string; publishedAt: string; text: string };
 const MAX_CHARS = 3500;
@@ -45,7 +45,7 @@ async function passages(blocks: MaterialIndexedBlock[], patterns: RegExp[]) {
   return { score, text };
 }
 
-export async function newsFilings(env: AnalysisEnv, ticker: string, terms: string[], now: number): Promise<Citation[]> {
+export async function newsFilings(env: AnalysisEnv, ticker: string, terms: string[], now: number, limit = 6): Promise<Citation[]> {
   const symbol = normalizeTicker(ticker);
   const patterns = searchTerms(terms);
   if (!env.DB || !env.SEC_FILINGS || !symbol || !patterns.length || !Number.isFinite(now)) return [];
@@ -60,7 +60,7 @@ export async function newsFilings(env: AnalysisEnv, ticker: string, terms: strin
   }).sort((a, b) => Date.parse(b.acceptedAt!) - Date.parse(a.acceptedAt!));
   // Reserve room for the latest periodic report even after a burst of current reports.
   const periodic = recent.find(f => !/^[68]-K/.test(f.form));
-  const targets = [...new Set([...(periodic ? [periodic] : []), ...recent])].slice(0, 6);
+  const targets = [...new Set([...(periodic ? [periodic] : []), ...recent])].slice(0, Math.min(6, limit));
   const states = await repo.getCaches<MaterialState>(targets.map(f => materialStateKey(symbol, f.accessionNumber)));
   const matches: { score: number; citation: Citation }[] = [];
   const archive = {

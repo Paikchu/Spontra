@@ -87,12 +87,18 @@ assert.equal(read(system).trim(), SYSTEM_PROMPT_MD, "Run npm run prepare:assets 
 
 const secMethods = [];
 const businessMethods = [];
+const announcement = {
+  ticker: "TEST", title: "Product release", summary: "", url: "https://example.org/announcement", publishedAt: "2026-01-01T00:00:00Z",
+};
 for (const skill of Object.values(RESEARCH_SKILLS)) {
   const prepared = await skill.prepareWorkspace({} as AnalysisEnv, {
-    runId: "architecture", ticker: "TEST", objective: "", referenceInputs: [],
+    runId: "architecture", ticker: "TEST", objective: "",
+    referenceInputs: skill.id === "news" ? [{ kind: "text", label: "news", content: JSON.stringify(announcement) }] : [],
     // Exercise the actual skill registration without contacting a live price feed.
     journal: {
-      get: key => key === "valuation" ? JSON.stringify({
+      get: key => key === "news-context" ? JSON.stringify({
+        lead: announcement, asOf: announcement.publishedAt, issuers: [], index: [], passages: [], prior: [],
+      }) : key === "valuation" ? JSON.stringify({
         basis: {ticker:"TEST", asOf:"2026-01-01T00:00:00Z", business:{drivers:{ticker:"TEST",drivers:[]}}},
         documents:[],filings:[],previous:null,
       }) : key === "snapshot" ? JSON.stringify({

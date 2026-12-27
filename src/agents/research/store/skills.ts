@@ -1,12 +1,13 @@
 import { activeProvider, resolveProviders } from "../../../ai/providers/index.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import {
+  NEWS_SKILL_LIMITS,
   RESEARCH_SKILL_IDS,
   type ResearchSkillConfig,
   type ResearchSkillId,
   type ResearchSkillPatch,
 } from "../contract.ts";
-import { BUSINESS_SKILL_MD, EARNINGS_SKILL_MD, EXPECTATIONS_SKILL_MD, VALUATION_SKILL_MD } from "../prompts-source.ts";
+import { BUSINESS_SKILL_MD, EARNINGS_SKILL_MD, EXPECTATIONS_SKILL_MD, NEWS_SKILL_MD, VALUATION_SKILL_MD } from "../prompts-source.ts";
 
 export const DEFAULT_BUSINESS_OBJECTIVE =
   "给初次了解 {{companyName}}（{{ticker}}）的投资者讲清各主要产品如何解决客户问题、如何运作和赚钱、谁供货与谁付费。用产品资料、客户和对手证据交叉检验护城河与替代风险，结合年报和电话会判断重点投入是否值得、外部变化的利弊，以及哪些可跟踪的业务信号会改变估值假设。";
@@ -33,6 +34,18 @@ export type SkillDefaults = {
 };
 
 export const SKILL_DEFAULTS: Record<ResearchSkillId, SkillDefaults> = {
+  news: {
+    skillId: "news",
+    displayName: "新闻调研",
+    reasoningEffort: "off",
+    webSearchEnabled: true,
+    maxWallMs: 90_000,
+    maxTokens: 48_000,
+    maxSearches: 3,
+    maxFollowupRounds: 0,
+    defaultObjective: "核查 {{companyName}}（{{ticker}}）这条新闻，优先回查公司原始披露，简明说明有何新变化、潜在影响及仍需确认的事项。证据足够时立即结束。",
+    instructionsMd: NEWS_SKILL_MD,
+  },
   valuation: {
     skillId: "valuation",
     displayName: "公司估值",
@@ -102,22 +115,43 @@ type SkillRow = {
   created_at: string;
 };
 
-function defaultModelAndProvider(env: AnalysisEnv): { providerId: string | null; modelId: string } {
+function defaultModelAndProvider(env: AnalysisEnv, skillId: ResearchSkillId): { providerId: string | null; modelId: string } {
+  const modelKey = skillId === "news" ? "defaultAnalysisModel" : "defaultReasoningModel";
   try {
     const active = activeProvider(env);
-    return { providerId: active.id, modelId: active.defaultReasoningModel };
+    return { providerId: active.id, modelId: active[modelKey] };
   } catch {
     const providers = resolveProviders(env).providers;
     const first = providers.find((p) => p.hasKey) ?? providers[0];
     return {
       providerId: first?.id ?? null,
-      modelId: first?.defaultReasoningModel ?? "deepseek-flash",
+      modelId: first?.[modelKey] ?? "deepseek-flash",
     };
   }
 }
 
-function rowToConfig(row: SkillRow): ResearchSkillConfig {
+function limitSkill(config: ResearchSkillConfig): ResearchSkillConfig {
+  if (config.skillId !== "news") {
+    return {
+      ...config,
+      maxWallMs: clampInt(config.maxWallMs, 60_000, 60 * 60_000),
+      maxTokens: clampInt(config.maxTokens, 50_000, 16_000_000),
+      maxSearches: clampInt(config.maxSearches, 0, 100),
+      maxFollowupRounds: clampInt(config.maxFollowupRounds, 0, 6),
+    };
+  }
   return {
+    ...config,
+    reasoningEffort: config.reasoningEffort === "low" ? "low" : "off",
+    maxWallMs: clampInt(config.maxWallMs, 15_000, NEWS_SKILL_LIMITS.maxWallMs),
+    maxTokens: clampInt(config.maxTokens, 8_000, NEWS_SKILL_LIMITS.maxTokens),
+    maxSearches: clampInt(config.maxSearches, 0, NEWS_SKILL_LIMITS.maxSearches),
+    maxFollowupRounds: 0,
+  };
+}
+
+function rowToConfig(row: SkillRow): ResearchSkillConfig {
+  const config: ResearchSkillConfig = {
     skillId: row.skill_id,
     version: row.version,
     isActive: row.is_active === 1,
@@ -136,11 +170,12 @@ function rowToConfig(row: SkillRow): ResearchSkillConfig {
     createdAt: row.created_at,
     isDefault: false,
   };
+  return config.skillId === "news" ? limitSkill(config) : config;
 }
 
 export function buildDefaultSkillConfig(env: AnalysisEnv, skillId: ResearchSkillId): ResearchSkillConfig {
   const def = SKILL_DEFAULTS[skillId];
-  const { providerId, modelId } = defaultModelAndProvider(env);
+  const { providerId, modelId } = defaultModelAndProvider(env, skillId);
   return {
     skillId: def.skillId,
     version: skillId === "business" ? BUSINESS_DEFAULT_VERSION : 1,
@@ -189,10 +224,11 @@ export async function getResearchSkillVersion(
   // Migration 0096 archived implicit v1/v2 prompts for runs that selected
   // them before deployment. Their provider and model were resolved at launch.
   if (row?.skill_id === "business" && row.updated_by === `system:default-v${row.version}` && !row.model_id) {
-    return { ...rowToConfig(row), ...defaultModelAndProvider(env), isDefault: true };
+    return { ...rowToConfig(row), ...defaultModelAndProvider(env, skillId), isDefault: true };
   }
   if (row) return rowToConfig(row);
-  if ((skillId === "business" && version === BUSINESS_DEFAULT_VERSION) || (skillId === "valuation" && version === 1)) {
+  if ((skillId === "business" && version === BUSINESS_DEFAULT_VERSION)
+    || ((skillId === "valuation" || skillId === "news") && version === 1)) {
     return buildDefaultSkillConfig(env, skillId);
   }
   return getActiveResearchSkill(db, env, skillId);
@@ -219,12 +255,12 @@ export async function saveResearchSkill(
     .prepare("SELECT COALESCE(MAX(version), 0) AS max_ver FROM research_skills WHERE skill_id = ?")
     .bind(skillId)
     .first<{ max_ver: number }>();
-  // Reserve the in-memory business default so an admin save cannot shadow a run
-  // that was just launched with that version but has not yet loaded its skill.
-  const nextVersion = Math.max(Number(maxRow?.max_ver ?? 0), skillId === "business" ? BUSINESS_DEFAULT_VERSION : skillId === "valuation" ? 1 : 0) + 1;
+  // A save must not shadow an implicit version selected by a run still starting.
+  const reserved = skillId === "business" ? BUSINESS_DEFAULT_VERSION : skillId === "valuation" || skillId === "news" ? 1 : 0;
+  const nextVersion = Math.max(Number(maxRow?.max_ver ?? 0), reserved) + 1;
   const defaults = buildDefaultSkillConfig(env, skillId);
 
-  const next: ResearchSkillConfig = patch.resetToDefault
+  const next = limitSkill(patch.resetToDefault
     ? { ...defaults, version: nextVersion, updatedBy, createdAt: now, isDefault: false }
     : {
         skillId,
@@ -235,16 +271,16 @@ export async function saveResearchSkill(
         modelId: patch.modelId?.trim() || current.modelId,
         reasoningEffort: patch.reasoningEffort?.trim() || current.reasoningEffort,
         webSearchEnabled: patch.webSearchEnabled ?? current.webSearchEnabled,
-        maxWallMs: clampInt(patch.maxWallMs ?? current.maxWallMs, 60_000, 60 * 60_000),
-        maxTokens: clampInt(patch.maxTokens ?? current.maxTokens, 50_000, 16_000_000),
-        maxSearches: clampInt(patch.maxSearches ?? current.maxSearches, 0, 100),
-        maxFollowupRounds: clampInt(patch.maxFollowupRounds ?? current.maxFollowupRounds, 0, 6),
+        maxWallMs: patch.maxWallMs ?? current.maxWallMs,
+        maxTokens: patch.maxTokens ?? current.maxTokens,
+        maxSearches: patch.maxSearches ?? current.maxSearches,
+        maxFollowupRounds: patch.maxFollowupRounds ?? current.maxFollowupRounds,
         defaultObjective: patch.defaultObjective?.trim() || current.defaultObjective,
         instructionsMd: patch.instructionsMd?.trim() || current.instructionsMd,
         updatedBy,
         createdAt: now,
         isDefault: false,
-      };
+      });
 
   await db.batch([
     db.prepare("UPDATE research_skills SET is_active = 0 WHERE skill_id = ? AND is_active = 1").bind(skillId),

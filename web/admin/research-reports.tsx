@@ -107,7 +107,7 @@ export function ResearchReportsAdmin({
           }}
         >
           <option value="">全部类型</option>
-          <ResearchSkillOptions />
+          <ResearchSkillOptions reportsOnly />
         </select>
         <Input
           className="min-w-0 flex-1 sm:w-44 sm:flex-none"

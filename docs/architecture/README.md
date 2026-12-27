@@ -25,10 +25,11 @@
 
 [![从计划到发布，按技能查看可用的工具和资料](research-agent.excalidraw.svg)](research-agent.excalidraw.svg)
 
-[每个实例](../../src/agents/research/binding.ts) 名为 `RESEARCH:{runId}`。启动时记录技能版本，准备资料，生成计划。生成计划失败时使用[预设问题](../../src/agents/research/planner.ts)。管理员可以先编辑并确认计划，等待确认的时间不计入执行预算。
+[每个实例](../../src/agents/research/binding.ts) 名为 `RESEARCH:{runId}`。启动时记录技能版本，准备资料。长报告任务还会生成计划。生成计划失败时使用[预设问题](../../src/agents/research/planner.ts)。管理员可以先编辑并确认计划，等待确认的时间不计入执行预算。
 
 | 技能 | 自动检查时机 | 工作区资料 | 可调用的 `codemode:sec` 方法 |
 | --- | --- | --- | --- |
+| [新闻调研 news](../../src/agents/research/skills/news/SKILL.md) | 持仓订阅源发现新报道，或后台单独手动调研。手动调研不推送 | 单条报道、公司网站、最近申报索引和原文片段。自动调研还可对照近期公开事件摘要 | `readFiling` 按需查申报原文 |
 | [公司业务 business](../../src/agents/research/skills/business/index.ts) | 财务数据发布、年报材料就绪或 `tree` 设置变化。需要已有可用财务报表 | 公司信息、财务 CSV、申报索引、近一年内最多两篇电话会与补充资料 | `readFiling` 按申报编号查询正文和附件，按关键词定位片段 |
 | [公司估值 valuation](../company-valuation.md) | 管理员手动发布首版。自动复核需开启公司设置，可由业务与财报更新、重大披露或复核到期触发 | 四季财务、资本结构、冻结业务假设、财报分析、申报索引。不挂载行情及上版估值 | `readFiling` 核对生成假设所用的数量原文 |
 | [市场预期 expectations](../../src/agents/research/skills/expectations/index.ts) | 管理员手动按股票发起，无自动推送 | 行情、财务和资本结构线索、申报索引、上期研究信息 | `readFiling` 按申报编号查询 |
@@ -52,13 +53,15 @@
 | `codemode:sec` | 见上表中的两套方法 | 仅转发到当前技能提供的方法。缺少授权的方法会拒绝执行，缺材料则按各方法返回状态 |
 | `codemode:business` | [`collectEvidence`](../../src/agents/research/skills/business/evidence.ts) | 仅公司业务研究可用。从已读网页、申报、电话会或补充材料定位引文。关闭联网后仍可核对本地材料 |
 
-[默认配置](../../src/agents/research/store/skills.ts) 允许业务研究执行 20 分钟、800 万 Token、20 次搜索，财报研究执行 25 分钟、1,000 万 Token、12 次搜索。市场预期研究默认执行 20 分钟、800 万 Token、16 次搜索。公司估值默认 20 分钟、200 万 Token、关闭联网。四者默认都允许补查 2 轮。实际任务采用 D1 中的技能版本和模型选择，可由后台调整。这些数值不代表线上实时设置或费用上限。
+[默认配置](../../src/agents/research/store/skills.ts) 允许业务研究执行 20 分钟、800 万 Token、20 次搜索，财报研究执行 25 分钟、1,000 万 Token、12 次搜索。市场预期研究默认执行 20 分钟、800 万 Token、16 次搜索。公司估值默认 20 分钟、200 万 Token、关闭联网。四者默认都允许补查 2 轮。新闻默认关闭深度推理，执行 90 秒、48,000 Token、3 次搜索和 3 次网页读取，最多 4 轮模型回复，单轮最多输出 2,400 Token，无额外计划或审稿轮次。实际任务采用 D1 中的技能版本和模型选择，可由后台调整。这些数值不代表线上实时设置或费用上限。
 
 [用量控制](../../src/ai/pi/request-budget.ts) 在模型 HTTP 请求发出前预留额度。执行预算包含缓存读取、缓存写入、普通输入和输出，未取得用量时保留预留额。运行列表里的 `tokensUsed` 不计缓存读取，不能直接用它判断还剩多少预算。
 
 ### 报告何时可见
 
-公司估值只读取 `/workspace/out/valuation.json`，正文由程序生成。其他技能的[执行器](../../src/agents/research/agent.ts)首先取 `/workspace/out/report.md`。文件为空或读取失败时尝试最后一条模型回复。两种来源都经过[同一校验](../../src/agents/research/reports/validate.ts)，包括最少 300 个字符、一级标题、代码围栏和危险标签或链接检查。这一步检查文档结构，不核实财务事实。
+[新闻调研](../../src/agents/research/skills/news/index.ts) 使用 `news:{ticker}:{urlHash}` 标识事件，手动任务另加 `manual:` 前缀。技能从模型最后一条回复取结构化结论，引用只绑定已读来源。[保存结果](../../src/agents/research/store/news.ts)时，在一次 D1 事务中写入 `research_news_results`、结束任务并为自动调研登记 `news.researched` 事件。事件只携带代码和研究任务 ID。个人数据留在用户侧，新闻不进入公开研报。
+
+公司估值只读取 `/workspace/out/valuation.json`，正文由程序生成。其余报告技能的[执行器](../../src/agents/research/agent.ts)首先取 `/workspace/out/report.md`。文件为空或读取失败时尝试最后一条模型回复。两种来源都经过[同一校验](../../src/agents/research/reports/validate.ts)，包括最少 300 个字符、一级标题、代码围栏和危险标签或链接检查。这一步检查文档结构，不核实财务事实。
 
 公司业务报告还要通过[行内引文核对](../../src/agents/research/skills/business/citations.ts)和[独立反方审查](../../src/agents/research/skills/business/review.ts)。`collectEvidence` 只能证明找到了原句。ResearchAgent 会另发审查请求，核对上下文是否支持文中的判断。自定义指令也要经过这两项检查。只有[内置业务模板](../business-research.md)要求六个章节，并从最终稿提取 `valuation-drivers.json`。
 
@@ -89,7 +92,7 @@
 | `web_search` | 检索公开财经信息 | DeepSeek Search，需要服务密钥，查询排除 SEC 域名 |
 | `web_fetch` | 获取公开网页正文节选 | DeepSeek Fetch，需要服务密钥。网页内容按不可信资料处理 |
 
-[主动简报](../../src/agents/user/chat/events.ts) 有三种来源。报告发布按自选或授权持仓筛选。宏观同步检查个人规则，有显著信号时还可以展示影响卡片。持仓预热成功后检查风控红线，触发新风险时可通过 `user-briefing` 生成解读。券商断连只在侧边栏的持仓旁标记，不生成主动消息或简报。并非每个事件都调用模型。分发会限制订阅者数量，个人实例还会去重并限制提醒频率。
+[主动简报](../../src/agents/user/chat/events.ts) 有四种来源。[持仓新闻](../portfolio-snaptrade.md#持仓新闻)按最新可用持仓和本人订阅匹配，UserAgent 结合持有理由、仓位和风险上限编排简报，写入私有会话后向已开启新闻提醒的设备发送通用锁屏通知。报告发布按自选或授权持仓筛选。宏观同步检查个人规则，有显著信号时还可以展示影响卡片。持仓预热成功后检查风控红线，触发新风险时可通过 `user-briefing` 生成解读。券商断连只在侧边栏的持仓旁标记，不生成主动消息或简报。并非每个事件都调用模型。分发会限制订阅者数量，个人实例还会去重并限制提醒频率。
 
 ### 私有深度研究
 

@@ -8,7 +8,7 @@ export function researchToolGuide(skill: ToolSettings, webConfigured: boolean): 
   const limits = researchWebLimits(skill);
   return [
     "## 本次任务的工具清单",
-    `codemode:research 支持 ${tools.research.join("、")}。`,
+    tools.research.length && `codemode:research 支持 ${tools.research.join("、")}。`,
     tools.sec.length &&
       `从 codemode:sec 导入 ${tools.sec.map((name) => SEC_SIGNATURES[name]).join("、")}，尽量按关键词定位原文。`,
     tools.web.length

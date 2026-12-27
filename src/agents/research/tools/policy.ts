@@ -1,5 +1,5 @@
 import type { WorkspaceModuleFunctions } from "@cloudflare/computer";
-import type { ResearchSkillConfig } from "../contract.ts";
+import { NEWS_SKILL_LIMITS, type ResearchSkillConfig } from "../contract.ts";
 import type { BusinessToolName } from "../skills/business/evidence.ts";
 
 export const PLAN_TOOLS = ["getPlan", "updatePlan", "startFollowupRound", "recordSource", "reportProgress"] as const;
@@ -39,5 +39,9 @@ export function permittedMethods(
 
 export function researchWebLimits(skill: ToolSettings) {
   const maxSearches = skill.webSearchEnabled ? skill.maxSearches : 0;
+  if (skill.skillId === "news") {
+    const limit = Math.min(maxSearches, NEWS_SKILL_LIMITS.maxSearches);
+    return { maxSearches: limit, maxWebReads: limit };
+  }
   return { maxSearches, maxWebReads: maxSearches > 0 ? Math.max(maxSearches, 12) : 0 };
 }

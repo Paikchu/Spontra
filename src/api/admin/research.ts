@@ -7,17 +7,20 @@ import {
   listPublishedResearch,
   listResearchRuns,
   listResearchSkills,
+  parseNewsLead,
+  readNewsResult,
   readPublishedResearch,
   presentValuation,
   saveResearchSkill,
   type ResearchReferenceInput,
+  type ResearchRunRecord,
   type ResearchRunStatus,
   type ResearchSkillPatch,
 } from "../../agents/research/index.ts";
 import { aiToolEnvironment } from "../../ai/config.ts";
 import { normalizeTicker } from "../../foundation/financials/runtime/policy.ts";
 import type { AnalysisEnv } from "../../operations.ts";
-import { authenticateAdmin } from "./auth.ts";
+import { authenticateAdmin, isPortfolioOwnerRequest } from "./auth.ts";
 import { json } from "./http.ts";
 
 const VALID_RUN_STATUSES = new Set<ResearchRunStatus>([
@@ -29,6 +32,8 @@ const VALID_RUN_STATUSES = new Set<ResearchRunStatus>([
   "failed",
   "cancelled",
 ]);
+
+const isAutomaticNews = (run: ResearchRunRecord) => run.skillId === "news" && run.triggerMode === "auto";
 
 function sanitizeReferences(raw: unknown): ResearchReferenceInput[] {
   if (!Array.isArray(raw)) return [];
@@ -63,6 +68,8 @@ export async function handleResearchAdminRequest(request: Request, env: Analysis
   if (!env.DB) return json({ error: "数据服务尚未连接。" }, 503);
   const db = env.DB;
   const aiEnv = await aiToolEnvironment(env);
+  const includeAutomaticNews = isPortfolioOwnerRequest(request);
+  const canAccess = (run: ResearchRunRecord) => includeAutomaticNews || !isAutomaticNews(run);
   const url = new URL(request.url);
   // The gateway encodes the colon in ticker-scoped subject keys as a path segment.
   const path = url.pathname.replace(/%3A/gi, ":").replace(/\/$/, "");
@@ -102,13 +109,14 @@ export async function handleResearchAdminRequest(request: Request, env: Analysis
       if (tickerRaw && !ticker) return json({ error: "请提供有效的公司代码。" }, 400);
       const limit = Number(url.searchParams.get("limit")) || 50;
       if (path === "/admin/research/publications") {
+        if (skillId === "news") return json({ error: "请在研究任务中查看新闻调研结果。" }, 400);
         const includeVersions = url.searchParams.get("includeVersions") === "1" || url.searchParams.get("includeVersions") === "true";
         const publications = await listPublishedResearch(db, { skillId, ticker, includeVersions, limit });
         return json({ publications });
       }
       const statusRaw = url.searchParams.get("status");
       const status = statusRaw && VALID_RUN_STATUSES.has(statusRaw as ResearchRunStatus) ? (statusRaw as ResearchRunStatus) : undefined;
-      const runs = await listResearchRuns(db, { skillId, ticker, status, limit });
+      const runs = await listResearchRuns(db, { skillId, ticker, status, limit, includeAutomaticNews });
       return json({ runs });
     }
 
@@ -121,7 +129,19 @@ export async function handleResearchAdminRequest(request: Request, env: Analysis
         ? body.accessionNumber.trim()
         : null;
       const objective = typeof body.objective === "string" ? body.objective.trim().slice(0, 4000) : undefined;
-      const referenceInputs = sanitizeReferences(body.referenceInputs);
+      let news;
+      if (body.skillId === "news") {
+        if (body.pauseForPlanApproval === true) return json({ error: "新闻调研直接执行，无需确认计划。" }, 400);
+        if (!body.news || typeof body.news !== "object" || Array.isArray(body.news)) {
+          return json({ error: "请提供新闻标题、原文链接和发布时间。" }, 400);
+        }
+        try {
+          news = parseNewsLead(ticker, { ticker, ...body.news });
+        } catch {
+          return json({ error: "请检查标的、新闻标题、公开 HTTPS 链接和发布时间。" }, 400);
+        }
+      }
+      const referenceInputs = news ? [] : sanitizeReferences(body.referenceInputs);
       const pauseForPlanApproval = body.pauseForPlanApproval === true;
       const result = await launchResearchRun(aiEnv, {
         skillId: body.skillId,
@@ -131,6 +151,7 @@ export async function handleResearchAdminRequest(request: Request, env: Analysis
         pauseForPlanApproval,
         objective,
         referenceInputs,
+        news,
       });
       return json({ ok: true, run: result.run, reused: Boolean(result.reused) }, result.reused ? 200 : 202);
     }
@@ -140,31 +161,41 @@ export async function handleResearchAdminRequest(request: Request, env: Analysis
       const runId = runMatch[1]!;
       const afterSeq = Math.max(0, Number(url.searchParams.get("afterSeq")) || 0);
       const detail = await getResearchRunDetail(db, runId, afterSeq);
-      if (!detail) return json({ error: "研究任务不存在。" }, 404);
+      if (!detail || !canAccess(detail.run)) return json({ error: "研究任务不存在。" }, 404);
       if (detail.run.status === "running") {
         const stub = await getResearchAgentStub(env, runId).catch(() => null);
         await stub?.reportState().catch(() => undefined);
       }
+      if (detail.run.skillId === "news" && detail.run.status === "completed") {
+        return json({ ...detail, newsResult: await readNewsResult(db, runId) });
+      }
       return json(detail);
     }
 
-    const planMatch = /^\/admin\/research\/runs\/([A-Za-z0-9._:-]{1,128})\/plan$/.exec(path);
-    if (planMatch && request.method === "PATCH") {
-      const runId = planMatch[1]!;
-      const stub = await getResearchAgentStub(env, runId);
-      if (!stub) return json({ error: "研究引擎未配置。" }, 503);
-      const body = await readJsonBody(request);
-      const res = await stub.updatePlan(body);
-      if (!res.ok) return json({ error: res.error || "更新研究计划失败。" }, 409);
-      return json({ ok: true, plan: res.plan });
-    }
-
-    const actionMatch = /^\/admin\/research\/runs\/([A-Za-z0-9._:-]{1,128})\/(start|cancel|retry)$/.exec(path);
-    if (actionMatch && request.method === "POST") {
+    const actionMatch = /^\/admin\/research\/runs\/([A-Za-z0-9._:-]{1,128})\/(plan|start|cancel|retry)$/.exec(path);
+    if (actionMatch && request.method === (actionMatch[2] === "plan" ? "PATCH" : "POST")) {
       const runId = actionMatch[1]!;
       const action = actionMatch[2]!;
       const run = await getResearchRun(db, runId);
-      if (!run) return json({ error: "研究任务不存在。" }, 404);
+      if (!run || !canAccess(run)) return json({ error: "研究任务不存在。" }, 404);
+      if (run.skillId === "news") {
+        if (action === "start") return json({ error: "新闻调研无需确认计划。" }, 409);
+        if (action === "retry" && run.status !== "failed" && run.status !== "cancelled") {
+          return json({ error: "只有已失败或已取消的新闻调研可以重试。" }, 409);
+        }
+        if (action === "cancel" && (run.status === "completed" || run.status === "failed" || run.status === "cancelled")) {
+          return json({ error: "新闻调研已结束。" }, 409);
+        }
+      }
+
+      if (action === "plan") {
+        const stub = await getResearchAgentStub(env, runId);
+        if (!stub) return json({ error: "研究引擎未配置。" }, 503);
+        const body = await readJsonBody(request);
+        const res = await stub.updatePlan(body);
+        if (!res.ok) return json({ error: res.error || "更新研究计划失败。" }, 409);
+        return json({ ok: true, plan: res.plan });
+      }
 
       if (action === "start") {
         const stub = await getResearchAgentStub(env, runId);
@@ -191,7 +222,8 @@ export async function handleResearchAdminRequest(request: Request, env: Analysis
           objective: run.objective,
           referenceInputs: run.referenceInputs,
           sourceFingerprint: run.sourceFingerprint,
-          parentRunId: run.runId,
+          // An operator retry is a standalone manual check and must not expose the monitoring run.
+          parentRunId: isAutomaticNews(run) ? null : run.runId,
         });
         return json({ ok: true, run: launched.run, reused: Boolean(launched.reused) }, 202);
       }

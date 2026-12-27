@@ -63,7 +63,7 @@ function PortfolioNewsStandalone() {
       </header>
       <PortfolioNews configured standalone />
       <p className="text-[13px] leading-relaxed text-muted-foreground">
-        在 iPhone 上用同一账户登录 Spontra，打开首页的个人助手，即可在「全部简报」查看已核实的持仓动态。
+        在 iPhone 上用同一账户登录 Spontra，打开个人助手的「全部简报」查看与持仓相关的分析。待官方确认的报道会单独标明。
       </p>
     </main>
   );

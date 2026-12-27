@@ -10,7 +10,7 @@ import {
   readLatestMacroSnapshotRecord,
   readMacroSeriesChartDetail,
 } from "../../../foundation/macro/index.ts";
-import { RESEARCH_SKILL_IDS, type ResearchPublicationSummary } from "../../research/contract.ts";
+import { RESEARCH_REPORT_SKILL_IDS, type ResearchPublicationSummary } from "../../research/contract.ts";
 import {
   getResearchPublication,
   getResearchPublicationSection,
@@ -225,7 +225,7 @@ const simulateArgs = z.object({
 const attachReportArgs = z.object({
   kind: z.enum(["research_publication", "filing", "company_stream", "macro_stage", "portfolio"]),
   publicationId: z.string().max(160).optional(),
-  skillId: z.enum(RESEARCH_SKILL_IDS).optional(),
+  skillId: z.enum(RESEARCH_REPORT_SKILL_IDS).optional(),
   ticker: z.string().max(16).nullable().optional(),
   filingKey: z.string().max(160).optional(),
   accessionNumber: z.string().max(40).nullable().optional(),

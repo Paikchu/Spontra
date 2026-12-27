@@ -1,10 +1,12 @@
 const SESSION_SECONDS = 8 * 60 * 60;
 const encoder = new TextEncoder();
-const internalAdminRequests = new WeakSet<Request>();
+// Only the gateway can attach a verified portfolio identity. Never trust a forwarded email header.
+const internalAdminRequests = new WeakMap<Request, boolean>();
 export const isInternalAdminRequest = (request: Request) => internalAdminRequests.has(request);
+export const isPortfolioOwnerRequest = (request: Request) => internalAdminRequests.get(request) === true;
 
-export function markInternalAdminRequest(request: Request): Request {
-  internalAdminRequests.add(request);
+export function markInternalAdminRequest(request: Request, portfolioOwner = false): Request {
+  internalAdminRequests.set(request, portfolioOwner);
   return request;
 }
 

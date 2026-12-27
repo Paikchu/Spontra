@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import * as modules from "node:module";
+import { readFileSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import test, { type TestContext } from "node:test";
+import type { AnalysisEnv } from "../../../operations.ts";
 import type { UserProactiveEventInput } from "./contract.ts";
 
 // Run the actual UserAgent RPC and schema against SQLite, replacing only Workers runtime dependencies.
@@ -25,6 +27,9 @@ if (!hooks) {
   }`));
 }
 const { UserAgent } = await import("./durable-agent.ts");
+const { portfolioNewsRecipient } = await import("./events.ts");
+const { portfolioOwnerKey } = await import("../portfolio-risk/service.ts");
+const { PORTFOLIO_CACHE_SCHEMA_VERSION } = await import("../portfolio-risk/contract.ts");
 hooks?.deregister();
 
 const owner = { userId: "owner", email: "Owner@example.org", displayName: "Owner", hasPortfolioAccess: true, watchlist: [] };
@@ -42,10 +47,46 @@ const event: UserProactiveEventInput = {
   },
 };
 
-function fixture(t: TestContext) {
+const position = { accountId: "a", assetType: "equity", ticker: "ALPHA", quantity: 30, weightPct: 3.15 };
+
+async function fixture(t: TestContext) {
   const db = new DatabaseSync(":memory:");
   t.after(() => db.close());
-  const env = { PORTFOLIO_OWNER_EMAIL: "owner@example.org" } as Env & { PORTFOLIO_OWNER_EMAIL: string };
+  const shared = new DatabaseSync(":memory:");
+  t.after(() => shared.close());
+  for (const migration of [
+    "0079_portfolio_cache", "0081_user_agent_subscribers", "0091_portfolio_news",
+    "0093_portfolio_news_symbols", "0094_macro_push_devices", "0097_portfolio_news_push",
+  ]) shared.exec(readFileSync(new URL(`../../../../migrations/${migration}.sql`, import.meta.url), "utf8"));
+  shared.exec("CREATE TABLE app_profile_watchlist (profile_id TEXT, ticker TEXT, added_at TEXT)");
+  const prepare = (query: string, args: SQLInputValue[] = []) => ({
+    bind: (...values: SQLInputValue[]) => prepare(query, values),
+    first: async () => shared.prepare(query).get(...args) ?? null,
+    all: async () => ({ results: shared.prepare(query).all(...args) }),
+    run: async () => ({ meta: shared.prepare(query).run(...args) }),
+  });
+  const runtime = {
+    PORTFOLIO_OWNER_EMAIL: "owner@example.org",
+    SNAPTRADE_CLIENT_ID: "test", SNAPTRADE_CONSUMER_KEY: "test",
+    DB: { prepare } as unknown as D1Database,
+  };
+  const env = runtime as unknown as Env & typeof runtime;
+  const key = await portfolioOwnerKey(runtime);
+  const now = new Date().toISOString();
+  shared.prepare("INSERT INTO portfolio_news_watch (owner_key, enabled) VALUES (?,1)").run(key);
+  shared.prepare("INSERT INTO user_agent_subscribers VALUES ('owner','Owner@example.org','name',1,?)").run(now);
+  function snapshot(positions: object[], overrides: object = {}) {
+    const payload = {
+      schemaVersion: PORTFOLIO_CACHE_SCHEMA_VERSION, ownerKey: key, partialFailures: [],
+      connections: [], accounts: [{ accountId: "a", connectionId: "link", isStale: false }],
+      snapshot: { status: "ready", positions }, ...overrides,
+    };
+    shared.prepare(`INSERT OR REPLACE INTO portfolio_cache
+      (portfolio_key,schema_version,payload_json,payload_hash,retrieved_at,synced_at,expires_at,updated_at)
+      VALUES ('owner', ?, ?, ?, ?, ?, ?, ?)`).run(payload.schemaVersion, JSON.stringify(payload), crypto.randomUUID(),
+        now, now, new Date(Date.now() + 60_000).toISOString(), now);
+  }
+  snapshot([position]);
   const storage = {
     sql: {
       exec(query: string, ...args: SQLInputValue[]) {
@@ -67,11 +108,11 @@ function fixture(t: TestContext) {
   };
   const agent = new UserAgent({ storage } as DurableObjectState, env);
   agent["db"]();
-  return { agent, db, env };
+  return { agent, db, env, shared, key, snapshot };
 }
 
 test("portfolio news only reaches the configured authorized owner", async t => {
-  const { agent, db, env } = fixture(t);
+  const { agent, db, env } = await fixture(t);
   for (const caller of [{ ...owner, hasPortfolioAccess: false }, { ...owner, email: "other@example.org" }]) {
     assert.deepEqual(await agent.ingestProactiveEvent(caller, event), { accepted: false });
   }
@@ -82,7 +123,7 @@ test("portfolio news only reaches the configured authorized owner", async t => {
 });
 
 test("simultaneous deliveries and a retry after dismissal only write one linked message and briefing", async t => {
-  const { agent } = fixture(t);
+  const { agent } = await fixture(t);
   const results = await Promise.all([agent.ingestProactiveEvent(owner, event), agent.ingestProactiveEvent(owner, event)]);
   const sent = results.find(r => r.accepted);
   assert.ok(sent?.briefingId && sent.threadItemId);
@@ -100,6 +141,7 @@ test("simultaneous deliveries and a retry after dismissal only write one linked 
   const [fact, analysis, references] = state.items[0].bubbles;
   assert.ok(fact.text.includes(event.title) && fact.text.includes(event.summary));
   assert.ok(analysis.text.includes(event.impact));
+  assert.match(analysis.text, /股票多头.*3\.15%/);
   assert.ok(analysis.text.includes(event.research.watchFor));
   assert.ok(references.text.startsWith("[公司公告 · ir.example.org](https://ir.example.org/guidance%282025%29) · 北京时间 2025-12-13 01:30"));
   assert.ok(references.text.endsWith("[报道 · news.example.org](https://news.example.org/results%282%29?year=2026&amp;release=1) · 北京时间 2025-12-13 04:00"));
@@ -108,25 +150,20 @@ test("simultaneous deliveries and a retry after dismissal only write one linked 
   assert.equal((await agent.readState(owner)).items.length, 1);
 });
 
-test("old news, unverified reports, repetitions and incomplete evidence never produce personal updates", async t => {
-  const { agent, db } = fixture(t);
+test("unverified reports, unchanged findings and unsafe links never produce personal updates", async t => {
+  const { agent, db } = await fixture(t);
   const { research } = event;
   const [source] = research.sources;
   for (const incomplete of [
     undefined,
     { ...research, verdict: "unverified" },
     { ...research, verdict: "unchanged" },
-    { ...research, watchFor: " " },
-    { ...research, watchFor: "赶紧卖出！" },
-    { ...research, sources: [] },
     ...[
       { url: "http://ir.example.org/fact" },
       { url: "https://user@ir.example.org/test" },
       { url: "https://127.0.0.1" },
       { url: "https://ir.example.org/test) [unsafe](bad" },
-      { kind: "media" },
-      { quote: "too short" },
-      { publishedAt: "2025-11-30" },
+      { kind: "unknown" },
       { publishedAt: "unknown" },
       { publishedAt: new Date(Date.now() + 86_400_000).toISOString() },
     ].map(fields => ({ ...research, sources: [{ ...source, ...fields }] })),
@@ -141,7 +178,7 @@ test("old news, unverified reports, repetitions and incomplete evidence never pr
 });
 
 test("clarifications preserve the published date and show original sources before coverage", async t => {
-  const { agent } = fixture(t);
+  const { agent } = await fixture(t);
   const [source] = event.research.sources;
   const result = await agent.ingestProactiveEvent(owner, {
     ...event, research: {
@@ -161,7 +198,7 @@ test("clarifications preserve the published date and show original sources befor
 });
 
 test("a failed message rolls back the matching briefing and sequence so retry is safe", async t => {
-  const { agent, db } = fixture(t);
+  const { agent, db } = await fixture(t);
   db.exec("CREATE TRIGGER fail_write BEFORE INSERT ON user_thread_items BEGIN SELECT RAISE(ABORT, 'disk full'); END;");
   await assert.rejects(agent.ingestProactiveEvent(owner, event), /disk full/);
   assert.equal(db.prepare("SELECT count(*) AS n FROM user_briefings").get()!.n, 0);
@@ -171,7 +208,7 @@ test("a failed message rolls back the matching briefing and sequence so retry is
 });
 
 test("news cannot inject links into Markdown or instructions into agent and guard prompts", async t => {
-  const { agent } = fixture(t);
+  const { agent } = await fixture(t);
   for (const sourceUrl of ["http://bad.example.org/", "https://localhost/x", "file:///etc", "https://admin@bad.example.org/"]) {
     assert.equal((await agent.ingestProactiveEvent(owner, { ...event, sourceUrl })).accepted, false);
   }
@@ -197,24 +234,12 @@ test("news cannot inject links into Markdown or instructions into agent and guar
 });
 
 test("news pushes exactly once after commit, and an APNs failure leaves a readable briefing", async t => {
-  const { agent, db, env } = fixture(t);
+  const { agent, db, env, shared } = await fixture(t);
   const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
   const key = Buffer.from(await crypto.subtle.exportKey("pkcs8", pair.privateKey)).toString("base64");
   const requests: Request[] = [];
-  Object.assign(env, {
-    APNS_TEAM_ID: "TESTTEAM01", APNS_KEY_ID: "TESTPROD01", APNS_PRIVATE_KEY: key,
-    DB: {
-      prepare(query: string) {
-        assert.match(query, /portfolio_news_enabled = 1/);
-        return { bind: (user: string) => {
-          assert.equal(user, owner.userId);
-          return { all: async () => ({ results: [{
-            device_token: "ab".repeat(32), environment: "production", binding_id: "one", registered_at: 1,
-          }] }) };
-        } };
-      },
-    },
-  });
+  Object.assign(env, { APNS_TEAM_ID: "TESTTEAM01", APNS_KEY_ID: "TESTPROD01", APNS_PRIVATE_KEY: key });
+  shared.exec("INSERT INTO macro_push_devices VALUES ('local','abab','production','owner','one',1,0,1)");
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     requests.push(new Request(url, init));
     return Response.json({ reason: "ServiceUnavailable" }, { status: 503 });
@@ -232,6 +257,7 @@ test("news pushes exactly once after commit, and an APNs failure leaves a readab
   assert.equal(requests.length, 1);
   const payload = await requests[0].json() as { kind: string; threadItemId: string; briefingId: string };
   assert.equal(payload.kind, "portfolio_news");
+  assert.doesNotMatch(JSON.stringify(payload), /ALPHA|3\.15|多头|下调收入/);
   assert.equal(payload.threadItemId, saved.threadItemId);
   assert.equal(payload.briefingId, saved.briefingId);
   const state = await agent.readState(owner, { threadItemId: payload.threadItemId });
@@ -239,4 +265,175 @@ test("news pushes exactly once after commit, and an APNs failure leaves a readab
   assert.equal(state.items[0].itemId, saved.threadItemId);
   assert.equal(state.briefings[0].briefingId, saved.briefingId);
   assert.equal(requests.length, 1);
+});
+
+test("the recipient rechecks active ownership and holdings after research, regardless of the watchlist", async t => {
+  const { agent, db, env, shared, snapshot } = await fixture(t);
+  shared.exec("INSERT INTO app_profile_watchlist VALUES ('owner', 'ALPHA', '2026-01-01')");
+  const send = await portfolioNewsRecipient(env, async (_env, sub) => {
+    assert.equal(sub, owner.userId);
+    return agent;
+  });
+  assert.ok(send);
+  snapshot([{ ...position, quantity: 0 }, { ...position, ticker: "OTHER" }]);
+  assert.equal(await send(event), "skipped");
+  snapshot([position]);
+  shared.exec("UPDATE portfolio_news_watch SET enabled = 0");
+  assert.equal(await send(event), "failed");
+  shared.exec("UPDATE portfolio_news_watch SET enabled = 1; UPDATE user_agent_subscribers SET has_portfolio_access=0");
+  assert.equal(await send(event), "failed");
+  shared.exec("UPDATE user_agent_subscribers SET has_portfolio_access=1");
+  assert.deepEqual(await agent.ingestProactiveEvent({ ...owner, userId: "impostor" }, event), { accepted: false });
+  assert.equal(db.prepare("SELECT count(*) AS n FROM user_briefings").get()?.n, 0);
+  assert.equal(await send(event), "delivered");
+  assert.equal(await send(event), "delivered");
+  assert.equal(db.prepare("SELECT count(*) AS n FROM user_briefings").get()?.n, 1);
+});
+
+test("ambiguous subscribers cannot read each other's news, and a failed RPC remains retryable", async t => {
+  const { env, shared } = await fixture(t);
+  const send = await portfolioNewsRecipient(env, async () => ({
+    async ingestProactiveEvent() { throw new Error("transport unavailable"); },
+  }) as never);
+  assert.equal(await send?.(event), "failed");
+  shared.exec("INSERT INTO user_agent_subscribers VALUES ('another','owner@example.org','name',1,'2026-01-01')");
+  assert.equal(await portfolioNewsRecipient(env, async () => assert.fail("ambiguous recipient")), null);
+});
+
+test("news for options identifies the underlying, opposing legs and expiry without treating premiums as stock weights", async t => {
+  const { agent, snapshot } = await fixture(t);
+  const option = { ...position, ticker: "CONTRACT", assetType: "option" };
+  snapshot([
+    { ...option, quantity: -1, optionDetails: { underlyingTicker: "ALPHA", optionType: "call", expirationDate: "2027-07-30" } },
+    { ...option, quantity: 1, optionDetails: { underlyingTicker: "ALPHA", optionType: "put", expirationDate: "2027-03-26" } },
+  ]);
+  assert.ok((await agent.ingestProactiveEvent(owner, event)).accepted);
+  const [item] = (await agent.readState(owner)).items;
+  assert.match(item.bubbles[1].text, /看涨卖方、看跌买方.*2027-03-26/);
+  assert.doesNotMatch(item.bubbles[1].text, /3\.15|权重/);
+});
+
+test("an ETF short is personalized only inside UserAgent and secondary reports are identified as such", async t => {
+  const { agent, snapshot } = await fixture(t);
+  snapshot([{ ...position, assetType: "etf", quantity: -20, weightPct: -2.25 }]);
+  const original = structuredClone(event);
+  const result = await agent.ingestProactiveEvent(owner, {
+    ...event, research: {
+      ...event.research, verdict: "reported",
+      sources: [{ ...event.research.sources[0], kind: "media", title: "Coverage", publishedAt: "2025-10-01", quote: "" }],
+    },
+  });
+  assert.ok(result.accepted);
+  assert.deepEqual(event, original);
+  const state = await agent.readState(owner);
+  assert.match(state.briefings[0].title, /媒体报道，尚待官方确认/);
+  assert.match(state.items[0].bubbles[1].text, /基金空头.*2\.25%/);
+  assert.doesNotMatch(state.items[0].bubbles[2].text, /公司公告/);
+});
+
+test("a disabled broker cannot contribute position data, and only a valid news-only list can substitute", async t => {
+  const { agent, shared, key, snapshot } = await fixture(t);
+  snapshot([position], { connections: [{ connectionId: "link", disabled: true, accountsCount: 1 }] });
+  assert.deepEqual(await agent.ingestProactiveEvent(owner, event), { accepted: false, retryable: true });
+  const record = shared.prepare("INSERT OR REPLACE INTO portfolio_news_symbols VALUES (?, 'link', ?, ?)");
+  record.run(key, Date.now() - 25 * 3_600_000, JSON.stringify(["ALPHA"]));
+  assert.deepEqual(await agent.ingestProactiveEvent(owner, event), { accepted: false, retryable: true });
+  record.run(key, Date.now(), JSON.stringify(["ALPHA"]));
+  assert.ok((await agent.ingestProactiveEvent(owner, event)).accepted);
+  const [item] = (await agent.readState(owner)).items;
+  assert.match(item.bubbles[1].text, /临时核对/);
+  assert.doesNotMatch(item.bubbles[1].text, /3\.15%|股票多头/);
+});
+
+test("a media-only story needs no exact quote or second source and must never masquerade as official", async t => {
+  const { agent } = await fixture(t);
+  const result = await agent.ingestProactiveEvent(owner, {
+    ...event, research: { ...event.research, watchFor: "", sources: [] },
+  });
+  assert.ok(result.accepted);
+  const { items, briefings } = await agent.readState(owner);
+  assert.match(briefings[0].title, /尚待官方确认/);
+  assert.match(items[0].bubbles[2].text, /报道 · news.example.org/);
+});
+
+test("the final subscription read catches a paused monitor or changed portfolio while delivery is awaiting D1", async t => {
+  const { agent, db, env, shared } = await fixture(t);
+  const original = env.DB.prepare.bind(env.DB);
+  let patch = "UPDATE portfolio_news_watch SET enabled = 0";
+  t.mock.method(env.DB, "prepare", (query: string) => {
+    if (query.includes("FROM user_agent_subscribers")) shared.exec(patch);
+    return original(query);
+  });
+  assert.equal((await agent.ingestProactiveEvent(owner, event)).retryable, true);
+  shared.exec("UPDATE portfolio_news_watch SET enabled = 1");
+  patch = "UPDATE portfolio_cache SET payload_hash = 'newer'";
+  assert.equal((await agent.ingestProactiveEvent(owner, event)).retryable, true);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM user_thread_items").get()?.n, 0);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM user_briefings").get()?.n, 0);
+});
+
+test("research can cite older disclosures and omit verbatim quotes without a second user-side evidence filter", async t => {
+  const { agent, snapshot } = await fixture(t);
+  snapshot([position], { partialFailures: [{ scope: "balances" }] });
+  const source = { ...event.research.sources[0], publishedAt: "2025-11-01", quote: "" };
+  const undated = { ...source, publishedAt: "", url: "https://ir.example.org/press" };
+  assert.ok((await agent.ingestProactiveEvent(owner, {
+    ...event, research: { ...event.research, sources: [source, undated] },
+  })).accepted);
+  const state = await agent.readState(owner);
+  assert.match(state.briefings[0].title, /已核实/);
+  assert.match(state.items[0].bubbles[1].text, /股票多头/);
+  assert.doesNotMatch(state.items[0].bubbles[1].text, /3\.15/);
+  assert.match(state.items[0].bubbles[2].text, /ir\.example\.org\/press\)\n\n/);
+});
+
+test("private context uses only this symbol's active limit and the owner's pre-report thesis", async t => {
+  const { agent, db } = await fixture(t);
+  const save = db.prepare("INSERT OR REPLACE INTO user_investment_theses VALUES (?, ?, ?)");
+  save.run("ALPHA", "观察下一财季的续约率", "2025-12-11T00:00:00Z");
+  save.run("OTHER", "另一个股票的持有逻辑", "2025-12-11T00:00:00Z");
+  db.exec(`INSERT INTO user_risk_guardrails (rule_id,kind,ticker,label,threshold,unit,enabled,updated_at) VALUES
+    ('unrelated','max_single_weight','OTHER','other',60,'pct',1,'2026-01-03'),
+    ('inactive','max_single_weight','ALPHA','inactive',30,'pct',0,'2026-01-02'),
+    ('active','max_single_weight','ALPHA','active',8,'pct',1,'2026-01-01')`);
+  const response = await agent.ingestProactiveEvent(owner, event);
+  const { items, briefings } = await agent.readState(owner, { threadItemId: response.threadItemId });
+  assert.match(items[0].bubbles[1].text, /单票仓位上限为 8%/);
+  assert.match(items[0].bubbles[1].text, /观察下一财季的续约率/);
+  assert.doesNotMatch(items[0].bubbles[1].text, /60%|30%|另一个股票/);
+  assert.doesNotMatch(briefings[0].summary, /8%|续约率/);
+  save.run("ALPHA", "事后补记", "2025-12-13T00:00:00Z");
+  const second = await agent.ingestProactiveEvent(owner, { ...event, eventKey: "portfolio-news:" + "b".repeat(64) });
+  const updated = await agent.readState(owner, { threadItemId: second.threadItemId });
+  assert.doesNotMatch(updated.items[0].bubbles[1].text, /事后补记|持有理由/);
+});
+
+test("shared completed research generates one personalized private message and an account-free result receipt", async t => {
+  const { deliverNewsResearch } = await import("../portfolio-risk/news.ts");
+  const { agent, db, env, shared, key } = await fixture(t);
+  const read = (name: string) => readFileSync(new URL(`../../../../migrations/${name}.sql`, import.meta.url), "utf8");
+  shared.exec(read("0089_research_agent_v2").split("-- Drop retired legacy")[0]);
+  shared.exec(read("0099_news_research"));
+  const now = new Date().toISOString();
+  const result = { ...event, publishedAt: now };
+  const runId = "res_news_ALPHA_1";
+  const hash = event.eventKey.slice("portfolio-news:".length);
+  const subject = "news:ALPHA:" + hash;
+  shared.prepare(`INSERT INTO research_runs
+    (run_id,skill_id,skill_version,trigger_mode,subject_key,ticker,source_fingerprint,objective,status,created_at,updated_at)
+    VALUES (?, 'news', 1, 'auto', ?, 'ALPHA', ?, 'test', 'completed', ?, ?)`).run(runId, subject, hash, now, now);
+  shared.prepare("INSERT INTO research_news_results (run_id,subject_key,result_json,completed_at) VALUES (?,?,?,?)")
+    .run(runId, subject, JSON.stringify(result), now);
+  const candidate = { lead: { ticker: event.ticker, url: event.sourceUrl, publishedAt: now }, alternatives: [] };
+  shared.prepare(`INSERT INTO portfolio_news_sources (owner_key,source_key,headline_key,reviewed_at,research_run_id,candidate_json)
+    VALUES (?,?,'test',?,?,?)`).run(key, hash, Date.now(), runId, JSON.stringify(candidate));
+  const deliver = () => deliverNewsResearch(env as unknown as AnalysisEnv, runId, { resolveAgent: async () => agent });
+  await Promise.all([deliver(), deliver()]);
+  await deliver();
+  const receipt = shared.prepare("SELECT alert_json,delivered_at,candidate_json FROM portfolio_news_sources").get()!;
+  assert.ok(receipt.delivered_at);
+  assert.equal(receipt.candidate_json, null);
+  assert.doesNotMatch(String(receipt.alert_json), /3\.15%|股票多头|owner@/);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM user_thread_items").get()?.n, 1);
+  assert.match(String(db.prepare("SELECT bubbles_json FROM user_thread_items").get()?.bubbles_json), /股票多头.*3\.15%/);
 });

@@ -2,6 +2,8 @@ export {
   AI_RESEARCH_DISCLAIMER,
   RESEARCH_RUN_STATUSES,
   RESEARCH_SKILL_IDS,
+  RESEARCH_REPORT_SKILL_IDS,
+  isResearchReportSkillId,
   TERMINAL_RUN_STATUSES,
   isResearchSkillId,
   type ResearchPlan,
@@ -63,3 +65,6 @@ export { getResearchSkill, listResearchSkillIds, renderObjectiveTemplate, RESEAR
 export { launchResearchRun, getResearchAgentStub, type ResearchAgentNamespace, type ResearchAgentRpcStub } from "./binding.ts";
 export { INQUIRY_ID, INQUIRY_TIMEOUT, type InquiryRequest, type InquiryStatus, type InquiryReport, type ResearchBrief } from "./inquiry/contract.ts";
 export { getInquiryAgent } from "./reader.ts";
+export type { NewsFinding, NewsEvidence, NewsLead } from "./news-contract.ts";
+export { getNewsRunResult, readNewsResult } from "./store/news.ts";
+export { parseNewsLead } from "./skills/news/index.ts";

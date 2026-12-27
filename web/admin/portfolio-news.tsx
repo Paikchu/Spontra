@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowUpRight, Refresh } from "reicon-react";
-import type { PortfolioNewsEvidence, PortfolioNewsItem, PortfolioNewsStatus } from "@/src/agents/user/portfolio-risk/contract";
+import type { PortfolioNewsItem, PortfolioNewsStatus } from "@/src/agents/user/portfolio-risk/contract";
 import { PROFILE_HOST } from "@/src/lib/site";
 import { Button } from "@/web/shared/ui/button";
 import { adminApi, AdminApiError } from "./admin-api";
 import { fmtDateTime, usePolling } from "./admin-utils";
+import { NewsFindingView } from "./news-finding";
 
 const stateLabels = {
   disabled: "已关闭",
@@ -18,91 +19,10 @@ const stateLabels = {
 type Action = "load" | "enable" | "disable" | "run";
 const accountRequired = "请使用持仓账户登录查看新闻。";
 
-const verdictLabels = {
-  confirmed: "已核实",
-  clarified: "已澄清",
-  unverified: "待核实",
-  unchanged: "没有新进展",
-} satisfies Record<PortfolioNewsItem["research"]["verdict"], string>;
-
-const sourceLabels = {
-  filing: "监管申报",
-  company: "公司公告",
-  regulator: "监管公告",
-} satisfies Record<PortfolioNewsEvidence["kind"], string>;
-
-function newsUrl(value: string): URL | null {
-  if (typeof value !== "string" || !value.startsWith("https://") || value.length > 4096 || /[\s\p{Cc}\p{Cf}\\<>]/u.test(value)
-      || !URL.canParse(value)) return null;
-  const url = new URL(value);
-  if (url.username || url.password || url.port || !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(url.hostname)
-      || /\.(localhost|internal|local|test|invalid)$/.test(url.hostname)) return null;
-  return url;
-}
-
-function SourceLink({ label, url, title, date }: { label: string; url: URL; title: string; date: string }) {
+function NewsRow({ item }: { item: PortfolioNewsItem }) {
   return (
-    <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2">
-      <a
-        href={url.href}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="inline-flex min-w-0 items-center gap-0.5 underline underline-offset-4 hover:text-foreground"
-        aria-label={`在新标签页查看${label}《${title}》，来源 ${url.hostname}`}
-      >
-        {label} · {url.hostname.replace(/^www\./, "")}
-        <ArrowUpRight size={13} aria-hidden="true" />
-      </a>
-      <time dateTime={date} className="tabular-nums">
-        {/^\d{4}-\d{2}-\d{2}$/.test(date) ? date : fmtDateTime(date, { fallback: "时间未知" })}
-      </time>
-    </span>
-  );
-}
-
-function NewsRow({ item, asOf }: { item: PortfolioNewsItem; asOf: number }) {
-  const { research } = item;
-  const report = newsUrl(item.sourceUrl);
-  const rawSources = Array.isArray(research?.sources) ? research.sources : [];
-  const sources = rawSources.flatMap(source => {
-    const url = newsUrl(source?.url);
-    if (!url || !Object.hasOwn(sourceLabels, source.kind) || typeof source.title !== "string" || !source.title.trim()
-        || typeof source.quote !== "string" || source.quote.trim().length < 16 || source.quote.length > 240
-        || !(Date.parse(source.publishedAt) <= asOf)) return [];
-    return [{ ...source, url }];
-  });
-  const originalLinks = new Map(sources.map(source => [source.url.href, source]));
-  const verified = sources.length > 0 && sources.length === rawSources.length && !!research.watchFor?.trim()
-    && (research.verdict === "confirmed" || research.verdict === "clarified");
-  const verdict = verified || research?.verdict === "unchanged" ? research.verdict : "unverified";
-  const complete = research?.verdict === verdict;
-  return (
-    <li className="space-y-1.5 border-t border-border pt-3.5 text-[13px] leading-relaxed wrap-anywhere">
-      <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-        <span className="font-semibold text-foreground">{item.ticker}</span>
-        <span className="text-xs text-muted-foreground">{verdictLabels[verdict]}{!verified && " · 仅后台记录"}</span>
-        <h3 className="min-w-0 flex-1 basis-48 text-sm font-semibold text-foreground">{complete ? item.title : "报道缺少完整核查记录"}</h3>
-      </div>
-      {complete && <p>{item.summary}</p>}
-      {verified && <p><span className="mr-2 font-medium">可能影响</span>{item.impact}</p>}
-      {complete && research.watchFor && <p><span className="mr-2 font-medium">接下来关注</span>{research.watchFor}</p>}
-      <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
-        {Array.from(originalLinks.values(), source => (
-          <SourceLink key={source.url.href} label={sourceLabels[source.kind]} title={source.title} url={source.url} date={source.publishedAt} />
-        ))}
-        {report && <SourceLink label="报道" title={complete ? item.title : item.ticker} url={report} date={item.publishedAt} />}
-      </div>
-      {sources.length > 0 && (
-        <details>
-          <summary className="w-fit cursor-pointer text-muted-foreground hover:text-foreground">原文摘录</summary>
-          {sources.map((source, index) => (
-            <figure key={source.url.href + index} className="mt-2 border-l-2 border-border pl-3">
-              <figcaption className="font-medium">{source.title}</figcaption>
-              <blockquote className="text-muted-foreground">{source.quote}</blockquote>
-            </figure>
-          ))}
-        </details>
-      )}
+    <li className="border-t border-border pt-3.5">
+      <NewsFindingView item={item} />
     </li>
   );
 }
@@ -112,7 +32,7 @@ export function PortfolioNews({ configured, onUnauthorized, standalone = false }
   onUnauthorized?: () => void;
   standalone?: boolean;
 }) {
-  const [status, setStatus] = useState<(PortfolioNewsStatus & { asOf: number }) | null>(null);
+  const [status, setStatus] = useState<PortfolioNewsStatus | null>(null);
   const [busy, setBusy] = useState<Action | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const pending = useRef<AbortController | null>(null);
@@ -129,7 +49,7 @@ export function PortfolioNews({ configured, onUnauthorized, standalone = false }
         method: action === "run" ? "POST" : action === "load" ? "GET" : "PUT",
         body: action === "enable" || action === "disable" ? JSON.stringify({ enabled: action === "enable" }) : undefined,
       });
-      if (!controller.signal.aborted) setStatus({ ...data, asOf: Date.now() });
+      if (!controller.signal.aborted) setStatus(data);
     } catch (err) {
       if (controller.signal.aborted) return;
       if (err instanceof AdminApiError && (err.status === 401 || err.status === 403)) {
@@ -163,7 +83,7 @@ export function PortfolioNews({ configured, onUnauthorized, standalone = false }
       <section aria-label="持仓新闻" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card p-4">
         <div className="space-y-1">
           <h2 className="text-sm font-semibold">持仓新闻</h2>
-          <p className="text-xs text-muted-foreground">请用持仓账户登录，开启监控或查看已核实的动态。</p>
+          <p className="text-xs text-muted-foreground">请用持仓账户登录，开启监控或查看调研结果。</p>
         </div>
         <Button size="sm" variant="outline" asChild>
           <a href={`https://${PROFILE_HOST}/portfolio-news`} target="_blank" rel="noopener noreferrer">
@@ -187,7 +107,7 @@ export function PortfolioNews({ configured, onUnauthorized, standalone = false }
                 </span>
                 {status.checkedAt && (
                   <span className="tabular-nums">
-                    上次检查 <time dateTime={status.checkedAt}>{fmtDateTime(status.checkedAt, { format: "mdhm" })}</time>
+                    上次采集 <time dateTime={status.checkedAt}>{fmtDateTime(status.checkedAt, { format: "mdhm" })}</time>
                     {" · "}覆盖 {status.checkedCount}/{status.totalCount} 个标的
                   </span>
                 )}
@@ -215,7 +135,7 @@ export function PortfolioNews({ configured, onUnauthorized, standalone = false }
         )}
       </div>
       <div className="space-y-1 text-xs leading-relaxed text-muted-foreground">
-        <p>每小时检查持仓新闻，对照公司公告、监管文件等原文查证。个人助手只提醒已核实或澄清的新进展。开启后会产生模型和联网查证费用。</p>
+        <p>定期查找相关新闻。研究助手先查公司披露和监管资料，个人助手结合当前持仓决定是否提醒。仅有媒体报道时会注明。调研用时因事件而异，开启后会产生模型和联网费用。</p>
         {!configured ? <p>请先配置 SnapTrade Personal 并连接券商。</p> : !error && status?.message && (
           <p role="status" className={warning ? "text-[var(--caution)]" : undefined}>{status.message}</p>
         )}
@@ -228,7 +148,7 @@ export function PortfolioNews({ configured, onUnauthorized, standalone = false }
       )}
       {!!status?.items.length && (
         <ul className="space-y-3" aria-label="近期新闻核查记录">
-          {status.items.slice(0, 3).map((item) => <NewsRow key={item.eventKey} item={item} asOf={status.asOf} />)}
+          {status.items.slice(0, 3).map((item) => <NewsRow key={item.eventKey} item={item} />)}
         </ul>
       )}
       {status && status.items.length > 3 && (
@@ -237,7 +157,7 @@ export function PortfolioNews({ configured, onUnauthorized, standalone = false }
             更多核查记录（{status.items.length - 3}）
           </summary>
           <ul className="mt-3 space-y-3">
-            {status.items.slice(3).map((item) => <NewsRow key={item.eventKey} item={item} asOf={status.asOf} />)}
+            {status.items.slice(3).map((item) => <NewsRow key={item.eventKey} item={item} />)}
           </ul>
         </details>
       )}

@@ -18,6 +18,8 @@ export interface ContentRequest { url: string; depth?: "basic" | "advanced" }
 export interface ContentData {
   kind: "content";
   url: string;
+  /** Set only when the reader observed the final destination of the returned body. */
+  finalUrl?: string;
   text: string;
   format: "markdown";
   completeness: "unverified";

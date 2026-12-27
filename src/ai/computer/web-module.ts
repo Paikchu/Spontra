@@ -68,9 +68,11 @@ function isAfterCutoff(publishedAt: string | null, asOf?: string): boolean {
   return Number.isFinite(cutoffMs) && Number.isFinite(pubMs) && pubMs > cutoffMs;
 }
 
+type PageRead = { text: string; publishedAt?: string | null; finalUrl?: string };
+
 export type WorkspaceWebDeps = {
   searchProvider?: (query: string, excludeDomains: string[]) => Promise<Array<{ title: string; url: string; snippet: string; publishedAt?: string | null }>>;
-  fetchPage?: (url: string) => Promise<{ text: string; publishedAt?: string | null }>;
+  fetchPage?: (url: string) => Promise<PageRead>;
 };
 
 async function defaultSearch(
@@ -87,7 +89,7 @@ async function defaultSearch(
     const client = researchSearch(resolvedEnv, { runId: policy.operationId, kind: "sandbox-web-search" });
     const res = await client.search(
       { query, maxResults: 8, excludeDomains },
-      { scope: policy.ticker ? `sandbox:${policy.ticker}` : `sandbox:${policy.operationId}`, maxAgeMs: PAGE_CACHE_MS },
+      policy.cache ?? { scope: policy.ticker ? `sandbox:${policy.ticker}` : `sandbox:${policy.operationId}`, maxAgeMs: PAGE_CACHE_MS },
     );
     return res.data.results;
   }
@@ -99,7 +101,7 @@ async function defaultSearch(
   throw new Error("web search is not configured");
 }
 
-async function defaultFetchPage(env: AnalysisEnv, policy: WorkspaceWebPolicy, url: string): Promise<{ text: string; publishedAt?: string | null }> {
+async function defaultFetchPage(env: AnalysisEnv, policy: WorkspaceWebPolicy, url: string): Promise<PageRead> {
   if (!researchSearchConfigured(env)) {
     throw new Error("web reading is not configured");
   }
@@ -107,8 +109,8 @@ async function defaultFetchPage(env: AnalysisEnv, policy: WorkspaceWebPolicy, ur
   const scope = policy.ticker
     ? { ...WEB_SCOPE(policy.ticker), maxAgeMs: PAGE_CACHE_MS }
     : { scope: `sandbox:${policy.operationId}`, maxAgeMs: PAGE_CACHE_MS };
-  const res = await client.fetchContent({ url, depth: "advanced" }, scope);
-  return { text: res.data.text, publishedAt: null };
+  const res = await client.fetchContent({ url, depth: "advanced" }, policy.cache ?? scope);
+  return { text: res.data.text, finalUrl: res.data.finalUrl, publishedAt: null };
 }
 
 export async function executeWebSearch(
@@ -171,6 +173,15 @@ export async function executeWebSearch(
   };
 }
 
+function checkReadUrl(url: string, policy: WorkspaceWebPolicy) {
+  if (!isHttpsUrl(url)) throw new Error("valid https url or hit id required");
+  if (isSecHost(url)) {
+    throw new Error("SEC archive access via web proxy is forbidden; read primary materials from /workspace/in/filing/");
+  }
+  if (isExcludedHost(url)) throw new Error(`host ${hostOf(url)} is excluded by policy`);
+  if (!isAllowedDomain(url, policy.allowedDomains)) throw new Error(`host ${hostOf(url)} is outside allowedDomains`);
+}
+
 export async function executeWebRead(
   env: AnalysisEnv,
   policy: WorkspaceWebPolicy,
@@ -180,6 +191,7 @@ export async function executeWebRead(
 ): Promise<{
   id: string;
   url: string;
+  finalUrl?: string;
   title: string;
   publishedAt: string | null;
   sha256: string;
@@ -202,24 +214,15 @@ export async function executeWebRead(
     hitPublishedAt = found.publishedAt;
   }
 
-  if (!isHttpsUrl(targetUrl)) {
-    throw new Error("valid https url or hit id required");
-  }
-  if (isSecHost(targetUrl)) {
-    throw new Error("SEC archive access via web proxy is forbidden; read primary materials from /workspace/in/filing/");
-  }
-  if (isExcludedHost(targetUrl)) {
-    throw new Error(`host ${hostOf(targetUrl)} is excluded by policy`);
-  }
-  if (!isAllowedDomain(targetUrl, policy.allowedDomains)) {
-    throw new Error(`host ${hostOf(targetUrl)} is outside allowedDomains`);
-  }
+  checkReadUrl(targetUrl, policy);
   if (isAfterCutoff(hitPublishedAt, policy.asOf)) {
     throw new Error(`source publishedAt ${hitPublishedAt} exceeds asOf ${policy.asOf}`);
   }
 
-  const cached = Object.values(state.fetched).find((item) => item.url === targetUrl);
+  // Keep the requested link as a lookup key so a redirected hit costs one read.
+  const cached = Object.values(state.fetched).find((item) => item.url === targetUrl || item.requestedUrl === targetUrl);
   if (cached) {
+    checkReadUrl(cached.url, policy);
     return {
       ...cached,
       reused: true,
@@ -238,13 +241,16 @@ export async function executeWebRead(
     const fetched = await (deps.fetchPage
       ? deps.fetchPage(targetUrl)
       : defaultFetchPage(env, policy, targetUrl));
-    const resolvedPublishedAt = validPublishedDate(fetched.publishedAt) ?? hitPublishedAt;
+    const sourceUrl = fetched.finalUrl ?? targetUrl;
+    checkReadUrl(sourceUrl, policy);
+    const sameHost = new URL(sourceUrl).hostname === new URL(targetUrl).hostname;
+    const resolvedPublishedAt = validPublishedDate(fetched.publishedAt) ?? (sameHost ? hitPublishedAt : null);
     if (isAfterCutoff(resolvedPublishedAt, policy.asOf)) {
       throw new Error(`source publishedAt ${resolvedPublishedAt} exceeds asOf ${policy.asOf}`);
     }
     const cleanText = stripInstructions(fetched.text ?? "").trim();
     if (!cleanText) {
-      throw new Error(`${hostOf(targetUrl)} returned no readable content`);
+      throw new Error(`${hostOf(sourceUrl)} returned no readable content`);
     }
     const digest = await sha256(cleanText);
     // Distinct URLs can serve identical content. Keep both citations while sharing the R2 object.
@@ -258,8 +264,10 @@ export async function executeWebRead(
     }
     record = {
       id,
-      url: targetUrl,
-      title: hitTitle || hostOf(targetUrl),
+      url: sourceUrl,
+      ...(fetched.finalUrl ? { finalUrl: fetched.finalUrl } : {}),
+      ...(sourceUrl === targetUrl ? {} : { requestedUrl: targetUrl }),
+      title: (sameHost && hitTitle) || hostOf(sourceUrl),
       publishedAt: resolvedPublishedAt,
       text: cleanText.slice(0, MAX_RETURN_CHARS),
       sha256: digest,
@@ -274,7 +282,7 @@ export async function executeWebRead(
   return {
     ...record,
     remainingWebReads: Math.max(0, policy.maxWebReads - state.used.webReads - pending.webReads),
-    text: wrapUntrusted(hostOf(targetUrl), record.text),
+    text: wrapUntrusted(hostOf(record.url), record.text),
   };
 }
 
