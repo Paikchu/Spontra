@@ -196,10 +196,8 @@ struct HomeBriefingSheetView: View {
 
     private var guardrailsList: some View {
         List {
-            Section {
-                MacroPushControls()
-            }
-            .listRowBackground(DesignTokens.Colors.card)
+            PushSettingsSection(showsHeader: false)
+                .listRowBackground(DesignTokens.Colors.card)
 
             if !store.agentHasPortfolioAccess {
                 Section {

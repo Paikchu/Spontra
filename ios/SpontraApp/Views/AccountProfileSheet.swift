@@ -33,9 +33,7 @@ struct AccountProfileSheet: View {
             Form {
                 accountSection
                 if store.account.isSignedIn {
-                    Section("提醒") {
-                        MacroPushControls()
-                    }
+                    PushSettingsSection()
                     watchlistSection
                 }
                 appearanceSection
@@ -165,28 +163,23 @@ struct AccountProfileSheet: View {
     }
 }
 
-struct MacroPushControls: View {
+struct PushSettingsSection: View {
     @Environment(SpontraStore.self) private var store
     @Environment(\.openURL) private var openURL
+    var showsHeader = true
 
     var body: some View {
         let push = store.account.macroPush
-        VStack(alignment: .leading, spacing: 6) {
+        Section {
             Toggle("宏观预警推送", isOn: selection(.macroSignal))
                 .disabled(push.isRequesting || store.account.profile == nil)
                 .accessibilityIdentifier("macro-push-toggle")
+                .task { await push.refresh(account: store.account) }
             if store.agentHasPortfolioAccess {
                 Toggle("持仓新闻推送", isOn: selection(.portfolioNews))
                     .disabled(push.isRequesting || store.account.profile == nil)
                     .accessibilityIdentifier("portfolio-news-push-toggle")
-                Text("持仓新闻有已核实的新进展时提醒。此开关只控制本机通知。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
             }
-            Text(push.status)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
             if push.denied, let url = URL(string: UIApplication.openNotificationSettingsURLString) {
                 Button("打开系统通知设置") { openURL(url) }
                     .buttonStyle(.borderless)
@@ -194,8 +187,17 @@ struct MacroPushControls: View {
                 Button("重试") { Task { await push.retry(account: store.account) } }
                     .buttonStyle(.borderless)
             }
+        } header: {
+            if showsHeader { Text("提醒") }
+        } footer: {
+            VStack(alignment: .leading, spacing: 4) {
+                if store.agentHasPortfolioAccess {
+                    Text("持仓新闻仅在核实重要变化后提醒。开关只控制本机通知。")
+                }
+                Text(push.status)
+            }
+            .fixedSize(horizontal: false, vertical: true)
         }
-        .task { await push.refresh(account: store.account) }
     }
 
     private func selection(_ topic: PushTopic) -> Binding<Bool> {
