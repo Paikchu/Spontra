@@ -312,6 +312,11 @@ struct HomeStageView<Header: View>: View {
                 .padding(.top, 8)
             }
             .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .defaultScrollAnchor(incoming.isEmpty ? scrolling.resizeAnchor : nil, for: .sizeChanges)
+            // 流式文字换行仍由聊天滚动动画接管，避免每行都瞬间跳到底部。
+            .transaction(value: store.streamingBubbles) { transaction in
+                transaction.scrollContentOffsetAdjustmentBehavior = .disabled
+            }
             .homeTopBar {
                 VStack(spacing: 0) {
                     header
@@ -334,10 +339,6 @@ struct HomeStageView<Header: View>: View {
                 if let old, let row = timeline.arrivals(after: old).first, jump == nil {
                     scrolling.showIncoming(row, proxy: proxy, reduceMotion: reduceMotion)
                 }
-            }
-            .onChange(of: isComposerFocused) { _, focused in
-                guard focused, jump == nil, scrolling.following else { return }
-                scrolling.revealEnd(proxy, animation: reduceMotion ? nil : .smooth(duration: 0.22))
             }
             .onChange(of: sendRevision) { _, _ in
                 scrolling.revealEnd(proxy, animation: reduceMotion ? nil : DesignTokens.Motion.chatInsert)

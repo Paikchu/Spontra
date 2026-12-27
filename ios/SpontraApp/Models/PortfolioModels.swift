@@ -190,6 +190,11 @@ struct PortfolioDashboardDTO: Codable, Equatable, Sendable {
     var diagnosisHistory: [PortfolioDiagnosisSummaryDTO]
     let marketContext: PortfolioMarketContextDTO
     let cache: PortfolioCacheMetaDTO?
+
+    var brokerDisconnectionLabel: String? {
+        guard configured, connections.contains(where: \.disabled) else { return nil }
+        return connections.allSatisfy(\.disabled) ? "已断开" : "部分断开"
+    }
 }
 
 struct PortfolioDiagnoseResponseDTO: Decodable, Equatable, Sendable {
@@ -205,6 +210,7 @@ enum PortfolioPreviewFixtures {
         switch name {
         case "syncing": syncing
         case "populated": populated
+        case "disconnected": makePopulated(disabled: true)
         default: nil
         }
     }
@@ -238,7 +244,9 @@ enum PortfolioPreviewFixtures {
         cache: nil
     )
 
-    static let populated: PortfolioDashboardDTO = {
+    static let populated = makePopulated(disabled: false)
+
+    private static func makePopulated(disabled: Bool) -> PortfolioDashboardDTO {
         let diag = PortfolioAiDiagnosisDTO(
             createdAt: "2026-12-08T16:21:00.000Z",
             model: "deepseek-reasoner",
@@ -285,7 +293,7 @@ enum PortfolioPreviewFixtures {
                     brokerageSlug: "INTERACTIVE-BROKERS-FLEX",
                     brokerageName: "Interactive Brokers",
                     connectionType: "read",
-                    disabled: false,
+                    disabled: disabled,
                     accountsCount: 2
                 ),
             ],
@@ -541,6 +549,6 @@ enum PortfolioPreviewFixtures {
             ),
             cache: nil
         )
-    }()
+    }
 }
 #endif

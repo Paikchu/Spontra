@@ -134,6 +134,11 @@ struct UserBriefingItemDTO: Codable, Equatable, Sendable, Identifiable {
         category == "macro_signal" || (category == "guardrail_breach" && eventKey?.hasPrefix("macro-guardrail:") == true)
     }
 
+    var isBrokerDisconnectionNotice: Bool {
+        guard category == "portfolio_risk", let eventKey else { return false }
+        return eventKey.hasPrefix("broker-disabled:") || eventKey.hasPrefix("initial-broker-disabled:")
+    }
+
     var analysisTopic: PushTopic? {
         guard let id = conversationItemId else { return nil }
         if isMacroBriefing { return .macroSignal }
@@ -412,6 +417,15 @@ struct UserThreadItemDTO: Codable, Equatable, Sendable, Identifiable {
 
     var id: String { itemId }
     var isUser: Bool { role == "user" }
+
+    // 旧版单独发送的断连提醒用 b_ 气泡。用户问答和风控分析也能附带同类卡片，需保留。
+    var isBrokerDisconnectionNotice: Bool {
+        guard role == "assistant", clientMessageId == nil, attachments.isEmpty,
+              bubbles.count == 1, bubbles[0].bubbleId.hasPrefix("b_"),
+              cards.count == 1, case .brokerageStatus(let card) = cards[0] else { return false }
+        return card.status == "disconnected"
+    }
+
     var macroCards: [MacroSignalCardDTO] {
         cards.compactMap { card in
             if case .macroSignal(let signal) = card { return signal }

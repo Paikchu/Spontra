@@ -20,8 +20,8 @@ export const AI_TOOLS = {
   presentation: { label: "报表结构", reasoning: "low", model: "reasoning" },
   "read-note": { label: "读表说明", reasoning: "low", model: "reasoning" },
   "portfolio-risk": { label: "仓位风控诊断", reasoning: "high", model: "reasoning" },
-  "user-chat": { label: "主页对话 Agent", reasoning: "medium", model: "reasoning" },
-  "user-chat-guard": { label: "主页金融领域 Guard", reasoning: "minimal", model: "analysis" },
+  "user-chat": { label: "主页对话 Agent", reasoning: "high", model: "reasoning" },
+  "user-chat-guard": { label: "主页金融领域 Guard", reasoning: "low", model: "analysis" },
   "user-briefing": { label: "主动仓位与研报简报", reasoning: "medium", model: "reasoning" },
 } as const satisfies Record<string, { label: string; reasoning: ReasoningEffort; model: "analysis" | "reasoning" | "vision" }>;
 export type AiTool = keyof typeof AI_TOOLS;
@@ -75,10 +75,18 @@ function defaultVisionTarget(env: ModelEnv): { provider: ResolvedProviderConfig;
   };
 }
 
+export function isConfiguredDeepSeekChatProvider(provider: ResolvedProviderConfig): boolean {
+  return provider.hasKey && /^https:\/\/api\.deepseek\.com(?:\/v1)?\/?$/i.test(provider.baseUrl);
+}
+
 export function defaultProviderFor(env: ModelEnv, tool: AiTool): ResolvedProviderConfig {
   if (AI_TOOLS[tool].model === "vision") return defaultVisionTarget(env).provider;
   if (tool === "user-chat" || tool === "user-briefing" || tool === "user-chat-guard") {
     const { providers } = resolveProviders(env);
+    if (tool !== "user-briefing") {
+      const official = providers.find(isConfiguredDeepSeekChatProvider);
+      if (official) return official;
+    }
     const openrouterMuse =
       providers.find((p) => p.protocol === "openrouter" && p.hasKey && (/muse/i.test(p.modelName) || /muse/i.test(p.name))) ??
       providers.find((p) => p.protocol === "openrouter" && (/muse/i.test(p.modelName) || /muse/i.test(p.name)));
@@ -103,12 +111,17 @@ export function defaultModelFor(env: ModelEnv, tool: AiTool): string {
   return AI_TOOLS[tool].model === "reasoning" ? defProvider.defaultReasoningModel : defProvider.defaultAnalysisModel;
 }
 
-function toolProviderFor(env: SettingsEnv, tool: AiTool): string | undefined {
-  return aiToolSetting(env, tool).providerId;
+// Older tool settings can identify an admin-selected model without a provider ID.
+function legacyChatProvider(providers: ResolvedProviderConfig[], tool: AiTool, model?: string | null) {
+  if (!model || (tool !== "user-chat" && tool !== "user-chat-guard")) return undefined;
+  return providers.find(p => p.modelName === model && p.isActive) ?? providers.find(p => p.modelName === model);
 }
 
 export function effectiveProviderFor(env: SettingsEnv, tool: AiTool): string {
-  return toolProviderFor(env, tool) ?? defaultProviderFor(env, tool).id;
+  const setting = aiToolSetting(env, tool);
+  if (setting.providerId) return setting.providerId;
+  const legacy = setting.model && legacyChatProvider(resolveProviders(env).providers, tool, setting.model);
+  return legacy ? legacy.id : defaultProviderFor(env, tool).id;
 }
 
 export function modelFor(env: ModelEnv & SettingsEnv, tool: AiTool): string {
@@ -161,7 +174,7 @@ export async function aiToolEnvironment<T extends SettingsEnv & { DB?: D1Databas
     if (!(row.tool in AI_TOOLS)) continue;
     const tool = row.tool as AiTool;
     const requiresVision = toolRequiresVision(tool);
-    const provider = row.provider_id ? providerById.get(row.provider_id) : undefined;
+    const provider = row.provider_id ? providerById.get(row.provider_id) : legacyChatProvider(resolved, tool, row.model);
     let resolvedModel: string | undefined;
     if (provider) {
       const explicitValid = row.model && (names.has(row.model) || (row.model.includes("/") && isValidModelId(row.model)));

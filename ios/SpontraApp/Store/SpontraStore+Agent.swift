@@ -226,7 +226,8 @@ extension SpontraStore {
                 }
                 guard !Task.isCancelled, self.account.sessionGeneration == generation else { return }
                 let state = window.state
-                let briefings = self.briefingChanges.acceptsSnapshot(startedAt: revision) ? state.briefings : self.agentBriefings
+                let briefings = self.briefingChanges.acceptsSnapshot(startedAt: revision)
+                    ? state.briefings.filter { !$0.isBrokerDisconnectionNotice } : self.agentBriefings
                 // 刷新期间可能收到本轮 SSE 回执。合并到最新内存状态，绝不以旧的窗口覆盖它。
                 let merged = window.items.isEmpty ? self.agentItems
                     : HomeUnread.mergingItems(window.items, local: self.agentItems)
@@ -570,7 +571,9 @@ extension SpontraStore {
                     response = try? await self.account.markAllAgentBriefingsRead()
                 }
                 guard !Task.isCancelled, self.account.sessionGeneration == generation else { return }
-                self.agentBriefings = self.briefingChanges.finish(response: response?.briefings)
+                self.agentBriefings = self.briefingChanges.finish(
+                    response: response?.briefings.filter { !$0.isBrokerDisconnectionNotice }
+                )
                 self.persistAgentStateToDisk()
             }
         }

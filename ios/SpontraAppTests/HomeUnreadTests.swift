@@ -33,6 +33,34 @@ struct HomeUnreadTests {
         #expect(old.conversationItemId == "old")
     }
 
+    @Test func disconnectedBrokerIsNotAnUnreadRiskNotice() {
+        var item = briefing("risk")
+        for key in ["initial-broker-disabled:c", "broker-disabled:c:2026-12-26T10"] {
+            item.eventKey = key
+            #expect(item.isBrokerDisconnectionNotice)
+        }
+        item.eventKey = "initial-diagnosis:risk"
+        #expect(!item.isBrokerDisconnectionNotice)
+    }
+
+    @Test func sidebarBrokerBadgeTracksConnectionsEvenWithoutAHoldingsSnapshot() {
+        func badge(_ disabled: [Bool]) -> String? {
+            PortfolioDashboardDTO(
+                configured: true, retrievedAt: "", baseCurrency: "USD", fxNote: "", partialFailures: [],
+                connections: disabled.enumerated().map { index, flag in
+                    .init(connectionId: "\(index)", brokerageSlug: "broker", brokerageName: "Broker",
+                          connectionType: "read", disabled: flag, accountsCount: 0)
+                },
+                accounts: [], snapshot: nil, recentOrders: [], transactions: [], diagnosis: nil, diagnosisHistory: [],
+                marketContext: .init(macroRegime: nil, liquidityRegime: nil), cache: nil
+            ).brokerDisconnectionLabel
+        }
+        #expect(badge([]) == nil)
+        #expect(badge([true]) == "已断开")
+        #expect(badge([false, true]) == "部分断开")
+        #expect(badge([false, false]) == nil)
+    }
+
     @Test func macroDetailRoutingWorksAfterReadingAndKeepsOtherAlertsInTheConversation() throws {
         func decode(_ category: String, _ key: String) throws -> UserBriefingItemDTO {
             let json = """
@@ -153,6 +181,23 @@ struct HomeChatTimelineTests {
             },
             cards: cards, attachments: [], createdAt: "2026-12-26T12:00:00Z"
         )
+    }
+
+    @Test func hidesOnlyTheOldStandaloneBrokerAlertIncludingItsTimestamp() {
+        let card = UserAgentCardDTO.brokerageStatus(.init(
+            cardId: "broker_1", status: "disconnected", title: "Broker", subtitle: "", actionLabel: "持仓",
+            actionKind: "open_portfolio"
+        ))
+        func item(_ id: String, client: String? = nil, bubble: String = "b_1234") -> UserThreadItemDTO {
+            .init(seq: 1, itemId: id, clientMessageId: client, role: "assistant", status: "completed",
+                  bubbles: [.init(bubbleId: bubble, text: "连接已断开", emphasis: nil)],
+                  cards: [card], attachments: [], createdAt: "2026-12-26T12:00:00Z")
+        }
+        let hidden = HomeChatTimeline(items: [item("legacy")])
+        #expect(hidden.rows.isEmpty && hidden.firstRowIDs.isEmpty)
+        #expect(hidden.arrivals(after: 0).isEmpty)
+        let visible = HomeChatTimeline(items: [item("answer", client: "user-question"), item("risk", bubble: "pr_1")])
+        #expect(visible.firstRowIDs["answer"] != nil && visible.firstRowIDs["risk"] != nil)
     }
 
     @Test func separatePushesAtTheSameInstantKeepTheirOwnBubblesAndScrollTargets() throws {

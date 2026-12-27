@@ -185,7 +185,8 @@ struct WorkspaceSidebar: View {
                     syncFailureDateText: syncFailureDateText
                 ))
             }
-            if dashboard.configured, dashboard.accounts.isEmpty, !dashboard.connections.isEmpty {
+            if dashboard.configured, dashboard.accounts.isEmpty, !dashboard.connections.isEmpty,
+               dashboard.brokerDisconnectionLabel == nil {
                 return .syncing(detail: "等待券商回传账户数据")
             }
             return nil
@@ -234,7 +235,8 @@ struct WorkspaceSidebar: View {
     private var sidebarScrollView: some View {
         let heroState = portfolioHeroState
         let hasHero = heroState != nil
-        let showsFallbackPortfolioRow = !hasHero && !store.portfolioSyncFailed && store.portfolioError == nil
+        let brokerBadge = store.displayPortfolioDashboard?.brokerDisconnectionLabel
+        let showsFallbackPortfolioRow = !hasHero && (brokerBadge != nil || (!store.portfolioSyncFailed && store.portfolioError == nil))
         let slotShift: CGFloat = hasHero ? 1.15 : 0
         let watchlistTitleSlot: CGFloat = hasHero ? 2.35 : (showsFallbackPortfolioRow ? 2.2 : 1.2)
         let watchlistRowsSlot: CGFloat = hasHero ? 3.35 : (showsFallbackPortfolioRow ? 3.2 : 2.2)
@@ -242,7 +244,7 @@ struct WorkspaceSidebar: View {
         return ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 0) {
                 if let heroState {
-                    portfolioHeroHeader(heroState)
+                    portfolioHeroHeader(heroState, brokerBadge: brokerBadge)
                         .modifier(sidebarRowScrollEffect(stretchSlot: 0))
                 }
 
@@ -261,6 +263,7 @@ struct WorkspaceSidebar: View {
                         primaryEntryRow(
                             icon: "briefcase",
                             title: "持仓",
+                            brokerBadge: brokerBadge,
                             isSelected: store.activeDestination == .portfolio,
                             stretchSlot: 1
                         ) {
@@ -292,7 +295,7 @@ struct WorkspaceSidebar: View {
     }
 
     @ViewBuilder
-    private func portfolioHeroHeader(_ state: SidebarPortfolioHeroState) -> some View {
+    private func portfolioHeroHeader(_ state: SidebarPortfolioHeroState, brokerBadge: String?) -> some View {
         switch state {
         case .populated(let summary):
             let symbol = FinanceFormat.currencySymbol(for: summary.baseCurrency)
@@ -305,6 +308,7 @@ struct WorkspaceSidebar: View {
             )
             let accessibilityDayChange = dayChangeText.isEmpty ? "" : "，今日涨跌 \(dayChangeText)"
             let accessibilitySyncHint = summary.syncFailureDateText.map { "，同步失败，数据同步于 \($0)" } ?? ""
+            let accessibilityConnection = brokerBadge.map { "，券商连接\($0)" } ?? ""
 
             Button {
                 DesignTokens.selectionTick()
@@ -334,6 +338,11 @@ struct WorkspaceSidebar: View {
                             .tracking(-1.0)
                             .foregroundStyle(DesignTokens.Colors.textPrimary)
                             .contentTransition(.numericText(value: summary.netEquity))
+
+                        if let brokerBadge {
+                            brokerDisconnectionBadge(brokerBadge)
+                                .padding(.leading, 6)
+                        }
                     }
                     .lineLimit(1)
                     .minimumScaleFactor(0.72)
@@ -355,7 +364,7 @@ struct WorkspaceSidebar: View {
             .padding(.horizontal, contentLeadingInset)
             .padding(.bottom, isDocked ? 16 : 22)
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("总净资产 \(accessibilityAmount)\(accessibilityDayChange)\(accessibilitySyncHint)")
+            .accessibilityLabel("总净资产 \(accessibilityAmount)\(accessibilityConnection)\(accessibilityDayChange)\(accessibilitySyncHint)")
             .accessibilityHint("打开持仓详情")
 
         case .syncing(let detail):
@@ -509,9 +518,21 @@ struct WorkspaceSidebar: View {
         )
     }
 
+    private func brokerDisconnectionBadge(_ label: String) -> some View {
+        Text(label)
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(DesignTokens.Colors.financialShift)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(DesignTokens.Colors.financialShift.opacity(0.12), in: Capsule())
+            .fixedSize()
+            .accessibilityLabel("券商连接\(label)")
+    }
+
     private func primaryEntryRow(
         icon: String,
         title: String,
+        brokerBadge: String? = nil,
         isSelected: Bool,
         stretchSlot: CGFloat,
         action: @escaping () -> Void
@@ -524,6 +545,10 @@ struct WorkspaceSidebar: View {
 
                 Text(title)
                     .font(.system(size: isDocked ? 19 : primaryTitleSize, weight: .semibold))
+
+                if let brokerBadge {
+                    brokerDisconnectionBadge(brokerBadge)
+                }
             }
             .foregroundStyle(DesignTokens.Colors.textPrimary)
         }

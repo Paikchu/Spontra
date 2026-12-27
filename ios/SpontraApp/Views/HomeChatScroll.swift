@@ -13,18 +13,28 @@ struct ChatViewport: Equatable {
     }
 
     var nearBottom: Bool { gap < 56 }
+
+    func needsAlignment(after old: ChatViewport?) -> Bool {
+        guard let old else { return true }
+        if height == old.height { return content != old.content }
+        // 键盘和输入框改变视口时，系统已在同一动画里对齐底部。
+        // 短对话首次超出视口时可能没有锚点，只补上实际新增的遮挡。
+        return gap > max(0, old.gap) + 2
+    }
 }
 
 // 单独记录滚动状态。位置变化不需要重新计算气泡、解析 Markdown 或更新输入区。
-@MainActor
+@MainActor @Observable
 final class HomeChatScroll {
     static let end = "chat_end"
     private var movement: Task<Void, Never>?
     private var check: Task<Void, Never>?
     private var readingNewMessage = false
     private var phase: ScrollPhase = .idle
-    private var viewport: ChatViewport?
+    @ObservationIgnored private var viewport: ChatViewport?
     private(set) var following = true
+
+    var resizeAnchor: UnitPoint? { following && !readingNewMessage ? .bottom : nil }
 
     var isDragging: Bool { phase == .interacting || phase == .decelerating || phase == .tracking }
 
@@ -61,9 +71,8 @@ final class HomeChatScroll {
     func changed(_ new: ChatViewport, proxy: ScrollViewProxy, reduceMotion: Bool) {
         let old = viewport
         viewport = new
-        guard following, !isDragging, !readingNewMessage else { return }
+        guard following, !isDragging, !readingNewMessage, new.needsAlignment(after: old) else { return }
         let resizing = old?.height != new.height
-        guard old?.content != new.content || resizing else { return }
         let initial = old == nil || (old?.content ?? 0) < 45
         // 输入框本身已逐帧改变高度，列表随每一帧对齐，避免叠加第二段滚动动画。
         let inputFrame = resizing && abs((old?.height ?? 0) - new.height) < 120

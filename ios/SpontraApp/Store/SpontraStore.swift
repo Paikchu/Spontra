@@ -700,7 +700,11 @@ final class SpontraStore {
             if let cachedAgent = loadPrivateCache(UserAgentStateResponseDTO.self, forKey: Self.agentStateCacheKey),
                let owner = normalizedAccountOwner, cachedAgent.meta.owner == owner {
                 agentItems = cachedAgent.value.items.filter { !$0.itemId.hasPrefix("pending_") }
-                agentBriefings = cachedAgent.value.briefings
+                // 早期缓存未保存 eventKey，仍可根据关联的单独断连卡片识别旧简报。
+                let hiddenIDs = Set(agentItems.filter(\.isBrokerDisconnectionNotice).map(\.itemId))
+                agentBriefings = cachedAgent.value.briefings.filter {
+                    !$0.isBrokerDisconnectionNotice && !hiddenIDs.contains($0.conversationItemId ?? "")
+                }
                 agentGuardrails = cachedAgent.value.guardrails
                 // 兼容早期缓存将服务端最新序号当作已同步进度的情况。
                 agentLastSeq = min(cachedAgent.value.lastSeq, agentItems.last?.seq ?? 0)

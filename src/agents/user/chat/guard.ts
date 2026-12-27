@@ -3,6 +3,7 @@ import {
   aiToolEnvironment,
   aiToolSetting,
   effectiveProviderFor,
+  isConfiguredDeepSeekChatProvider,
   modelFor,
   reasoningFor,
 } from "../../../ai/config.ts";
@@ -12,7 +13,7 @@ import {
   resolveProviders,
   type StoredProvider,
 } from "../../../ai/providers/index.ts";
-import { callWorkerSecModel, type AnalysisEnv } from "../../../operations.ts";
+import { callWorkerSecModel, SecModelHttpError, type AnalysisEnv } from "../../../operations.ts";
 import type { GuardVerdict, UserChatAttachment } from "./contract.ts";
 
 export const GUARD_BLOCKED_REFUSAL =
@@ -186,8 +187,9 @@ export async function evaluateFinancialDomainGuard(input: {
   let reasoning = reasoningFor(aiEnv, "user-chat-guard");
 
   const selectedProvider = resolved.find((p) => p.id === providerId);
+  const deepseekProvider = resolved.find(isConfiguredDeepSeekChatProvider);
   const hasStoredOpenRouter = resolved.some((p) => p.protocol === "openrouter" && p.hasKey);
-  if (!explicitSetting.providerId && !explicitSetting.model && !hasStoredOpenRouter) {
+  if (!explicitSetting.providerId && !explicitSetting.model && !hasStoredOpenRouter && !deepseekProvider) {
     const virtual = withVirtualOpenRouterMuseProvider(aiEnv);
     if (virtual) {
       targetEnv = virtual.env;
@@ -195,10 +197,10 @@ export async function evaluateFinancialDomainGuard(input: {
       model = virtual.model;
       reasoning = "minimal";
     }
-  } else if (!explicitSetting.effort) {
-    reasoning = selectedProvider?.supportedEfforts.includes("off")
+  } else if (!explicitSetting.effort && selectedProvider && !isConfiguredDeepSeekChatProvider(selectedProvider)) {
+    reasoning = selectedProvider.supportedEfforts.includes("off")
       ? "off"
-      : selectedProvider?.supportedEfforts.includes("minimal")
+      : selectedProvider.supportedEfforts.includes("minimal")
         ? "minimal"
         : reasoning;
   }
@@ -246,15 +248,19 @@ export async function evaluateFinancialDomainGuard(input: {
   try {
     return await invokeGuard(targetEnv, providerId, model, reasoning);
   } catch (primaryError) {
-    const deepseekProvider = resolved.find((p) => p.protocol === "deepseek" && p.hasKey);
     if (deepseekProvider && deepseekProvider.id !== providerId) {
       try {
-        return await invokeGuard(
+        const verdict = await invokeGuard(
           aiEnv,
           deepseekProvider.id,
           deepseekProvider.defaultAnalysisModel,
           "off",
         );
+        // A missing endpoint also affects chat if it uses exactly this route.
+        if (primaryError instanceof SecModelHttpError && primaryError.status === 404) {
+          verdict.unavailableRoute = { providerId, model };
+        }
+        return verdict;
       } catch (fallbackError) {
         console.error(
           JSON.stringify({

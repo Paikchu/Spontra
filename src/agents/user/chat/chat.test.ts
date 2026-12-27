@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { defaultProviderFor } from "../../../ai/config.ts";
+import { defaultProviderFor, effectiveProviderFor, modelFor, reasoningFor } from "../../../ai/config.ts";
 import { OPENROUTER_BASE_URL, type StoredProvider } from "../../../ai/providers/index.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import type { PortfolioRiskSnapshot } from "../portfolio-risk/index.ts";
@@ -12,12 +12,12 @@ import {
   simulatePortfolioRebalance,
 } from "./simulator.ts";
 
-function sseJsonResponse(jsonBody: unknown): Response {
+function sseJsonResponse(jsonBody: unknown, model = "meta/muse-ember"): Response {
   const chunk = `data: ${JSON.stringify({
     id: "chatcmpl_test",
     object: "chat.completion.chunk",
     created: 1700000000,
-    model: "meta/muse-ember",
+    model,
     choices: [{ index: 0, delta: { content: JSON.stringify(jsonBody) }, finish_reason: "stop" }],
   })}\n\ndata: [DONE]\n\n`;
   return new Response(chunk, {
@@ -233,9 +233,9 @@ describe("user/chat simulator and guardrails", () => {
   });
 });
 
-describe("user/chat provider routing & OpenRouter/Muse financial guard", () => {
-  it("routes user-chat, user-briefing, and user-chat-guard to OpenRouter Muse across 4+ providers and falls back to DeepSeek when absent", () => {
-    const stored: StoredProvider[] = [
+describe("user/chat provider routing and financial guard", () => {
+  function testProviders(): StoredProvider[] {
+    return [
       {
         providerId: "p1",
         name: "Custom OpenAI",
@@ -302,23 +302,89 @@ describe("user/chat provider routing & OpenRouter/Muse financial guard", () => {
         updatedAt: "2026-12-11T00:00:00Z",
       },
     ];
-    const envWithMuse = { AI_PROVIDERS: JSON.stringify(stored) };
-    assert.equal(defaultProviderFor(envWithMuse, "user-chat").id, "openrouter-muse");
+  }
+  const stored = testProviders();
+  const envWithMuse = { AI_PROVIDERS: JSON.stringify(stored) };
+
+  it("defaults only chat and its guard to the configured official DeepSeek endpoint", () => {
+    assert.equal(defaultProviderFor(envWithMuse, "user-chat").id, "p2");
+    assert.equal(defaultProviderFor(envWithMuse, "user-chat-guard").id, "p2");
     assert.equal(defaultProviderFor(envWithMuse, "user-briefing").id, "openrouter-muse");
-    assert.equal(defaultProviderFor(envWithMuse, "user-chat-guard").id, "openrouter-muse");
+    assert.equal(defaultProviderFor(envWithMuse, "portfolio-risk").id, "p1");
+    assert.equal(reasoningFor(envWithMuse, "user-chat"), "high");
+    assert.equal(reasoningFor(envWithMuse, "user-chat-guard"), "low");
 
     const envWithoutMuse = { AI_PROVIDERS: JSON.stringify(stored.slice(0, 3)) };
     assert.equal(defaultProviderFor(envWithoutMuse, "user-chat").id, "p2");
     assert.equal(defaultProviderFor(envWithoutMuse, "user-briefing").id, "p2");
-    assert.equal(defaultProviderFor(envWithoutMuse, "user-chat-guard").id, "p3");
+    assert.equal(defaultProviderFor(envWithoutMuse, "user-chat-guard").id, "p2");
   });
 
-  it("blocks non-financial prompts via OpenRouter Muse guard with mandatory reasoning budget and Meta routing", async () => {
+  it("requires an enabled, keyed official URL before preferring it over Muse", () => {
+    for (const override of [
+      { apiKey: " " }, { enabled: false }, { baseUrl: "https://api.deepseek.com.example.org" },
+      { baseUrl: "http://api.deepseek.com" }, { baseUrl: "https://api.deepseek.com/custom" },
+    ]) {
+      const env = { AI_PROVIDERS: JSON.stringify(stored.map(p => p.providerId === "p2" ? { ...p, ...override } : p)) };
+      assert.equal(defaultProviderFor(env, "user-chat").id, "openrouter-muse");
+      assert.equal(defaultProviderFor(env, "user-chat-guard").id, "openrouter-muse");
+    }
+  });
+
+  it("respects explicit provider, model and effort choices for chat and its guard", async () => {
+    const env = { ...envWithMuse, AI_TOOL_SETTINGS: JSON.stringify({
+      "user-chat": { providerId: "p3", effort: "off" },
+      "user-chat-guard": { providerId: "openrouter-muse", effort: "medium" },
+    }) };
+    assert.equal(effectiveProviderFor(env, "user-chat"), "p3");
+    assert.equal(modelFor(env, "user-chat"), stored[2]!.modelName);
+    assert.equal(reasoningFor(env, "user-chat"), "off");
+    const verdict = await evaluateFinancialDomainGuard({
+      env: env as unknown as AnalysisEnv, text: "行业增速如何？",
+      fetcher: async (url, init) => {
+        assert.equal(String(url), OPENROUTER_BASE_URL + "/chat/completions");
+        assert.deepEqual(JSON.parse(String(init?.body)).reasoning, { effort: "medium" });
+        return sseJsonResponse({ allowed: true, category: "industry_supply_chain" });
+      },
+    });
+    assert.equal(verdict.allowed, true);
+    assert.equal(verdict.providerId, "openrouter-muse");
+    const legacy = { ...envWithMuse, AI_TOOL_SETTINGS: JSON.stringify({ "user-chat": { model: stored[3]!.modelName } }) };
+    assert.equal(effectiveProviderFor(legacy, "user-chat"), "openrouter-muse");
+  });
+
+  it("keeps the guard on the official route with both keys and sends low reasoning and JSON mode", async () => {
+    const keys = { DEEPSEEK_API_KEY: "test-official", OPENROUTER_API_KEY: "test-router" };
+    const v1 = { ...stored[1]!, baseUrl: "https://api.deepseek.com/v1/", apiKey: "" };
+    for (const [env, endpoint] of [
+      [keys, "https://api.deepseek.com/chat/completions"],
+      [{ ...keys, AI_PROVIDERS: JSON.stringify([v1]) }, "https://api.deepseek.com/v1/chat/completions"],
+    ] as const) {
+      const calls: string[] = [];
+      const verdict = await evaluateFinancialDomainGuard({
+        env: env as unknown as AnalysisEnv, text: "目前 AI 渗透率如何？",
+        fetcher: async (url, init) => {
+          calls.push(String(url));
+          const body = JSON.parse(String(init?.body));
+          assert.equal(new Headers(init?.headers).get("authorization"), "Bearer test-official");
+          assert.equal(body.model, "deepseek-flash");
+          assert.equal(body.reasoning_effort, "low");
+          assert.deepEqual(body.thinking, { type: "enabled" });
+          assert.deepEqual(body.response_format, { type: "json_object" });
+          assert.equal(body.provider, undefined);
+          return sseJsonResponse({ allowed: true, category: "industry_supply_chain" }, body.model);
+        },
+      });
+      assert.deepEqual(calls, [endpoint]);
+      assert.equal(verdict.allowed, true);
+    }
+  });
+
+  it("still uses virtual Muse when only an OpenRouter key is available", async () => {
     let requestedUrl = "";
     const captured: { body: Record<string, unknown> | null } = { body: null };
     const env = {
       OPENROUTER_API_KEY: "or-test-key-9999",
-      DEEPSEEK_API_KEY: "ds-test-key-9999",
     } as unknown as AnalysisEnv;
 
     const blocked = await evaluateFinancialDomainGuard({

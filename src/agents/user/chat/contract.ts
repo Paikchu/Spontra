@@ -347,6 +347,7 @@ export type GuardVerdict = {
   reason: string;
   providerId?: string;
   model?: string;
+  unavailableRoute?: { providerId: string; model: string };
   bypassed?: boolean;
   transient?: boolean;
 };

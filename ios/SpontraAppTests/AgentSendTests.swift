@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Spontra
 
@@ -215,5 +216,50 @@ struct AgentSendTests {
                                        attachments: [], createdAt: original.createdAt)
         queue.reconcile([user, answer])
         #expect(queue.messages.isEmpty)
+    }
+}
+
+@MainActor
+struct HomeChatScrollTests {
+    private func geometry(height: CGFloat, content: CGFloat = 825, offset: CGFloat) -> ScrollGeometry {
+        ScrollGeometry(
+            contentOffset: CGPoint(x: 0, y: offset),
+            contentSize: CGSize(width: 440, height: content),
+            contentInsets: EdgeInsets(top: 165, leading: 0, bottom: 791 - height, trailing: 0),
+            containerSize: CGSize(width: 440, height: height)
+        )
+    }
+
+    @Test func keyboardAndComposerResizingDoNotStartASecondScroll() {
+        let closed = ChatViewport(geometry(height: 697, offset: -37))
+        let opened = ChatViewport(geometry(height: 383, offset: 277))
+        let multiline = ChatViewport(geometry(height: 361, offset: 299))
+        #expect(!opened.needsAlignment(after: closed))
+        #expect(!multiline.needsAlignment(after: opened))
+        #expect(!closed.needsAlignment(after: multiline))
+        let streamed = ChatViewport(geometry(height: 383, content: 848, offset: 277))
+        #expect(streamed.needsAlignment(after: opened))
+    }
+
+    @Test func shortChatFirstObscuredByKeyboardStillRevealsTheLastMessage() {
+        let closed = ChatViewport(geometry(height: 697, content: 452, offset: -165))
+        let opened = ChatViewport(geometry(height: 383, content: 452, offset: -165))
+        #expect(opened.gap == 69)
+        #expect(opened.needsAlignment(after: closed))
+    }
+
+    @Test func scrollingThroughHistorySuspendsAnchoringUntilReturningToTheBottom() {
+        let scroll = HomeChatScroll()
+        let bottom = geometry(height: 697, offset: -37)
+        let history = geometry(height: 697, offset: -165)
+        #expect(scroll.resizeAnchor == .bottom)
+        scroll.phaseChanged(from: .idle, to: .interacting, geometry: bottom)
+        #expect(scroll.resizeAnchor == nil)
+        scroll.phaseChanged(from: .interacting, to: .idle, geometry: history)
+        #expect(scroll.resizeAnchor == nil)
+        scroll.phaseChanged(from: .idle, to: .interacting, geometry: history)
+        scroll.phaseChanged(from: .interacting, to: .decelerating, geometry: history)
+        scroll.phaseChanged(from: .decelerating, to: .idle, geometry: bottom)
+        #expect(scroll.resizeAnchor == .bottom)
     }
 }

@@ -118,31 +118,76 @@ test("beforeSeq returns the previous window in ascending order, including the fi
   await assert.rejects(agent.readState(caller, { beforeSeq: 1.5 }), RangeError);
 });
 
-for (const [name, dashboard] of Object.entries({
-  diagnosis: { diagnosis: { diagnosisId: "d", riskRating: "high", headline: "集中度偏高", summary: "请检查单一持仓。" } },
-  disconnected: { connections: [{ connectionId: "c", brokerageName: "Test Broker", disabled: true }] },
-})) {
-  test(`initial ${name} links real risk content, never the greeting`, async (t) => {
-    const { agent, db } = await fixture(t, dashboard);
-    const owner = { ...caller, hasPortfolioAccess: true };
-    const state = await agent.readState(owner);
-    const [welcome, notice] = state.items;
-    const [briefing] = state.briefings;
-    assert.equal(state.items.length, 2);
-    assert.equal(briefing!.threadItemId, notice!.itemId);
-    assert.ok(notice!.bubbles[0]!.text.includes(briefing!.title));
-    assert.ok(notice!.bubbles[0]!.text.includes(briefing!.summary));
-    assert.equal((await agent.readState(owner)).items.length, 2);
+test("the initial diagnosis links real risk content, never the greeting", async (t) => {
+  const dashboard = { diagnosis: { diagnosisId: "d", riskRating: "high", headline: "集中度偏高", summary: "请检查单一持仓。" } };
+  const { agent, db } = await fixture(t, dashboard);
+  const owner = { ...caller, hasPortfolioAccess: true };
+  const state = await agent.readState(owner);
+  const [welcome, notice] = state.items;
+  const [briefing] = state.briefings;
+  assert.equal(state.items.length, 2);
+  assert.equal(briefing!.threadItemId, notice!.itemId);
+  assert.ok(notice!.bubbles[0]!.text.includes(briefing!.title));
+  assert.ok(notice!.bubbles[0]!.text.includes(briefing!.summary));
+  assert.equal((await agent.readState(owner)).items.length, 2);
 
-    db.prepare("UPDATE user_briefings SET thread_item_id = ?, target_json = ?").run(
-      welcome!.itemId, JSON.stringify({ kind: "thread_item", threadItemId: welcome!.itemId }),
-    );
-    const legacy = await agent.readState(owner);
-    assert.equal(legacy.briefings[0]!.threadItemId, null);
-    assert.deepEqual(legacy.briefings[0]!.target, { kind: "portfolio" });
-    assert.equal(legacy.unreadBriefingsCount, 1);
-  });
-}
+  db.prepare("UPDATE user_briefings SET thread_item_id = ?, target_json = ?").run(
+    welcome!.itemId, JSON.stringify({ kind: "thread_item", threadItemId: welcome!.itemId }),
+  );
+  const legacy = await agent.readState(owner);
+  assert.equal(legacy.briefings[0]!.threadItemId, null);
+  assert.deepEqual(legacy.briefings[0]!.target, { kind: "portfolio" });
+  assert.equal(legacy.unreadBriefingsCount, 1);
+});
+
+test("a disabled broker stays silent on first use, subsequent syncs and reconnection", async (t) => {
+  const connection = { connectionId: "c", brokerageName: "Test Broker", disabled: true };
+  const owner = { ...caller, hasPortfolioAccess: true };
+  const { agent, db, submitted } = await fixture(t, { connections: [connection], snapshot: null });
+  const initial = await agent.readState(owner);
+  assert.equal(initial.items.length, 1);
+  assert.deepEqual(initial.briefings, []);
+  for (const [index, disabled] of [true, true, false, true].entries()) {
+    connection.disabled = disabled;
+    const delivery = await agent.ingestProactiveEvent(owner, {
+      kind: "portfolio_sync", eventKey: "sync-" + index, payloadHash: "snapshot-" + index, syncedAt: new Date().toISOString(),
+    });
+    assert.equal(delivery.accepted, false);
+  }
+  assert.deepEqual(submitted, []);
+  const latest = await agent.readState(owner);
+  assert.deepEqual(latest.items, initial.items);
+  assert.equal(latest.unreadBriefingsCount, 0);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM user_briefings").get()!.n, 0);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM user_event_cooldowns WHERE event_key LIKE 'broker-disabled:%'").get()!.n, 0);
+});
+
+test("legacy disconnect notices stay out of pages, unread counts and context without erasing requested cards", async (t) => {
+  const { agent, db } = await fixture(t);
+  const welcome = (await agent.readState(caller)).items[0]!;
+  const card = JSON.stringify([{ kind: "brokerage_status", status: "disconnected" }]);
+  const item = db.prepare(`INSERT INTO user_thread_items VALUES (?, ?, NULL, 'assistant', ?, 'completed', ?, ?, '[]', '[]', '2026-12-26')`);
+  const brief = db.prepare(`INSERT INTO user_briefings VALUES (?, ?, 'portfolio_risk', 'high', 'notice', '', NULL, '{}', ?, NULL, NULL, '2026-12-26')`);
+  brief.run("legacy", "initial-broker-disabled:old", welcome.itemId);
+  item.run(2, "initial", "proactive_event", '[{"text":"hidden-initial"}]', "[]");
+  brief.run("initial", "initial-broker-disabled:c", "initial");
+  item.run(3, "requested", "chat", '[{"text":"requested"}]', card);
+  item.run(4, "disabled", "proactive_event", '[{"text":"hidden-sync"}]', card);
+  brief.run("disabled", "broker-disabled:c:2026-12-26T12", "disabled");
+  item.run(5, "risk", "proactive_event", '[{"text":"risk"}]', "[]");
+  brief.run("risk", "guardrail:r", "risk");
+  db.exec("UPDATE user_thread_meta SET last_seq = 5");
+  const latest = await agent.readState(caller, { limit: 2 });
+  assert.deepEqual(latest.items.map(i => i.itemId), ["requested", "risk"]);
+  assert.equal(latest.lastSeq, 5);
+  assert.equal(latest.unreadBriefingsCount, 1);
+  assert.deepEqual(latest.briefings.map(b => b.briefingId), ["risk"]);
+  assert.deepEqual((await agent.readState(caller, { beforeSeq: 3 })).items, [welcome]);
+  assert.deepEqual((await agent.readState(caller, { afterSeq: 1, limit: 2 })).items, latest.items);
+  assert.deepEqual((await agent.readState(caller, { threadItemId: "disabled" })).items, []);
+  assert.doesNotMatch(agent["recentGuardContext"]().join(" "), /hidden/);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM user_thread_items").get()!.n, 5);
+});
 
 test("oversized submissions are rejected before writing or acknowledging anything", async (t) => {
   const { send, submitted, agent } = await fixture(t);
@@ -212,7 +257,7 @@ test("stopping the current reply lets the next user message finish without stale
 
 test("a proactive risk turn waits for the same Pi session without overwriting the current chat", { timeout: 5_000 }, async (t) => {
   const { agent, send, session, submitted } = await fixture(t, {
-    connections: [], snapshot: { positions: [], exposure: { cashWeightPct: 0, underlyingExposures: [] } },
+    connections: [{ disabled: true }, { disabled: false }], snapshot: { positions: [], exposure: { cashWeightPct: 0, underlyingExposures: [] } },
   });
   await agent.upsertGuardrailRpc(caller, { kind: "min_cash_pct", threshold: 1 });
   const began = Promise.withResolvers<void>();
@@ -234,6 +279,7 @@ test("a proactive risk turn waits for the same Pi session without overwriting th
   release.resolve();
   assert.match(await first, /event: done/);
   assert.equal((await risk).accepted, true);
+  assert.equal((await agent.readState(caller)).briefings[0]?.category, "guardrail_breach");
   assert.equal(submitted.length, 2);
   assert.match(submitted[1]!, /^proactive_gr_/);
 });

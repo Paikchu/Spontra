@@ -1,4 +1,5 @@
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
 import {
   CompactionTask,
   createRegistry,
@@ -15,15 +16,16 @@ import { PiHarness, ROOT_SESSION } from "agents/harness/pi";
 import {
   aiToolEnvironment,
   effectiveProviderFor,
+  isConfiguredDeepSeekChatProvider,
   modelFor,
   reasoningFor,
+  type ReasoningEffort,
 } from "../../../ai/config.ts";
 import {
   installPiModels,
   PI_PROVIDER,
   piModelIds,
   piModels,
-  piThinkingLevel,
 } from "../../../ai/pi/model.ts";
 import {
   initializeRequestMeter,
@@ -31,9 +33,12 @@ import {
   reserveRequest,
 } from "../../../ai/pi/request-budget.ts";
 import {
+  clampEffortToSupported,
   knownModelChoices,
   listStoredProviders,
+  OPENROUTER_GUARD_DEFAULT_MODEL,
   resolveModelTarget,
+  resolveProviders,
 } from "../../../ai/providers/index.ts";
 import { aiUsageFromMetrics, recordAiUsage } from "../../../ai/runs/usage.ts";
 import { stripInstructions } from "../../../ai/web-search/read-page.ts";
@@ -48,6 +53,7 @@ import {
   isProactiveResearchSkill,
   PROACTIVE_RESEARCH_BADGES,
   USER_AGENT_STATE_SCHEMA_VERSION,
+  type GuardVerdict,
   type RebalanceActionInput,
   type RebalanceSimulationResult,
   type ReportLinkCard,
@@ -141,13 +147,14 @@ import {
   stalledReviews, type MacroDraft, type ReviewCursor,
 } from "./macro-review.ts";
 
-type ActiveRunContext = {
+type TurnModel = { providerId: string; model: string; effort: ReasoningEffort };
+
+type ActiveRunContext = TurnModel & {
   operationId: string;
+  piOperationId: string;
   kind: "user-chat" | "user-briefing";
-  model: string;
-  providerId: string;
-  effort: string;
-  startedAt: string;
+  modelError?: string;
+  hasOutput: boolean;
   cards: UserAgentCard[];
   toolSteps: UserToolStepSummary[];
   toolsInvoked: string[];
@@ -156,13 +163,31 @@ type ActiveRunContext = {
   emit?: (event: UserAgentSseEvent) => void;
 };
 
-type PiAssistantLike = {
-  content?: Array<{ type?: string; text?: string }>;
-  usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
-};
+// Provider errors can contain the request body. Keep only a safe classification.
+function modelErrorCode(message: AssistantMessage): string | undefined {
+  if (message.stopReason === "aborted") return "aborted";
+  if (message.stopReason !== "error") return;
+  const status = message.errorMessage?.match(/^(?:HTTP\s+)?([45]\d{2})\b/i)?.[1];
+  return status ? `http:${status}` : "model_error";
+}
 
 type ProactiveEvent<Kind extends UserProactiveEventInput["kind"]> = Extract<UserProactiveEventInput, { kind: Kind }>;
 type BriefingDelivery = { accepted: boolean; briefingId?: string; threadItemId?: string };
+
+// Legacy disconnects are status indicators now. Filter before LIMIT so they
+// cannot crowd real messages out of a page or re-enter the model context.
+const DISCONNECT_BRIEFING = "(event_key GLOB 'broker-disabled:*' OR event_key GLOB 'initial-broker-disabled:*')";
+const VISIBLE_THREAD = `SELECT * FROM user_thread_items WHERE NOT (
+  origin = 'proactive_event' AND role = 'assistant' AND (
+    (tool_steps_json = '[]' AND CASE WHEN json_valid(cards_json) THEN json_array_length(cards_json) = 1
+      AND json_extract(cards_json, '$[0].kind') IS 'brokerage_status'
+      AND json_extract(cards_json, '$[0].status') IS 'disconnected' ELSE 0 END)
+    OR (seq > 1 AND item_id IN (
+      SELECT thread_item_id FROM user_briefings WHERE event_key GLOB 'initial-broker-disabled:*'
+      AND thread_item_id IS NOT NULL
+    ))
+  )
+)`;
 
 const GUARDRAIL_COOLDOWN_MS = 6 * 60 * 60_000;
 const PROACTIVE_REPORT_COOLDOWN_MS = 12 * 60 * 60_000;
@@ -558,7 +583,7 @@ export class UserAgent extends Agent<Env> {
     // Older initial risk notices pointed at the generic first greeting. Never treat
     // seeing that message as reading a risk notice, even on a legacy client.
     const missingRiskMessage = (row.thread_seq === 1 || row.thread_seq == null)
-      && (row.event_key.startsWith("initial-diagnosis:") || row.event_key.startsWith("initial-broker-disabled:"));
+      && row.event_key.startsWith("initial-diagnosis:");
     return {
       briefingId: row.briefing_id,
       eventKey: row.event_key,
@@ -630,7 +655,7 @@ export class UserAgent extends Agent<Env> {
       .exec<BriefingRow>(
         `SELECT b.*, i.seq AS thread_seq FROM user_briefings b
          LEFT JOIN user_thread_items i ON i.item_id = b.thread_item_id
-         WHERE b.dismissed_at IS NULL ORDER BY b.created_at DESC LIMIT ?`,
+         WHERE b.dismissed_at IS NULL AND NOT ${DISCONNECT_BRIEFING} ORDER BY b.created_at DESC LIMIT ?`,
         limit,
       )
       .toArray()
@@ -741,7 +766,7 @@ export class UserAgent extends Agent<Env> {
     const lastUserSeq = latestUserRow?.seq ?? 0;
     const proactiveRows = this.db()
       .exec<ThreadItemRow>(
-        "SELECT * FROM user_thread_items WHERE origin = 'proactive_event' AND seq > ? ORDER BY seq DESC LIMIT 5",
+        `${VISIBLE_THREAD} AND origin = 'proactive_event' AND seq > ? ORDER BY seq DESC LIMIT 5`,
         lastUserSeq,
       )
       .toArray()
@@ -870,15 +895,23 @@ ${macroContextBlock}${proactiveBlock}
       tools: piTools,
       hooks: [
         hook(GenerationTask, {
-          afterResponse: async (message: PiAssistantLike) => {
+          afterResponse: async (message: AssistantMessage) => {
             const run = this.currentTurnOpId ? this.activeRuns.get(this.currentTurnOpId) : undefined;
             if (!run) return;
-            const usage = message?.usage ?? {};
+            run.modelError = modelErrorCode(message);
+            if (message.content?.length) run.hasOutput = true;
+            if (run.modelError) {
+              console.warn(JSON.stringify({
+                event: "user-agent-model-error", operationId: run.operationId, kind: run.kind,
+                provider: run.providerId, model: run.model, error: run.modelError,
+              }));
+            }
+            const usage = message.usage;
             const input = usage.input ?? 0;
             const cached = usage.cacheRead ?? 0;
             const cacheWrite = usage.cacheWrite ?? 0;
             const output = usage.output ?? 0;
-            const durationMs = Math.max(0, Date.now() - Date.parse(run.startedAt));
+            const started = message.timestamp ?? Date.now();
             await recordAiUsage(
               this.analysisEnv,
               aiUsageFromMetrics(
@@ -886,6 +919,7 @@ ${macroContextBlock}${proactiveBlock}
                   stage: run.kind,
                   model: run.model,
                   reasoning: run.effort,
+                  error: run.modelError,
                   usage: {
                     prompt_tokens: input + cached + cacheWrite,
                     completion_tokens: output,
@@ -893,8 +927,8 @@ ${macroContextBlock}${proactiveBlock}
                   },
                 },
                 {
-                  at: run.startedAt,
-                  durationMs,
+                  at: new Date(started).toISOString(),
+                  durationMs: message.durationMs ?? Date.now() - started,
                   provider: run.providerId,
                   kind: run.kind,
                   userHash: this.cachedUserHash ?? undefined,
@@ -949,34 +983,36 @@ ${macroContextBlock}${proactiveBlock}
     } as never);
   }
 
-  private async configureRootModel(tool: "user-chat" | "user-briefing"): Promise<{
-    providerId: string;
-    model: string;
-    effort: string;
-  }> {
+  private async selectRootModel({ providerId, model, effort }: TurnModel): Promise<void> {
+    this.analysisEnv.PI_ACTIVE_MODEL = model;
+    const conv = await this.piHarness.conversation(ROOT_SESSION);
+    await conv.configure({ model: { provider: providerId, modelId: model }, thinkingLevel: effort }, BACKGROUND_CONTEXT);
+  }
+
+  private async configureRootModel(
+    tool: "user-chat" | "user-briefing",
+    unavailable?: GuardVerdict["unavailableRoute"],
+  ): Promise<TurnModel & { fallback?: TurnModel }> {
     const aiEnv = await aiToolEnvironment(this.analysisEnv);
     await this.mountModels();
-    const providerId = effectiveProviderFor(aiEnv, tool);
     const model = modelFor(aiEnv, tool);
     const effort = reasoningFor(aiEnv, tool);
-    const target = resolveModelTarget(aiEnv, model, { providerId });
-
-    const clampEffort = (lvl: string) =>
-      target.supportedEfforts.includes(lvl as never) ? lvl : target.supportedEfforts[0] ?? "off";
-    const thinkingLevel = target.supportedEfforts.length
-      ? (clampEffort(effort) as ReturnType<typeof piThinkingLevel>)
-      : "off";
-
-    (this.env as unknown as Record<string, unknown>).PI_ACTIVE_MODEL = model;
-    const conv = await this.piHarness.conversation(ROOT_SESSION);
-    await conv.configure(
-      {
-        model: { provider: target.piProviderId, modelId: model },
-        thinkingLevel,
-      },
-      BACKGROUND_CONTEXT,
-    );
-    return { providerId: target.providerId, model, effort };
+    const target = resolveModelTarget(aiEnv, model, { providerId: effectiveProviderFor(aiEnv, tool) });
+    const primary = { providerId: target.piProviderId, model, effort };
+    // Only the legacy Muse route shares the guard's DeepSeek backup.
+    const backup = tool === "user-chat" && target.thinkingProtocol === "openrouter" && model === OPENROUTER_GUARD_DEFAULT_MODEL
+      ? resolveProviders(aiEnv).providers.find(isConfiguredDeepSeekChatProvider)
+      : undefined;
+    const fallback: TurnModel | undefined = backup && {
+      providerId: backup.id, model: backup.defaultReasoningModel,
+      effort: clampEffortToSupported(effort, backup.supportedEfforts) ?? "off",
+    };
+    if (fallback && unavailable?.providerId === target.providerId && unavailable.model === model) {
+      await this.selectRootModel(fallback);
+      return fallback;
+    }
+    await this.selectRootModel(primary);
+    return { ...primary, fallback };
   }
 
   private async seedInitialStateIfNeeded(caller: UserAgentCallerContext): Promise<void> {
@@ -1037,16 +1073,6 @@ ${macroContextBlock}${proactiveBlock}
                 : "info",
           title: `最新组合风控简报 · ${dashboard.diagnosis.headline}`,
           summary: dashboard.diagnosis.summary.slice(0, 180),
-          openPortfolio: false,
-        });
-      } else if (dashboard?.connections.some((c) => c.disabled)) {
-        const broken = dashboard.connections.find((c) => c.disabled)!;
-        this.insertInitialRiskNotice({
-          eventKey: `initial-broker-disabled:${broken.connectionId}`,
-          severity: "high",
-          title: `${broken.brokerageName} 连接已停用`,
-          summary: "券商只读授权已失效，前往持仓页检查并在 SnapTrade 重新连接即可恢复同步。",
-          openPortfolio: true,
         });
       }
     }
@@ -1057,7 +1083,6 @@ ${macroContextBlock}${proactiveBlock}
     severity: UserBriefingSeverity;
     title: string;
     summary: string;
-    openPortfolio: boolean;
   }): void {
     const item = this.insertItem({
       itemId: `msg_${crypto.randomUUID().slice(0, 12)}`,
@@ -1077,7 +1102,7 @@ ${macroContextBlock}${proactiveBlock}
       severity: input.severity,
       title: input.title,
       summary: input.summary,
-      target: input.openPortfolio ? { kind: "portfolio" } : { kind: "thread_item", threadItemId: item.itemId },
+      target: { kind: "thread_item", threadItemId: item.itemId },
       threadItemId: item.itemId,
       createdAt: item.createdAt,
     });
@@ -1086,7 +1111,7 @@ ${macroContextBlock}${proactiveBlock}
   private recentGuardContext(): string[] {
     const rows = this.db()
       .exec<ThreadItemRow>(
-        "SELECT * FROM user_thread_items WHERE origin != 'guard_blocked' ORDER BY seq DESC LIMIT 4",
+        `${VISIBLE_THREAD} AND origin != 'guard_blocked' ORDER BY seq DESC LIMIT 4`,
       )
       .toArray()
       .reverse();
@@ -1118,11 +1143,13 @@ ${macroContextBlock}${proactiveBlock}
         const liveDoc = call.value.docs?.["pi.live"] as
           | { generation?: { operationId?: string; message?: unknown } }
           | undefined;
-        if (liveDoc?.generation?.operationId && liveDoc.generation.operationId !== operationId) {
+        const run = this.activeRuns.get(operationId);
+        if (!run || (liveDoc?.generation?.operationId && liveDoc.generation.operationId !== run.piOperationId)) {
           return;
         }
         const liveText = extractAssistantText(liveDoc?.generation?.message);
         if (liveText && liveText !== lastDraft) {
+          run.hasOutput = true;
           lastDraft = liveText;
           const cleanedLive = stripTrailingPartialBubbleMarker(liveText);
           const partialBubbles = splitIntoDotsBubbles(cleanedLive, `live_${operationId.slice(0, 6)}`);
@@ -1154,6 +1181,7 @@ ${macroContextBlock}${proactiveBlock}
 
   private async runPiTurn(input: {
     caller?: UserAgentCallerContext;
+    unavailableRoute?: GuardVerdict["unavailableRoute"];
     operationId: string;
     kind: "user-chat" | "user-briefing";
     prompt: string;
@@ -1169,7 +1197,7 @@ ${macroContextBlock}${proactiveBlock}
     error?: string;
   }> {
     input.signal?.throwIfAborted();
-    const { providerId, model, effort } = await this.configureRootModel(input.kind);
+    const { providerId, model, effort, fallback } = await this.configureRootModel(input.kind, input.unavailableRoute);
     await this.prewarmUserHash();
     const callerMeta = input.caller ?? (() => {
       const m = this.readMeta();
@@ -1192,7 +1220,8 @@ ${macroContextBlock}${proactiveBlock}
       model,
       providerId,
       effort,
-      startedAt: new Date().toISOString(),
+      piOperationId: input.operationId,
+      hasOutput: false,
       cards: [],
       toolSteps: [],
       toolsInvoked: [],
@@ -1211,7 +1240,7 @@ ${macroContextBlock}${proactiveBlock}
     const timeoutCtrl = new AbortController();
     const timer = setTimeout(() => {
       timeoutCtrl.abort(new Error("UserAgent turn timed out after 120s"));
-      void session.abort(input.operationId).catch(() => undefined);
+      void session.abort(runCtx.piOperationId).catch(() => undefined);
     }, TURN_TIMEOUT_MS);
     const onExternalAbort = () => timeoutCtrl.abort(input.signal?.reason);
     if (input.signal) {
@@ -1230,14 +1259,28 @@ ${macroContextBlock}${proactiveBlock}
       });
       // Cancellation may have raced the asynchronous submit itself.
       if (timeoutCtrl.signal.aborted) await session.abort(input.operationId).catch(() => false);
-      const result = await session.wait(input.operationId, timeoutCtrl.signal);
-      if (result.status !== "done") {
+      let result = await session.wait(input.operationId, timeoutCtrl.signal);
+      // Attachment-only requests skip the guard. Continue the existing prompt once,
+      // before any output or tools, under the original timeout and token budget.
+      if (result.status === "unanswered" && result.reason === "model_error"
+          && runCtx.modelError === "http:404" && fallback && !runCtx.hasOutput && !runCtx.toolsInvoked.length) {
+        timeoutCtrl.signal.throwIfAborted();
+        await this.selectRootModel(fallback);
+        timeoutCtrl.signal.throwIfAborted();
+        Object.assign(runCtx, fallback, { piOperationId: crypto.randomUUID(), modelError: undefined });
+        await session.continue({ operationId: runCtx.piOperationId });
+        if (timeoutCtrl.signal.aborted) await session.abort(runCtx.piOperationId).catch(() => false);
+        result = await session.wait(runCtx.piOperationId, timeoutCtrl.signal);
+      }
+      if (result.status !== "done" || !result.text?.trim()) {
         return {
           text: result.text?.trim() || "",
           cards: runCtx.cards,
           toolSteps: runCtx.toolSteps,
           status: "failed",
-          error: result.reason || "模型未能完成本轮回复，请稍后重试。",
+          error: runCtx.modelError === "http:404"
+            ? "当前分析模型不可用，请在后台检查模型设置。"
+            : "分析服务暂时不可用，请稍后重试。",
         };
       }
       return {
@@ -1246,13 +1289,13 @@ ${macroContextBlock}${proactiveBlock}
         toolSteps: runCtx.toolSteps,
         status: "completed",
       };
-    } catch (err) {
+    } catch {
       return {
         text: "",
         cards: runCtx.cards,
         toolSteps: runCtx.toolSteps,
         status: "failed",
-        error: err instanceof Error ? err.message : String(err),
+        error: timeoutCtrl.signal.aborted ? "分析超时，请稍后重试。" : "分析服务暂时不可用，请稍后重试。",
       };
     } finally {
       clearTimeout(timer);
@@ -1553,19 +1596,19 @@ ${macroContextBlock}${proactiveBlock}
     const limit = Math.min(100, Math.max(1, Math.floor(options.limit ?? 60)));
     let rows: ThreadItemRow[];
     if (options.threadItemId) {
-      rows = this.db().exec<ThreadItemRow>("SELECT * FROM user_thread_items WHERE item_id = ? LIMIT 1", options.threadItemId).toArray();
+      rows = this.db().exec<ThreadItemRow>(`${VISIBLE_THREAD} AND item_id = ? LIMIT 1`, options.threadItemId).toArray();
     } else if (afterSeq > 0) {
       rows = this.db()
-        .exec<ThreadItemRow>("SELECT * FROM user_thread_items WHERE seq > ? ORDER BY seq ASC LIMIT ?", afterSeq, limit)
+        .exec<ThreadItemRow>(`${VISIBLE_THREAD} AND seq > ? ORDER BY seq ASC LIMIT ?`, afterSeq, limit)
         .toArray();
     } else if (beforeSeq !== undefined) {
       rows = this.db()
-        .exec<ThreadItemRow>("SELECT * FROM user_thread_items WHERE seq < ? ORDER BY seq DESC LIMIT ?", beforeSeq, limit)
+        .exec<ThreadItemRow>(`${VISIBLE_THREAD} AND seq < ? ORDER BY seq DESC LIMIT ?`, beforeSeq, limit)
         .toArray()
         .reverse();
     } else {
       rows = this.db()
-        .exec<ThreadItemRow>("SELECT * FROM user_thread_items ORDER BY seq DESC LIMIT ?", limit)
+        .exec<ThreadItemRow>(`${VISIBLE_THREAD} ORDER BY seq DESC LIMIT ?`, limit)
         .toArray()
         .reverse();
     }
@@ -1594,7 +1637,8 @@ ${macroContextBlock}${proactiveBlock}
     const pending = this.pendingChats.get(targetOpId);
     pending?.controller.abort(new Error("已停止生成。"));
     if (targetOpId !== running) return { aborted: !!pending, operationId: targetOpId };
-    const aborted = await this.piHarness.session(ROOT_SESSION).abort(targetOpId).catch(() => false);
+    const piOperationId = this.activeRuns.get(targetOpId)?.piOperationId ?? targetOpId;
+    const aborted = await this.piHarness.session(ROOT_SESSION).abort(piOperationId).catch(() => false);
     if (aborted) {
       this.db().exec(
         "UPDATE user_thread_meta SET active_operation_id = NULL WHERE k = 1 AND active_operation_id = ?",
@@ -1815,58 +1859,7 @@ ${macroContextBlock}${proactiveBlock}
       nowIso,
     );
 
-    const brokenBroker = dashboard.connections.find((c) => c.disabled);
-    const brokerAlertKey = brokenBroker ? `broker-disabled:${brokenBroker.connectionId}` : null;
-    const shouldAlertBroker =
-      Boolean(brokerAlertKey) && !this.isOnCooldown(brokerAlertKey!, GUARDRAIL_COOLDOWN_MS);
-
-    if (!newlyBreached.length && !shouldAlertBroker) {
-      return { accepted: false };
-    }
-
-    if (shouldAlertBroker && brokenBroker && brokerAlertKey) {
-      this.markCooldown(brokerAlertKey, "portfolio_risk", nowIso);
-      const item = this.insertItem({
-        itemId: `msg_${crypto.randomUUID().slice(0, 12)}`,
-        clientMessageId: null,
-        role: "assistant",
-        origin: "proactive_event",
-        status: "completed",
-        bubbles: [
-          {
-            bubbleId: `b_${crypto.randomUUID().slice(0, 8)}`,
-            text: `监测到你的 **${brokenBroker.brokerageName}** 只读连接已停用，我暂时无法同步该账户最新仓位。`,
-          },
-        ],
-        cards: [
-          {
-            kind: "brokerage_status",
-            cardId: `broker_${crypto.randomUUID().slice(0, 8)}`,
-            brokerageName: brokenBroker.brokerageName,
-            status: "disconnected",
-            title: brokenBroker.brokerageName,
-            subtitle: "重新登录授权以恢复实时仓位监控与风控红线检测。",
-            actionLabel: "前往持仓页查看",
-            actionKind: "open_portfolio",
-          },
-        ],
-        toolSteps: [],
-        attachments: [],
-        createdAt: nowIso,
-      });
-      const briefing = this.insertBriefingIfNew({
-        eventKey: `${brokerAlertKey}:${nowIso.slice(0, 13)}`,
-        category: "portfolio_risk",
-        severity: "high",
-        title: `${brokenBroker.brokerageName} 连接已停用`,
-        summary: "券商只读授权已失效，请重新连接以恢复仓位风控同步。",
-        ticker: null,
-        target: { kind: "thread_item", threadItemId: item.itemId },
-        threadItemId: item.itemId,
-        createdAt: nowIso,
-      });
-      return { accepted: true, briefingId: briefing?.briefingId, threadItemId: item.itemId };
-    }
+    if (!newlyBreached.length) return { accepted: false };
 
     const breachSummary = newlyBreached.map((b) => `- ${b.rule.label}：${b.detail}`).join("\n");
     const opId = `proactive_gr_${crypto.randomUUID().slice(0, 12)}`;
@@ -2287,6 +2280,7 @@ ${breachSummary}
             caller,
             operationId: clientMessageId,
             kind: "user-chat",
+            unavailableRoute: verdict.unavailableRoute,
             prompt,
             emit: sendEvent,
             signal: controller.signal,

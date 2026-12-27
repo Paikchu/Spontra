@@ -89,7 +89,7 @@ struct HomeChatTimeline {
         var previousDate: Date?
         var isFirstEntry = true
 
-        for item in items {
+        for item in items where !item.isBrokerDisconnectionNotice {
             let date = Self.messageDate(item.createdAt)
             if !item.itemId.hasPrefix("pending_") { latest = max(latest ?? 0, item.seq) }
             let showsTimestamp: Bool = {
