@@ -488,29 +488,36 @@ export type GuardrailEvaluationResult = {
 export function evaluateRiskGuardrails(
   snapshot: PortfolioRiskSnapshot | null,
   guardrails: readonly UserRiskGuardrail[],
+  externalPricesByTicker?: Readonly<Record<string, number>>,
 ): GuardrailEvaluationResult[] {
   const results: GuardrailEvaluationResult[] = [];
-  if (!snapshot) return results;
+  const hasExternalPrices = Boolean(externalPricesByTicker && Object.keys(externalPricesByTicker).length > 0);
+  if (!snapshot && !hasExternalPrices) return results;
 
   const equityByTicker = new Map<string, { weightPct: number; price: number | null }>();
-  for (const pos of snapshot.positions) {
-    if (pos.cashEquivalent) continue;
-    const prev = equityByTicker.get(pos.ticker) ?? { weightPct: 0, price: pos.price };
-    prev.weightPct = round2(prev.weightPct + pos.weightPct);
-    if (pos.assetType === "equity" && pos.price !== null) prev.price = pos.price;
-    equityByTicker.set(pos.ticker, prev);
+  if (snapshot) {
+    for (const pos of snapshot.positions) {
+      if (pos.cashEquivalent) continue;
+      const prev = equityByTicker.get(pos.ticker) ?? { weightPct: 0, price: pos.price };
+      prev.weightPct = round2(prev.weightPct + pos.weightPct);
+      if (pos.assetType === "equity" && pos.price !== null) prev.price = pos.price;
+      equityByTicker.set(pos.ticker, prev);
+    }
   }
 
-  const underlyingByTicker = new Map(snapshot.exposure.underlyingExposures.map((u) => [u.ticker, u]));
+  const underlyingByTicker = new Map(snapshot?.exposure.underlyingExposures.map((u) => [u.ticker, u]) ?? []);
 
   for (const rule of guardrails) {
     if (!rule.enabled || isMacroGuardrailKind(rule.kind)) continue;
+    const isPriceRule = rule.kind === "price_below" || rule.kind === "price_above";
+    if (!snapshot && !isPriceRule) continue;
     let observed: number | null = null;
     let breached = false;
     let detail = "";
 
     switch (rule.kind) {
       case "max_single_weight": {
+        if (!snapshot) continue;
         if (rule.ticker) {
           observed = equityByTicker.get(rule.ticker)?.weightPct ?? 0;
           breached = observed > rule.threshold;
@@ -524,6 +531,7 @@ export function evaluateRiskGuardrails(
         break;
       }
       case "max_underlying_weight": {
+        if (!snapshot) continue;
         if (rule.ticker) {
           observed = round2(underlyingByTicker.get(rule.ticker)?.weightPct ?? 0);
           breached = observed > rule.threshold;
@@ -536,12 +544,14 @@ export function evaluateRiskGuardrails(
         break;
       }
       case "min_cash_pct": {
+        if (!snapshot) continue;
         observed = round2(snapshot.exposure.cashWeightPct);
         breached = observed < rule.threshold;
         detail = `现金占比 ${observed}%（下限 ${rule.threshold}%）`;
         break;
       }
       case "min_margin_excess": {
+        if (!snapshot) continue;
         observed = snapshot.margin ? round2(snapshot.margin.excessLiquidity) : null;
         breached = observed !== null && observed < rule.threshold;
         detail =
@@ -551,29 +561,36 @@ export function evaluateRiskGuardrails(
         break;
       }
       case "max_option_notional_pct": {
+        if (!snapshot) continue;
         observed = round2(snapshot.exposure.factorExposures.option_notional_pct ?? 0);
         breached = observed > rule.threshold;
         detail = `期权名义杠杆占比 ${observed}%（上限 ${rule.threshold}%）`;
         break;
       }
       case "price_below": {
-        const info = rule.ticker ? equityByTicker.get(rule.ticker) : undefined;
-        observed = info?.price !== undefined && info.price !== null ? round2(info.price) : null;
+        const ticker = rule.ticker ? normalizeSymbolTicker(rule.ticker) : "";
+        const rawPrice =
+          (ticker ? equityByTicker.get(ticker)?.price : undefined) ??
+          (ticker ? externalPricesByTicker?.[ticker] : undefined);
+        observed = rawPrice !== undefined && rawPrice !== null ? round2(rawPrice) : null;
         breached = observed !== null && observed <= rule.threshold;
         detail =
           observed !== null
-            ? `${rule.ticker} 当前参考价 $${observed}（跌破红线 $${rule.threshold}）`
-            : `${rule.ticker ?? "标的"} 暂无最新参考价`;
+            ? `${ticker} 当前参考价 $${observed}（跌破红线 $${rule.threshold}）`
+            : `${ticker || "标的"} 暂无最新参考价`;
         break;
       }
       case "price_above": {
-        const info = rule.ticker ? equityByTicker.get(rule.ticker) : undefined;
-        observed = info?.price !== undefined && info.price !== null ? round2(info.price) : null;
+        const ticker = rule.ticker ? normalizeSymbolTicker(rule.ticker) : "";
+        const rawPrice =
+          (ticker ? equityByTicker.get(ticker)?.price : undefined) ??
+          (ticker ? externalPricesByTicker?.[ticker] : undefined);
+        observed = rawPrice !== undefined && rawPrice !== null ? round2(rawPrice) : null;
         breached = observed !== null && observed >= rule.threshold;
         detail =
           observed !== null
-            ? `${rule.ticker} 当前参考价 $${observed}（突破目标价 $${rule.threshold}）`
-            : `${rule.ticker ?? "标的"} 暂无最新参考价`;
+            ? `${ticker} 当前参考价 $${observed}（突破目标价 $${rule.threshold}）`
+            : `${ticker || "标的"} 暂无最新参考价`;
         break;
       }
       default:

@@ -24,17 +24,36 @@ import {
 import { resolveProviders } from "../../../ai/providers/index.ts";
 import { createDeepSeekWebProvider } from "../../../ai/web-search/deepseek.ts";
 import { SEC_DOMAIN } from "../../../foundation/sec-archive/sec-sources.ts";
+import {
+  HOLDING_HORIZONS,
+  INVESTMENT_PRIMARY_STYLES,
+  mutateUserWatchlist,
+  ONBOARDING_STATUSES,
+  ONBOARDING_STEPS,
+  readUserProfileBundle,
+  REPORTING_CADENCES,
+  resolveWatchlistTicker,
+  RISK_TOLERANCES,
+  upsertUserInvestmentProfile,
+  type UserProfileBundle,
+} from "../../../foundation/user-profile/index.ts";
+import { readCachedMarketPrices } from "../../../foundation/market-signals/index.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import type {
+  BrokerageConnectCard,
   BrokerageStatusCard,
   GuardrailProposalCard,
+  OnboardingChoiceCard,
   RebalanceActionInput,
   RebalanceSimCard,
+  ReportingCadenceCard,
   ReportLinkCard,
   UserAgentCard,
   UserBriefingTarget,
   UserRiskGuardrail,
   UserRiskGuardrailInput,
+  WatchlistSyncCard,
+  WatchlistSyncCardItem,
 } from "./contract.ts";
 import { buildPersonalizedMacroSignalDelivery } from "./macro-impact.ts";
 import {
@@ -51,10 +70,14 @@ export type UserAgentToolContext = {
   hasPortfolioAccess: boolean;
   watchlist: string[];
   operationId: string;
+  callerIdentity?: { id: string; email: string };
   readGuardrails(): UserRiskGuardrail[];
   upsertGuardrail(rule: UserRiskGuardrail): void;
   deleteGuardrail(ruleId: string): boolean;
   emitCard(card: UserAgentCard): void;
+  emitSystemSync?: (scopes: Array<"watchlist" | "investment_profile" | "guardrails" | "profile">, profile?: UserProfileBundle) => void;
+  syncWatchlistMeta?: (watchlist: string[]) => void;
+  onProfileUpdated?: (bundle: UserProfileBundle) => Promise<void>;
   onToolProgress(toolName: string, label: string, status: "running" | "done" | "error", detail?: string): void;
   getCachedPortfolio(): Promise<PortfolioDashboardResponse | null>;
 };
@@ -248,6 +271,47 @@ const webFetchArgs = z.object({
   url: z.string().url().describe("Public HTTPS URL from web_search results."),
 });
 
+const presentOnboardingArgs = z.object({
+  step: z.enum(["style", "horizon", "risk", "cadence"]),
+  selectedValues: z.array(z.string()).max(4).optional(),
+});
+
+const saveProfileArgs = z.object({
+  onboardingStatus: z.enum(ONBOARDING_STATUSES).optional(),
+  onboardingStep: z.enum(ONBOARDING_STEPS).optional(),
+  primaryStyle: z.enum(INVESTMENT_PRIMARY_STYLES).optional(),
+  secondaryStyles: z.array(z.enum(INVESTMENT_PRIMARY_STYLES)).max(4).optional(),
+  holdingHorizon: z.enum(HOLDING_HORIZONS).optional(),
+  riskTolerance: z.enum(RISK_TOLERANCES).optional(),
+  maxDrawdownPct: z.number().min(5).max(80).nullable().optional(),
+  hurdleRatePct: z.number().min(4).max(35).optional(),
+  marginOfSafetyPct: z.number().min(0).max(60).optional(),
+  sbcTreatment: z.enum(["deduct_as_cash", "dilute_shares_only"]).optional(),
+  cadence: z.enum(REPORTING_CADENCES).optional(),
+  pushPrivacyMode: z.enum(["masked", "full"]).optional(),
+  timezone: z.string().min(2).max(64).optional(),
+  emitCadenceCard: z.boolean().optional(),
+});
+
+const manageWatchlistArgs = z.object({
+  operation: z.enum(["add", "remove", "list"]),
+  source: z.enum(["agent_onboarding", "agent_chat"]).optional(),
+  items: z
+    .array(
+      z.object({
+        ticker: z.string().max(16).optional(),
+        query: z.string().max(80).optional(),
+        note: z.string().max(160).optional(),
+      }),
+    )
+    .max(12)
+    .optional(),
+});
+
+const promptBrokerageArgs = z.object({
+  note: z.string().max(220).optional(),
+});
+
 export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef[] {
   function tool<Schema extends z.ZodType>(spec: {
     name: string;
@@ -377,6 +441,43 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
       schema: webFetchArgs,
       run: fetchWebPage,
       replay: "unsafe",
+      executionMode: "sequential",
+    }),
+    tool({
+      name: "present_onboarding_choices",
+      label: "正在生成投资体系引导卡片…",
+      description: "Emit an interactive OnboardingChoiceCard so the user can tap their investment style, holding horizon, risk tolerance, or reporting cadence during guided setup.",
+      schema: presentOnboardingArgs,
+      run: presentOnboardingChoices,
+      replay: "safe",
+      executionMode: "sequential",
+    }),
+    tool({
+      name: "save_investment_profile",
+      label: "正在保存投资画像与汇报方案…",
+      description: "Persist the user's investment style, holding horizon, risk tolerance, decision framework, reporting cadence, or onboarding progress to D1 user_investment_profiles, update derived reporting policy, sync client UI via system_sync, and optionally emit a ReportingCadenceCard.",
+      schema: saveProfileArgs,
+      run: saveInvestmentProfile,
+      replay: "unsafe",
+      executionMode: "sequential",
+    }),
+    tool({
+      name: "manage_watchlist",
+      label: "正在更新自选股列表…",
+      description: "Directly add, remove, or list stocks/ETFs in the user's D1 watchlist (app_profile_watchlist). Resolves tickers and company/ETF names dynamically via Nasdaq Trader, SEC EDGAR, and Yahoo Finance. Emits a WatchlistSyncCard and system_sync event.",
+      schema: manageWatchlistArgs,
+      run: manageWatchlist,
+      replay: "unsafe",
+      executionMode: "sequential",
+    }),
+    tool({
+      name: "prompt_brokerage_connection",
+      label: "正在生成券商连接入口…",
+      description: "Emit a BrokerageConnectCard asking whether the user wants to open/connect their SnapTrade read-only portfolio (for authorized personal owner) or continue with watchlist tracking.",
+      schema: promptBrokerageArgs,
+      allowEmptyArgs: true,
+      run: promptBrokerageConnection,
+      replay: "safe",
       executionMode: "sequential",
     }),
   ];
@@ -745,8 +846,13 @@ async function manageRiskGuardrails(ctx: UserAgentToolContext, args: z.output<ty
     const macroSnap = ctx.env.DB ? await readLatestMacroSnapshotRecord(ctx.env.DB).catch(() => null) : null;
     evaluation = evaluateMacroGuardrails(macroSnap?.valuationPack ?? null, [rule])[0] ?? null;
   } else {
-    const dashboard = ctx.hasPortfolioAccess ? await ctx.getCachedPortfolio() : null;
-    evaluation = evaluateRiskGuardrails(dashboard?.snapshot ?? null, [rule])[0] ?? null;
+    const [dashboard, cachedPrices] = await Promise.all([
+      ctx.hasPortfolioAccess ? ctx.getCachedPortfolio() : Promise.resolve(null),
+      rule.ticker && (rule.kind === "price_below" || rule.kind === "price_above")
+        ? readCachedMarketPrices(ctx.env.DB, [rule.ticker])
+        : Promise.resolve({}),
+    ]);
+    evaluation = evaluateRiskGuardrails(dashboard?.snapshot ?? null, [rule], cachedPrices)[0] ?? null;
   }
   if (evaluation) {
     rule.lastState = evaluation.nextState;
@@ -896,4 +1002,306 @@ async function fetchWebPage(ctx: UserAgentToolContext, args: z.output<typeof web
     untrusted: true,
     content: wrapUntrustedWebContent(data.text.slice(0, 12_000)),
   });
+}
+
+async function presentOnboardingChoices(_ctx: UserAgentToolContext, args: z.output<typeof presentOnboardingArgs>) {
+  let card: OnboardingChoiceCard;
+  if (args.step === "style") {
+    card = {
+      kind: "onboarding_choice",
+      cardId: `onb_sty_${crypto.randomUUID().slice(0, 8)}`,
+      step: "style",
+      title: "你平时更常用哪种投资方式？",
+      subtitle: "告诉我你的核心思路，我会据此定制主动提醒、估值视角与汇报风格。",
+      multiSelect: false,
+      options: [
+        { value: "fundamental_long_term", label: "基本面长期投资", subtitle: "护城河、财报质量、估值安全边际", badge: "推荐" },
+        { value: "value_contrarian", label: "价值逆向投资", subtitle: "强调下行保护、低估值与证伪条件" },
+        { value: "growth_momentum", label: "成长动量投资", subtitle: "营收加速、指引上修与量价趋势" },
+        { value: "technical_swing", label: "技术面波段交易", subtitle: "均线/RSI/ATR 信号与关键支撑阻力位" },
+        { value: "hybrid", label: "基本面 + 技术面混合", subtitle: "基本面选标的，技术面与估值定节奏" },
+        { value: "income_dividend", label: "红利现金流投资", subtitle: "股息可持续性、现金流与利率对比" },
+        { value: "options_overlay", label: "期权增强策略", subtitle: "紧盯到期日、接货资金与保证金缓冲" },
+      ],
+      selectedValues: args.selectedValues,
+    };
+  } else if (args.step === "horizon") {
+    card = {
+      kind: "onboarding_choice",
+      cardId: `onb_hor_${crypto.randomUUID().slice(0, 8)}`,
+      step: "horizon",
+      title: "你的典型持股周期是多久？",
+      subtitle: "这决定了我提醒你的时间窗口与波动过滤阈值。",
+      multiSelect: false,
+      options: [
+        { value: "short_days_weeks", label: "数天至数周", subtitle: "短线催化与关键价位" },
+        { value: "swing_weeks_months", label: "数周至数月", subtitle: "波段趋势与季报窗口" },
+        { value: "medium_1_3y", label: "1–3 年", subtitle: "基本面兑现与估值回归" },
+        { value: "long_3y_plus", label: "3 年以上", subtitle: "长期复利与护城河跟踪" },
+      ],
+      selectedValues: args.selectedValues,
+    };
+  } else if (args.step === "risk") {
+    card = {
+      kind: "onboarding_choice",
+      cardId: `onb_rsk_${crypto.randomUUID().slice(0, 8)}`,
+      step: "risk",
+      title: "你更偏好的风险与回撤容忍度？",
+      subtitle: "用于设置起步风控红线与提醒敏感度。",
+      multiSelect: false,
+      options: [
+        { value: "conservative", label: "保守型", subtitle: "优先防回撤，严控集中度与杠杆" },
+        { value: "moderate", label: "均衡型", subtitle: "兼顾赔率与波动控制" },
+        { value: "aggressive", label: "进取型", subtitle: "接受较高波动以追求更高弹性" },
+      ],
+      selectedValues: args.selectedValues,
+    };
+  } else {
+    card = {
+      kind: "onboarding_choice",
+      cardId: `onb_cad_${crypto.randomUUID().slice(0, 8)}`,
+      step: "cadence",
+      title: "你希望我以什么节奏主动汇报？",
+      subtitle: "危急风控红线不受静默影响，平时可汇总避免打扰。",
+      multiSelect: false,
+      options: [
+        { value: "realtime_plus_daily", label: "关键预警即时 + 盘前快报", subtitle: "适合活跃波段与混合投资者" },
+        { value: "realtime_plus_weekly", label: "关键预警即时 + 周度复盘", subtitle: "适合中长期基本面投资者" },
+        { value: "weekly_only", label: "仅每周汇总简报", subtitle: "最低打扰，集中复盘" },
+      ],
+      selectedValues: args.selectedValues,
+    };
+  }
+  _ctx.emitCard(card);
+  return JSON.stringify({ presented: true, cardId: card.cardId, step: card.step });
+}
+
+async function saveInvestmentProfile(ctx: UserAgentToolContext, args: z.output<typeof saveProfileArgs>) {
+  if (!ctx.env.DB || !ctx.callerIdentity) return JSON.stringify({ error: "D1 database or caller identity unavailable" });
+  const decisionFramework =
+    args.hurdleRatePct !== undefined ||
+    args.marginOfSafetyPct !== undefined ||
+    args.sbcTreatment !== undefined
+      ? {
+          ...(args.hurdleRatePct !== undefined ? { hurdleRatePct: args.hurdleRatePct } : {}),
+          ...(args.marginOfSafetyPct !== undefined ? { marginOfSafetyPct: args.marginOfSafetyPct } : {}),
+          ...(args.sbcTreatment !== undefined ? { sbcTreatment: args.sbcTreatment } : {}),
+        }
+      : undefined;
+  const reportingPrefs =
+    args.cadence !== undefined || args.pushPrivacyMode !== undefined
+      ? {
+          ...(args.cadence !== undefined ? { cadence: args.cadence } : {}),
+          ...(args.pushPrivacyMode !== undefined ? { pushPrivacyMode: args.pushPrivacyMode } : {}),
+        }
+      : undefined;
+
+  const bundle = await upsertUserInvestmentProfile(ctx.env.DB, ctx.callerIdentity, {
+    onboardingStatus: args.onboardingStatus,
+    onboardingStep: args.onboardingStep,
+    primaryStyle: args.primaryStyle,
+    secondaryStyles: args.secondaryStyles,
+    holdingHorizon: args.holdingHorizon,
+    riskTolerance: args.riskTolerance,
+    maxDrawdownPct: args.maxDrawdownPct,
+    decisionFramework,
+    reportingPrefs,
+    timezone: args.timezone,
+  });
+
+  if (ctx.onProfileUpdated) await ctx.onProfileUpdated(bundle);
+  ctx.emitSystemSync?.(["investment_profile", "profile"], bundle);
+
+  if (args.emitCadenceCard !== false && (args.primaryStyle || args.cadence || args.onboardingStatus === "completed")) {
+    const policy = bundle.reportingPolicy;
+    const detectorLabels: Record<string, string> = {
+      valuation_band: "估值带穿越",
+      price_guardrail: "价格红线",
+      technical_swing: "技术波段信号",
+      research_published: "财报与深度研报",
+      macro_signal: "宏观利率/流动性",
+      earnings_preview: "财报前瞻窗口",
+      option_expiry: "期权临期提醒",
+      portfolio_risk: "组合与保证金风控",
+    };
+    const card: ReportingCadenceCard = {
+      kind: "reporting_cadence",
+      cardId: `cad_${crypto.randomUUID().slice(0, 8)}`,
+      title: `已为你配置「${policy.styleLabelZh}」伴投方案`,
+      primaryStyle: bundle.investmentProfile.primaryStyle,
+      styleLabelZh: policy.styleLabelZh,
+      holdingHorizon: bundle.investmentProfile.holdingHorizon,
+      riskTolerance: bundle.investmentProfile.riskTolerance,
+      cadence: policy.defaultCadence,
+      cadenceLabelZh: policy.cadenceLabelZh,
+      highPrioritySummary: policy.highPriorityDetectors.map((d) => detectorLabels[d] ?? d).join("、") || "常规汇总",
+      mutedSummary: policy.mutedDetectors.map((d) => detectorLabels[d] ?? d).join("、") || "无",
+      showPushOptIn: true,
+    };
+    ctx.emitCard(card);
+  }
+
+  return trimJsonResult({
+    saved: true,
+    investmentProfile: bundle.investmentProfile,
+    reportingPolicy: bundle.reportingPolicy,
+  });
+}
+
+async function manageWatchlist(ctx: UserAgentToolContext, args: z.output<typeof manageWatchlistArgs>) {
+  if (!ctx.env.DB || !ctx.callerIdentity) return JSON.stringify({ error: "D1 database or caller identity unavailable" });
+
+  if (args.operation === "list") {
+    const bundle = await readUserProfileBundle(ctx.env.DB, ctx.callerIdentity);
+    const items: WatchlistSyncCardItem[] = bundle.watchlistItems.map((i) => ({
+      ticker: i.ticker,
+      displayName: i.displayName,
+      isEtf: i.isEtf,
+      coverageTier: i.coverageTier,
+      action: "listed",
+    }));
+    return trimJsonResult({ watchlist: bundle.watchlist, items });
+  }
+
+  const requested = args.items ?? [];
+  if (!requested.length) {
+    return JSON.stringify({ error: "请提供至少一个要操作的标的（ticker 或 query）。" });
+  }
+
+  const resolvedItems: Array<{
+    ticker: string;
+    displayName: string;
+    isEtf: boolean;
+    coverageTier: "full_research" | "market_only";
+    source: "agent_onboarding" | "agent_chat";
+    note?: string;
+  }> = [];
+  const unresolved: string[] = [];
+
+  for (const req of requested) {
+    if (args.operation === "remove") {
+      const t = normalizeSymbolTicker(req.ticker || req.query || "");
+      if (t) {
+        resolvedItems.push({
+          ticker: t,
+          displayName: t,
+          isEtf: false,
+          coverageTier: "market_only",
+          source: args.source ?? "agent_chat",
+        });
+      }
+      continue;
+    }
+    const resolved = await resolveWatchlistTicker(ctx.env.DB, {
+      ticker: req.ticker,
+      query: req.query,
+    });
+    if (!resolved) {
+      unresolved.push(req.query || req.ticker || "unknown");
+      continue;
+    }
+    if (resolved.isEtf) {
+      unresolved.push(`${resolved.ticker}（自选仅支持个股，暂不支持 ETF）`);
+      continue;
+    }
+    resolvedItems.push({
+      ticker: resolved.ticker,
+      displayName: resolved.displayName,
+      isEtf: resolved.isEtf,
+      coverageTier: resolved.coverageTier,
+      source: args.source ?? "agent_chat",
+      ...(req.note ? { note: req.note } : {}),
+    });
+  }
+
+  if (!resolvedItems.length) {
+    return JSON.stringify({
+      ok: false,
+      unresolved,
+      error: "未能从美股/ETF目录或行情源中匹配到有效标的，请提供更准确的美股代码（如 MSFT、QQQ）。",
+    });
+  }
+
+  const bundle = await mutateUserWatchlist(
+    ctx.env.DB,
+    ctx.callerIdentity,
+    resolvedItems,
+    args.operation,
+  );
+  if (bundle === "invalid_ticker") {
+    return JSON.stringify({ ok: false, error: "标的代码无效。" });
+  }
+
+  ctx.syncWatchlistMeta?.(bundle.watchlist);
+  ctx.emitSystemSync?.(["watchlist", "profile"], bundle);
+
+  const actionLabel = args.operation === "add" ? "已加入自选" : "已移出自选";
+  const cardItems: WatchlistSyncCardItem[] = resolvedItems.map((r) => ({
+    ticker: r.ticker,
+    displayName: r.displayName,
+    isEtf: r.isEtf,
+    coverageTier: r.coverageTier,
+    action: args.operation === "add" ? "added" : "removed",
+  }));
+  const card: WatchlistSyncCard = {
+    kind: "watchlist_sync",
+    cardId: `wl_${crypto.randomUUID().slice(0, 8)}`,
+    title: `${actionLabel}（${cardItems.length} 个标的）`,
+    summary:
+      args.operation === "add"
+        ? "已同步到你的自选股列表；所有标的均已开启行情、价格/技术异动与财报日历监控，已覆盖标的同时享深度研报与估值联动。"
+        : "已从你的自选股列表中移除。",
+    items: cardItems,
+    ...(unresolved.length ? { unresolved } : {}),
+  };
+  ctx.emitCard(card);
+  return trimJsonResult({
+    ok: true,
+    operation: args.operation,
+    items: cardItems,
+    unresolved,
+    watchlist: bundle.watchlist,
+  });
+}
+
+async function promptBrokerageConnection(ctx: UserAgentToolContext, args: z.output<typeof promptBrokerageArgs>) {
+  const configured = Boolean(ctx.env.SNAPTRADE_CLIENT_ID && ctx.env.SNAPTRADE_CONSUMER_KEY);
+  let connected = false;
+  if (ctx.hasPortfolioAccess && configured) {
+    const dashboard = await ctx.getCachedPortfolio();
+    connected = Boolean(dashboard?.connections?.some((c) => !c.disabled));
+  }
+  const card: BrokerageConnectCard = ctx.hasPortfolioAccess
+    ? {
+        kind: "brokerage_connect",
+        cardId: `brk_${crypto.randomUUID().slice(0, 8)}`,
+        mode: "personal_owner",
+        configured,
+        connected,
+        title: connected ? "SnapTrade 只读持仓已连接" : "打开持仓与 SnapTrade 账户入口",
+        subtitle:
+          args.note?.trim() ||
+          (connected
+            ? "你的只读持仓已接入，我会自动监控仓位、保证金与期权到期风险；你也可以继续告诉我更多想追踪的自选股。"
+            : "点下方按钮前往持仓页查看并同步你的 SnapTrade Personal 只读账户，或者直接把想追踪的股票发给我。"),
+        primaryActionLabel: connected ? "查看持仓风控" : "前往账户与持仓页",
+        primaryActionKind: "open_portfolio",
+        secondaryActionLabel: "先告诉我自选股",
+      }
+    : {
+        kind: "brokerage_connect",
+        cardId: `brk_${crypto.randomUUID().slice(0, 8)}`,
+        mode: "watchlist_only",
+        configured: false,
+        connected: false,
+        title: "当前版本优先支持自选股追踪",
+        subtitle:
+          args.note?.trim() ||
+          "券商直连（SnapTrade）目前处于个人版阶段；直接告诉我你想追踪的美股或 ETF 名称/代码，我立刻为你加入自选并开启主动提醒。",
+        primaryActionLabel: "直接报我想盯的股票",
+        primaryActionKind: "start_watchlist",
+        secondaryActionLabel: null,
+      };
+  ctx.emitCard(card);
+  return JSON.stringify({ emitted: true, mode: card.mode, connected, cardId: card.cardId });
 }

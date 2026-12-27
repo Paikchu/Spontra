@@ -489,10 +489,12 @@ final class SpontraStore {
                 )
             }
             if isWatched {
+                let meta = account.profile?.watchlistItems?.first(where: { $0.ticker.uppercased() == ticker })
+                if meta?.isEtf == true { return nil }
                 let fallbackName = HomeCompanyDTO.fallbackDisplayName(for: ticker)
                 let dto = HomeCompanyDTO(
                     ticker: ticker,
-                    name: fallbackName ?? ticker,
+                    name: meta?.displayName ?? fallbackName ?? ticker,
                     nameZh: fallbackName,
                     aliases: nil,
                     latestPeriod: nil,
@@ -500,9 +502,9 @@ final class SpontraStore {
                 )
                 return SidebarCompanyItem(
                     company: dto,
-                    isWatched: isWatched,
+                    isWatched: true,
                     isHeld: isHeld,
-                    isCoveredResearch: false
+                    isCoveredResearch: meta?.coverageTier == "full_research"
                 )
             }
             return nil

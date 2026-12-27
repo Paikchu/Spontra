@@ -850,6 +850,8 @@ struct TickerWatchlistManagerSheet: View {
     @Environment(SpontraStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
+    @State private var remoteHits: [CatalogSearchHitDTO] = []
+    @State private var isSearchingRemote = false
     @FocusState private var isSearchFieldFocused: Bool
     let mode: CompanyLookupSheet
 
@@ -861,13 +863,20 @@ struct TickerWatchlistManagerSheet: View {
         store.allSearchableCompanies.filter { $0.matches(query) }
     }
 
+    private var remoteOnlyHits: [CatalogSearchHitDTO] {
+        let existing = Set(filteredCompanies.map { $0.ticker.uppercased() })
+        return remoteHits.filter {
+            !$0.isEtf && !existing.contains($0.ticker.uppercased()) && !store.isExcludedFromStockLists($0.ticker)
+        }
+    }
+
     var body: some View {
         NavigationStack {
             List {
                 if let error = store.account.error {
                     Text(error).font(DesignTokens.Typography.bodyCompact).foregroundStyle(.red)
                 }
-                if filteredCompanies.isEmpty {
+                if filteredCompanies.isEmpty && remoteOnlyHits.isEmpty && !isSearchingRemote {
                     ContentUnavailableView.search(text: query)
                         .listRowBackground(Color.clear)
                 } else {
@@ -924,7 +933,74 @@ struct TickerWatchlistManagerSheet: View {
                         }
                         .listRowBackground(DesignTokens.Colors.card)
                     }
+                    if !remoteOnlyHits.isEmpty {
+                        Section("全美股个股目录") {
+                            ForEach(remoteOnlyHits) { hit in
+                                HStack(spacing: 12) {
+                                    CompanyLogoView(ticker: hit.ticker, size: 30)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack(spacing: 6) {
+                                            Text(hit.ticker)
+                                                .font(DesignTokens.Typography.ticker)
+                                                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                                            Text(hit.coverageTier == "full_research" ? "深度覆盖" : "行情/提醒")
+                                                .font(DesignTokens.Typography.micro.weight(.semibold))
+                                                .foregroundStyle(hit.coverageTier == "full_research" ? DesignTokens.Colors.techCyan : DesignTokens.Colors.textSecondary)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(DesignTokens.Colors.elevated, in: Capsule())
+                                        }
+                                        Text(hit.name)
+                                            .font(DesignTokens.Typography.bodyCompact)
+                                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                    Button {
+                                        store.toggleWatchlist(hit.ticker)
+                                    } label: {
+                                        Image(systemName: store.isWatched(hit.ticker) ? "star.fill" : "star")
+                                            .font(.system(size: 16))
+                                            .foregroundStyle(
+                                                store.isWatched(hit.ticker)
+                                                    ? DesignTokens.Colors.techCyan
+                                                    : DesignTokens.Colors.textSecondary
+                                            )
+                                            .frame(width: 44, height: 44)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(store.account.isBusy)
+                                    .accessibilityLabel(store.watchlistActionLabel(ticker: hit.ticker, name: hit.name))
+                                }
+                                .listRowBackground(DesignTokens.Colors.card)
+                            }
+                        }
+                    }
+                    if isSearchingRemote {
+                        HStack {
+                            Spacer()
+                            ProgressView().controlSize(.small)
+                            Spacer()
+                        }
+                        .listRowBackground(Color.clear)
+                    }
                 }
+            }
+            .task(id: query) {
+                let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else {
+                    remoteHits = []
+                    isSearchingRemote = false
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled else { return }
+                isSearchingRemote = true
+                let hits = (try? await SpontraAPIClient.shared.searchCatalog(query: trimmed, limit: 20)) ?? []
+                guard !Task.isCancelled else { return }
+                remoteHits = hits
+                isSearchingRemote = false
             }
             .scrollContentBackground(.hidden)
             .scrollDismissesKeyboard(.interactively)

@@ -29,9 +29,9 @@
 
 返回值包括 `ok`、`configured` 和 `accountTag`。登记时 `configured` 表示对应环境有团队 ID、密钥 ID 和私钥配置，未向 Apple 验证密钥或检查实际送达。缺凭证时仍保存用户主动登记的设备，站内简报继续生效。旧账号退出时发出的删除请求不会撤销同一安装在新账号下的绑定。
 
-新版 PUT 的 `topics` 为完整订阅列表，可选 `macro_signal` 和 `portfolio_news`，至少一项，不得重复。服务端核对持仓权限并回传确认的列表。旧客户端省略该字段时只登记宏观提醒。
+新版 PUT 的 `topics` 为完整订阅列表，可选 `macro_signal`、`portfolio_news` 和 `companion_alerts`（伴投主动提醒，对所有登录用户开放），至少一项，不得重复。服务端核对持仓权限并回传确认的列表。旧客户端省略该字段时只登记宏观提醒。
 
-APNs 自定义字段仅含 `kind`（与订阅类型一致）、`accountTag`（账号 ID 的 SHA-256 十六进制摘要）、`briefingId` 和 `threadItemId`。账号摘要仅供客户端核对，读取会话仍需登录。设备表保存发送所需的令牌，应限制 D1 访问权限。不要将设备表内容导出到普通日志。
+APNs 自定义字段仅含 `kind`（与订阅类型一致）、`accountTag`（账号 ID 的 SHA-256 十六进制摘要）、`briefingId` 和 `threadItemId`（`companion_alerts` 使用 `cmp_` 前缀，`portfolio_news` 使用 `news_` 前缀）。账号摘要仅供客户端核对，读取会话仍需登录。设备表保存发送所需的令牌，应限制 D1 访问权限。不要将设备表内容导出到普通日志。
 
 ## 网络、追踪和验收
 

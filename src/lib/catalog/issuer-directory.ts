@@ -151,3 +151,109 @@ export function searchIssuers(entries: IssuerEntry[], query: string, limit = 10)
   ranked.sort((a, b) => a.rank - b.rank || a.entry[0].length - b.entry[0].length || a.entry[0].localeCompare(b.entry[0]));
   return ranked.slice(0, limit).map(({ entry: [ticker, name, exchange] }) => ({ ticker, name, exchange }));
 }
+
+export type SecuritySuggestion = {
+  ticker: string;
+  name: string;
+  exchange: string | null;
+  isEtf: boolean;
+};
+
+function rankSecurityMatch(ticker: string, upperName: string, text: string, words: RegExp): number {
+  if (ticker === text) return 0;
+  if (ticker.startsWith(text) || upperName.startsWith(text)) return 1;
+  if (words.test(upperName)) return 2;
+  if (upperName.includes(text)) return 3;
+  if (ticker.includes(text)) return 4;
+  return -1;
+}
+
+/**
+ * Unified US-listed security search across both Nasdaq Trader listings (equities + ETFs)
+ * and SEC EDGAR issuers (share-class aware), deduplicated by canonical ticker.
+ */
+export async function searchSecurities(db: CacheSource, query: string, limit = 12): Promise<SecuritySuggestion[]> {
+  const text = query.trim().toUpperCase().replaceAll('-', '.');
+  if (!text) return [];
+  const [listings, issuers] = await Promise.all([
+    storedListings(db).catch(() => [] as ListingEntry[]),
+    storedIssuerDirectory(db).catch(() => [] as IssuerEntry[]),
+  ]);
+  const merged = new Map<string, SecuritySuggestion>();
+  for (const [ticker, rawTitle, isEtf] of listings) {
+    merged.set(ticker, {
+      ticker,
+      name: issuerFromTitle(rawTitle),
+      exchange: null,
+      isEtf,
+    });
+  }
+  for (const [ticker, name, exchange] of issuers) {
+    const existing = merged.get(ticker);
+    if (existing) {
+      if (!existing.exchange && exchange) existing.exchange = exchange;
+      if (!existing.name && name) existing.name = name;
+    } else {
+      merged.set(ticker, {
+        ticker,
+        name: name || ticker,
+        exchange: exchange || null,
+        isEtf: false,
+      });
+    }
+  }
+  const words = new RegExp(`(^|[^A-Z0-9])${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`);
+  const ranked: Array<{ rank: number; item: SecuritySuggestion }> = [];
+  for (const item of merged.values()) {
+    const rank = rankSecurityMatch(item.ticker, item.name.toUpperCase(), text, words);
+    if (rank >= 0) ranked.push({ rank, item });
+  }
+  ranked.sort((a, b) => a.rank - b.rank || a.item.ticker.length - b.item.ticker.length || a.item.ticker.localeCompare(b.item.ticker));
+  return ranked.slice(0, Math.min(30, Math.max(1, Math.trunc(limit)))).map((r) => r.item);
+}
+
+/**
+ * Resolves a single security candidate from the stored Nasdaq/EDGAR directories without hardcoded aliases.
+ * Checks exact canonical ticker first, then exact/prefix search hit.
+ */
+export async function resolveSecurityCandidate(
+  db: CacheSource,
+  input: { ticker?: string; query?: string },
+): Promise<SecuritySuggestion | null> {
+  const rawTicker = input.ticker ? canonicalTicker(input.ticker) : '';
+  const rawQuery = (input.query ?? '').trim();
+  const [listings, issuers] = await Promise.all([
+    storedListings(db).catch(() => [] as ListingEntry[]),
+    storedIssuerDirectory(db).catch(() => [] as IssuerEntry[]),
+  ]);
+  if (rawTicker && TICKER_PATTERN.test(rawTicker)) {
+    const listed = listing(listings, rawTicker);
+    const issuer = listedIssuer(issuers, rawTicker);
+    if (listed) {
+      return {
+        ticker: listed[0],
+        name: issuerFromTitle(listed[1]),
+        exchange: issuer?.[2] || null,
+        isEtf: listed[2],
+      };
+    }
+    if (issuer) {
+      return {
+        ticker: issuer[0],
+        name: issuer[1] || issuer[0],
+        exchange: issuer[2] || null,
+        isEtf: false,
+      };
+    }
+  }
+  const searchTerm = rawQuery || rawTicker;
+  if (!searchTerm) return null;
+  const hits = await searchSecurities(db, searchTerm, 5);
+  const top = hits[0];
+  if (!top) return null;
+  const upperTerm = searchTerm.toUpperCase().replaceAll('-', '.');
+  if (top.ticker === upperTerm || top.name.toUpperCase().startsWith(upperTerm) || top.ticker.startsWith(upperTerm)) {
+    return top;
+  }
+  return hits.length === 1 ? top : null;
+}

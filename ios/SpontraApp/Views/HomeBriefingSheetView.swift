@@ -38,7 +38,7 @@ struct HomeBriefingSheetView: View {
         if store.agentHasPortfolioAccess {
             return Self.ruleKinds
         }
-        return Self.ruleKinds.filter(\.isMacro)
+        return Self.ruleKinds.filter { $0.isMacro || $0.id == "price_below" || $0.id == "price_above" }
     }
 
     var body: some View {

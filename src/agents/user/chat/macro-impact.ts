@@ -312,6 +312,26 @@ export function adaptUserBriefingsForLegacyClient(briefings: readonly UserBriefi
   }));
 }
 
+const COMPANION_CARD_KINDS = new Set([
+  "onboarding_choice",
+  "watchlist_sync",
+  "brokerage_connect",
+  "reporting_cadence",
+  "proactive_signal",
+]);
+
+function adaptBriefingCategoryForLegacy(category: UserBriefingItem["category"]): UserBriefingItem["category"] {
+  if (
+    category === "technical_signal" ||
+    category === "earnings_preview" ||
+    category === "option_alert" ||
+    category === "digest"
+  ) {
+    return "market";
+  }
+  return category;
+}
+
 export function adaptUserAgentStateForLegacyClient(state: UserAgentStateResponse): UserAgentStateResponse {
   return {
     ...state,
@@ -320,6 +340,36 @@ export function adaptUserAgentStateForLegacyClient(state: UserAgentStateResponse
       cards: item.cards.map(adaptUserAgentCardForLegacyClient),
     })),
     briefings: adaptUserBriefingsForLegacyClient(state.briefings),
+  };
+}
+
+export function adaptUserAgentStateForClient(
+  state: UserAgentStateResponse,
+  options: { supportsMacroSignalCard: boolean; supportsPrivateResearch: boolean; supportsCompanionV1: boolean },
+): UserAgentStateResponse {
+  const items = state.items.map((item) => ({
+    ...item,
+    cards: item.cards
+      .filter((c) => {
+        if (!options.supportsPrivateResearch && c.kind === "report_link" && c.target.kind === "private_research") {
+          return false;
+        }
+        if (!options.supportsCompanionV1 && COMPANION_CARD_KINDS.has(c.kind)) {
+          return false;
+        }
+        return true;
+      })
+      .map((c) => (options.supportsMacroSignalCard ? c : adaptUserAgentCardForLegacyClient(c))),
+  }));
+  const briefings = (options.supportsMacroSignalCard ? state.briefings : adaptUserBriefingsForLegacyClient(state.briefings))
+    .map((b) => (options.supportsCompanionV1 ? b : { ...b, category: adaptBriefingCategoryForLegacy(b.category) }));
+  return {
+    ...state,
+    items,
+    briefings,
+    ...(options.supportsCompanionV1
+      ? {}
+      : { investmentProfile: undefined, reportingPolicy: undefined, watchlistItems: undefined }),
   };
 }
 
@@ -344,6 +394,27 @@ export function adaptUserAgentSseEventForLegacyClient(event: UserAgentSseEvent):
         cards: event.assistantItem.cards.map(adaptUserAgentCardForLegacyClient),
       },
     };
+  }
+  return event;
+}
+
+export function adaptUserAgentSseEventForClient(
+  event: UserAgentSseEvent,
+  options: { supportsMacroSignalCard: boolean; supportsCompanionV1: boolean },
+): UserAgentSseEvent | null {
+  if (!options.supportsCompanionV1 && event.type === "system_sync") return null;
+  if (!options.supportsCompanionV1 && event.type === "card" && COMPANION_CARD_KINDS.has(event.card.kind)) return null;
+  const filterCards = (cards: UserAgentCard[]) =>
+    (options.supportsCompanionV1 ? cards : cards.filter((c) => !COMPANION_CARD_KINDS.has(c.kind)))
+      .map((c) => (options.supportsMacroSignalCard ? c : adaptUserAgentCardForLegacyClient(c)));
+  if (event.type === "card") {
+    return { ...event, card: options.supportsMacroSignalCard ? event.card : adaptUserAgentCardForLegacyClient(event.card) };
+  }
+  if (event.type === "done" || event.type === "guard_blocked") {
+    return { ...event, assistantItem: { ...event.assistantItem, cards: filterCards(event.assistantItem.cards) } };
+  }
+  if (event.type === "error" && event.assistantItem) {
+    return { ...event, assistantItem: { ...event.assistantItem, cards: filterCards(event.assistantItem.cards) } };
   }
   return event;
 }

@@ -1,3 +1,8 @@
+import {
+  readUpcomingEarnings,
+  refreshWatchedMarketSignals,
+  syncEarningsCalendarIfDue,
+} from "../../../foundation/market-signals/index.ts";
 import type { MacroSignal, MacroValuationPack, MacroYieldCurveAnalysis } from "../../../foundation/macro/index.ts";
 import { getResearchPublication } from "../../../interface/services/research.ts";
 import { securities } from "../../../lib/catalog/issuer-directory.ts";
@@ -319,4 +324,168 @@ export async function dispatchPipelineEventsToUserAgents(
   }
 
   return { dispatched, triggered };
+}
+
+function daysBetweenIsoDates(todayIso: string, targetIso: string): number | null {
+  const a = Date.parse(`${todayIso.slice(0, 10)}T00:00:00Z`);
+  const b = Date.parse(`${targetIso.slice(0, 10)}T00:00:00Z`);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+  return Math.round((b - a) / 86_400_000);
+}
+
+/**
+ * Deduplicated ticker-level cron sweep:
+ * 1) Syncs upcoming earnings via Alpha Vantage EARNINGS_CALENDAR (12h cache, 1 CSV call)
+ * 2) Refreshes technical indicators & live prices in `market_signal_cache` for watchlist ∪ held tickers
+ * 3) Fans out swing signals, upcoming earnings previews (T-3d/T-1d/T-0d), and option expiries (DTE <= 14/7/3d)
+ */
+export async function dispatchMarketAndCalendarEvents(
+  env: AnalysisEnv,
+  now = new Date(),
+): Promise<{
+  tickersTracked: number;
+  marketSignalsUpdated: number;
+  earningsSynced: number;
+  dispatched: number;
+  triggered: number;
+}> {
+  if (!env.DB || !env.USER_AGENTS) {
+    return { tickersTracked: 0, marketSignalsUpdated: 0, earningsSynced: 0, dispatched: 0, triggered: 0 };
+  }
+  const db = env.DB;
+  const subscribers = await listSubscribers(db, { limit: 50 });
+  if (!subscribers.length) {
+    return { tickersTracked: 0, marketSignalsUpdated: 0, earningsSynced: 0, dispatched: 0, triggered: 0 };
+  }
+
+  const watchlists = await loadWatchlistsByUser(
+    db,
+    subscribers.map((s) => s.user_sub),
+  );
+  const allWatchedTickers = new Set<string>();
+  for (const list of watchlists.values()) {
+    for (const t of list) allWatchedTickers.add(t.toUpperCase());
+  }
+
+  const hasPortfolioSub = subscribers.some((s) => Boolean(s.has_portfolio_access));
+  const portfolioDash = hasPortfolioSub
+    ? await readPortfolioDashboard(env).then((r) => r.dashboard).catch(() => null)
+    : null;
+  const ownerHeldTickers = new Set<string>();
+  if (portfolioDash?.snapshot) {
+    for (const u of portfolioDash.snapshot.exposure.underlyingExposures) {
+      ownerHeldTickers.add(u.ticker.toUpperCase());
+      allWatchedTickers.add(u.ticker.toUpperCase());
+    }
+  }
+
+  const trackedArray = [...allWatchedTickers];
+  if (!trackedArray.length) {
+    return { tickersTracked: 0, marketSignalsUpdated: 0, earningsSynced: 0, dispatched: 0, triggered: 0 };
+  }
+
+  const [calendarRes, signalRes] = await Promise.all([
+    syncEarningsCalendarIfDue(env, trackedArray, fetch, now).catch(() => ({ ok: false, upserted: 0 })),
+    refreshWatchedMarketSignals(db, trackedArray, { now }).catch(() => ({
+      updated: 0,
+      pricesByTicker: {} as Record<string, number>,
+      signals: [],
+    })),
+  ]);
+
+  const upcomingEarnings = await readUpcomingEarnings(db, trackedArray, 4, now).catch(() => []);
+  const todayStr = now.toISOString().slice(0, 10);
+
+  let dispatched = 0;
+  let triggered = 0;
+
+  await runInBatches(subscribers, FANOUT_CONCURRENCY, async (sub) => {
+    const watchlist = watchlists.get(sub.user_sub) ?? [];
+    const hasPortfolio = Boolean(sub.has_portfolio_access) && assertPortfolioOwnerAccess(env, sub.email).allowed;
+    const userTickerSet = new Set(watchlist.map((t) => t.toUpperCase()));
+    if (hasPortfolio) {
+      for (const t of ownerHeldTickers) userTickerSet.add(t);
+    }
+    if (!userTickerSet.size) return;
+
+    const stub = await getUserAgentStub(env, sub.user_sub);
+    if (!stub) return;
+    const caller: UserAgentCallerContext = {
+      userId: sub.user_sub,
+      email: sub.email,
+      displayName: sub.display_name,
+      watchlist,
+      hasPortfolioAccess: hasPortfolio,
+    };
+
+    const relevantPrices: Record<string, number> = {};
+    for (const t of userTickerSet) {
+      const p = signalRes.pricesByTicker[t];
+      if (typeof p === "number" && p > 0) relevantPrices[t] = p;
+    }
+    const relevantSignals = signalRes.signals.filter((sig) => userTickerSet.has(sig.ticker));
+
+    if (Object.keys(relevantPrices).length > 0 || relevantSignals.length > 0) {
+      dispatched += 1;
+      const ev: UserProactiveEventInput = {
+        kind: "market_signals_batch",
+        eventKey: `mkt-batch:${todayStr}:${relevantSignals.map((s) => s.signalKey).join("|")}`,
+        asOfDate: todayStr,
+        pricesByTicker: relevantPrices,
+        signals: relevantSignals,
+      };
+      const res = await stub.ingestProactiveEvent(caller, ev).catch(() => ({ accepted: false }));
+      if (res.accepted) triggered += 1;
+    }
+
+    for (const earning of upcomingEarnings) {
+      if (!userTickerSet.has(earning.ticker)) continue;
+      const daysUntil = daysBetweenIsoDates(todayStr, earning.reportDate);
+      if (daysUntil === null || (daysUntil !== 3 && daysUntil !== 1 && daysUntil !== 0)) continue;
+      dispatched += 1;
+      const ev: UserProactiveEventInput = {
+        kind: "earnings_preview",
+        eventKey: `earnings:${earning.ticker}:${earning.reportDate}:d${daysUntil}`,
+        ticker: earning.ticker,
+        reportDate: earning.reportDate,
+        daysUntil,
+        estimateEps: earning.estimateEps,
+        currency: earning.currency,
+      };
+      const res = await stub.ingestProactiveEvent(caller, ev).catch(() => ({ accepted: false }));
+      if (res.accepted) triggered += 1;
+    }
+
+    if (hasPortfolio && portfolioDash?.snapshot) {
+      for (const pos of portfolioDash.snapshot.positions) {
+        if (pos.assetType !== "option" || !pos.optionDetails?.expirationDate) continue;
+        const daysToExpiry = daysBetweenIsoDates(todayStr, pos.optionDetails.expirationDate);
+        if (daysToExpiry === null || (daysToExpiry !== 14 && daysToExpiry !== 7 && daysToExpiry !== 3)) continue;
+        const underlying = (pos.optionDetails.underlyingTicker || pos.ticker).toUpperCase();
+        const label = `${underlying} ${pos.optionDetails.expirationDate} ${pos.optionDetails.optionType ?? ""} ${pos.optionDetails.strikePrice ?? ""}`.trim();
+        dispatched += 1;
+        const ev: UserProactiveEventInput = {
+          kind: "option_expiry",
+          eventKey: `opt-exp:${pos.positionId}:${pos.optionDetails.expirationDate}:d${daysToExpiry}`,
+          ticker: underlying,
+          contractLabel: label,
+          expirationDate: pos.optionDetails.expirationDate,
+          daysToExpiry,
+          notionalValue: pos.optionDetails.notionalValue,
+          strikePrice: pos.optionDetails.strikePrice,
+          optionType: pos.optionDetails.optionType,
+        };
+        const res = await stub.ingestProactiveEvent(caller, ev).catch(() => ({ accepted: false }));
+        if (res.accepted) triggered += 1;
+      }
+    }
+  });
+
+  return {
+    tickersTracked: trackedArray.length,
+    marketSignalsUpdated: signalRes.updated,
+    earningsSynced: calendarRes.upserted,
+    dispatched,
+    triggered,
+  };
 }

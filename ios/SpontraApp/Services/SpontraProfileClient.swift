@@ -8,6 +8,9 @@ struct SpontraProfile: Codable, Equatable, Sendable {
     let email: String
     let displayName: String
     let watchlist: [String]
+    var watchlistItems: [WatchlistItemDetailDTO]? = nil
+    var investmentProfile: UserInvestmentProfileDTO? = nil
+    var reportingPolicy: DerivedReportingPolicyDTO? = nil
 
     var name: String {
         displayName.isEmpty ? String(email.prefix(while: { $0 != "@" })) : displayName
@@ -81,7 +84,7 @@ enum PortfolioFetchResult: Sendable {
 
 @MainActor
 final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationContextProviding {
-    private static let agentCapabilities = "macro_signal,private_research"
+    private static let agentCapabilities = "macro_signal,private_research,companion_v1"
     private static let origin: URL = {
         let fallback = URL(string: "https://account.businessview.info")!
         #if DEBUG
@@ -242,6 +245,20 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         )
         guard report.id == id else { throw ProfileLoginError.invalidResponse }
         return report
+    }
+
+    func updateInvestmentProfile(
+        session: ProfileSession,
+        patch: InvestmentProfilePatchDTO
+    ) async throws -> SpontraProfile {
+        try await authenticatedJSON(
+            session: session,
+            method: "PATCH",
+            subpath: "investment-profile",
+            body: patch,
+            timeout: 15,
+            decodeContext: "投资画像设置"
+        )
     }
 
     func fetchAgentState(

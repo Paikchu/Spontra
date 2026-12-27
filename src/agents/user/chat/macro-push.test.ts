@@ -4,7 +4,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 import { sha256 } from "../../../lib/sha256.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
-import { sendMacroPush, sendPortfolioNewsPush, updateMacroPushDevice } from "./macro-push.ts";
+import { sendCompanionPush, sendMacroPush, sendPortfolioNewsPush, updateMacroPushDevice } from "./macro-push.ts";
 
 const alert = {
   userId: "owner",
@@ -22,6 +22,7 @@ function database(t: TestContext) {
   t.after(() => sql.close());
   sql.exec(readFileSync(new URL("../../../../migrations/0094_macro_push_devices.sql", import.meta.url), "utf8"));
   sql.exec(readFileSync(new URL("../../../../migrations/0097_portfolio_news_push.sql", import.meta.url), "utf8"));
+  sql.exec("ALTER TABLE macro_push_devices ADD COLUMN companion_enabled INTEGER NOT NULL DEFAULT 0 CHECK (companion_enabled IN (0, 1))");
   const db = {
     prepare(query: string) {
       const stmt = sql.prepare(query);
@@ -219,4 +220,39 @@ test("migration preserves macro preferences without silently opting anyone into 
   assert.equal(row.macro_enabled, 1);
   assert.equal(row.portfolio_news_enabled, 0);
   assert.equal(row.binding_id, "first");
+  sql.exec("ALTER TABLE macro_push_devices ADD COLUMN companion_enabled INTEGER NOT NULL DEFAULT 0 CHECK (companion_enabled IN (0, 1))");
+  assert.equal(sql.prepare("SELECT companion_enabled FROM macro_push_devices").get()!.companion_enabled, 0);
+});
+
+test("companion alerts are opt-in with cmp_ routing and zero-PII lock-screen copy", async t => {
+  const { db } = database(t);
+  const { env } = await credentials(db);
+  const companion = device("55", "production");
+  const allThree = device("66");
+  const receipt = await updateMacroPushDevice(env, db, "owner", "PUT", { ...companion, topics: ["companion_alerts"] });
+  assert.deepEqual(receipt?.topics, ["companion_alerts"]);
+  await updateMacroPushDevice(env, db, "owner", "PUT", { ...allThree, topics: ["macro_signal", "portfolio_news", "companion_alerts"] });
+  await updateMacroPushDevice(env, db, "owner", "PUT", device("77"));
+  const requests: Request[] = [];
+  const capture: typeof fetch = async (url, init) => {
+    requests.push(new Request(String(url), init));
+    return new Response(null, { status: 200 });
+  };
+  assert.equal((await sendCompanionPush(env, { userId: "owner", briefingId: "brf_cmp1", threadItemId: "msg_invalid", category: "price_alert" }, capture)).skipped, 1);
+  assert.equal((await sendCompanionPush(env, { userId: "owner", briefingId: "brf_cmp1", threadItemId: "cmp_", category: "price_alert" }, capture)).skipped, 1);
+  const sent = await sendCompanionPush(env, {
+    userId: "owner", briefingId: "brf_cmp1", threadItemId: "cmp_abc123", category: "earnings_preview",
+  }, capture);
+  assert.equal(sent.accepted, 2);
+  assert.deepEqual(requests.map(r => r.url.split("/").at(-1)).sort(), [companion.deviceToken, allThree.deviceToken]);
+  for (const request of requests) {
+    assert.deepEqual(await request.json(), {
+      aps: {
+        alert: { title: "财报窗口提醒", body: "关注标的有临近财报节点，点开查看前瞻要点。" },
+        sound: "default", "thread-id": "companion",
+      },
+      kind: "companion_alerts", accountTag: await sha256("owner"),
+      briefingId: "brf_cmp1", threadItemId: "cmp_abc123",
+    });
+  }
 });

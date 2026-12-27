@@ -1,5 +1,5 @@
 import {
-  adaptUserAgentStateForLegacyClient,
+  adaptUserAgentStateForClient,
   adaptUserBriefingsForLegacyClient,
   getUserAgentStub,
   registerUserAgentSubscriber,
@@ -9,6 +9,10 @@ import {
   type UserAgentCallerContext,
   type UserRiskGuardrailInput,
 } from "../../agents/user/chat/index.ts";
+import {
+  upsertUserInvestmentProfile,
+  userInvestmentProfilePatchSchema,
+} from "../../foundation/user-profile/index.ts";
 import {
   assertPortfolioOwnerAccess,
   diagnoseLivePortfolio,
@@ -62,6 +66,7 @@ export async function handleProfileRequest(
   }
 
   const item = /^\/api\/profile\/v1\/watchlist\/([A-Z0-9.-]{1,12})$/.exec(pathname);
+  const isInvestmentProfile = pathname === `${root}/investment-profile`;
   const isPortfolioGet = pathname === `${root}/portfolio`;
   const isPortfolioDiagnose = pathname === `${root}/portfolio/diagnose`;
   const inquiry = /^\/api\/profile\/v1\/agent\/research\/(pr_[a-f0-9]{32})$/.exec(pathname);
@@ -86,7 +91,7 @@ export async function handleProfileRequest(
     Boolean(agentGuardrailItem) ||
     isAgentSimulate;
 
-  if (pathname !== root && !item && !isPortfolioGet && !isPortfolioDiagnose && !isAgentRoute && !isMacroPush) {
+  if (pathname !== root && !item && !isInvestmentProfile && !isPortfolioGet && !isPortfolioDiagnose && !isAgentRoute && !isMacroPush) {
     return json({ error: "Not found" }, 404);
   }
 
@@ -95,7 +100,7 @@ export async function handleProfileRequest(
     if (method !== "GET") return json({ error: "Method not allowed" }, 405);
   } else if (isPortfolioDiagnose || isAgentMessages || isAgentAbort || isAgentBriefingsReadAll || isAgentSimulate) {
     if (method !== "POST") return json({ error: "Method not allowed" }, 405);
-  } else if (agentBriefingItem) {
+  } else if (agentBriefingItem || isInvestmentProfile) {
     if (method !== "PATCH") return json({ error: "Method not allowed" }, 405);
   } else if (isAgentGuardrails) {
     if (method !== "PUT") return json({ error: "Method not allowed" }, 405);
@@ -159,6 +164,31 @@ export async function handleProfileRequest(
     } catch {
       return json({ error: "推送设备服务暂不可用。" }, 503);
     }
+  }
+
+  if (isInvestmentProfile) {
+    if (Number(request.headers.get("content-length") ?? 0) > 8192) return json({ error: "请求体过大。" }, 413);
+    const raw = await request.text();
+    if (raw.length > 8192) return json({ error: "请求体过大。" }, 413);
+    let body: unknown;
+    try { body = JSON.parse(raw); } catch { return json({ error: "请求格式无效。" }, 400); }
+    const parsed = userInvestmentProfilePatchSchema.safeParse(body);
+    if (!parsed.success) return json({ error: "投资画像参数无效。" }, 400);
+    const bundle = await upsertUserInvestmentProfile(db, identity, parsed.data);
+    const caller: UserAgentCallerContext = {
+      userId: identity.id,
+      email: identity.email,
+      displayName: bundle.displayName || identity.email.split("@")[0] || "",
+      watchlist: bundle.watchlist,
+      hasPortfolioAccess: assertPortfolioOwnerAccess(env, identity.email).allowed,
+    };
+    const stub = await getUserAgentStub(env, identity.id);
+    if (stub) {
+      const syncPromise = stub.syncProfileSchedule(caller).catch(() => undefined);
+      if (ctx) ctx.waitUntil(syncPromise);
+      else await syncPromise;
+    }
+    return json(bundle);
   }
 
   if (isAgentRoute) {
@@ -284,6 +314,8 @@ async function handleAgentRoute(input: {
 
   const clientCaps = (input.request.headers.get("x-spontra-agent-capabilities") ?? "").toLowerCase();
   const supportsMacroSignalCard = clientCaps.includes("macro_signal");
+  const supportsPrivateResearch = clientCaps.includes("private_research");
+  const supportsCompanionV1 = clientCaps.includes("companion_v1");
 
   try {
     if (input.isAgentState) {
@@ -304,12 +336,11 @@ async function handleAgentRoute(input: {
       }
       const state = await stub.readState(caller, threadItemId ? { threadItemId }
         : beforeSeq === undefined ? { afterSeq, limit } : { beforeSeq, limit });
-      if (!clientCaps.includes("private_research")) {
-        for (const item of state.items) {
-          item.cards = item.cards.filter(c => c.kind !== "report_link" || c.target.kind !== "private_research");
-        }
-      }
-      return json(supportsMacroSignalCard ? state : adaptUserAgentStateForLegacyClient(state));
+      return json(adaptUserAgentStateForClient(state, {
+        supportsMacroSignalCard,
+        supportsPrivateResearch,
+        supportsCompanionV1,
+      }));
     }
 
     if (input.isAgentMessages) {
@@ -337,7 +368,7 @@ async function handleAgentRoute(input: {
       const doReq = new Request("https://user-agent.internal/messages", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ caller, clientMessageId, text, attachments, supportsMacroSignalCard }),
+        body: JSON.stringify({ caller, clientMessageId, text, attachments, supportsMacroSignalCard, supportsCompanionV1 }),
       });
       return stub.fetch(doReq);
     }

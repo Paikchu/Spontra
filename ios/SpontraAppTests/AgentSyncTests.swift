@@ -212,4 +212,49 @@ extension AgentSyncTests {
         #expect(try original("www.sec.gov", "000000001226000002") == nil)
         #expect(try original("www.sec.gov.example.org", "000000001226000001") == nil)
     }
+
+    @Test func companionPushRouteAndBriefingMatchCmpPrefix() throws {
+        let push = try #require(MacroPushRoute(["kind": "companion_alerts", "accountTag": "tag",
+                                                "threadItemId": "cmp_abc123", "briefingId": "brf_cmp1"]))
+        #expect(push.topic == .companionAlerts)
+        #expect(MacroPushRoute(["kind": "companion_alerts", "accountTag": "tag",
+                                "threadItemId": "news_abc123", "briefingId": "brf_cmp1"]) == nil)
+        #expect(MacroPushRoute(["kind": "macro_signal", "accountTag": "tag",
+                                "threadItemId": "cmp_abc123", "briefingId": "brf_cmp1"]) == nil)
+        let route = BriefingAnalysisRoute(topic: .companionAlerts, threadItemId: "cmp_abc123",
+                                          briefingId: "brf_cmp1", generation: 1, owner: "one")
+        #expect(route.title == "伴投提醒")
+        let item = UserThreadItemDTO(
+            seq: 5, itemId: "cmp_abc123", clientMessageId: nil, role: "assistant", status: "completed",
+            bubbles: [.init(bubbleId: "cmp_abc123_1", text: "财报窗口提醒", emphasis: nil)],
+            cards: [], attachments: [], createdAt: "2026-12-27T00:00:00Z"
+        )
+        #expect(route.matches(item))
+        #expect(!route.matches(row(5, id: "msg_abc123")))
+    }
+
+    @Test func companionCardsAndUnsupportedFallbackDecodeSafely() throws {
+        let decoder = JSONDecoder()
+        let onboarding = """
+        {"kind":"onboarding_choice","cardId":"onb_1","step":"style","title":"选择风格","subtitle":"定制提醒","multiSelect":false,
+         "options":[{"value":"hybrid","label":"混合风格","subtitle":"兼顾基本面与技术面","badge":"推荐"}]}
+        """
+        let decodedOnboarding = try decoder.decode(UserAgentCardDTO.self, from: Data(onboarding.utf8))
+        guard case .onboardingChoice(let choice) = decodedOnboarding else {
+            Issue.record("expected onboardingChoice")
+            return
+        }
+        #expect(choice.options.first?.value == "hybrid")
+
+        let unknown = """
+        {"kind":"future_card_v99","cardId":"fut_1","title":"请升级客户端查看"}
+        """
+        let decodedUnknown = try decoder.decode(UserAgentCardDTO.self, from: Data(unknown.utf8))
+        guard case .unsupportedFallback(let id, let title) = decodedUnknown else {
+            Issue.record("expected unsupportedFallback")
+            return
+        }
+        #expect(id == "fut_1")
+        #expect(title == "请升级客户端查看")
+    }
 }

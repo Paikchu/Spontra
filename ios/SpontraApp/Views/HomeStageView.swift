@@ -13,6 +13,7 @@ struct HomeStageView<Header: View>: View {
     @State private var jump: MessageJump?
     @State private var visibleJumpRow: String?
     @State private var unavailableBriefingId: String?
+    @State private var dismissedOnboardingBanner = false
 
     private struct MessageJump: Equatable {
         let itemId: String
@@ -320,6 +321,11 @@ struct HomeStageView<Header: View>: View {
             .homeTopBar {
                 VStack(spacing: 0) {
                     header
+                    if !dismissedOnboardingBanner,
+                       let profile = store.account.profile?.investmentProfile,
+                       profile.onboardingStatus == "not_started" {
+                        onboardingBanner
+                    }
                     unreadShortcut(isLoading: jump != nil && targetRow == nil)
                 }
             }
@@ -396,6 +402,49 @@ struct HomeStageView<Header: View>: View {
                 finishJump(jump)
             }
         }
+    }
+
+    private var onboardingBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "sparkles")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(DesignTokens.Colors.techBlue)
+            Text("花 1 分钟定制你的投资体系与主动提醒")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Button("开始设置") {
+                dismissedOnboardingBanner = true
+                DesignTokens.lightImpact()
+                if store.sendAgentMessage(
+                    text: "帮我构建我的个人投资体系画像并配置主动提醒",
+                    attachments: [UserChatAttachmentDTO(kind: "onboarding_choice", ticker: nil, label: "start_onboarding")]
+                ) {
+                    resumeConversation()
+                }
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(DesignTokens.Colors.techBlue)
+            Button {
+                dismissedOnboardingBanner = true
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    .frame(width: 24, height: 24)
+            }
+            .accessibilityLabel("稍后再说")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(DesignTokens.Colors.techBlue.opacity(0.24), lineWidth: 0.75)
+        }
+        .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
+        .padding(.top, 4)
     }
 
     private func agentErrorBanner(_ error: String) -> some View {

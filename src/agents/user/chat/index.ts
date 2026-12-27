@@ -11,7 +11,9 @@ export {
 export {
   adaptBriefingTargetForLegacyClient,
   adaptUserAgentCardForLegacyClient,
+  adaptUserAgentSseEventForClient,
   adaptUserAgentSseEventForLegacyClient,
+  adaptUserAgentStateForClient,
   adaptUserAgentStateForLegacyClient,
   adaptUserBriefingsForLegacyClient,
   buildMacroSignalDedupKeys,
@@ -27,6 +29,7 @@ export {
 } from "./binding.ts";
 export {
   dispatchMacroSignalEvents,
+  dispatchMarketAndCalendarEvents,
   dispatchPipelineEventsToUserAgents,
   dispatchPortfolioSyncEvent,
   registerUserAgentSubscriber,
@@ -34,5 +37,5 @@ export {
 } from "./events.ts";
 export type { UserAgentCallerContext } from "./durable-agent.ts";
 
-export { updateMacroPushDevice } from "./macro-push.ts";
+export { sendCompanionPush, updateMacroPushDevice, type CompanionPushCategory, type PushTopic } from "./macro-push.ts";
 export { runScheduledOwnerCheck } from "./macro-owner-test.ts";

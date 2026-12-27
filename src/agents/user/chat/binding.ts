@@ -46,6 +46,7 @@ export type UserAgentRpcStub = {
     caller: UserAgentCallerContext,
     event: UserProactiveEventInput,
   ): Promise<{ accepted: boolean; briefingId?: string; threadItemId?: string; retryable?: boolean }>;
+  syncProfileSchedule(caller: UserAgentCallerContext): Promise<{ scheduledFor: string | null }>;
 };
 
 export async function userAgentInstanceName(userSub: string): Promise<string> {

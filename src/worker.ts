@@ -207,6 +207,12 @@ const worker = {
         .catch(error=>logScheduledFailure("valuation-refresh",error));
       await flushOutbox(env).catch(error => logScheduledFailure("pipeline-outbox", error));
       await checkPortfolioNews(env).catch(error => logScheduledFailure("portfolio-news", error));
+      await import("./agents/user/chat/index.ts")
+        .then(({ dispatchMarketAndCalendarEvents }) => dispatchMarketAndCalendarEvents(env))
+        .then(summary => {
+          if (summary.tickersTracked > 0) console.log(JSON.stringify({ event: "market-calendar-signals", ...summary }));
+        })
+        .catch(error => logScheduledFailure("market-calendar-signals", error));
     }
   },
 

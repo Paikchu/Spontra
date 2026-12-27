@@ -27,6 +27,7 @@ struct AccountProfileSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var displayName = ""
     @State private var showsWatchlistEditor = false
+    @State private var showsProfileEditor = false
 
     var body: some View {
         NavigationStack {
@@ -34,6 +35,8 @@ struct AccountProfileSheet: View {
                 accountSection
                     .listRowBackground(DesignTokens.Colors.card)
                 if store.account.isSignedIn {
+                    investmentProfileSection
+                        .listRowBackground(DesignTokens.Colors.card)
                     PushSettingsSection()
                         .listRowBackground(DesignTokens.Colors.card)
                     watchlistSection
@@ -75,6 +78,36 @@ struct AccountProfileSheet: View {
                     .environment(store)
                     .presentationDragIndicator(.visible)
             }
+            .sheet(isPresented: $showsProfileEditor) {
+                InvestmentProfileEditorSheet()
+                    .environment(store)
+                    .presentationDragIndicator(.visible)
+            }
+        }
+    }
+
+    private var investmentProfileSection: some View {
+        Section("投资体系与汇报偏好") {
+            let policy = store.account.profile?.reportingPolicy
+            let profile = store.account.profile?.investmentProfile
+            if let policy, let profile {
+                LabeledContent("投资风格", value: policy.styleLabelZh)
+                LabeledContent("汇报节律", value: policy.cadenceLabelZh)
+                LabeledContent("时区", value: profile.timezone)
+            } else {
+                Text("设置你的投资方式后，伴投助手会自动调整主动提醒与复盘节奏。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Button {
+                showsProfileEditor = true
+            } label: {
+                Label(
+                    profile?.onboardingStatus == "completed" ? "调整投资偏好" : "配置投资体系",
+                    systemImage: "slider.horizontal.3"
+                )
+            }
+            .accessibilityIdentifier("profile-edit-investment-profile")
         }
     }
 
@@ -183,6 +216,9 @@ struct PushSettingsSection: View {
                 .disabled(push.isRequesting || store.account.profile == nil)
                 .accessibilityIdentifier("macro-push-toggle")
                 .task { await push.refresh(account: store.account) }
+            Toggle("伴投主动提醒", isOn: selection(.companionAlerts))
+                .disabled(push.isRequesting || store.account.profile == nil)
+                .accessibilityIdentifier("companion-push-toggle")
             if store.agentHasPortfolioAccess {
                 Toggle("持仓新闻推送", isOn: selection(.portfolioNews))
                     .disabled(push.isRequesting || store.account.profile == nil)
@@ -216,5 +252,122 @@ struct PushSettingsSection: View {
                 Task { await account.macroPush.set(topic, enabled: value, account: account) }
             }
         )
+    }
+}
+
+private struct InvestmentProfileEditorSheet: View {
+    @Environment(SpontraStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var primaryStyle = "hybrid"
+    @State private var holdingHorizon = "medium_1_3y"
+    @State private var riskTolerance = "moderate"
+    @State private var cadence = "realtime_plus_weekly"
+    @State private var timezone = TimeZone.current.identifier
+    @State private var isSaving = false
+
+    private static let styles: [(String, String)] = [
+        ("fundamental_long_term", "基本面长期投资"),
+        ("value_contrarian", "价值逆向投资"),
+        ("growth_momentum", "成长动量投资"),
+        ("technical_swing", "技术面波段交易"),
+        ("hybrid", "基本面 + 技术面混合"),
+        ("income_dividend", "红利现金流投资"),
+        ("options_overlay", "期权增强策略"),
+    ]
+    private static let horizons: [(String, String)] = [
+        ("short_days_weeks", "数天至数周"),
+        ("swing_weeks_months", "数周至数月"),
+        ("medium_1_3y", "1–3 年"),
+        ("long_3y_plus", "3 年以上"),
+    ]
+    private static let risks: [(String, String)] = [
+        ("conservative", "保守型"),
+        ("moderate", "均衡型"),
+        ("aggressive", "进取型"),
+    ]
+    private static let cadences: [(String, String)] = [
+        ("realtime_plus_daily", "关键预警即时 + 盘前快报"),
+        ("realtime_plus_weekly", "关键预警即时 + 周度复盘"),
+        ("weekly_only", "仅每周汇总简报"),
+    ]
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("投资体系") {
+                    Picker("常用方式", selection: $primaryStyle) {
+                        ForEach(Self.styles, id: \.0) { value, label in
+                            Text(label).tag(value)
+                        }
+                    }
+                    Picker("持股周期", selection: $holdingHorizon) {
+                        ForEach(Self.horizons, id: \.0) { value, label in
+                            Text(label).tag(value)
+                        }
+                    }
+                    Picker("风险偏好", selection: $riskTolerance) {
+                        ForEach(Self.risks, id: \.0) { value, label in
+                            Text(label).tag(value)
+                        }
+                    }
+                }
+                .listRowBackground(DesignTokens.Colors.card)
+
+                Section("主动汇报节律") {
+                    Picker("汇报频率", selection: $cadence) {
+                        ForEach(Self.cadences, id: \.0) { value, label in
+                            Text(label).tag(value)
+                        }
+                    }
+                    TextField("时区（IANA）", text: $timezone)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
+                .listRowBackground(DesignTokens.Colors.card)
+            }
+            .scrollContentBackground(.hidden)
+            .background(DesignTokens.Colors.canvas.ignoresSafeArea())
+            .navigationTitle("投资体系设置")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("保存") {
+                        isSaving = true
+                        Task {
+                            let patch = InvestmentProfilePatchDTO(
+                                onboardingStatus: "completed",
+                                onboardingStep: "done",
+                                primaryStyle: primaryStyle,
+                                holdingHorizon: holdingHorizon,
+                                riskTolerance: riskTolerance,
+                                maxDrawdownPct: nil,
+                                reportingPrefs: ReportingPreferencesDTO(cadence: cadence),
+                                timezone: timezone.trimmingCharacters(in: .whitespacesAndNewlines)
+                            )
+                            let ok = await store.account.updateInvestmentProfile(patch)
+                            isSaving = false
+                            if ok {
+                                DesignTokens.notifySuccess()
+                                dismiss()
+                            }
+                        }
+                    }
+                    .disabled(isSaving)
+                }
+            }
+            .onAppear {
+                if let p = store.account.profile?.investmentProfile {
+                    primaryStyle = p.primaryStyle
+                    holdingHorizon = p.holdingHorizon
+                    riskTolerance = p.riskTolerance
+                    cadence = p.reportingPrefs.cadence ?? store.account.profile?.reportingPolicy?.defaultCadence ?? "realtime_plus_weekly"
+                    timezone = p.timezone
+                }
+            }
+        }
     }
 }

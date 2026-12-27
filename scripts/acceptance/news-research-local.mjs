@@ -258,11 +258,11 @@ try {
     .bind(JSON.stringify(snap), now, now, new Date(Date.now() + 600000).toISOString(), now)
     .run();
   await db
-    .prepare("INSERT INTO user_agent_subscribers VALUES ('example','synthetic@example.org','Example',1,?)")
+    .prepare("INSERT INTO user_agent_subscribers (user_sub, email, display_name, has_portfolio_access, last_seen_at) VALUES ('example','synthetic@example.org','Example',1,?)")
     .bind(now)
     .run();
   await db
-    .prepare("INSERT INTO macro_push_devices VALUES ('local','abab','production','example','binding',1,0,1)")
+    .prepare("INSERT INTO macro_push_devices (installation_id, device_token, environment, user_sub, binding_id, registered_at, macro_enabled, portfolio_news_enabled, companion_enabled) VALUES ('local','abab','production','example','binding',1,0,1,0)")
     .run();
   const ask = async (path) => {
     const response = await runtime.dispatchFetch("http://localhost/" + path);

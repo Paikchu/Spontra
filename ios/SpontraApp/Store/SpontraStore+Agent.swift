@@ -73,7 +73,13 @@ struct BriefingAnalysisRoute: Identifiable {
     let generation: Int
     let owner: String
 
-    var title: String { topic == .portfolioNews ? "持仓新闻分析" : "宏观分析" }
+    var title: String {
+        switch topic {
+        case .portfolioNews: "持仓新闻分析"
+        case .companionAlerts: "伴投提醒"
+        case .macroSignal: "宏观分析"
+        }
+    }
 
     func isCurrent(activeID: UUID?, sessionGeneration: Int, accountOwner: String?) -> Bool {
         id == activeID && generation == sessionGeneration && owner == accountOwner
@@ -83,7 +89,9 @@ struct BriefingAnalysisRoute: Identifiable {
         guard item.itemId == threadItemId, item.role == "assistant", item.status == "completed" else { return false }
         switch topic {
         case .macroSignal:
-            return !threadItemId.hasPrefix("news_") && !item.macroCards.isEmpty
+            return !threadItemId.hasPrefix("news_") && !threadItemId.hasPrefix("cmp_") && !item.macroCards.isEmpty
+        case .companionAlerts:
+            return threadItemId.hasPrefix("cmp_") && !item.bubbles.isEmpty
         case .portfolioNews:
             let sections = ["fact", "impact", "sources"].map { "\(threadItemId)_\($0)" }
             return threadItemId.hasPrefix("news_") && item.cards.isEmpty &&
@@ -376,6 +384,12 @@ extension SpontraStore {
                     case .card(let card):
                         if !self.streamingCards.contains(where: { $0.id == card.id }) {
                             self.streamingCards.append(card)
+                        }
+                    case .systemSync(let scopes, let profile):
+                        if let profile {
+                            self.account.applySyncedProfile(profile)
+                        } else if scopes.contains("watchlist") || scopes.contains("investment_profile") || scopes.contains("profile") {
+                            Task { await self.account.reload() }
                         }
                     case .guardBlocked(let assistantItem), .done(let assistantItem, _):
                         self.replaceOrAppendThreadItem(assistantItem)

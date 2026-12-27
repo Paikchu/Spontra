@@ -9,6 +9,17 @@ import type {
   MacroValuationPack,
   MacroYieldCurveAnalysis,
 } from "../../../foundation/macro/index.ts";
+import type {
+  DerivedReportingPolicy,
+  HoldingHorizon,
+  InvestmentPrimaryStyle,
+  ReportingCadence,
+  RiskTolerance,
+  UserInvestmentProfile,
+  UserProfileBundle,
+  WatchlistItemDetail,
+} from "../../../foundation/user-profile/index.ts";
+import type { TechnicalSwingSignal } from "../../../foundation/market-signals/index.ts";
 
 // On-demand reports do not implicitly subscribe users to publication briefings.
 export const PROACTIVE_RESEARCH_BADGES = {
@@ -23,7 +34,16 @@ export function isProactiveResearchSkill(skillId: unknown): skillId is keyof typ
 export const USER_AGENT_STATE_SCHEMA_VERSION = "user-agent-state.v1" as const;
 
 export type UserChatAttachment = {
-  kind: "portfolio_snapshot" | "ticker" | "rebalance_request" | "guardrail_review" | "macro_monitor";
+  kind:
+    | "portfolio_snapshot"
+    | "ticker"
+    | "rebalance_request"
+    | "guardrail_review"
+    | "macro_monitor"
+    | "onboarding_choice"
+    | "watchlist_action"
+    | "brokerage_connect"
+    | "reporting_prefs";
   ticker?: string | null;
   label: string;
 };
@@ -94,6 +114,10 @@ export type UserBriefingCategory =
   | "portfolio_risk"
   | "guardrail_breach"
   | "macro_signal"
+  | "technical_signal"
+  | "earnings_preview"
+  | "option_alert"
+  | "digest"
   | "market";
 
 export type UserBriefingSeverity = "info" | "watch" | "high";
@@ -300,12 +324,100 @@ export type MacroSignalCard = {
   target: UserBriefingTarget;
 };
 
+export type OnboardingChoiceOption = {
+  value: string;
+  label: string;
+  subtitle?: string | null;
+  badge?: string | null;
+};
+
+export type OnboardingChoiceCard = {
+  kind: "onboarding_choice";
+  cardId: string;
+  step: "style" | "horizon" | "risk" | "cadence";
+  title: string;
+  subtitle: string;
+  multiSelect: boolean;
+  options: OnboardingChoiceOption[];
+  selectedValues?: string[];
+};
+
+export type WatchlistSyncCardItem = {
+  ticker: string;
+  displayName: string;
+  isEtf: boolean;
+  coverageTier: "full_research" | "market_only";
+  action: "added" | "removed" | "listed";
+};
+
+export type WatchlistSyncCard = {
+  kind: "watchlist_sync";
+  cardId: string;
+  title: string;
+  summary: string;
+  items: WatchlistSyncCardItem[];
+  unresolved?: string[];
+};
+
+export type BrokerageConnectCard = {
+  kind: "brokerage_connect";
+  cardId: string;
+  mode: "personal_owner" | "watchlist_only";
+  configured: boolean;
+  connected: boolean;
+  title: string;
+  subtitle: string;
+  primaryActionLabel: string;
+  primaryActionKind: "open_portfolio" | "start_watchlist";
+  secondaryActionLabel?: string | null;
+};
+
+export type ReportingCadenceCard = {
+  kind: "reporting_cadence";
+  cardId: string;
+  title: string;
+  primaryStyle: InvestmentPrimaryStyle;
+  styleLabelZh: string;
+  holdingHorizon: HoldingHorizon;
+  riskTolerance: RiskTolerance;
+  cadence: ReportingCadence;
+  cadenceLabelZh: string;
+  highPrioritySummary: string;
+  mutedSummary: string;
+  showPushOptIn: boolean;
+};
+
+export type ProactiveSignalCardMetric = {
+  label: string;
+  value: string;
+};
+
+export type ProactiveSignalCard = {
+  kind: "proactive_signal";
+  cardId: string;
+  signalType: "technical_swing" | "earnings_preview" | "option_expiry" | "digest" | "price_guardrail";
+  severity: UserBriefingSeverity;
+  badge: string;
+  title: string;
+  summary: string;
+  ticker: string | null;
+  metrics: ProactiveSignalCardMetric[];
+  actionLabel?: string | null;
+  suggestedFollowUp?: string | null;
+  target: UserBriefingTarget;
+};
+
 export type UserAgentCard =
   | RebalanceSimCard
   | GuardrailProposalCard
   | ReportLinkCard
   | BrokerageStatusCard
-  | MacroSignalCard;
+  | MacroSignalCard
+  | OnboardingChoiceCard
+  | WatchlistSyncCard
+  | BrokerageConnectCard
+  | ReportingCadenceCard
+  | ProactiveSignalCard;
 
 export type UserThreadItem = {
   seq: number;
@@ -339,6 +451,9 @@ export type UserAgentStateResponse = {
   briefings: UserBriefingItem[];
   unreadBriefingsCount: number;
   guardrails: UserRiskGuardrail[];
+  investmentProfile?: UserInvestmentProfile;
+  reportingPolicy?: DerivedReportingPolicy;
+  watchlistItems?: WatchlistItemDetail[];
   syncedAt: string;
 };
 
@@ -382,6 +497,12 @@ export type UserAgentSseEvent =
       type: "card";
       operationId: string;
       card: UserAgentCard;
+    }
+  | {
+      type: "system_sync";
+      operationId: string;
+      scopes: Array<"watchlist" | "investment_profile" | "guardrails" | "profile">;
+      profile?: UserProfileBundle;
     }
   | {
       type: "guard_blocked";
@@ -449,4 +570,38 @@ export type UserProactiveEventInput =
       snapshotId: string;
       asOf: string;
       valuationPack: MacroValuationPack;
+    }
+  | {
+      kind: "market_signals_batch";
+      eventKey: string;
+      asOfDate: string;
+      pricesByTicker: Record<string, number>;
+      signals: TechnicalSwingSignal[];
+    }
+  | {
+      kind: "earnings_preview";
+      eventKey: string;
+      ticker: string;
+      reportDate: string;
+      daysUntil: number;
+      estimateEps: number | null;
+      currency: string | null;
+      displayName?: string | null;
+    }
+  | {
+      kind: "option_expiry";
+      eventKey: string;
+      ticker: string;
+      contractLabel: string;
+      expirationDate: string;
+      daysToExpiry: number;
+      notionalValue: number;
+      strikePrice?: number | null;
+      optionType?: string | null;
+    }
+  | {
+      kind: "scheduled_digest";
+      eventKey: string;
+      windowKey: string;
+      cadence: ReportingCadence;
     };

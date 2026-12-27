@@ -17,6 +17,27 @@ struct HomeAgentCardView: View {
             BrokerageStatusCardView(card: broker)
         case .macroSignal(let macroCard):
             MacroSignalCardView(card: macroCard, onExpand: onExpand, onPromptFollowUp: onPromptFollowUp)
+        case .onboardingChoice(let choice):
+            OnboardingChoiceCardView(card: choice, onPromptFollowUp: onPromptFollowUp)
+        case .watchlistSync(let syncCard):
+            WatchlistSyncCardView(card: syncCard)
+        case .brokerageConnect(let connectCard):
+            BrokerageConnectCardView(card: connectCard, onPromptFollowUp: onPromptFollowUp)
+        case .reportingCadence(let cadenceCard):
+            ReportingCadenceCardView(card: cadenceCard)
+        case .proactiveSignal(let signalCard):
+            ProactiveSignalCardView(card: signalCard, onPromptFollowUp: onPromptFollowUp)
+        case .unsupportedFallback(_, let title):
+            HStack(spacing: 8) {
+                Image(systemName: "info.circle")
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                Text(title)
+                    .font(.caption)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
     }
 }
@@ -480,6 +501,19 @@ struct BriefingAnalysisDetailView: View {
                             case .portfolioNews:
                                 newsAnalysis(item)
                                     .onScrollVisibilityChange(threshold: 0.01) { firstCardVisible = $0 }
+                            case .companionAlerts:
+                                VStack(alignment: .leading, spacing: 12) {
+                                    ForEach(item.bubbles) { bubble in
+                                        AgentMarkdownParagraph(text: bubble.text, isMuted: bubble.isMuted)
+                                    }
+                                    ForEach(item.cards) { card in
+                                        HomeAgentCardView(card: card, onExpand: {}) { prompt in
+                                            guard store.isCurrentAnalysis(route) else { return }
+                                            if store.sendAgentMessage(text: prompt) { store.briefingAnalysis = nil }
+                                        }
+                                    }
+                                }
+                                .onScrollVisibilityChange(threshold: 0.01) { firstCardVisible = $0 }
                             case .macroSignal:
                                 let cards = item.macroCards
                                 ForEach(cards, id: \.cardId) { card in
@@ -818,6 +852,377 @@ private struct MacroCompanyDisclosure: View {
                     .lineSpacing(3)
                     .textSelection(.enabled)
             }
+        }
+    }
+}
+
+// MARK: - 伴投引导、自选同步、券商入口、汇报节律与主动信号卡片
+
+private struct OnboardingChoiceCardView: View {
+    @Environment(SpontraStore.self) private var store
+    let card: OnboardingChoiceCardDTO
+    let onPromptFollowUp: (String) -> Void
+    @State private var chosenValue: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "sparkles")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(DesignTokens.Colors.techBlue)
+                Text(card.title)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+            }
+            Text(card.subtitle)
+                .font(.caption)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+
+            VStack(spacing: 8) {
+                ForEach(card.options) { option in
+                    let isSelected = chosenValue == option.value || (card.selectedValues?.contains(option.value) ?? false)
+                    Button {
+                        chosenValue = option.value
+                        DesignTokens.lightImpact()
+                        store.sendAgentMessage(
+                            text: "我选择：\(option.label)",
+                            attachments: [
+                                UserChatAttachmentDTO(
+                                    kind: "onboarding_choice",
+                                    ticker: nil,
+                                    label: "\(card.step):\(option.value)（\(option.label)）"
+                                )
+                            ]
+                        )
+                    } label: {
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(option.label)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(isSelected ? .white : DesignTokens.Colors.textPrimary)
+                                if let sub = option.subtitle, !sub.isEmpty {
+                                    Text(sub)
+                                        .font(.caption2)
+                                        .foregroundStyle(isSelected ? .white.opacity(0.85) : DesignTokens.Colors.textSecondary)
+                                }
+                            }
+                            Spacer(minLength: 6)
+                            if let badge = option.badge, !badge.isEmpty {
+                                Text(badge)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(isSelected ? .white : DesignTokens.Colors.techCyan)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(
+                                        isSelected ? Color.white.opacity(0.2) : DesignTokens.Colors.techCyan.opacity(0.14),
+                                        in: Capsule()
+                                    )
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            isSelected ? DesignTokens.Colors.techBlue : DesignTokens.Colors.elevated.opacity(0.85),
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(store.isAgentStreaming)
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 0.75)
+        }
+    }
+}
+
+private struct WatchlistSyncCardView: View {
+    @Environment(SpontraStore.self) private var store
+    let card: WatchlistSyncCardDTO
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "star.circle.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(DesignTokens.Colors.techCyan)
+                Text(card.title)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+            }
+            Text(card.summary)
+                .font(.caption)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+
+            ForEach(card.items) { item in
+                HStack(spacing: 10) {
+                    CompanyLogoView(ticker: item.ticker, size: 26)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(item.ticker)
+                                .font(.caption.weight(.bold).monospacedDigit())
+                                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                            Text(item.isEtf ? "ETF" : (item.coverageTier == "full_research" ? "深度研报" : "行情+盯盘"))
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(item.coverageTier == "full_research" ? DesignTokens.Colors.techCyan : DesignTokens.Colors.textSecondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(DesignTokens.Colors.elevated, in: Capsule())
+                        }
+                        Text(item.displayName)
+                            .font(.caption2)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Button {
+                        store.selectCompany(item.ticker)
+                    } label: {
+                        Text("查看")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(DesignTokens.Colors.techBlue)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(DesignTokens.Colors.techBlue.opacity(0.12), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if let unresolved = card.unresolved, !unresolved.isEmpty {
+                Text("未解析：\(unresolved.joined(separator: "、"))（可补充美股代码重试）")
+                    .font(.caption2)
+                    .foregroundStyle(DesignTokens.Colors.financialDown)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 0.75)
+        }
+    }
+}
+
+private struct BrokerageConnectCardView: View {
+    @Environment(SpontraStore.self) private var store
+    let card: BrokerageConnectCardDTO
+    let onPromptFollowUp: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: card.connected ? "checkmark.shield.fill" : "briefcase.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(card.connected ? DesignTokens.Colors.financialUp : DesignTokens.Colors.techBlue)
+                Text(card.title)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+            }
+            Text(card.subtitle)
+                .font(.caption)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 8) {
+                Button {
+                    DesignTokens.lightImpact()
+                    if card.primaryActionKind == "open_portfolio" {
+                        store.selectDestination(.portfolio)
+                    } else {
+                        onPromptFollowUp("我想先添加几只关注的美股到自选股")
+                    }
+                } label: {
+                    Text(card.primaryActionLabel)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: 38)
+                        .background(DesignTokens.Colors.techBlue, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+
+                if let secondary = card.secondaryActionLabel, !secondary.isEmpty {
+                    Button {
+                        onPromptFollowUp("暂时先不看账户，我想直接指定追踪的股票")
+                    } label: {
+                        Text(secondary)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 38)
+                            .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 0.75)
+        }
+    }
+}
+
+private struct ReportingCadenceCardView: View {
+    @Environment(SpontraStore.self) private var store
+    let card: ReportingCadenceCardDTO
+
+    var body: some View {
+        let push = store.account.macroPush
+        let companionOn = push.isEnabled(.companionAlerts)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "bell.badge.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(DesignTokens.Colors.techCyan)
+                Text(card.title)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+            }
+            Text("汇报节律：\(card.cadenceLabelZh)")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+            Text("重点主动提醒：\(card.highPrioritySummary)")
+                .font(.caption2)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+            Text("自动降噪过滤：\(card.mutedSummary)")
+                .font(.caption2)
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
+
+            if card.showPushOptIn && !companionOn {
+                Button {
+                    Task {
+                        await push.set(.companionAlerts, enabled: true, account: store.account)
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        if push.isRequesting { ProgressView().controlSize(.mini).tint(.white) }
+                        Image(systemName: "iphone.radiowaves.left.and.right")
+                        Text("开启锁屏伴投主动提醒")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 38)
+                    .background(DesignTokens.Colors.techBlue, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(push.isRequesting)
+            } else if companionOn {
+                Label("伴投锁屏提醒已开启", systemImage: "checkmark.circle.fill")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(DesignTokens.Colors.financialUp)
+            }
+            Text("锁屏默认隐私脱敏，不显示持仓金额与账户详情。")
+                .font(.caption2)
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 0.75)
+        }
+    }
+}
+
+private struct ProactiveSignalCardView: View {
+    @Environment(SpontraStore.self) private var store
+    let card: ProactiveSignalCardDTO
+    let onPromptFollowUp: (String) -> Void
+
+    private var accent: Color {
+        if card.severity == "high" { return DesignTokens.Colors.financialDown }
+        if card.severity == "watch" { return DesignTokens.Colors.techCyan }
+        return DesignTokens.Colors.techBlue
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Text(card.badge)
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(accent)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(accent.opacity(0.14), in: Capsule())
+                if let ticker = card.ticker, !ticker.isEmpty {
+                    Text(ticker)
+                        .font(.caption2.weight(.bold).monospacedDigit())
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                }
+                Spacer()
+            }
+            Text(card.title)
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+            Text(card.summary)
+                .font(.caption)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if !card.metrics.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(card.metrics.prefix(3)) { m in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(m.label).font(.caption2).foregroundStyle(DesignTokens.Colors.textTertiary)
+                            Text(m.value).font(.caption.weight(.bold).monospacedDigit()).foregroundStyle(DesignTokens.Colors.textPrimary)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(DesignTokens.Colors.elevated.opacity(0.75), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                }
+            }
+
+            HStack(spacing: 8) {
+                if let followUp = card.suggestedFollowUp, !followUp.isEmpty {
+                    Button {
+                        onPromptFollowUp(followUp)
+                    } label: {
+                        Text("深入分析")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: 36)
+                            .background(DesignTokens.Colors.techBlue, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+                Button {
+                    store.openBriefingTarget(card.target)
+                } label: {
+                    Text(card.actionLabel ?? "查看详情")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 36)
+                        .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+            Text("仅作只读研究与风控提醒，不构成投资建议。")
+                .font(.caption2)
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 0.75)
         }
     }
 }

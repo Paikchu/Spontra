@@ -140,7 +140,19 @@ import { TurnResearchContext } from "./research-context.ts";
 import { UserAgentStore } from "./store.ts";
 import { ensureInvestmentTheses, handleThesisCommand, readInvestmentThesis } from "./investment-thesis.ts";
 import { companyPositions } from "./macro-company.ts";
-import { sendMacroPush, sendPortfolioNewsPush } from "./macro-push.ts";
+import { sendCompanionPush, sendMacroPush, sendPortfolioNewsPush, type CompanionPushCategory } from "./macro-push.ts";
+import {
+  classifyDeliveryTier,
+  computeNextDigestUtc,
+  isWithinQuietHours,
+  readInvestmentProfileAndPolicy,
+  readUserProfileBundle,
+  type DerivedReportingPolicy,
+  type ProactiveDetector,
+  type UserInvestmentProfile,
+  type UserProfileBundle,
+} from "../../../foundation/user-profile/index.ts";
+import type { ProactiveSignalCard } from "./contract.ts";
 import {
   claimOwnerBatch, OWNER_TEST_EVENT, pushOwnerTest, recordOwnerTestOpen, resolveMacroOwner,
   replaceOwnerTest, runOwnerTest, saveOwnerCheck, type OwnerTestAction,
@@ -402,6 +414,23 @@ export class UserAgent extends Agent<Env> {
         event_key TEXT PRIMARY KEY,
         category TEXT NOT NULL,
         last_fired_at TEXT NOT NULL
+      )`);
+      sql.exec(`CREATE TABLE IF NOT EXISTS user_digest_buffer (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_key TEXT NOT NULL UNIQUE,
+        detector TEXT NOT NULL,
+        severity TEXT NOT NULL,
+        ticker TEXT,
+        title TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        flushed_at TEXT
+      )`);
+      sql.exec(`CREATE TABLE IF NOT EXISTS user_schedule_registry (
+        schedule_key TEXT PRIMARY KEY,
+        schedule_id TEXT NOT NULL,
+        next_run_utc TEXT NOT NULL,
+        updated_at TEXT NOT NULL
       )`);
       ensureInvestmentTheses(sql);
       ensureInquiryLinks(sql);
@@ -750,19 +779,22 @@ export class UserAgent extends Agent<Env> {
 - 需要最新市场动态、新闻或外部信息时，使用 DeepSeek 官方 \`web_search\` / \`web_fetch\`。
 - 查询公司估值时用 \`read_company_research\` 的 \`sections=["valuation"]\` 读取已发布版本。标明估值的日期、方法和假设。只有 valuationStatus 为 ready 且 comparison 存在时才比较收盘价。其他状态说明缺口或待复核原因，旧版仅供回看。不要把估值当作价格预测。
 - 用户可发送「记录投资逻辑 股票代码 持有理由」「查看投资逻辑 股票代码」或「删除投资逻辑 股票代码」管理个人判断。只有系统明确确认后才可称已保存，不能从持仓反推个人理由。
+- 用户首次使用或尚未完成投资体系设置时，可通过 \`present_onboarding_choices\` 分步询问投资方式、周期、风险与汇报节奏，并用 \`save_investment_profile\` 保存；当用户提到想追踪的股票/ETF时，主动调用 \`manage_watchlist\` 直接加入其真实自选股；涉及券商直连时调用 \`prompt_brokerage_connection\`（个人版阶段不编造多用户登录链接）。
 - 长对话压缩时保留已确认的用户偏好、投资逻辑、风控约束和研究结论摘要。持仓、宏观、公司明细和研究证据按需重查，不把历史快照当作现状。`;
   }
 
   private async buildTurnContextPrefix(caller: UserAgentCallerContext): Promise<string> {
     const guardrails = this.listGuardrails().filter((g) => g.enabled);
     const nowDate = new Date().toISOString().slice(0, 10);
-    const [{ formatCompactMacroSystemContext }, macroSnap] = await Promise.all([
+    const [{ formatCompactMacroSystemContext }, macroSnap, profilePolicy] = await Promise.all([
       import("./macro-impact.ts"),
       this.analysisEnv.DB
         ? (await import("../../../foundation/macro/index.ts")).readLatestMacroSnapshotRecord(this.analysisEnv.DB).catch(() => null)
         : Promise.resolve(null),
+      readInvestmentProfileAndPolicy(this.analysisEnv.DB, caller.userId),
     ]);
     const macroContextBlock = formatCompactMacroSystemContext(macroSnap?.summary, macroSnap?.valuationPack);
+    const profileBlock = `投资画像与汇报策略（onboarding=${profilePolicy.profile.onboardingStatus}）：\n${profilePolicy.policy.systemGuidanceZh}`;
 
     const guardrailBlock = guardrails.length
       ? guardrails
@@ -804,6 +836,7 @@ export class UserAgent extends Agent<Env> {
 当前 UTC 日期：${nowDate}
 持仓通道权限：${caller.hasPortfolioAccess ? "已开通 SnapTrade 只读持仓" : "未绑定券商（纯投研与自选股模式）"}
 自选标的：${caller.watchlist.length ? caller.watchlist.join(", ") : "暂无"}
+${profileBlock}
 已启用风控红线：
 ${guardrailBlock}
 当前尚未取回结果的研究（不推测进度，仅供参考）：${JSON.stringify(pending)}
@@ -820,6 +853,10 @@ ${macroContextBlock}${proactiveBlock}
     const readHasPortfolioAccess = () => Boolean(this.readMeta()?.has_portfolio_access);
     const readWatchlist = () => parseJsonSafe<string[]>(this.readMeta()?.watchlist_json, []);
     const readOperationId = () => this.currentTurnOpId ?? `op_${Date.now()}`;
+    const readCallerIdentity = () => {
+      const meta = this.readMeta();
+      return meta?.user_sub ? { id: meta.user_sub, email: meta.email } : undefined;
+    };
     return buildUserAgentTools({
       env: this.analysisEnv,
       get userHash() {
@@ -834,6 +871,9 @@ ${macroContextBlock}${proactiveBlock}
       get operationId() {
         return readOperationId();
       },
+      get callerIdentity() {
+        return readCallerIdentity();
+      },
       readGuardrails: () => this.listGuardrails(),
       upsertGuardrail: (rule) => this.upsertGuardrail(rule),
       deleteGuardrail: (ruleId) => this.deleteGuardrail(ruleId),
@@ -846,6 +886,26 @@ ${macroContextBlock}${proactiveBlock}
           operationId: run.operationId,
           card,
         });
+      },
+      emitSystemSync: (scopes, profile) => {
+        const run = getRun();
+        if (!run) return;
+        run.emit?.({
+          type: "system_sync",
+          operationId: run.operationId,
+          scopes,
+          ...(profile ? { profile } : {}),
+        });
+      },
+      syncWatchlistMeta: (watchlist) => {
+        this.db().exec(
+          "UPDATE user_thread_meta SET watchlist_json = ?, updated_at = ? WHERE k = 1",
+          JSON.stringify(watchlist),
+          new Date().toISOString(),
+        );
+      },
+      onProfileUpdated: async (bundle) => {
+        await this.ensureDigestSchedule(bundle.investmentProfile, bundle.reportingPolicy);
       },
       onToolProgress: (toolName, label, status, detail) => {
         const run = getRun();
@@ -1661,6 +1721,12 @@ ${macroContextBlock}${proactiveBlock}
     }
     const briefings = this.listBriefings(30);
     const unreadBriefingsCount = briefings.filter((b) => !b.readAt).length;
+    const bundle = this.analysisEnv.DB
+      ? await readUserProfileBundle(this.analysisEnv.DB, { id: caller.userId, email: caller.email }).catch(() => null)
+      : null;
+    if (bundle && bundle.investmentProfile.onboardingStatus === "completed") {
+      await this.ensureDigestSchedule(bundle.investmentProfile, bundle.reportingPolicy).catch(() => undefined);
+    }
 
     return {
       schemaVersion: USER_AGENT_STATE_SCHEMA_VERSION,
@@ -1673,6 +1739,13 @@ ${macroContextBlock}${proactiveBlock}
       briefings,
       unreadBriefingsCount,
       guardrails: this.listGuardrails(),
+      ...(bundle
+        ? {
+            investmentProfile: bundle.investmentProfile,
+            reportingPolicy: bundle.reportingPolicy,
+            watchlistItems: bundle.watchlistItems,
+          }
+        : {}),
       syncedAt: new Date().toISOString(),
     };
   }
@@ -1832,7 +1905,454 @@ ${macroContextBlock}${proactiveBlock}
       case "research_published":
       case "filing_published":
         return this.handlePublishedReport(caller, event, nowIso);
+      case "market_signals_batch":
+        return this.handleMarketSignalsBatch(caller, event, nowIso);
+      case "earnings_preview":
+        return this.handleEarningsPreview(caller, event, nowIso);
+      case "option_expiry":
+        return this.handleOptionExpiry(caller, event, nowIso);
+      case "scheduled_digest":
+        return this.handleScheduledDigest(caller, event, nowIso);
     }
+  }
+
+  async syncProfileSchedule(caller: UserAgentCallerContext): Promise<{ scheduledFor: string | null }> {
+    this.syncMeta(caller);
+    const { profile, policy } = await readInvestmentProfileAndPolicy(this.analysisEnv.DB, caller.userId);
+    const scheduledFor = await this.ensureDigestSchedule(profile, policy);
+    return { scheduledFor };
+  }
+
+  private async ensureDigestSchedule(
+    profile: UserInvestmentProfile,
+    policy: DerivedReportingPolicy,
+  ): Promise<string | null> {
+    if (profile.onboardingStatus !== "completed" && profile.onboardingStatus !== "in_progress") {
+      return null;
+    }
+    const nextUtc = computeNextDigestUtc(policy.defaultCadence, profile.timezone);
+    const nextIso = nextUtc.toISOString();
+    const existing = this.db()
+      .exec<{ schedule_id: string; next_run_utc: string }>(
+        "SELECT schedule_id, next_run_utc FROM user_schedule_registry WHERE schedule_key = 'digest' LIMIT 1",
+      )
+      .toArray()[0];
+    if (existing && Math.abs(Date.parse(existing.next_run_utc) - nextUtc.getTime()) < 60_000) {
+      return existing.next_run_utc;
+    }
+    if (existing?.schedule_id) {
+      await this.cancelSchedule(existing.schedule_id).catch(() => undefined);
+    }
+    const windowKey = `${policy.defaultCadence}:${nextIso.slice(0, 13)}`;
+    const scheduled = await this.schedule(nextUtc, "runScheduledDigest", { windowKey, cadence: policy.defaultCadence }, { idempotent: true });
+    this.db().exec(
+      `INSERT INTO user_schedule_registry (schedule_key, schedule_id, next_run_utc, updated_at)
+       VALUES ('digest', ?, ?, ?)
+       ON CONFLICT(schedule_key) DO UPDATE SET
+         schedule_id = excluded.schedule_id,
+         next_run_utc = excluded.next_run_utc,
+         updated_at = excluded.updated_at`,
+      scheduled.id,
+      nextIso,
+      new Date().toISOString(),
+    );
+    return nextIso;
+  }
+
+  async runScheduledDigest(payload?: { windowKey?: string; cadence?: UserInvestmentProfile["reportingPrefs"]["cadence"] }): Promise<void> {
+    const meta = this.readMeta();
+    if (!meta?.user_sub) return;
+    const caller: UserAgentCallerContext = {
+      userId: meta.user_sub,
+      email: meta.email,
+      displayName: meta.display_name,
+      watchlist: parseJsonSafe<string[]>(meta.watchlist_json, []),
+      hasPortfolioAccess: Boolean(meta.has_portfolio_access),
+    };
+    const { profile, policy } = await readInvestmentProfileAndPolicy(this.analysisEnv.DB, caller.userId);
+    const windowKey = payload?.windowKey ?? `${policy.defaultCadence}:${new Date().toISOString().slice(0, 13)}`;
+    await this.handleScheduledDigest(caller, {
+      kind: "scheduled_digest",
+      eventKey: `digest:${windowKey}`,
+      windowKey,
+      cadence: policy.defaultCadence,
+    }, new Date().toISOString());
+    this.db().exec("DELETE FROM user_schedule_registry WHERE schedule_key = 'digest'");
+    await this.ensureDigestSchedule(profile, policy).catch(() => undefined);
+  }
+
+  private countCompanionP0Today(nowIso: string): number {
+    const prefix = `${nowIso.slice(0, 10)}%`;
+    const row = this.db()
+      .exec<{ n: number }>(
+        "SELECT COUNT(1) AS n FROM user_briefings WHERE created_at LIKE ? AND thread_item_id GLOB 'cmp_*'",
+        prefix,
+      )
+      .toArray()[0];
+    return Number(row?.n ?? 0);
+  }
+
+  private bufferDigestItem(input: {
+    eventKey: string;
+    detector: ProactiveDetector;
+    severity: UserBriefingSeverity;
+    ticker?: string | null;
+    title: string;
+    summary: string;
+    createdAt: string;
+  }): void {
+    this.db().exec(
+      `INSERT OR IGNORE INTO user_digest_buffer
+       (event_key, detector, severity, ticker, title, summary, created_at, flushed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
+      input.eventKey,
+      input.detector,
+      input.severity,
+      input.ticker ?? null,
+      input.title.slice(0, 120),
+      input.summary.slice(0, 320),
+      input.createdAt,
+    );
+  }
+
+  private async emitCompanionProactive(input: {
+    caller: UserAgentCallerContext;
+    eventKey: string;
+    category: UserBriefingCategory;
+    pushCategory: CompanionPushCategory;
+    severity: UserBriefingSeverity;
+    detector: ProactiveDetector;
+    title: string;
+    summary: string;
+    ticker: string | null;
+    card: ProactiveSignalCard;
+    nowIso: string;
+    criticalOverride?: boolean;
+  }): Promise<BriefingDelivery> {
+    if (this.hasCooldownRecord(input.eventKey)) return { accepted: false };
+    const { profile, policy } = await readInvestmentProfileAndPolicy(this.analysisEnv.DB, input.caller.userId);
+    const tier = classifyDeliveryTier(policy, {
+      detector: input.detector,
+      severity: input.severity,
+      timezone: profile.timezone,
+      criticalOverride: input.criticalOverride,
+      nowDate: new Date(input.nowIso),
+      p0SentToday: this.countCompanionP0Today(input.nowIso),
+    });
+    this.markCooldown(input.eventKey, input.category, input.nowIso);
+
+    if (tier === "p2_silent") {
+      return { accepted: false };
+    }
+    if (tier === "p1_buffer") {
+      this.bufferDigestItem({
+        eventKey: input.eventKey,
+        detector: input.detector,
+        severity: input.severity,
+        ticker: input.ticker,
+        title: input.title,
+        summary: input.summary,
+        createdAt: input.nowIso,
+      });
+      return { accepted: false };
+    }
+
+    const threadItemId = `cmp_${crypto.randomUUID().slice(0, 12)}`;
+    const briefing = this.insertBriefingIfNew({
+      eventKey: input.eventKey,
+      category: input.category,
+      severity: input.severity,
+      title: input.title,
+      summary: input.summary,
+      ticker: input.ticker,
+      target: { kind: "thread_item", threadItemId },
+      threadItemId,
+      createdAt: input.nowIso,
+    });
+    if (!briefing) return { accepted: false };
+
+    this.insertItem({
+      itemId: threadItemId,
+      clientMessageId: null,
+      role: "assistant",
+      origin: "proactive_event",
+      status: "completed",
+      bubbles: [
+        {
+          bubbleId: `${threadItemId}_1`,
+          text: `**${input.title}**\n${input.summary}`,
+        },
+      ],
+      cards: [input.card],
+      toolSteps: [],
+      attachments: input.ticker ? [{ kind: "ticker", ticker: input.ticker, label: input.ticker }] : [],
+      createdAt: input.nowIso,
+    });
+
+    if (input.criticalOverride || !isWithinQuietHours(new Date(input.nowIso), profile.timezone, policy.quietHours)) {
+      const pushResult = await sendCompanionPush(this.analysisEnv, {
+        userId: input.caller.userId,
+        briefingId: briefing.briefingId,
+        threadItemId,
+        category: input.pushCategory,
+      }).catch(() => ({ accepted: 0, failed: 1, removed: 0, skipped: 0 }));
+      console.log(JSON.stringify({ event: "companion-apple-push", category: input.pushCategory, ...pushResult }));
+    }
+
+    return { accepted: true, briefingId: briefing.briefingId, threadItemId };
+  }
+
+  private async handleMarketSignalsBatch(
+    caller: UserAgentCallerContext,
+    event: ProactiveEvent<"market_signals_batch">,
+    nowIso: string,
+  ): Promise<BriefingDelivery> {
+    let accepted = false;
+    let lastBriefingId: string | undefined;
+    let lastThreadItemId: string | undefined;
+
+    const guardrails = this.listGuardrails();
+    const priceRules = guardrails.filter((g) => g.enabled && (g.kind === "price_below" || g.kind === "price_above"));
+    if (priceRules.length > 0 && Object.keys(event.pricesByTicker).length > 0) {
+      const breaches = evaluateAndPersistGuardrails(
+        this.store,
+        priceRules,
+        evaluateRiskGuardrails(null, priceRules, event.pricesByTicker),
+        GUARDRAIL_COOLDOWN_MS,
+        nowIso,
+      );
+      for (const breach of breaches) {
+        const res = await this.emitCompanionProactive({
+          caller,
+          eventKey: `price-gr:${breach.rule.ruleId}:${event.asOfDate}`,
+          category: "guardrail_breach",
+          pushCategory: "price_alert",
+          severity: "high",
+          detector: "price_guardrail",
+          title: `价格红线提醒 · ${breach.rule.label}`,
+          summary: breach.detail,
+          ticker: breach.rule.ticker,
+          card: {
+            kind: "proactive_signal",
+            cardId: `psig_${crypto.randomUUID().slice(0, 8)}`,
+            signalType: "price_guardrail",
+            severity: "high",
+            badge: "价格红线",
+            title: breach.rule.label,
+            summary: breach.detail,
+            ticker: breach.rule.ticker,
+            metrics: [
+              ...(breach.rule.lastObservedValue !== null ? [{ label: "当前价", value: `$${breach.rule.lastObservedValue}` }] : []),
+              { label: "触发线", value: `$${breach.rule.threshold}` },
+            ],
+            actionLabel: breach.rule.ticker ? `查看 ${breach.rule.ticker}` : null,
+            suggestedFollowUp: breach.rule.ticker ? `分析 ${breach.rule.ticker} 触发价格红线后的应对方案` : null,
+            target: breach.rule.ticker ? { kind: "company_stream", ticker: breach.rule.ticker } : { kind: "portfolio" },
+          },
+          nowIso,
+        });
+        if (res.accepted) {
+          accepted = true;
+          lastBriefingId = res.briefingId;
+          lastThreadItemId = res.threadItemId;
+        }
+      }
+    }
+
+    for (const sig of event.signals) {
+      const res = await this.emitCompanionProactive({
+        caller,
+        eventKey: sig.signalKey,
+        category: "technical_signal",
+        pushCategory: "swing_signal",
+        severity: sig.severity,
+        detector: "technical_swing",
+        title: sig.titleZh,
+        summary: sig.summaryZh,
+        ticker: sig.ticker,
+        card: {
+          kind: "proactive_signal",
+          cardId: `psig_${crypto.randomUUID().slice(0, 8)}`,
+          signalType: "technical_swing",
+          severity: sig.severity,
+          badge: sig.direction === "bullish" ? "技术转强" : sig.direction === "bearish" ? "技术走弱" : "技术异动",
+          title: sig.titleZh,
+          summary: sig.summaryZh,
+          ticker: sig.ticker,
+          metrics: [
+            { label: "价格", value: `$${sig.price}` },
+            { label: "日期", value: sig.asOfDate },
+          ],
+          actionLabel: `查看 ${sig.ticker}`,
+          suggestedFollowUp: `结合技术面和基本面分析 ${sig.ticker} 现在的盈亏比`,
+          target: { kind: "company_stream", ticker: sig.ticker },
+        },
+        nowIso,
+      });
+      if (res.accepted) {
+        accepted = true;
+        lastBriefingId = res.briefingId;
+        lastThreadItemId = res.threadItemId;
+      }
+    }
+
+    return { accepted, briefingId: lastBriefingId, threadItemId: lastThreadItemId };
+  }
+
+  private async handleEarningsPreview(
+    caller: UserAgentCallerContext,
+    event: ProactiveEvent<"earnings_preview">,
+    nowIso: string,
+  ): Promise<BriefingDelivery> {
+    const windowLabel = event.daysUntil === 0 ? "今日" : `${event.daysUntil} 天后`;
+    const epsNote = event.estimateEps !== null ? `，市场一致预期 EPS ${event.currency ? `${event.currency} ` : ""}${event.estimateEps}` : "";
+    return this.emitCompanionProactive({
+      caller,
+      eventKey: event.eventKey,
+      category: "earnings_preview",
+      pushCategory: "earnings_preview",
+      severity: event.daysUntil <= 1 ? "high" : "watch",
+      detector: "earnings_preview",
+      title: `${event.ticker} ${windowLabel}发布财报`,
+      summary: `预计财报日期 ${event.reportDate}${epsNote}。建议提前检查仓位、期权跨财报风险与关键验证指标。`,
+      ticker: event.ticker,
+      card: {
+        kind: "proactive_signal",
+        cardId: `psig_${crypto.randomUUID().slice(0, 8)}`,
+        signalType: "earnings_preview",
+        severity: event.daysUntil <= 1 ? "high" : "watch",
+        badge: "财报前瞻",
+        title: `${event.ticker} 财报窗口（${windowLabel}）`,
+        summary: `预计披露日 ${event.reportDate}${epsNote}。`,
+        ticker: event.ticker,
+        metrics: [
+          { label: "财报日", value: event.reportDate },
+          ...(event.estimateEps !== null ? [{ label: "预期 EPS", value: String(event.estimateEps) }] : []),
+        ],
+        actionLabel: `查看 ${event.ticker}`,
+        suggestedFollowUp: `帮我梳理 ${event.ticker} 这次财报前瞻要盯的 3 个关键指标`,
+        target: { kind: "company_stream", ticker: event.ticker },
+      },
+      nowIso,
+    });
+  }
+
+  private async handleOptionExpiry(
+    caller: UserAgentCallerContext,
+    event: ProactiveEvent<"option_expiry">,
+    nowIso: string,
+  ): Promise<BriefingDelivery> {
+    const summary = `合约 ${event.contractLabel} 将在 ${event.daysToExpiry} 天后到期（名义敞口约 $${Math.round(event.notionalValue).toLocaleString("en-US")}），请确认展期、平仓或接货资金安排。`;
+    return this.emitCompanionProactive({
+      caller,
+      eventKey: event.eventKey,
+      category: "option_alert",
+      pushCategory: "portfolio_risk",
+      severity: event.daysToExpiry <= 3 ? "high" : "watch",
+      detector: "option_expiry",
+      title: `期权临期 · ${event.ticker}（DTE ${event.daysToExpiry}）`,
+      summary,
+      ticker: event.ticker,
+      card: {
+        kind: "proactive_signal",
+        cardId: `psig_${crypto.randomUUID().slice(0, 8)}`,
+        signalType: "option_expiry",
+        severity: event.daysToExpiry <= 3 ? "high" : "watch",
+        badge: "期权到期",
+        title: `${event.contractLabel}（剩 ${event.daysToExpiry} 天）`,
+        summary,
+        ticker: event.ticker,
+        metrics: [
+          { label: "到期日", value: event.expirationDate },
+          { label: "名义敞口", value: `$${Math.round(event.notionalValue).toLocaleString("en-US")}` },
+        ],
+        actionLabel: "查看持仓风控",
+        suggestedFollowUp: `检查 ${event.contractLabel} 的到期风险和保证金缓冲`,
+        target: { kind: "portfolio" },
+      },
+      nowIso,
+    });
+  }
+
+  private async handleScheduledDigest(
+    caller: UserAgentCallerContext,
+    event: ProactiveEvent<"scheduled_digest">,
+    nowIso: string,
+  ): Promise<BriefingDelivery> {
+    if (this.hasCooldownRecord(event.eventKey)) return { accepted: false };
+    const buffered = this.db()
+      .exec<{ id: number; title: string; summary: string; ticker: string | null; severity: string }>(
+        "SELECT id, title, summary, ticker, severity FROM user_digest_buffer WHERE flushed_at IS NULL ORDER BY id ASC LIMIT 20",
+      )
+      .toArray();
+    if (!buffered.length) return { accepted: false };
+
+    const { profile, policy } = await readInvestmentProfileAndPolicy(this.analysisEnv.DB, caller.userId);
+    const ids = buffered.map((r) => r.id);
+    const digestTitle = policy.defaultCadence === "realtime_plus_daily" ? "伴投盘前快报" : "伴投周度复盘";
+    const lines = buffered.slice(0, 8).map((r) => `- **${r.title}**：${r.summary}`);
+    const summaryText = `共汇总 ${buffered.length} 条关注动态（按「${policy.styleLabelZh}」风格筛选）。`;
+    const bodyText = `**${digestTitle}**（${buffered.length} 项）\n${lines.join("\n")}`;
+
+    this.markCooldown(event.eventKey, "digest", nowIso);
+    const threadItemId = `cmp_${crypto.randomUUID().slice(0, 12)}`;
+    const briefing = this.insertBriefingIfNew({
+      eventKey: event.eventKey,
+      category: "digest",
+      severity: buffered.some((r) => r.severity === "high") ? "watch" : "info",
+      title: `${digestTitle} · ${buffered.length} 项更新`,
+      summary: summaryText,
+      ticker: buffered[0]?.ticker ?? null,
+      target: { kind: "thread_item", threadItemId },
+      threadItemId,
+      createdAt: nowIso,
+    });
+    if (!briefing) return { accepted: false };
+
+    this.insertItem({
+      itemId: threadItemId,
+      clientMessageId: null,
+      role: "assistant",
+      origin: "proactive_event",
+      status: "completed",
+      bubbles: [{ bubbleId: `${threadItemId}_1`, text: bodyText }],
+      cards: [{
+        kind: "proactive_signal",
+        cardId: `psig_${crypto.randomUUID().slice(0, 8)}`,
+        signalType: "digest",
+        severity: "info",
+        badge: digestTitle,
+        title: `${digestTitle} · ${buffered.length} 项更新`,
+        summary: summaryText,
+        ticker: null,
+        metrics: [
+          { label: "汇总条数", value: String(buffered.length) },
+          { label: "当前风格", value: policy.styleLabelZh },
+        ],
+        actionLabel: "展开复盘",
+        suggestedFollowUp: "结合这些动态，帮我总结本周最值得优先关注的两件事",
+        target: { kind: "thread_item", threadItemId },
+      }],
+      toolSteps: [],
+      attachments: [],
+      createdAt: nowIso,
+    });
+
+    for (const id of ids) {
+      this.db().exec("UPDATE user_digest_buffer SET flushed_at = ? WHERE id = ?", nowIso, id);
+    }
+
+    if (!isWithinQuietHours(new Date(nowIso), profile.timezone, policy.quietHours)) {
+      const pushResult = await sendCompanionPush(this.analysisEnv, {
+        userId: caller.userId,
+        briefingId: briefing.briefingId,
+        threadItemId,
+        category: "scheduled_digest",
+      }).catch(() => ({ accepted: 0, failed: 1, removed: 0, skipped: 0 }));
+      console.log(JSON.stringify({ event: "companion-apple-push", category: "scheduled_digest", ...pushResult }));
+    }
+
+    return { accepted: true, briefingId: briefing.briefingId, threadItemId };
   }
 
   private handlePortfolioNews(caller: UserAgentCallerContext, event: ProactiveEvent<"portfolio_news">, context: string): BriefingDelivery {
@@ -1957,7 +2477,7 @@ ${breachSummary}
         ];
 
     const item = this.insertItem({
-      itemId: `msg_${crypto.randomUUID().slice(0, 12)}`,
+      itemId: `cmp_${crypto.randomUUID().slice(0, 12)}`,
       clientMessageId: null,
       role: "assistant",
       origin: "proactive_event",
@@ -1981,6 +2501,20 @@ ${breachSummary}
       threadItemId: item.itemId,
       createdAt: item.createdAt,
     });
+
+    if (briefing) {
+      const isCritical = newlyBreached.some((b) => b.rule.kind === "min_margin_excess");
+      const { profile, policy } = await readInvestmentProfileAndPolicy(this.analysisEnv.DB, caller.userId);
+      if (isCritical || !isWithinQuietHours(new Date(item.createdAt), profile.timezone, policy.quietHours)) {
+        const pushResult = await sendCompanionPush(this.analysisEnv, {
+          userId: caller.userId,
+          briefingId: briefing.briefingId,
+          threadItemId: item.itemId,
+          category: "guardrail_breach",
+        }).catch(() => ({ accepted: 0, failed: 1, removed: 0, skipped: 0 }));
+        console.log(JSON.stringify({ event: "companion-apple-push", category: "guardrail_breach", ...pushResult }));
+      }
+    }
 
     return { accepted: true, briefingId: briefing?.briefingId, threadItemId: item.itemId };
   }
@@ -2152,7 +2686,7 @@ ${breachSummary}
   }
 
   private async handleSendMessageStream(request: Request): Promise<Response> {
-    const [{ adaptUserAgentSseEventForLegacyClient }, { parseUserChatMessage }] = await Promise.all([
+    const [{ adaptUserAgentSseEventForClient }, { parseUserChatMessage }] = await Promise.all([
       import("./macro-impact.ts"),
       import("./guard.ts"),
     ]);
@@ -2162,6 +2696,7 @@ ${breachSummary}
       text?: string;
       attachments?: UserChatAttachment[];
       supportsMacroSignalCard?: boolean;
+      supportsCompanionV1?: boolean;
     };
     try {
       body = (await request.json()) as typeof body;
@@ -2175,6 +2710,8 @@ ${breachSummary}
     const caller = body.caller;
     const clientMessageId = typeof body.clientMessageId === "string" ? body.clientMessageId.trim().slice(0, 96) : "";
     const supportsMacroSignalCard = body.supportsMacroSignalCard !== false;
+    const supportsCompanionV1 = body.supportsCompanionV1 === true;
+    const sseOpts = { supportsMacroSignalCard, supportsCompanionV1 };
     if (!caller?.userId || !clientMessageId) {
       return Response.json({ error: "Missing caller or clientMessageId" }, { status: 400 });
     }
@@ -2201,8 +2738,10 @@ ${breachSummary}
       if (existingAssistant || inFlight) {
         const userItem = this.rowToItem(existingUser);
         const assistantItem = existingAssistant ? this.rowToItem(existingAssistant) : await inFlight!.completionPromise;
-        const formatEvent = (ev: UserAgentSseEvent) =>
-          encodeSse(supportsMacroSignalCard ? ev : adaptUserAgentSseEventForLegacyClient(ev));
+        const formatEvent = (ev: UserAgentSseEvent) => {
+          const adapted = adaptUserAgentSseEventForClient(ev, sseOpts);
+          return adapted ? encodeSse(adapted) : "";
+        };
         const chunks = [formatEvent({ type: "ack", userItem, operationId: clientMessageId })];
         if (!assistantItem) {
           chunks.push(formatEvent({ type: "error", operationId: clientMessageId, message: "处理已结束，请刷新会话获取最新消息。" }));
@@ -2224,7 +2763,8 @@ ${breachSummary}
 
     const sendEvent = (event: UserAgentSseEvent) => {
       if (streamClosed) return;
-      const wireEvent = supportsMacroSignalCard ? event : adaptUserAgentSseEventForLegacyClient(event);
+      const wireEvent = adaptUserAgentSseEventForClient(event, sseOpts);
+      if (!wireEvent) return;
       void writer.write(encoder.encode(encodeSse(wireEvent))).catch(() => {
         streamClosed = true;
       });

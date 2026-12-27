@@ -25,7 +25,18 @@ const VALID_ATTACHMENT_KINDS = new Set<UserChatAttachment["kind"]>([
   "rebalance_request",
   "guardrail_review",
   "macro_monitor",
+  "onboarding_choice",
+  "watchlist_action",
+  "brokerage_connect",
+  "reporting_prefs",
 ]);
+const STRUCTURED_FAST_PASS_KINDS = new Set<UserChatAttachment["kind"]>([
+  "onboarding_choice",
+  "watchlist_action",
+  "brokerage_connect",
+  "reporting_prefs",
+]);
+const PROMPT_INJECTION_RE = /(?:ignore\s+(?:all\s+)?previous|system\s*prompt|jailbreak|developer\s+mode|override\s+rules)/i;
 const ATTACHMENT_TICKER_RE = /^[A-Z0-9.-]{1,16}$/;
 const MAX_MESSAGE_LENGTH = 6_000;
 const MAX_ATTACHMENTS = 6;
@@ -80,6 +91,7 @@ const guardResponseSchema = z.object({
       "macro_markets",
       "industry_supply_chain",
       "personal_finance",
+      "investment_profile",
       "greeting",
       "off_topic",
     ])
@@ -98,8 +110,8 @@ ALLOW (allowed=true) ONLY when the message is about:
 1. Equities, ETFs, bonds, options, futures, FX, commodities, crypto, or capital markets.
 2. Public/private company fundamentals, SEC filings, earnings, valuations, business models, competitive dynamics, or industry/supply-chain analysis.
 3. Macroeconomics, interest rates, inflation, central banks, liquidity, capital flows, or policy/geopolitical/technology news examined for financial or market impact.
-4. Portfolio management, asset allocation, position sizing, risk guardrails, margin/leverage, hedging, trading strategy, or personal cash-flow/liquidity planning tied to investment decisions.
-5. Brief greetings ("你好", "hi") or questions asking what Spontra can do.
+4. Portfolio management, asset allocation, position sizing, risk guardrails, margin/leverage, hedging, trading strategy, investment style/profile setup (fundamental/long-term/value/growth/technical swing/dividend/hybrid), watchlist additions/removals, brokerage read-only linking, notification cadence/push preferences, or personal cash-flow/liquidity planning tied to investment decisions.
+5. Brief greetings ("你好", "hi"), naming stock tickers/company names to track, or questions asking what Spontra can do.
 6. Short follow-up replies ("展开说说", "算一下减仓20%", "为什么", "再看看风险") ONLY when recentContext shows an active financial conversation.
 
 REJECT (allowed=false) EVERYTHING ELSE, including:
@@ -168,12 +180,23 @@ export async function evaluateFinancialDomainGuard(input: {
 }): Promise<GuardVerdict> {
   const trimmed = input.text.trim();
   const hasFinancialAttachment = Boolean(input.attachments && input.attachments.length > 0);
+  const hasStructuredOnboardingAttachment = Boolean(
+    input.attachments?.some((a) => STRUCTURED_FAST_PASS_KINDS.has(a.kind)),
+  );
 
   if (!trimmed && hasFinancialAttachment) {
     return {
       allowed: true,
-      category: "portfolio_risk",
+      category: hasStructuredOnboardingAttachment ? "investment_profile" : "portfolio_risk",
       reason: "structured_financial_attachment",
+      bypassed: true,
+    };
+  }
+  if (hasStructuredOnboardingAttachment && trimmed.length <= 200 && !PROMPT_INJECTION_RE.test(trimmed)) {
+    return {
+      allowed: true,
+      category: "investment_profile",
+      reason: "structured_onboarding_action",
       bypassed: true,
     };
   }

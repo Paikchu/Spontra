@@ -164,6 +164,25 @@ final class SpontraAccount: PushAccount {
         }
     }
 
+    func applySyncedProfile(_ updated: SpontraProfile) {
+        guard isSignedIn, updated.email.lowercased() == profile?.email.lowercased() else { return }
+        updateProfile(updated)
+    }
+
+    @discardableResult
+    func updateInvestmentProfile(_ patch: InvestmentProfilePatchDTO) async -> Bool {
+        if let reload = inFlightReload {
+            await reload.value
+        }
+        return await performMutation { generation in
+            let updated = try await withAuthorizedSession { session in
+                try await client.updateInvestmentProfile(session: session, patch: patch)
+            }
+            guard generation == sessionGeneration else { return }
+            updateProfile(updated)
+        }
+    }
+
     func toggle(_ ticker: String) async {
         if let reload = inFlightReload {
             await reload.value

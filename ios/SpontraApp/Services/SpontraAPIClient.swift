@@ -47,6 +47,19 @@ actor SpontraAPIClient {
         try await requestConditional("/api/business/v1/home?lang=\(locale)", ifNoneMatch: ifNoneMatch)
     }
 
+    func searchCatalog(query: String, limit: Int = 20) async throws -> [CatalogSearchHitDTO] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else {
+            return []
+        }
+        struct Wrapper: Decodable { let items: [CatalogSearchHitDTO] }
+        let res: (value: Wrapper, data: Data) = try await request(
+            "/api/business/v1/catalog/search?q=\(encoded)&limit=\(max(1, min(30, limit)))"
+        )
+        return res.value.items
+    }
+
     func fetchMacroStage() async throws -> (value: MacroStageResponseDTO, data: Data) {
         try await request("/api/business/v1/macro/stage?lang=\(locale)")
     }

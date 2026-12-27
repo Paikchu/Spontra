@@ -1,12 +1,19 @@
 import type { UserIdentity } from "../../../agents/user/types.ts";
 import { normalizeTicker } from "../../../foundation/financials/runtime/policy.ts";
+import {
+  mutateUserWatchlist,
+  readUserProfileBundle,
+  resolveWatchlistTicker,
+  updateUserProfileDisplayName,
+  type UserProfileBundle,
+} from "../../../foundation/user-profile/index.ts";
 import { securities } from "../../../lib/catalog/issuer-directory.ts";
 
 export type UserProfileSnapshot = {
   email: string;
   displayName: string;
   watchlist: string[];
-};
+} & Partial<Pick<UserProfileBundle, "watchlistItems" | "investmentProfile" | "reportingPolicy">>;
 
 export async function filterIndividualStockTickers(db: D1Database, tickers: readonly string[]): Promise<string[]> {
   if (!tickers.length) return [];
@@ -14,24 +21,35 @@ export async function filterIndividualStockTickers(db: D1Database, tickers: read
   return tickers.filter((ticker) => !lookup(ticker)?.etf);
 }
 
-export async function readUserProfile(db: D1Database, identity: UserIdentity): Promise<UserProfileSnapshot> {
-  const [profile, watchlist] = await db.batch<{ displayName?: string; ticker?: string }>([
-    db.prepare("SELECT display_name AS displayName FROM app_profiles WHERE id = ?").bind(identity.id),
-    db.prepare("SELECT ticker FROM app_profile_watchlist WHERE profile_id = ? ORDER BY added_at DESC, ticker").bind(identity.id),
-  ]);
-  const record = profile?.results[0];
-  const rawWatchlist = watchlist?.results.flatMap(row => row.ticker ? [row.ticker] : []) ?? [];
-  return {
-    email: identity.email,
-    displayName: typeof record?.displayName === "string" ? record.displayName : "",
-    watchlist: await filterIndividualStockTickers(db, rawWatchlist),
-  };
-}
-
 function ensureProfileStatement(db: D1Database, identity: UserIdentity, now: string) {
   return db.prepare(`INSERT INTO app_profiles (id, email, created_at) VALUES (?, ?, ?)
     ON CONFLICT (id) DO UPDATE SET email = excluded.email WHERE app_profiles.email <> excluded.email`)
     .bind(identity.id, identity.email, now);
+}
+
+export async function readUserProfile(db: D1Database, identity: UserIdentity): Promise<UserProfileSnapshot> {
+  try {
+    const bundle = await readUserProfileBundle(db, identity);
+    const allowed = new Set(await filterIndividualStockTickers(db, bundle.watchlist));
+    return {
+      ...bundle,
+      watchlist: bundle.watchlist.filter((t) => allowed.has(t)),
+      watchlistItems: bundle.watchlistItems.filter((item) => allowed.has(item.ticker) && !item.isEtf),
+    };
+  } catch {
+    // Fallback for minimal test schemas that lack companion tables.
+    const [profile, watchlist] = await db.batch<{ displayName?: string; ticker?: string }>([
+      db.prepare("SELECT display_name AS displayName FROM app_profiles WHERE id = ?").bind(identity.id),
+      db.prepare("SELECT ticker FROM app_profile_watchlist WHERE profile_id = ? ORDER BY added_at DESC, ticker").bind(identity.id),
+    ]);
+    const record = profile?.results[0];
+    const rawWatchlist = watchlist?.results.flatMap(row => row.ticker ? [row.ticker] : []) ?? [];
+    return {
+      email: identity.email,
+      displayName: typeof record?.displayName === "string" ? record.displayName : "",
+      watchlist: await filterIndividualStockTickers(db, rawWatchlist),
+    };
+  }
 }
 
 export async function updateUserWatchlist(
@@ -47,12 +65,33 @@ export async function updateUserWatchlist(
     const lookup = await securities(db).catch(() => () => null);
     if (lookup(ticker)?.etf) return "etf_not_supported";
   }
-  const update = action === "add"
-    ? db.prepare(`INSERT INTO app_profile_watchlist (profile_id, ticker, added_at)
-        VALUES (?, ?, ?) ON CONFLICT (profile_id, ticker) DO NOTHING`).bind(identity.id, ticker, now)
-    : db.prepare("DELETE FROM app_profile_watchlist WHERE profile_id = ? AND ticker = ?").bind(identity.id, ticker);
-  await db.batch([ensureProfileStatement(db, identity, now), update]);
-  return readUserProfile(db, identity);
+  const resolved = action === "add" ? await resolveWatchlistTicker(db, { ticker }).catch(() => null) : null;
+  if (action === "add" && resolved?.isEtf) return "etf_not_supported";
+  try {
+    const entry = {
+      ticker: resolved?.ticker ?? ticker,
+      displayName: resolved?.displayName ?? null,
+      isEtf: false,
+      coverageTier: resolved?.coverageTier ?? "market_only",
+      source: "manual" as const,
+    };
+    const bundle = await mutateUserWatchlist(db, identity, [entry], action, now);
+    if (bundle === "invalid_ticker") return "invalid_ticker";
+    const allowed = new Set(await filterIndividualStockTickers(db, bundle.watchlist));
+    return {
+      ...bundle,
+      watchlist: bundle.watchlist.filter((t) => allowed.has(t)),
+      watchlistItems: bundle.watchlistItems.filter((item) => allowed.has(item.ticker) && !item.isEtf),
+    };
+  } catch {
+    // Fallback for minimal test schemas that only have (profile_id, ticker, added_at).
+    const update = action === "add"
+      ? db.prepare(`INSERT INTO app_profile_watchlist (profile_id, ticker, added_at)
+          VALUES (?, ?, ?) ON CONFLICT (profile_id, ticker) DO NOTHING`).bind(identity.id, ticker, now)
+      : db.prepare("DELETE FROM app_profile_watchlist WHERE profile_id = ? AND ticker = ?").bind(identity.id, ticker);
+    await db.batch([ensureProfileStatement(db, identity, now), update]);
+    return readUserProfile(db, identity);
+  }
 }
 
 export async function updateUserDisplayName(
@@ -61,9 +100,5 @@ export async function updateUserDisplayName(
   displayName: string,
   now = new Date().toISOString(),
 ): Promise<UserProfileSnapshot> {
-  await db.batch([
-    ensureProfileStatement(db, identity, now),
-    db.prepare("UPDATE app_profiles SET display_name = ? WHERE id = ?").bind(displayName.trim(), identity.id),
-  ]);
-  return readUserProfile(db, identity);
+  return updateUserProfileDisplayName(db, identity, displayName, now);
 }

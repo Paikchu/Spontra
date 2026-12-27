@@ -148,6 +148,7 @@ struct UserBriefingItemDTO: Codable, Equatable, Sendable, Identifiable {
     var analysisTopic: PushTopic? {
         guard let id = conversationItemId else { return nil }
         if isMacroBriefing { return .macroSignal }
+        if id.hasPrefix("cmp_"), id != "cmp_" { return .companionAlerts }
         guard category == "market", id.hasPrefix("news_"), id != "news_",
               case .threadItem(let targetId) = target,
               targetId.trimmingCharacters(in: .whitespacesAndNewlines) == id else { return nil }
@@ -179,6 +180,10 @@ struct UserBriefingItemDTO: Codable, Equatable, Sendable, Identifiable {
         case "guardrail_breach": "红线预警"
         case "portfolio_risk": "仓位简报"
         case "macro_signal": "宏观预警"
+        case "technical_signal": "技术信号"
+        case "earnings_preview": "财报前瞻"
+        case "option_alert": "期权提醒"
+        case "digest": "定期复盘"
         case "market": analysisTopic == .portfolioNews ? "持仓新闻" : "市场研报"
         default: "简报"
         }
@@ -387,12 +392,181 @@ struct MacroSignalCardDTO: Codable, Equatable, Sendable {
     }
 }
 
+struct OnboardingChoiceOptionDTO: Codable, Equatable, Sendable, Identifiable {
+    let value: String
+    let label: String
+    let subtitle: String?
+    let badge: String?
+    var id: String { value }
+}
+
+struct OnboardingChoiceCardDTO: Codable, Equatable, Sendable {
+    let cardId: String
+    let step: String
+    let title: String
+    let subtitle: String
+    let multiSelect: Bool
+    let options: [OnboardingChoiceOptionDTO]
+    let selectedValues: [String]?
+}
+
+struct WatchlistSyncCardItemDTO: Codable, Equatable, Sendable, Identifiable {
+    let ticker: String
+    let displayName: String
+    let isEtf: Bool
+    let coverageTier: String
+    let action: String
+    var id: String { ticker }
+}
+
+struct WatchlistSyncCardDTO: Codable, Equatable, Sendable {
+    let cardId: String
+    let title: String
+    let summary: String
+    let items: [WatchlistSyncCardItemDTO]
+    let unresolved: [String]?
+}
+
+struct BrokerageConnectCardDTO: Codable, Equatable, Sendable {
+    let cardId: String
+    let mode: String
+    let configured: Bool
+    let connected: Bool
+    let title: String
+    let subtitle: String
+    let primaryActionLabel: String
+    let primaryActionKind: String
+    let secondaryActionLabel: String?
+}
+
+struct ReportingCadenceCardDTO: Codable, Equatable, Sendable {
+    let cardId: String
+    let title: String
+    let primaryStyle: String
+    let styleLabelZh: String
+    let holdingHorizon: String
+    let riskTolerance: String
+    let cadence: String
+    let cadenceLabelZh: String
+    let highPrioritySummary: String
+    let mutedSummary: String
+    let showPushOptIn: Bool
+}
+
+struct ProactiveSignalMetricDTO: Codable, Equatable, Sendable, Identifiable {
+    let label: String
+    let value: String
+    var id: String { "\(label):\(value)" }
+}
+
+struct ProactiveSignalCardDTO: Codable, Equatable, Sendable {
+    let cardId: String
+    let signalType: String
+    let severity: String
+    let badge: String
+    let title: String
+    let summary: String
+    let ticker: String?
+    let metrics: [ProactiveSignalMetricDTO]
+    let actionLabel: String?
+    let suggestedFollowUp: String?
+    let target: UserBriefingTargetDTO
+}
+
+struct WatchlistItemDetailDTO: Codable, Equatable, Sendable, Identifiable {
+    let ticker: String
+    let displayName: String
+    let isEtf: Bool
+    let coverageTier: String
+    let source: String
+    let note: String?
+    let addedAt: String
+    var id: String { ticker }
+}
+
+struct QuietHoursDTO: Codable, Equatable, Sendable {
+    var enabled: Bool
+    var startHour: Int
+    var endHour: Int
+}
+
+struct ReportingPreferencesDTO: Codable, Equatable, Sendable {
+    var cadence: String?
+    var reportTemplate: String?
+    var tonePersona: String?
+    var maxDailyP0: Int?
+    var pushPrivacyMode: String?
+    var quietHours: QuietHoursDTO?
+}
+
+struct DecisionFrameworkDTO: Codable, Equatable, Sendable {
+    var hurdleRatePct: Double?
+    var marginOfSafetyPct: Double?
+    var sbcTreatment: String?
+}
+
+struct UserInvestmentProfileDTO: Codable, Equatable, Sendable {
+    let profileId: String
+    var onboardingStatus: String
+    var onboardingStep: String
+    var primaryStyle: String
+    var secondaryStyles: [String]
+    var holdingHorizon: String
+    var riskTolerance: String
+    var maxDrawdownPct: Double?
+    var decisionFramework: DecisionFrameworkDTO
+    var reportingPrefs: ReportingPreferencesDTO
+    var timezone: String
+    var profileVersion: Int
+}
+
+struct DerivedReportingPolicyDTO: Codable, Equatable, Sendable {
+    let primaryStyle: String
+    let highPriorityDetectors: [String]
+    let mutedDetectors: [String]
+    let defaultCadence: String
+    let reportTemplate: String
+    let tonePersona: String
+    let maxDailyP0: Int
+    let quietHours: QuietHoursDTO
+    let pushPrivacyMode: String
+    let styleLabelZh: String
+    let cadenceLabelZh: String
+    let systemGuidanceZh: String
+}
+
+struct InvestmentProfilePatchDTO: Encodable, Sendable {
+    var onboardingStatus: String?
+    var onboardingStep: String?
+    var primaryStyle: String?
+    var holdingHorizon: String?
+    var riskTolerance: String?
+    var maxDrawdownPct: Double?
+    var reportingPrefs: ReportingPreferencesDTO?
+    var timezone: String?
+}
+
+struct CatalogSearchHitDTO: Codable, Equatable, Sendable, Identifiable {
+    let ticker: String
+    let name: String
+    let exchange: String?
+    let isEtf: Bool
+    let coverageTier: String
+    var id: String { ticker }
+}
+
 enum UserAgentCardDTO: Codable, Equatable, Sendable, Identifiable {
     case rebalanceSim(RebalanceSimCardDTO)
     case guardrailProposal(GuardrailProposalCardDTO)
     case reportLink(ReportLinkCardDTO)
     case brokerageStatus(BrokerageStatusCardDTO)
     case macroSignal(MacroSignalCardDTO)
+    case onboardingChoice(OnboardingChoiceCardDTO)
+    case watchlistSync(WatchlistSyncCardDTO)
+    case brokerageConnect(BrokerageConnectCardDTO)
+    case reportingCadence(ReportingCadenceCardDTO)
+    case proactiveSignal(ProactiveSignalCardDTO)
+    case unsupportedFallback(cardId: String, title: String)
 
     var id: String {
         switch self {
@@ -401,10 +575,16 @@ enum UserAgentCardDTO: Codable, Equatable, Sendable, Identifiable {
         case .reportLink(let c): c.cardId
         case .brokerageStatus(let c): c.cardId
         case .macroSignal(let c): c.cardId
+        case .onboardingChoice(let c): c.cardId
+        case .watchlistSync(let c): c.cardId
+        case .brokerageConnect(let c): c.cardId
+        case .reportingCadence(let c): c.cardId
+        case .proactiveSignal(let c): c.cardId
+        case .unsupportedFallback(let id, _): id
         }
     }
 
-    private enum CodingKeys: String, CodingKey { case kind }
+    private enum CodingKeys: String, CodingKey { case kind, cardId, title }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -420,8 +600,20 @@ enum UserAgentCardDTO: Codable, Equatable, Sendable, Identifiable {
             self = .brokerageStatus(try BrokerageStatusCardDTO(from: decoder))
         case "macro_signal":
             self = .macroSignal(try MacroSignalCardDTO(from: decoder))
+        case "onboarding_choice":
+            self = .onboardingChoice(try OnboardingChoiceCardDTO(from: decoder))
+        case "watchlist_sync":
+            self = .watchlistSync(try WatchlistSyncCardDTO(from: decoder))
+        case "brokerage_connect":
+            self = .brokerageConnect(try BrokerageConnectCardDTO(from: decoder))
+        case "reporting_cadence":
+            self = .reportingCadence(try ReportingCadenceCardDTO(from: decoder))
+        case "proactive_signal":
+            self = .proactiveSignal(try ProactiveSignalCardDTO(from: decoder))
         default:
-            throw DecodingError.dataCorruptedError(forKey: .kind, in: c, debugDescription: "Unknown card kind \(kind)")
+            let cid = (try? c.decode(String.self, forKey: .cardId)) ?? UUID().uuidString
+            let title = (try? c.decode(String.self, forKey: .title)) ?? "暂不支持的新卡片（请更新应用）"
+            self = .unsupportedFallback(cardId: cid, title: title)
         }
     }
 
@@ -443,6 +635,25 @@ enum UserAgentCardDTO: Codable, Equatable, Sendable, Identifiable {
         case .macroSignal(let card):
             try c.encode("macro_signal", forKey: .kind)
             try card.encode(to: encoder)
+        case .onboardingChoice(let card):
+            try c.encode("onboarding_choice", forKey: .kind)
+            try card.encode(to: encoder)
+        case .watchlistSync(let card):
+            try c.encode("watchlist_sync", forKey: .kind)
+            try card.encode(to: encoder)
+        case .brokerageConnect(let card):
+            try c.encode("brokerage_connect", forKey: .kind)
+            try card.encode(to: encoder)
+        case .reportingCadence(let card):
+            try c.encode("reporting_cadence", forKey: .kind)
+            try card.encode(to: encoder)
+        case .proactiveSignal(let card):
+            try c.encode("proactive_signal", forKey: .kind)
+            try card.encode(to: encoder)
+        case .unsupportedFallback(let id, let title):
+            try c.encode("unsupported", forKey: .kind)
+            try c.encode(id, forKey: .cardId)
+            try c.encode(title, forKey: .title)
         }
     }
 }
@@ -499,6 +710,7 @@ enum UserAgentSseEventDTO: Sendable {
     case bubbleDelta(bubbleIndex: Int, bubbleId: String, text: String)
     case bubbleDone(bubbleIndex: Int, bubble: UserAgentBubbleDTO)
     case card(card: UserAgentCardDTO)
+    case systemSync(scopes: [String], profile: SpontraProfile?)
     case guardBlocked(assistantItem: UserThreadItemDTO)
     case done(assistantItem: UserThreadItemDTO, lastSeq: Int)
     case error(message: String, assistantItem: UserThreadItemDTO?)
@@ -514,6 +726,8 @@ enum UserAgentSseEventDTO: Sendable {
             let text: String?
             let bubble: UserAgentBubbleDTO?
             let card: UserAgentCardDTO?
+            let scopes: [String]?
+            let profile: SpontraProfile?
             let assistantItem: UserThreadItemDTO?
             let lastSeq: Int?
             let message: String?
@@ -538,6 +752,8 @@ enum UserAgentSseEventDTO: Sendable {
         case "card":
             guard let card = env.card else { throw ProfileLoginError.invalidResponse }
             return .card(card: card)
+        case "system_sync":
+            return .systemSync(scopes: env.scopes ?? [], profile: env.profile)
         case "guard_blocked":
             guard let assistantItem = env.assistantItem else { throw ProfileLoginError.invalidResponse }
             return .guardBlocked(assistantItem: assistantItem)

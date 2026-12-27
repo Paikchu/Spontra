@@ -10,7 +10,14 @@ type Device = {
   registered_at: number;
 };
 
-type PushTopic = "macro_signal" | "portfolio_news";
+export type PushTopic = "macro_signal" | "portfolio_news" | "companion_alerts";
+export type CompanionPushCategory =
+  | "guardrail_breach"
+  | "price_alert"
+  | "earnings_preview"
+  | "swing_signal"
+  | "scheduled_digest"
+  | "portfolio_risk";
 type PushTarget = {
   userId: string;
   briefingId: string;
@@ -21,9 +28,17 @@ type MacroPushInput = PushTarget & {
   ownerTest?: boolean;
   verifyOpen?: boolean;
 };
-type PushInput = (MacroPushInput & { kind: "macro_signal" }) | (PushTarget & { kind: "portfolio_news" });
+type CompanionPushInput = PushTarget & {
+  category: CompanionPushCategory;
+};
+type PushInput =
+  | (MacroPushInput & { kind: "macro_signal" })
+  | (PushTarget & { kind: "portfolio_news" })
+  | (CompanionPushInput & { kind: "companion_alerts" });
 
 type PushResult = { accepted: number; failed: number; removed: number; skipped: number };
+
+const VALID_PUSH_TOPICS = new Set<PushTopic>(["macro_signal", "portfolio_news", "companion_alerts"]);
 
 const titles: Record<MacroSignalCategory, string> = {
   yield_curve: "美债收益率曲线",
@@ -33,6 +48,15 @@ const titles: Record<MacroSignalCategory, string> = {
   inflation: "通胀",
   growth_labor: "就业与增长",
   volatility_positioning: "市场波动",
+};
+
+const companionAlerts: Record<CompanionPushCategory, { title: string; body: string }> = {
+  guardrail_breach: { title: "风控红线预警", body: "检测到风控条件触发，点开查看分析与建议。" },
+  price_alert: { title: "价格区间提醒", body: "关注的标的触达设定阈值，点开查看详情。" },
+  earnings_preview: { title: "财报窗口提醒", body: "关注标的有临近财报节点，点开查看前瞻要点。" },
+  swing_signal: { title: "技术面异动提醒", body: "关注标的触发技术形态信号，点开查看分析。" },
+  scheduled_digest: { title: "定期投资复盘", body: "你的新一期伴投复盘已整理完成，点开查看。" },
+  portfolio_risk: { title: "组合风险变动", body: "持仓风险画像出现变化，点开查看摘要。" },
 };
 
 function credentials(env: MacroPushEnv, environment: Environment) {
@@ -63,17 +87,19 @@ export async function updateMacroPushDevice(
     if ((environment !== "sandbox" && environment !== "production")
       || typeof deviceToken !== "string" || !/^(?:[0-9a-f]{2})+$/i.test(deviceToken)) return null;
     if (topics !== undefined) {
-      if (!Array.isArray(topics) || topics.length < 1 || topics.length > 2 || new Set(topics).size !== topics.length
-        || !topics.every((topic): topic is PushTopic => topic === "macro_signal" || topic === "portfolio_news")) return null;
+      if (!Array.isArray(topics) || topics.length < 1 || topics.length > 3 || new Set(topics).size !== topics.length
+        || !topics.every((topic): topic is PushTopic => typeof topic === "string" && VALID_PUSH_TOPICS.has(topic as PushTopic))) return null;
       selected = topics;
     }
     // Both the installation and the APNs token are unique. Replace both previous owners atomically.
     await db.prepare(
       `INSERT OR REPLACE INTO macro_push_devices
-         (installation_id, device_token, environment, user_sub, binding_id, registered_at, macro_enabled, portfolio_news_enabled)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+         (installation_id, device_token, environment, user_sub, binding_id, registered_at, macro_enabled, portfolio_news_enabled, companion_enabled)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(installation, deviceToken.toLowerCase(), environment, userId, crypto.randomUUID(), Date.now(),
-      Number(!selected || selected.includes("macro_signal")), Number(!!selected?.includes("portfolio_news"))).run();
+      Number(!selected || selected.includes("macro_signal")),
+      Number(!!selected?.includes("portfolio_news")),
+      Number(!!selected?.includes("companion_alerts"))).run();
   } else {
     return null;
   }
@@ -159,6 +185,10 @@ export function sendPortfolioNewsPush(env: AnalysisEnv, input: PushTarget, fetch
   return sendPush(env, { ...input, kind: "portfolio_news" }, fetcher);
 }
 
+export function sendCompanionPush(env: AnalysisEnv, input: CompanionPushInput, fetcher: typeof fetch = fetch) {
+  return sendPush(env, { ...input, kind: "companion_alerts" }, fetcher);
+}
+
 async function sendPush(
   env: AnalysisEnv,
   input: PushInput,
@@ -169,21 +199,32 @@ async function sendPush(
   const production = credentials(env, "production");
   const sandbox = credentials(env, "sandbox");
   const macro = input.kind === "macro_signal";
+  const companion = input.kind === "companion_alerts";
+  const validKindInput = macro
+    ? Object.hasOwn(titles, input.category)
+    : companion
+      ? Object.hasOwn(companionAlerts, input.category) && Boolean(input.threadItemId?.startsWith("cmp_")) && input.threadItemId !== "cmp_"
+      : Boolean(input.threadItemId?.startsWith("news_"));
   if (!db || (!production && !sandbox) || !input.userId
-    || (macro ? !Object.hasOwn(titles, input.category) : !input.threadItemId?.startsWith("news_"))
+    || !validKindInput
     || !/^[\w-]{4,64}$/.test(input.briefingId) || !/^[\w-]{4,96}$/.test(input.threadItemId)) {
     return { ...result, skipped: 1 };
   }
   try {
+    const alert = companion
+      ? companionAlerts[input.category]
+      : !macro
+        ? { title: "持仓新闻", body: "有新的核查结果，点开查看分析。" }
+        : input.ownerTest
+          ? { title: "【测试】" + titles[input.category], body: input.verifyOpen ? "点开查看已生成的逐公司分析。" : "宏观通知测试已完成，点开查看分析。" }
+          : { title: titles[input.category], body: "宏观提醒已更新，点开查看分析。" };
+    const threadId = companion ? "companion" : macro ? "macro" : "portfolio-news";
+    const column = companion ? "companion_enabled" : macro ? "macro_enabled" : "portfolio_news_enabled";
     const payload = JSON.stringify({
       aps: {
-        alert: !macro
-          ? { title: "持仓新闻", body: "有新的核查结果，点开查看分析。" }
-          : input.ownerTest
-          ? { title: "【测试】" + titles[input.category], body: input.verifyOpen ? "点开查看已生成的逐公司分析。" : "宏观通知测试已完成，点开查看分析。" }
-          : { title: titles[input.category], body: "宏观提醒已更新，点开查看分析。" },
+        alert,
         sound: "default",
-        "thread-id": macro ? "macro" : "portfolio-news",
+        "thread-id": threadId,
       },
       kind: input.kind,
       accountTag: await sha256(input.userId),
@@ -192,7 +233,7 @@ async function sendPush(
     });
     const { results } = await db.prepare(
       `SELECT device_token, environment, binding_id, registered_at FROM macro_push_devices
-       WHERE user_sub = ? AND ${macro ? "macro_enabled" : "portfolio_news_enabled"} = 1
+       WHERE user_sub = ? AND ${column} = 1
        ORDER BY registered_at DESC`,
     ).bind(input.userId).all<Device>();
     if (macro && input.verifyOpen && (results.length !== 1 || results[0]?.environment !== "production")) {

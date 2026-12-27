@@ -6,6 +6,7 @@ import UserNotifications
 enum PushTopic: String, Codable, CaseIterable, Sendable {
     case macroSignal = "macro_signal"
     case portfolioNews = "portfolio_news"
+    case companionAlerts = "companion_alerts"
 }
 
 struct MacroPushReceipt: Decodable, Sendable {
@@ -26,8 +27,15 @@ struct MacroPushRoute: Sendable {
         guard let kind = payload["kind"] as? String, let topic = PushTopic(rawValue: kind),
               let tag = payload["accountTag"] as? String, !tag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               let thread = payload["threadItemId"] as? String, thread.wholeMatch(of: /[a-zA-Z0-9_-]{1,96}/) != nil,
-              (topic == .portfolioNews) == thread.hasPrefix("news_"), thread != "news_",
               let briefing = payload["briefingId"] as? String, briefing.wholeMatch(of: /[a-zA-Z0-9_-]{1,64}/) != nil else { return nil }
+        switch topic {
+        case .portfolioNews:
+            guard thread.hasPrefix("news_"), thread != "news_" else { return nil }
+        case .companionAlerts:
+            guard thread.hasPrefix("cmp_"), thread != "cmp_" else { return nil }
+        case .macroSignal:
+            guard !thread.hasPrefix("news_"), !thread.hasPrefix("cmp_") else { return nil }
+        }
         self.topic = topic
         accountTag = tag
         threadItemId = thread
@@ -233,8 +241,10 @@ final class MacroPushSettings {
                         } else {
                             account.disableMacroPush()
                         }
-                        retryTopic = .portfolioNews
-                        error = "服务端尚未确认持仓新闻推送，未开启此项。"
+                        retryTopic = topics.contains(.companionAlerts) ? .companionAlerts : .portfolioNews
+                        error = topics.contains(.companionAlerts)
+                            ? "服务端尚未确认伴投主动提醒推送，请稍后重试。"
+                            : "服务端尚未确认持仓新闻推送，未开启此项。"
                         return
                     }
                     throw ProfileLoginError.invalidResponse

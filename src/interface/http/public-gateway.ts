@@ -294,6 +294,44 @@ export async function handlePublicGatewayRequest(
       }
     }
 
+    if (url.pathname === "/api/business/v1/catalog/search") {
+      if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
+      const q = (url.searchParams.get("q") ?? "").trim();
+      const limitRaw = Number(url.searchParams.get("limit") ?? "12");
+      const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(30, Math.floor(limitRaw)) : 12;
+      if (!q || !env.DB) return json({ items: [] });
+      try {
+        if (await isReadLimited(request, env)) {
+          return json({ error: "Too many requests" }, 429);
+        }
+      } catch {
+        return json({ error: "Read service unavailable" }, 503);
+      }
+      const { searchSecurities } = await import("../../lib/catalog/issuer-directory.ts");
+      const hits = (await searchSecurities(env.DB, q, limit).catch(() => [])).filter((hit) => !hit.isEtf);
+      let covered = new Set<string>();
+      if (hits.length > 0) {
+        const res = await env.DB
+          .prepare(
+            `SELECT DISTINCT ticker FROM research_current_publications
+             WHERE ticker IN (SELECT value FROM json_each(?)) AND skill_id IN ('earnings', 'business')`,
+          )
+          .bind(JSON.stringify(hits.map((h) => h.ticker)))
+          .all<{ ticker: string }>()
+          .catch(() => ({ results: [] }));
+        covered = new Set(res.results.map((r) => r.ticker));
+      }
+      return json({
+        items: hits.map((hit) => ({
+          ticker: hit.ticker,
+          name: hit.name,
+          exchange: hit.exchange,
+          isEtf: hit.isEtf,
+          coverageTier: covered.has(hit.ticker) ? "full_research" : "market_only",
+        })),
+      });
+    }
+
     if (url.pathname === "/api/business/v1/home") {
       if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
       const locale = homeLocale(url.searchParams);

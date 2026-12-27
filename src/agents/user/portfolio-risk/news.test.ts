@@ -53,7 +53,7 @@ async function fixture(t: TestContext) {
       VALUES ('owner', ?, ?, 'hash', ?, ?, ?, ?)`).run(payload.schemaVersion, JSON.stringify(payload), at(time), at(time), at(time + HOUR), at(time));
   }
   snapshot();
-  db.exec(`INSERT INTO user_agent_subscribers VALUES ('one', 'Owner@example.org', 'name', 1, '2026-01-01'),
+  db.exec(`INSERT INTO user_agent_subscribers (user_sub, email, display_name, has_portfolio_access, last_seen_at) VALUES ('one', 'Owner@example.org', 'name', 1, '2026-01-01'),
     ('other', 'another@example.org', 'someone', 1, '2026-03-01'), ('denied', 'owner@example.org', 'denied', 0, '2026-05-01')`);
 
   const queries: string[] = [];

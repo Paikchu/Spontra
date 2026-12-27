@@ -10,6 +10,7 @@ test("macro push registration requires profile identity and ignores body-supplie
   t.after(() => sql.close());
   sql.exec(readFileSync(new URL("../../../migrations/0094_macro_push_devices.sql", import.meta.url), "utf8"));
   sql.exec(readFileSync(new URL("../../../migrations/0097_portfolio_news_push.sql", import.meta.url), "utf8"));
+  sql.exec("ALTER TABLE macro_push_devices ADD COLUMN companion_enabled INTEGER NOT NULL DEFAULT 0 CHECK (companion_enabled IN (0, 1))");
   sql.exec(readFileSync(new URL("../../../migrations/0081_user_agent_subscribers.sql", import.meta.url), "utf8"));
   sql.exec("CREATE TABLE app_profiles(id TEXT, display_name TEXT); CREATE TABLE app_profile_watchlist(profile_id TEXT, ticker TEXT, added_at TEXT)");
   const db = {
@@ -67,6 +68,12 @@ test("macro push registration requires profile identity and ignores body-supplie
   });
   assert.equal(sql.prepare("SELECT macro_enabled FROM macro_push_devices").get()?.macro_enabled, 0);
   assert.equal(sql.prepare("SELECT portfolio_news_enabled FROM macro_push_devices").get()?.portfolio_news_enabled, 1);
+  assert.equal(sql.prepare("SELECT companion_enabled FROM macro_push_devices").get()?.companion_enabled, 0);
+  const companion = { ...body, topics: ["companion_alerts"] };
+  assert.deepEqual(await (await call("PUT", companion)).json(), {
+    ok: true, configured: false, accountTag: await sha256(payload.sub), topics: ["companion_alerts"],
+  });
+  assert.equal(sql.prepare("SELECT companion_enabled FROM macro_push_devices").get()?.companion_enabled, 1);
   assert.equal((await call("DELETE", body, "")).status, 401);
   assert.equal((await call("DELETE", { installationId: body.installationId })).status, 200);
   assert.equal(sql.prepare("SELECT * FROM macro_push_devices").get(), undefined);
