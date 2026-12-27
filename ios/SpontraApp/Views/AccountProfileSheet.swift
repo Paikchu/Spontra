@@ -32,21 +32,28 @@ struct AccountProfileSheet: View {
         NavigationStack {
             Form {
                 accountSection
+                    .listRowBackground(DesignTokens.Colors.card)
                 if store.account.isSignedIn {
                     PushSettingsSection()
+                        .listRowBackground(DesignTokens.Colors.card)
                     watchlistSection
+                        .listRowBackground(DesignTokens.Colors.card)
                 }
                 appearanceSection
+                    .listRowBackground(DesignTokens.Colors.card)
                 supportSection
+                    .listRowBackground(DesignTokens.Colors.card)
                 if let error = store.account.error {
                     Text(error)
                         .font(.footnote)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(DesignTokens.Colors.financialDown)
+                        .listRowBackground(DesignTokens.Colors.card)
                         .accessibilityIdentifier("account-error")
                 }
                 if store.account.isSignedIn {
                     Button("退出登录", role: .destructive) { store.account.signOut() }
                         .disabled(store.account.isMutating)
+                        .listRowBackground(DesignTokens.Colors.card)
                 }
             }
             .scrollContentBackground(.hidden)
@@ -55,7 +62,7 @@ struct AccountProfileSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("关闭") { dismiss() }
+                    SheetCloseButton(fallbackTitle: "关闭") { dismiss() }
                 }
             }
             .task { await store.account.reload(userInitiated: store.account.profile == nil) }

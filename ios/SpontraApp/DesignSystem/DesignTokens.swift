@@ -106,6 +106,38 @@ enum DesignTokens {
 
         static let menuBackdropMask = adaptive(light: 0xF3F5F2, dark: 0x000000, lightAlpha: 0.18, darkAlpha: 0.20)
         static let sidebarReadingTint = adaptive(light: 0xF3F5F2, dark: 0x000000, lightAlpha: 0.42, darkAlpha: 0.42)
+
+        static let agentBubbleFill = adaptive(
+            light: 0xE7EDE8,
+            dark: 0x1D1E22,
+            highContrastLight: 0xDCE5DE,
+            highContrastDark: 0x26282E
+        )
+
+        static let sidebarSelectedFill = adaptive(
+            light: 0x096B5F,
+            dark: 0xFFFFFF,
+            lightAlpha: 0.10,
+            darkAlpha: 0.12,
+            highContrastLightAlpha: 0.18,
+            highContrastDarkAlpha: 0.22
+        )
+
+        static let warningFill = adaptive(
+            light: 0x91501B,
+            dark: 0xE8B777,
+            lightAlpha: 0.10,
+            darkAlpha: 0.14
+        )
+        static let warningBorder = adaptive(
+            light: 0x91501B,
+            dark: 0xE8B777,
+            lightAlpha: 0.28,
+            darkAlpha: 0.34
+        )
+
+        static let logoDarkPlate = Color(red: 0.10, green: 0.13, blue: 0.15)
+        static let cardLightShadow = adaptive(light: 0x0B1F1A, dark: 0x000000, lightAlpha: 0.04, darkAlpha: 0.0)
     }
 
     enum Layout {
@@ -143,7 +175,17 @@ enum DesignTokens {
             blendDuration: 0
         )
 
+        static let snappySpring: Animation = .spring(
+            response: 0.30,
+            dampingFraction: 0.84,
+            blendDuration: 0
+        )
+
         static let chatInsert: Animation = .smooth(duration: 0.32)
+
+        static func resolved(_ animation: Animation, reduceMotion: Bool) -> Animation {
+            reduceMotion ? .easeOut(duration: 0.14) : animation
+        }
     }
 
     @MainActor private static let lightImpactGenerator: UIImpactFeedbackGenerator = {
@@ -158,6 +200,12 @@ enum DesignTokens {
         return generator
     }()
 
+    @MainActor private static let notificationGenerator: UINotificationFeedbackGenerator = {
+        let generator = UINotificationFeedbackGenerator()
+        generator.prepare()
+        return generator
+    }()
+
     @MainActor
     static func lightImpact() {
         lightImpactGenerator.impactOccurred()
@@ -168,6 +216,24 @@ enum DesignTokens {
     static func selectionTick() {
         selectionGenerator.selectionChanged()
         selectionGenerator.prepare()
+    }
+
+    @MainActor
+    static func notifySuccess() {
+        notificationGenerator.notificationOccurred(.success)
+        notificationGenerator.prepare()
+    }
+
+    @MainActor
+    static func notifyWarning() {
+        notificationGenerator.notificationOccurred(.warning)
+        notificationGenerator.prepare()
+    }
+
+    @MainActor
+    static func notifyError() {
+        notificationGenerator.notificationOccurred(.error)
+        notificationGenerator.prepare()
     }
 }
 
@@ -225,6 +291,7 @@ struct CardSurfaceModifier: ViewModifier {
             .overlay {
                 shape.strokeBorder(stroke, lineWidth: lineWidth)
             }
+            .shadow(color: DesignTokens.Colors.cardLightShadow, radius: 6, x: 0, y: 2)
     }
 }
 
@@ -375,6 +442,46 @@ struct StageEmptyRow: View {
             .font(.footnote)
             .foregroundStyle(DesignTokens.Colors.textSecondary)
             .padding(.vertical, 16)
+    }
+}
+
+struct StageSkeletonList: View {
+    var rowCount: Int = 5
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pulsing = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(0..<rowCount, id: \.self) { index in
+                VStack(alignment: .leading, spacing: 8) {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(DesignTokens.Colors.elevated)
+                        .frame(width: index.isMultiple(of: 2) ? 210 : 168, height: 15)
+
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(DesignTokens.Colors.elevated.opacity(0.75))
+                        .frame(maxWidth: index.isMultiple(of: 2) ? .infinity : 260, minHeight: 11, maxHeight: 11)
+
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(DesignTokens.Colors.elevated.opacity(0.55))
+                        .frame(width: 120, height: 10)
+                }
+                .padding(.vertical, 10)
+                .opacity(reduceMotion ? 0.72 : (pulsing ? 0.45 : 0.92))
+
+                if index < rowCount - 1 {
+                    Divider().overlay(DesignTokens.Colors.hairline)
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("正在加载内容")
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 1.05).repeatForever(autoreverses: true)) {
+                pulsing = true
+            }
+        }
     }
 }
 

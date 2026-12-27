@@ -5,12 +5,67 @@ final class TickerIconCache: @unchecked Sendable {
     static let shared = TickerIconCache()
 
     private let memoryCache = NSCache<NSString, UIImage>()
+    private let darkPlateCache = NSCache<NSString, NSNumber>()
     private let loader: TickerIconLoader
 
     private init() {
         memoryCache.countLimit = 200
         memoryCache.totalCostLimit = 20 * 1024 * 1024
+        darkPlateCache.countLimit = 200
         self.loader = TickerIconLoader(memoryCache: memoryCache)
+    }
+
+    /// Detects remote transparent PNGs whose visible strokes are predominantly white/very bright
+    /// (e.g., white ETF wordmarks) so callers can place them on a dark plate instead of vanishing on white.
+    func prefersDarkPlate(for image: UIImage, ticker: String) -> Bool {
+        let key = Self.normalizedKey(ticker) as NSString
+        if let cached = darkPlateCache.object(forKey: key) {
+            return cached.boolValue
+        }
+        let result = Self.computePrefersDarkPlate(image)
+        darkPlateCache.setObject(NSNumber(value: result), forKey: key)
+        return result
+    }
+
+    private static func computePrefersDarkPlate(_ image: UIImage) -> Bool {
+        guard let cgImage = image.cgImage else { return false }
+        let sampleSize = 16
+        var pixels = [UInt8](repeating: 0, count: sampleSize * sampleSize * 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: &pixels,
+            width: sampleSize,
+            height: sampleSize,
+            bitsPerComponent: 8,
+            bytesPerRow: sampleSize * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return false }
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: sampleSize, height: sampleSize))
+
+        var visiblePixels = 0
+        var transparentPixels = 0
+        var weightedLuminance: Double = 0
+
+        for idx in stride(from: 0, to: pixels.count, by: 4) {
+            let alpha = Double(pixels[idx + 3]) / 255.0
+            if alpha < 0.08 {
+                transparentPixels += 1
+                continue
+            }
+            // Un-premultiply RGB before computing perceived luminance.
+            let r = min(1.0, (Double(pixels[idx]) / 255.0) / alpha)
+            let g = min(1.0, (Double(pixels[idx + 1]) / 255.0) / alpha)
+            let b = min(1.0, (Double(pixels[idx + 2]) / 255.0) / alpha)
+            let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            weightedLuminance += lum
+            visiblePixels += 1
+        }
+
+        guard visiblePixels > 0 else { return false }
+        let avgLum = weightedLuminance / Double(visiblePixels)
+        // Either a transparent logo with near-white glyph, or an almost solid white square.
+        return avgLum > 0.84 && (transparentPixels > 8 || avgLum > 0.94)
     }
 
     func cachedImage(for ticker: String) -> UIImage? {

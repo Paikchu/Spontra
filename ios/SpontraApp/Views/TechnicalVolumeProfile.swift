@@ -7,6 +7,7 @@ struct TechnicalVolumeProfile: View {
     let analysis: TechnicalAnalysis
     let currency: String
     @State private var selectedID: Int?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -33,7 +34,10 @@ struct TechnicalVolumeProfile: View {
                 Text("主要筹码峰").font(.subheadline.weight(.semibold))
                 ForEach(Array(analysis.rankedBands.prefix(4).enumerated()), id: \.element.id) { index, band in
                     Button {
-                        selectedID = band.id
+                        DesignTokens.selectionTick()
+                        withAnimation(DesignTokens.Motion.resolved(.easeOut(duration: 0.16), reduceMotion: reduceMotion)) {
+                            selectedID = band.id
+                        }
                     } label: {
                         HStack(alignment: .top, spacing: 10) {
                             Text("\(index + 1)")
@@ -84,7 +88,10 @@ struct TechnicalVolumeProfile: View {
                             let color = band.midpoint <= analysis.close ? C.financialUp : C.financialShift
                             let selected = band.id == current.id
                             Button {
-                                selectedID = band.id
+                                DesignTokens.selectionTick()
+                                withAnimation(DesignTokens.Motion.resolved(.easeOut(duration: 0.16), reduceMotion: reduceMotion)) {
+                                    selectedID = band.id
+                                }
                             } label: {
                                 VStack(spacing: 0) {
                                     Spacer(minLength: 0)

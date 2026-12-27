@@ -231,46 +231,57 @@ struct RootWorkspaceView: View {
                                 ValuationStageView(ticker: store.selectedTicker)
                                     .id(store.selectedTicker)
                             } label: {
-                                Image(store.companySubView == .valuation ? "dock-valuation-solid" : "dock-valuation-outline")
-                                    .renderingMode(.template)
-                                    .accessibilityLabel("估值")
+                                Label {
+                                    Text("估值")
+                                } icon: {
+                                    Image(store.companySubView == .valuation ? "dock-valuation-solid" : "dock-valuation-outline")
+                                        .renderingMode(.template)
+                                }
                             }
                             Tab(value: CompanySubView.stream) {
                                 CompanyStreamStageView()
                             } label: {
-                                Image(store.companySubView == .stream ? "dock-stream-solid" : "dock-stream-outline")
-                                    .renderingMode(.template)
-                                    .accessibilityLabel("动态")
+                                Label {
+                                    Text("动态")
+                                } icon: {
+                                    Image(store.companySubView == .stream ? "dock-stream-solid" : "dock-stream-outline")
+                                        .renderingMode(.template)
+                                }
                             }
                             Tab(value: CompanySubView.businessMap) {
                                 CompanyBusinessMapStageView(ticker: store.selectedTicker)
                                     .id(store.selectedTicker)
                             } label: {
-                                Image(store.companySubView == .businessMap ? "dock-business-solid" : "dock-business-outline")
-                                    .renderingMode(.template)
-                                    .accessibilityLabel("业务")
+                                Label {
+                                    Text("业务")
+                                } icon: {
+                                    Image(store.companySubView == .businessMap ? "dock-business-solid" : "dock-business-outline")
+                                        .renderingMode(.template)
+                                }
                             }
                         } else {
                             Tab(value: CompanySubView.stream) {
                                 HoldingAssetStageView(ticker: store.selectedTicker)
                                     .id(store.selectedTicker)
                             } label: {
-                                Image(systemName: store.companySubView == .stream ? "briefcase.fill" : "briefcase")
-                                    .accessibilityLabel("资产概览")
+                                Label("概览", systemImage: store.companySubView == .stream ? "briefcase.fill" : "briefcase")
                             }
                         }
                         Tab(value: CompanySubView.technical) {
                             TechnicalStageView(ticker: store.selectedTicker)
                                 .id(store.selectedTicker)
                         } label: {
-                            Image(store.companySubView == .technical ? "dock-technical-solid" : "dock-technical-outline")
-                                .renderingMode(.template)
-                                .accessibilityLabel("技术面")
+                            Label {
+                                Text("技术面")
+                            } icon: {
+                                Image(store.companySubView == .technical ? "dock-technical-solid" : "dock-technical-outline")
+                                    .renderingMode(.template)
+                            }
                         }
                     }
                     .tabViewStyle(.tabBarOnly)
                     .modifier(NativeTabBarMinimizeModifier())
-                    .tint(DesignTokens.Colors.textPrimary)
+                    .tint(DesignTokens.Colors.techBlue)
                     .sensoryFeedback(.selection, trigger: store.companySubView)
                 }
             }
@@ -705,19 +716,18 @@ struct CompanyLogoView: View {
                     .scaledToFill()
                     .frame(width: size, height: size)
                     .clipShape(shape)
-            } else {
+            } else if let remoteImage {
+                let usesDarkPlate = TickerIconCache.shared.prefersDarkPlate(for: remoteImage, ticker: normalizedTicker)
                 shape
-                    .fill(Color.white)
+                    .fill(usesDarkPlate ? DesignTokens.Colors.logoDarkPlate : Color.white)
                     .frame(width: size, height: size)
 
-                if let remoteImage {
-                    Image(uiImage: remoteImage)
-                        .resizable()
-                        .scaledToFit()
-                        .padding(size * 0.14)
-                } else {
-                    monogramFallback(shape: shape)
-                }
+                Image(uiImage: remoteImage)
+                    .resizable()
+                    .scaledToFit()
+                    .padding(size * 0.14)
+            } else {
+                monogramFallback(shape: shape)
             }
         }
         .frame(width: size, height: size)
@@ -1006,21 +1016,49 @@ private struct HoldingAssetStageView: View {
                 let width = geo.size.width
                 let height = geo.size.height
                 let span = max(maxClose - minClose, 1e-6)
+                let points: [CGPoint] = bars.enumerated().map { idx, bar in
+                    let x = bars.count > 1 ? width * CGFloat(idx) / CGFloat(bars.count - 1) : 0
+                    let y = height - ((CGFloat(bar.close - minClose) / CGFloat(span)) * (height - 10) + 5)
+                    return CGPoint(x: x, y: y)
+                }
 
-                Path { path in
-                    for (idx, bar) in bars.enumerated() {
-                        let x = bars.count > 1 ? width * CGFloat(idx) / CGFloat(bars.count - 1) : 0
-                        let y = height - ((CGFloat(bar.close - minClose) / CGFloat(span)) * (height - 8) + 4)
-                        if idx == 0 {
-                            path.move(to: CGPoint(x: x, y: y))
-                        } else {
-                            path.addLine(to: CGPoint(x: x, y: y))
+                ZStack {
+                    Path { path in
+                        guard let first = points.first, let last = points.last else { return }
+                        path.move(to: CGPoint(x: first.x, y: height))
+                        for pt in points { path.addLine(to: pt) }
+                        path.addLine(to: CGPoint(x: last.x, y: height))
+                        path.closeSubpath()
+                    }
+                    .fill(
+                        LinearGradient(
+                            colors: [strokeColor.opacity(0.18), strokeColor.opacity(0.0)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+
+                    Path { path in
+                        for (idx, pt) in points.enumerated() {
+                            if idx == 0 {
+                                path.move(to: pt)
+                            } else {
+                                path.addLine(to: pt)
+                            }
                         }
                     }
+                    .stroke(strokeColor, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+
+                    if let last = points.last {
+                        Circle()
+                            .fill(strokeColor)
+                            .frame(width: 7, height: 7)
+                            .overlay(Circle().stroke(DesignTokens.Colors.card, lineWidth: 1.5))
+                            .position(last)
+                    }
                 }
-                .stroke(strokeColor, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
             }
-            .frame(height: 112)
+            .frame(height: 118)
 
             if let firstTime = bars.first?.time, let lastTime = bars.last?.time {
                 HStack {

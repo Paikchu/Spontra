@@ -9,6 +9,8 @@ struct MacroSeriesDetailSheet: View {
     let initialTitle: String
 
     @State private var range: MacroSeriesRange = .m3
+    @State private var selectedDate: Date?
+    @State private var lastSnappedID: String?
 
     var body: some View {
         let key = store.macroSeriesKey(seriesId: seriesId, range: range)
@@ -25,28 +27,42 @@ struct MacroSeriesDetailSheet: View {
                         }
                     }
                     .pickerStyle(.segmented)
+                    .sensoryFeedback(.selection, trigger: range)
 
                     if let detail {
+                        let parsed = parsePoints(detail.points)
+                        let activePoint = nearestPoint(to: selectedDate, in: parsed)
+
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Text(MacroFormat.metric(detail.series.latestValue, unit: detail.series.unit))
-                                    .font(.title2.weight(.semibold).monospacedDigit())
+                                Text(MacroFormat.metric(activePoint?.value ?? detail.series.latestValue, unit: detail.series.unit))
+                                    .font(.title.weight(.bold).monospacedDigit())
                                     .foregroundStyle(DesignTokens.Colors.textPrimary)
-                                if let delta = detail.series.deltaAbs {
+                                    .contentTransition(.numericText())
+
+                                if activePoint == nil, let delta = detail.series.deltaAbs {
                                     Text(MacroFormat.signedDelta(delta, unit: detail.series.unit))
+                                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                                        .foregroundStyle(
+                                            delta > 0 ? DesignTokens.Colors.financialUp :
+                                                delta < 0 ? DesignTokens.Colors.financialDown : DesignTokens.Colors.textSecondary
+                                        )
+                                } else if let activePoint {
+                                    Text(activePoint.id)
                                         .font(.subheadline.weight(.medium).monospacedDigit())
-                                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                                        .foregroundStyle(DesignTokens.Colors.techCyan)
                                 }
                             }
-                            Text("\(detail.series.sourceName) · \(detail.series.sourceSeriesCode) · \(detail.series.latestDate ?? "--")")
-                                .font(.caption)
+
+                            Text("\(detail.series.sourceName) · \(detail.series.sourceSeriesCode) · \(activePoint?.id ?? detail.series.latestDate ?? "--")")
+                                .font(.caption.monospacedDigit())
                                 .foregroundStyle(DesignTokens.Colors.textTertiary)
                         }
 
-                        chartSection(detail)
+                        chartSection(parsed: parsed, activePoint: activePoint)
 
                         LazyVGrid(
-                            columns: [GridItem(.adaptive(minimum: 90), alignment: .leading)],
+                            columns: [GridItem(.adaptive(minimum: 94), alignment: .leading)],
                             alignment: .leading,
                             spacing: 12
                         ) {
@@ -62,31 +78,53 @@ struct MacroSeriesDetailSheet: View {
                                 detail.stats.pctRank3y.map { String(format: "%.0f%%", $0) } ?? "--"
                             )
                         }
-                        .padding(12)
-                        .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .padding(14)
+                        .cardSurface(fill: DesignTokens.Colors.card, radius: DesignTokens.Layout.subCardRadius)
 
                         if let url = URL(string: detail.series.sourceUrl) {
-                            Link("打开一手数据源", destination: url)
-                                .font(.footnote.weight(.medium))
-                                .foregroundStyle(DesignTokens.Colors.brand)
+                            Link(destination: url) {
+                                HStack {
+                                    Label("打开一手数据源", systemImage: "safari")
+                                        .font(.subheadline.weight(.semibold))
+                                    Spacer()
+                                    Image(systemName: "arrow.up.right")
+                                        .font(.caption.weight(.bold))
+                                }
+                                .foregroundStyle(DesignTokens.Colors.techBlue)
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 44)
+                                .cardSurface(radius: DesignTokens.Layout.subCardRadius)
+                            }
                         }
                     } else if isLoading {
-                        StageLoadingRow("正在加载历史序列...")
+                        StageLoadingRow("正在加载历史序列…")
                             .frame(maxWidth: .infinity, minHeight: 200)
                     } else if let errorMessage {
-                        Text(errorMessage)
-                            .font(.footnote)
-                            .foregroundStyle(DesignTokens.Colors.financialDown)
+                        ContentUnavailableView {
+                            Label("历史序列暂不可用", systemImage: "exclamationmark.triangle")
+                        } description: {
+                            Text(errorMessage)
+                        } actions: {
+                            Button("重试") {
+                                Task { await store.loadMacroSeries(seriesId: seriesId, range: range, force: true) }
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
                     }
                 }
                 .padding(20)
             }
+            .background(DesignTokens.Colors.canvas.ignoresSafeArea())
             .navigationTitle(detail?.series.titleZh ?? initialTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("关闭") { dismiss() }
+                    SheetCloseButton(fallbackTitle: "关闭") { dismiss() }
                 }
+            }
+            .onChange(of: range) { _, _ in
+                selectedDate = nil
+                lastSnappedID = nil
             }
             .task(id: "\(seriesId)-\(range.rawValue)") {
                 await store.loadMacroSeries(seriesId: seriesId, range: range)
@@ -94,12 +132,26 @@ struct MacroSeriesDetailSheet: View {
         }
     }
 
-    @ViewBuilder
-    private func chartSection(_ detail: MacroSeriesDetailResponseDTO) -> some View {
-        let parsed = detail.points.compactMap { pt -> (id: String, date: Date, value: Double)? in
+    private struct ParsedPoint: Identifiable {
+        let id: String
+        let date: Date
+        let value: Double
+    }
+
+    private func parsePoints(_ points: [MacroChartPointDTO]) -> [ParsedPoint] {
+        points.compactMap { pt in
             guard let d = FinanceFormat.parseDay(pt.date), pt.value.isFinite else { return nil }
-            return (pt.date, d, pt.value)
+            return ParsedPoint(id: pt.date, date: d, value: pt.value)
         }
+    }
+
+    private func nearestPoint(to date: Date?, in points: [ParsedPoint]) -> ParsedPoint? {
+        guard let date, !points.isEmpty else { return nil }
+        return points.min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
+    }
+
+    @ViewBuilder
+    private func chartSection(parsed: [ParsedPoint], activePoint: ParsedPoint?) -> some View {
         if parsed.isEmpty {
             Text("该时间窗暂无观察值")
                 .font(.caption)
@@ -108,46 +160,78 @@ struct MacroSeriesDetailSheet: View {
             let vals = parsed.map(\.value)
             let lo = vals.min() ?? 0
             let hi = vals.max() ?? 1
-            let pad = max(abs(hi - lo) * 0.12, 0.05)
+            let pad = max(abs(hi - lo) * 0.14, 0.05)
+            let accent = DesignTokens.Colors.financialUp
 
-            Chart(parsed, id: \.id) { item in
-                AreaMark(
-                    x: .value("日期", item.date),
-                    yStart: .value("底", lo - pad),
-                    yEnd: .value("值", item.value)
-                )
-                .foregroundStyle(DesignTokens.Colors.brand.opacity(0.10))
+            VStack(alignment: .leading, spacing: 6) {
+                Chart(parsed) { item in
+                    AreaMark(
+                        x: .value("日期", item.date),
+                        yStart: .value("底", lo - pad),
+                        yEnd: .value("值", item.value)
+                    )
+                    .foregroundStyle(
+                        LinearGradient(
+                            colors: [accent.opacity(0.22), accent.opacity(0.0)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
 
-                LineMark(
-                    x: .value("日期", item.date),
-                    y: .value("值", item.value)
-                )
-                .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round))
-                .foregroundStyle(DesignTokens.Colors.brand)
-            }
-            .chartYScale(domain: (lo - pad)...(hi + pad))
-            .chartXAxis {
-                AxisMarks(values: .automatic(desiredCount: 4)) { _ in
-                    AxisValueLabel(format: .dateTime.month(.abbreviated).day())
-                        .font(.caption2)
-                        .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    LineMark(
+                        x: .value("日期", item.date),
+                        y: .value("值", item.value)
+                    )
+                    .lineStyle(StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+                    .foregroundStyle(accent)
+
+                    if let activePoint, item.id == activePoint.id {
+                        RuleMark(x: .value("选中", activePoint.date))
+                            .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                            .foregroundStyle(DesignTokens.Colors.textSecondary.opacity(0.75))
+
+                        PointMark(x: .value("日期", activePoint.date), y: .value("值", activePoint.value))
+                            .symbolSize(64)
+                            .foregroundStyle(accent)
+                    }
                 }
-            }
-            .chartYAxis {
-                AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { _ in
-                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
-                        .foregroundStyle(DesignTokens.Colors.hairline)
-                    AxisValueLabel()
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(DesignTokens.Colors.textTertiary)
+                .chartYScale(domain: (lo - pad)...(hi + pad))
+                .chartXSelection(value: $selectedDate)
+                .onChange(of: activePoint?.id) { _, next in
+                    if let next, next != lastSnappedID {
+                        lastSnappedID = next
+                        DesignTokens.selectionTick()
+                    }
                 }
+                .chartXAxis {
+                    AxisMarks(values: .automatic(desiredCount: 4)) { _ in
+                        AxisValueLabel(format: .dateTime.month(.abbreviated).day())
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    }
+                }
+                .chartYAxis {
+                    AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) { _ in
+                        AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
+                            .foregroundStyle(DesignTokens.Colors.hairline)
+                        AxisValueLabel()
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    }
+                }
+                .frame(height: 215)
+
+                Text("按住并横向拖动曲线可查看历史日期数值")
+                    .font(.caption2)
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
             }
-            .frame(height: 210)
+            .padding(14)
+            .cardSurface(radius: DesignTokens.Layout.subCardRadius)
         }
     }
 
     private func statCell(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 3) {
             Text(label)
                 .font(.caption2)
                 .foregroundStyle(DesignTokens.Colors.textTertiary)
@@ -155,14 +239,15 @@ struct MacroSeriesDetailSheet: View {
                 .font(.subheadline.weight(.semibold).monospacedDigit())
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
         }
+        .accessibilityElement(children: .combine)
     }
 }
 
-private enum MacroFormat {
+enum MacroFormat {
     static func metric(_ value: Double?, unit: String) -> String {
         guard let value, value.isFinite else { return "--" }
         if unit == "bps" {
-            return "\(Int(value.rounded())) bps"
+            return "\(Int(value.rounded()).formatted(.number.grouping(.automatic))) bps"
         }
         if unit == "%" {
             return String(format: "%.2f%%", value)
@@ -175,11 +260,11 @@ private enum MacroFormat {
         }
         if unit == "USD Bn" {
             return abs(value) >= 1000
-                ? String(format: "%.2fT", value / 1000)
-                : String(format: "%.1fB", value)
+                ? String(format: "$%.2fT", value / 1000)
+                : String(format: "$%.1fB", value)
         }
         if unit == "T USD" {
-            return String(format: "%.2fT", value)
+            return String(format: "$%.2fT", value)
         }
         if unit == "contracts" {
             return Int(value.rounded()).formatted(.number.grouping(.automatic))
@@ -198,33 +283,34 @@ private enum MacroFormat {
 
     static func signedDelta(_ value: Double?, unit: String) -> String {
         guard let value, value.isFinite else { return "--" }
-        let prefix = value > 0 ? "+" : ""
+        let prefix = value > 0 ? "+" : (value < 0 ? "−" : "")
+        let magnitude = abs(value)
         if unit == "bps" {
-            return "\(prefix)\(Int(value.rounded()))bps"
+            return "\(prefix)\(Int(magnitude.rounded())) bps"
         }
         if unit == "%" {
-            return String(format: "\(prefix)%.2fpp", value)
+            return String(format: "\(prefix)%.2fpp", magnitude)
         }
         if unit == "USD Bn" {
-            return abs(value) >= 1000
-                ? String(format: "\(prefix)%.2fT", value / 1000)
-                : String(format: "\(prefix)%.1fB", value)
+            return magnitude >= 1000
+                ? String(format: "\(prefix)$%.2fT", magnitude / 1000)
+                : String(format: "\(prefix)$%.1fB", magnitude)
         }
         if unit == "T USD" {
-            return String(format: "\(prefix)%.2fT", value)
+            return String(format: "\(prefix)$%.2fT", magnitude)
         }
         if unit == "contracts" {
-            return "\(prefix)\(Int(value.rounded()).formatted(.number.grouping(.automatic)))"
+            return "\(prefix)\(Int(magnitude.rounded()).formatted(.number.grouping(.automatic)))"
         }
         if unit == "ratio" || unit == "x" {
-            return String(format: "\(prefix)%.2fx", value)
+            return String(format: "\(prefix)%.2fx", magnitude)
         }
         if unit == "net %" {
-            return String(format: "\(prefix)%.1fpp", value)
+            return String(format: "\(prefix)%.1fpp", magnitude)
         }
         if unit == "JPY" {
-            return String(format: "\(prefix)%.2f", value)
+            return String(format: "\(prefix)%.2f", magnitude)
         }
-        return String(format: "\(prefix)%.2f", value)
+        return String(format: "\(prefix)%.2f", magnitude)
     }
 }

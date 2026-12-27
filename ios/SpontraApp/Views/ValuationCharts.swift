@@ -251,9 +251,14 @@ struct ValuationRevision: View {
                     Spacer()
                     if let updated {
                         Button { onHistory() } label: {
-                            Text("较 \(updated)").font(.footnote)
+                            Text("较 \(updated)")
+                                .font(.footnote)
                                 .foregroundStyle(Palette.textSecondary)
-                        }.accessibilityLabel("上次更新 \(updated)，查看记录")
+                                .frame(minHeight: 44, alignment: .trailing)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("上次更新 \(updated)，查看记录")
                     }
                 }
                 let ranked = delta.steps.sorted { abs($0.impact) > abs($1.impact) }
@@ -267,8 +272,17 @@ struct ValuationRevision: View {
                     .font(.subheadline)
                 }
                 if ranked.count > 1 {
-                    Button(expanded ? "收起" : "其他 \(ranked.count - 1) 项变化") { expanded.toggle() }
-                        .font(.footnote)
+                    Button {
+                        DesignTokens.selectionTick()
+                        expanded.toggle()
+                    } label: {
+                        Text(expanded ? "收起" : "其他 \(ranked.count - 1) 项变化")
+                            .font(.footnote.weight(.medium))
+                            .frame(minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Palette.techBlue)
                 }
             }
         }
@@ -478,7 +492,12 @@ struct ValuationChart: View {
             }
         }
         .chartXSelection(value: Binding(get: { picked }, set: { next in
-            if let next, module.points.indices.contains(next) { picked = next }
+            if let next, module.points.indices.contains(next) {
+                if picked != next {
+                    DesignTokens.selectionTick()
+                }
+                picked = next
+            }
         }))
         .frame(height: 142)
     }

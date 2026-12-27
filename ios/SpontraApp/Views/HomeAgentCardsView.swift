@@ -143,16 +143,19 @@ private struct RebalanceSimCardView: View {
                                 rerunWithPct(step, baseAction: firstAction)
                             } label: {
                                 Text("\(Int(step))%")
-                                    .font(.caption2.weight(.semibold).monospacedDigit())
+                                    .font(.caption.weight(.semibold).monospacedDigit())
                                     .foregroundStyle(selected ? .white : DesignTokens.Colors.textPrimary)
                                     .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 7)
+                                    .frame(minHeight: 34)
                                     .background(
                                         selected ? DesignTokens.Colors.techBlue : DesignTokens.Colors.elevated,
                                         in: Capsule()
                                     )
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
                             .disabled(isSimulating)
                         }
                     }
@@ -160,6 +163,7 @@ private struct RebalanceSimCardView: View {
             }
 
             Button {
+                DesignTokens.lightImpact()
                 let detail = simulation.appliedSummary.joined(separator: "、")
                 onPromptFollowUp("基于「\(detail)」的推演结果，帮我细化分批执行的价格区间与触发条件。")
             } label: {
@@ -167,7 +171,7 @@ private struct RebalanceSimCardView: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .frame(maxWidth: .infinity)
-                    .frame(minHeight: 42)
+                    .frame(minHeight: 44)
                     .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -281,13 +285,14 @@ private struct GuardrailProposalCardView: View {
                         }
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
-                        .frame(minHeight: 42)
+                        .frame(minHeight: 44)
                         .background(DesignTokens.Colors.techBlue, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(LiquidGlassPressStyle())
                     .disabled(isSaving)
 
                     Button {
+                        DesignTokens.selectionTick()
                         withAnimation(.easeOut(duration: 0.2)) {
                             store.guardrailCardDecisions[card.cardId] = "dismissed"
                         }
@@ -296,7 +301,7 @@ private struct GuardrailProposalCardView: View {
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                             .padding(.horizontal, 18)
-                            .frame(minHeight: 42)
+                            .frame(minHeight: 44)
                             .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                     .buttonStyle(.plain)
@@ -314,6 +319,7 @@ private struct GuardrailProposalCardView: View {
         Task {
             defer { isSaving = false }
             if await store.saveGuardrail(card.guardrail) {
+                DesignTokens.notifySuccess()
                 withAnimation(.easeOut(duration: 0.2)) {
                     store.guardrailCardDecisions[card.cardId] = "accepted"
                 }
@@ -371,13 +377,14 @@ private struct ReportLinkCardView: View {
             }
 
             Button {
+                DesignTokens.selectionTick()
                 store.openBriefingTarget(card.target)
             } label: {
                 Text("查看完整分析报告")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .frame(maxWidth: .infinity)
-                    .frame(minHeight: 42)
+                    .frame(minHeight: 44)
                     .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -421,6 +428,7 @@ private struct BrokerageStatusCardView: View {
             }
 
             Button {
+                DesignTokens.selectionTick()
                 if card.actionKind == "refresh_portfolio" {
                     Task { await store.loadPortfolio(force: true) }
                 } else {
@@ -431,7 +439,7 @@ private struct BrokerageStatusCardView: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .frame(maxWidth: .infinity)
-                    .frame(minHeight: 42)
+                    .frame(minHeight: 44)
                     .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -654,14 +662,17 @@ private struct MacroSignalCardView: View {
                     HStack(spacing: 8) {
                         ForEach(card.suggestedFollowUps.prefix(3), id: \.self) { prompt in
                             Button {
+                                DesignTokens.selectionTick()
                                 onPromptFollowUp(prompt)
                             } label: {
                                 Text(prompt)
-                                    .font(.caption2.weight(.medium))
+                                    .font(.caption.weight(.medium))
                                     .foregroundStyle(DesignTokens.Colors.techBlue)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 7)
                                     .background(DesignTokens.Colors.techBlue.opacity(0.12), in: Capsule())
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                         }
@@ -670,6 +681,7 @@ private struct MacroSignalCardView: View {
             }
 
             Button {
+                DesignTokens.selectionTick()
                 if isDetail { store.briefingAnalysis = nil }
                 store.openBriefingTarget(card.target)
             } label: {
@@ -677,7 +689,7 @@ private struct MacroSignalCardView: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .frame(maxWidth: .infinity)
-                    .frame(minHeight: 42)
+                    .frame(minHeight: 44)
                     .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -787,7 +799,7 @@ private struct MacroCompanyDisclosure: View {
                         .foregroundStyle(DesignTokens.Colors.financialShift)
                 }
             }
-            .frame(minHeight: 36)
+            .frame(minHeight: 44)
         }
         .tint(DesignTokens.Colors.techBlue)
         .onChange(of: expanded) { _, _ in onExpand() }

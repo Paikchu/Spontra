@@ -53,16 +53,21 @@ struct HomeMessageComposer: View {
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                                 Button {
+                                    DesignTokens.selectionTick()
                                     draft.attachments.removeAll { $0.id == att.id }
                                 } label: {
                                     Image(systemName: "xmark.circle.fill")
                                         .font(.caption)
                                         .foregroundStyle(DesignTokens.Colors.textSecondary)
+                                        .frame(minWidth: 28, minHeight: 28)
+                                        .contentShape(Circle())
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityLabel("移除 \(att.label)")
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
+                            .padding(.leading, 10)
+                            .padding(.trailing, 4)
+                            .padding(.vertical, 2)
                             .liquidGlass(Capsule(), tint: DesignTokens.Colors.techBlue.opacity(0.18))
                         }
                     }
@@ -127,7 +132,7 @@ struct HomeMessageComposer: View {
                     Image(systemName: "plus")
                         .font(.system(size: 19, weight: .medium))
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        .frame(width: 36, height: 36)
+                        .frame(width: 44, height: 44)
                         .contentShape(Circle())
                 }
                 .accessibilityLabel("附加金融上下文")
@@ -158,11 +163,11 @@ struct HomeMessageComposer: View {
 
                 composerActions
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
             .frame(maxWidth: .infinity)
-            .frame(minHeight: 48)
-            .liquidGlass(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .frame(minHeight: 50)
+            .liquidGlass(RoundedRectangle(cornerRadius: 25, style: .continuous))
             .padding(.horizontal, 14)
             .padding(.bottom, 8)
             .padding(.top, 4)
@@ -204,8 +209,10 @@ struct HomeMessageComposer: View {
                     .foregroundStyle(.white)
                     .frame(width: 34, height: 34)
                     .background(DesignTokens.Colors.financialDown, in: Circle())
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(LiquidGlassPressStyle())
             .accessibilityLabel("停止生成")
         }
         // 保留按钮的位置，普通输入的第一个字不会突然把输入区挤窄。
@@ -216,9 +223,13 @@ struct HomeMessageComposer: View {
                     .foregroundStyle(.white)
                     .frame(width: 34, height: 34)
                     .background(DesignTokens.Colors.techBlue, in: Circle())
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(LiquidGlassPressStyle())
             .opacity(hasPayload ? 1 : 0)
+            .scaleEffect(reduceMotion ? 1 : (hasPayload ? 1 : 0.78))
+            .animation(DesignTokens.Motion.resolved(DesignTokens.Motion.pressSpring, reduceMotion: reduceMotion), value: hasPayload)
             .disabled(!hasPayload)
             .accessibilityHidden(!hasPayload)
             .accessibilityLabel(store.isAgentStreaming ? "加入发送队列" : "发送消息")

@@ -159,7 +159,7 @@ struct HomeStageView<Header: View>: View {
                             .frame(minHeight: 44)
                             .background(DesignTokens.Colors.techBlue, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(LiquidGlassPressStyle())
                 }
                 .padding(16)
                 .cardSurface(lineWidth: 0.75)
@@ -409,13 +409,16 @@ struct HomeStageView<Header: View>: View {
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             Button("重试") {
+                DesignTokens.selectionTick()
                 Task { await store.loadAgentState(incremental: false) }
             }
             .font(.caption.weight(.semibold))
             .foregroundStyle(DesignTokens.Colors.techBlue)
+            .frame(minWidth: 44, minHeight: 36)
+            .contentShape(Rectangle())
         }
         .padding(12)
-        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .cardSurface(stroke: DesignTokens.Colors.financialDown.opacity(0.32), radius: 14)
     }
 
     @ViewBuilder
@@ -598,10 +601,13 @@ private struct ChatAgentMessageBubble: View {
         .padding(.vertical, 11)
         .background {
             let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-            shape.fill(Color(uiColor: .systemGray5))
+            shape.fill(DesignTokens.Colors.agentBubbleFill)
                 .overlay {
                     shape.fill(DesignTokens.Colors.techBlue.opacity(highlighted ? 0.18 : 0))
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: highlighted)
+                }
+                .overlay {
+                    shape.strokeBorder(DesignTokens.Colors.hairline, lineWidth: 0.5)
                 }
         }
         .padding(.trailing, typeSize.isAccessibilitySize ? 12 : 38)

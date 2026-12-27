@@ -599,27 +599,82 @@ struct MacroChartPointDTO: Decodable, Hashable, Sendable {
     let value: Double
 }
 
+struct MacroSignalMetricDTO: Decodable, Hashable, Sendable {
+    let labelZh: String
+    let labelEn: String
+    let value: String
+    let seriesId: String?
+}
+
 struct MacroStageSignalDTO: Decodable, Identifiable, Sendable {
     var id: String { signalId }
     let signalId: String
     let category: String
+    let pillar: String?
     let severity: String
+    let transition: String?
     let titleZh: String
     let summaryZh: String
+    let whatItMeansZh: String?
+    let portfolioImpactZh: String?
+    let valuationImpactZh: String?
+    let metrics: [MacroSignalMetricDTO]?
     let active: Bool
 }
 
 struct MacroStageSeriesSummaryDTO: Decodable, Identifiable, Sendable {
     var id: String { seriesId }
     let seriesId: String
+    let pillar: String?
+    let tier: String?
     let titleZh: String
     let unit: String
     let sourceName: String
     let latestDate: String?
     let latestValue: Double?
     let deltaAbs: Double?
+    let deltaPct: Double?
+    let zScore3y: Double?
+    let pctRank3y: Double?
     let status: String
     let enabled: Bool
+}
+
+struct MacroPillarScoreDTO: Decodable, Hashable, Sendable {
+    let score: Double
+    let stance: String
+    let headlineZh: String?
+    let headlineEn: String?
+}
+
+struct MacroLiquiditySummaryDTO: Decodable, Hashable, Sendable {
+    let netLiquidityUsdBn: Double?
+    let netLiquidityDelta4wBn: Double?
+    let tgaPlusRrpDrainUsdBn: Double?
+    let sofrIorbSpreadBps: Double?
+    let vixTermRatio: Double?
+    let stablecoinMcapUsdBn: Double?
+}
+
+struct MacroYieldCurveSpreadDTO: Decodable, Identifiable, Hashable, Sendable {
+    var id: String { pair }
+    let pair: String
+    let seriesId: String
+    let spreadBps: Double?
+    let prevSpreadBps: Double?
+    let delta5dBps: Double?
+    let isInverted: Bool
+    let consecutiveInvertedDays: Int?
+}
+
+struct MacroYieldCurveAnalysisDTO: Decodable, Hashable, Sendable {
+    let status: String
+    let isInverted: Bool
+    let curveDynamics: String?
+    let spreads: [MacroYieldCurveSpreadDTO]?
+    let headlineZh: String?
+    let whatItMeansZh: String?
+    let portfolioImpactZh: String?
 }
 
 struct MacroStageSnapshotSummaryDTO: Decodable, Sendable {
@@ -629,12 +684,15 @@ struct MacroStageSnapshotSummaryDTO: Decodable, Sendable {
     let regimeConfidence: Double?
     let summaryZh: String?
     let liquidityRegime: String?
+    let liquiditySummary: MacroLiquiditySummaryDTO?
+    let pillarScores: [String: MacroPillarScoreDTO]?
 }
 
 struct MacroStageResponseDTO: Decodable, Sendable {
     let schemaVersion: String?
     let latestSnapshot: MacroStageSnapshotSummaryDTO?
     let series: [MacroStageSeriesSummaryDTO]?
+    let yieldCurveAnalysis: MacroYieldCurveAnalysisDTO?
     let signals: [MacroStageSignalDTO]?
     let notableSignals: [MacroStageSignalDTO]?
 }

@@ -368,90 +368,103 @@ struct ResearchMarkdownView: View {
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            HStack(spacing: 10) {
-                if !publication.toc.isEmpty {
-                    Menu {
-                        ForEach(publication.toc) { entry in
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.25)) {
-                                    proxy.scrollTo(entry.anchor, anchor: .top)
-                                }
-                            } label: {
-                                Text(entry.level == 3 ? "  · \(entry.title)" : entry.title)
-                            }
-                        }
-                    } label: {
-                        Label("目录", systemImage: "list.bullet")
-                            .font(.caption.weight(.medium))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(DesignTokens.Colors.elevated, in: Capsule())
-                    }
-                }
-
-                if let onSelectVersion, publication.availableVersions.count > 1 {
-                    Menu {
-                        ForEach(publication.availableVersions) { ver in
-                            Button {
-                                onSelectVersion(ver.versionNumber)
-                            } label: {
-                                if publication.skillId == "valuation" {
-                                    Text(ValuationHistory.timestamp(ver.publishedAt, precise: true))
-                                } else {
-                                    Text("v\(ver.versionNumber)\(ver.isCurrent ? "（当前）" : "") · \(FinanceFormat.isoDay(ver.publishedAt))")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    if !publication.toc.isEmpty {
+                        Menu {
+                            ForEach(publication.toc) { entry in
+                                Button {
+                                    DesignTokens.selectionTick()
+                                    withAnimation(.easeInOut(duration: 0.25)) {
+                                        proxy.scrollTo(entry.anchor, anchor: .top)
+                                    }
+                                } label: {
+                                    Text(entry.level == 3 ? "  · \(entry.title)" : entry.title)
                                 }
                             }
+                        } label: {
+                            Label("目录", systemImage: "list.bullet")
+                                .font(.caption.weight(.medium))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(DesignTokens.Colors.elevated, in: Capsule())
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                    }
+
+                    if let onSelectVersion, publication.availableVersions.count > 1 {
+                        Menu {
+                            ForEach(publication.availableVersions) { ver in
+                                Button {
+                                    DesignTokens.selectionTick()
+                                    onSelectVersion(ver.versionNumber)
+                                } label: {
+                                    if publication.skillId == "valuation" {
+                                        Text(ValuationHistory.timestamp(ver.publishedAt, precise: true))
+                                    } else {
+                                        Text("v\(ver.versionNumber)\(ver.isCurrent ? "（当前）" : "") · \(FinanceFormat.isoDay(ver.publishedAt))")
+                                    }
+                                }
+                            }
+                        } label: {
+                            Label(publication.skillId == "valuation" ? "历史" : "v\(publication.versionNumber)", systemImage: "clock.arrow.circlepath")
+                                .font(.caption.weight(.medium))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(DesignTokens.Colors.elevated, in: Capsule())
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                    }
+
+                    Button {
+                        UIPasteboard.general.string = publication.bodyMarkdown
+                        copied = true
+                        DesignTokens.notifySuccess()
+                        Task {
+                            try? await Task.sleep(for: .seconds(1.6))
+                            copied = false
                         }
                     } label: {
-                        Label(publication.skillId == "valuation" ? "历史" : "v\(publication.versionNumber)", systemImage: "clock.arrow.circlepath")
+                        Label(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "doc.on.doc")
                             .font(.caption.weight(.medium))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
                             .background(DesignTokens.Colors.elevated, in: Capsule())
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+
+                    ShareLink(item: publication.bodyMarkdown, subject: Text(publication.title)) {
+                        Label("分享", systemImage: "square.and.arrow.up")
+                            .font(.caption.weight(.medium))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(DesignTokens.Colors.elevated, in: Capsule())
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                 }
-
-                Button {
-                    UIPasteboard.general.string = publication.bodyMarkdown
-                    copied = true
-                    DesignTokens.lightImpact()
-                    Task {
-                        try? await Task.sleep(for: .seconds(1.6))
-                        copied = false
-                    }
-                } label: {
-                    Label(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "doc.on.doc")
-                        .font(.caption.weight(.medium))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(DesignTokens.Colors.elevated, in: Capsule())
-                }
-
-                ShareLink(item: publication.bodyMarkdown, subject: Text(publication.title)) {
-                    Label("分享", systemImage: "square.and.arrow.up")
-                        .font(.caption.weight(.medium))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(DesignTokens.Colors.elevated, in: Capsule())
-                }
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
             }
-            .foregroundStyle(DesignTokens.Colors.textPrimary)
 
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "info.circle")
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(DesignTokens.Colors.financialShift)
                     .padding(.top, 2)
                 Text(publication.aiDisclaimer)
                     .font(.caption)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .lineSpacing(2.5)
             }
-            .padding(10)
+            .padding(11)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(DesignTokens.Colors.warningFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Color.orange.opacity(0.28), lineWidth: 0.75)
+                    .strokeBorder(DesignTokens.Colors.warningBorder, lineWidth: 0.75)
             )
 
             Divider().overlay(DesignTokens.Colors.hairline)
@@ -478,6 +491,7 @@ struct ResearchMarkdownView: View {
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                 .lineSpacing(5)
                 .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
 
         case .blockquote(_, let lines):
             HStack(spacing: 10) {
@@ -644,8 +658,8 @@ struct ResearchPublicationLoaderView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if showCloseButton {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button("关闭") { dismiss() }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        SheetCloseButton(fallbackTitle: "关闭") { dismiss() }
                     }
                 }
             }

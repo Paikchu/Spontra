@@ -4,6 +4,7 @@ struct CompanyStreamStageView: View {
     @Environment(SpontraStore.self) private var store
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private static let longReportDetent: PresentationDetent = .fraction(0.8)
 
     @State private var enabledCategories: Set<StreamFilterCategory> = [.reports, .management]
@@ -29,25 +30,25 @@ struct CompanyStreamStageView: View {
                         Button {
                             toggleCategory(category)
                         } label: {
-                            HStack(spacing: 4) {
+                            HStack(spacing: 5) {
                                 if isOn {
                                     Image(systemName: "checkmark")
                                         .font(.system(size: 10, weight: .bold))
                                 }
                                 Text(category.label)
-                                    .font(.caption.weight(.medium))
+                                    .font(.caption.weight(isOn ? .semibold : .medium))
                             }
                             .foregroundStyle(
                                 isOn
-                                    ? DesignTokens.Colors.textPrimary
+                                    ? Color.white
                                     : DesignTokens.Colors.textSecondary
                             )
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 5)
-                            .frame(minHeight: 30)
-                            .liquidGlass(
-                                Capsule(),
-                                tint: isOn ? DesignTokens.Colors.techBlue.opacity(0.32) : nil
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 6)
+                            .frame(minHeight: 32)
+                            .background(
+                                isOn ? DesignTokens.Colors.techBlue : DesignTokens.Colors.elevated,
+                                in: Capsule()
                             )
                             .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
@@ -58,14 +59,22 @@ struct CompanyStreamStageView: View {
                 }
                 .padding(.top, 2)
 
-                ForEach([CompanyFeed.filings, .events], id: \.self) { feed in
-                    switch store.phase(feed) {
-                    case .failed:
-                        CompanyFeedFailure(feed: feed)
-                    case .loading, nil:
-                        if !store.hasCachedData(feed) { StageLoadingRow("正在加载\(feed.rawValue)…") }
-                    case .ready:
-                        if !store.hasCachedData(feed) { StageEmptyRow("暂无已发布的\(feed.rawValue)") }
+                let bothEmptyLoading = store.currentStreamBlocks.isEmpty
+                    && (store.phase(.filings) == .loading || store.phase(.filings) == nil)
+                    && (store.phase(.events) == .loading || store.phase(.events) == nil)
+
+                if bothEmptyLoading {
+                    StageSkeletonList(rowCount: 6)
+                } else {
+                    ForEach([CompanyFeed.filings, .events], id: \.self) { feed in
+                        switch store.phase(feed) {
+                        case .failed:
+                            CompanyFeedFailure(feed: feed)
+                        case .loading, nil:
+                            if !store.hasCachedData(feed) { StageLoadingRow("正在加载\(feed.rawValue)…") }
+                        case .ready:
+                            if !store.hasCachedData(feed) { StageEmptyRow("暂无已发布的\(feed.rawValue)") }
+                        }
                     }
                 }
                 if !store.currentStreamBlocks.isEmpty {
@@ -319,6 +328,11 @@ struct CompanyStreamStageView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    .padding(.top, 4)
+                    .accessibilityHidden(true)
             }
             .padding(.vertical, 12)
             .contentShape(Rectangle())
@@ -410,8 +424,14 @@ struct CompanyStreamStageView: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    .padding(.top, 3)
+                    .accessibilityHidden(true)
             }
-            .padding(.vertical, 10)
+            .padding(.vertical, 11)
+            .frame(minHeight: 48)
             .contentShape(Rectangle())
             .accessibilityElement(children: .combine)
         }
@@ -420,12 +440,14 @@ struct CompanyStreamStageView: View {
 
     private func toggleCategory(_ category: StreamFilterCategory) {
         DesignTokens.selectionTick()
-        if enabledCategories.contains(category) {
-            if enabledCategories.count > 1 {
-                enabledCategories.remove(category)
+        withAnimation(DesignTokens.Motion.resolved(DesignTokens.Motion.snappySpring, reduceMotion: reduceMotion)) {
+            if enabledCategories.contains(category) {
+                if enabledCategories.count > 1 {
+                    enabledCategories.remove(category)
+                }
+            } else {
+                enabledCategories.insert(category)
             }
-        } else {
-            enabledCategories.insert(category)
         }
     }
 }

@@ -50,6 +50,7 @@ struct HomeBriefingSheetView: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                .sensoryFeedback(.selection, trigger: segment)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
 
@@ -72,6 +73,7 @@ struct HomeBriefingSheetView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     if segment == .briefings, !store.unreadAgentBriefings.isEmpty {
                         Button("全部已读") {
+                            DesignTokens.notifySuccess()
                             store.markAllBriefingsRead()
                         }
                         .font(.subheadline)
@@ -336,6 +338,7 @@ struct HomeBriefingSheetView: View {
                 enabled: true
             )
             if await store.saveGuardrail(input) {
+                DesignTokens.notifySuccess()
                 newRuleTicker = ""
                 withAnimation(.easeOut(duration: 0.2)) {
                     isAddingRule = false

@@ -28,7 +28,9 @@ struct ValuationStageView: View {
     @State private var loading = true
     @State private var error: String?
     @State private var requestID = UUID()
+    @Namespace private var tabNamespace
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 0) {
@@ -130,7 +132,9 @@ struct ValuationStageView: View {
                 Button {
                     if tab != section {
                         DesignTokens.selectionTick()
-                        section = tab
+                        withAnimation(DesignTokens.Motion.resolved(DesignTokens.Motion.snappySpring, reduceMotion: reduceMotion)) {
+                            section = tab
+                        }
                     }
                 } label: {
                     Text(tab.label)
@@ -139,7 +143,10 @@ struct ValuationStageView: View {
                         .frame(minHeight: 44)
                         .overlay(alignment: .bottom) {
                             if tab == section {
-                                Rectangle().fill(DesignTokens.Colors.financialUp).frame(height: 2)
+                                Capsule()
+                                    .fill(DesignTokens.Colors.financialUp)
+                                    .frame(height: 2.5)
+                                    .matchedGeometryEffect(id: "valuationTabUnderline", in: tabNamespace)
                             }
                         }
                 }
@@ -348,8 +355,8 @@ struct ValuationHistory: View {
             .navigationTitle("估值记录")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                ToolbarItem(placement: .topBarTrailing) {
+                    SheetCloseButton(fallbackTitle: "完成") { dismiss() }
                 }
             }
         }

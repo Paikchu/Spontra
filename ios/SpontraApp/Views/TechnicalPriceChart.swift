@@ -9,8 +9,10 @@ struct TechnicalPriceChart: View {
     @State private var months = 0
     @State private var hidden: Set<Int> = []
     @State private var selection: Int?
+    @Namespace private var rangeNamespace
     @ScaledMetric(relativeTo: .largeTitle) private var priceSize: CGFloat = 36
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var ranges: [Int] {
         [1, 3, 6].filter { analysis.chartPoints(months: $0).count < analysis.points.count } + [0]
@@ -49,15 +51,24 @@ struct TechnicalPriceChart: View {
                         ForEach(ranges, id: \.self) { range in
                             let selected = months == range
                             Button {
-                                selection = nil
-                                months = range
+                                DesignTokens.selectionTick()
+                                withAnimation(DesignTokens.Motion.resolved(DesignTokens.Motion.snappySpring, reduceMotion: reduceMotion)) {
+                                    selection = nil
+                                    months = range
+                                }
                             } label: {
                                 Text(range == 0 ? (analysis.fullYear ? "1 年" : "全部") : "\(range) 个月")
                                     .font(.subheadline.weight(selected ? .semibold : .regular))
                                     .foregroundStyle(selected ? C.textPrimary : C.textSecondary)
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 6)
-                                    .background(selected ? C.elevated : .clear, in: Capsule())
+                                    .background {
+                                        if selected {
+                                            Capsule()
+                                                .fill(C.elevated)
+                                                .matchedGeometryEffect(id: "technicalRangePill", in: rangeNamespace)
+                                        }
+                                    }
                                     .frame(minHeight: 44)
                                     .contentShape(Rectangle())
                             }
@@ -137,7 +148,10 @@ struct TechnicalPriceChart: View {
                 let average = point.averages[days]
                 let on = !hidden.contains(days) && analysis.latest.averages[days] != nil
                 Button {
-                    if !hidden.insert(days).inserted { hidden.remove(days) }
+                    DesignTokens.selectionTick()
+                    withAnimation(DesignTokens.Motion.resolved(.easeOut(duration: 0.16), reduceMotion: reduceMotion)) {
+                        if !hidden.insert(days).inserted { hidden.remove(days) }
+                    }
                 } label: {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 5) {
@@ -155,7 +169,8 @@ struct TechnicalPriceChart: View {
                             Text("样本不足").font(.caption).foregroundStyle(C.textSecondary)
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .opacity(on || analysis.latest.averages[days] == nil ? 1.0 : 0.52)
+                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -290,7 +305,11 @@ private struct PricePlot: View {
 
     private func select(_ x: CGFloat, step: CGFloat) {
         let index = points.startIndex + Int(((x - padding) / step).rounded())
-        selection = min(points.endIndex - 1, max(points.startIndex, index))
+        let clamped = min(points.endIndex - 1, max(points.startIndex, index))
+        if selection != clamped {
+            DesignTokens.selectionTick()
+            selection = clamped
+        }
     }
 }
 
