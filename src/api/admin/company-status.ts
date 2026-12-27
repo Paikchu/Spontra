@@ -57,6 +57,8 @@ export function companyLayerStatuses(company: CompanyState, settings: Generation
     map: mapStatus(company, settings.automaticCollection, health),
     filings,
     tree: featureStatus(company.features.tree, settings.generation.tree),
-    valuation: status('paused', '估值模块暂未开放'),
+    valuation: !settings.generation.valuation
+      ? status('paused', '公司估值自动复核已暂停')
+      : featureStatus(company.features.valuation, true),
   };
 }

@@ -1,5 +1,5 @@
 import type { ResearchPlan, ResearchRunLaunchSpec, ResearchRunRecord, ResearchSkillId } from "./contract.ts";
-import { createResearchRunRow, findActiveRunBySubject, getResearchRun } from "./store/runs.ts";
+import { createResearchRunRow, findActiveRunBySubject, getResearchRun, syncResearchRunProjection } from "./store/runs.ts";
 import { getActiveResearchSkill } from "./store/skills.ts";
 import { getResearchSkill, renderObjectiveTemplate } from "./skills/registry.ts";
 import type { AnalysisEnv } from "../../operations.ts";
@@ -50,7 +50,7 @@ export async function launchResearchRun(
   const subjectKey = skillDef.subjectKey({ ticker, accessionNumber: input.accessionNumber });
 
   const active = await findActiveRunBySubject(env.DB, subjectKey);
-  if (active && !input.parentRunId) {
+  if (active && (!input.parentRunId || input.skillId === "valuation")) {
     return { run: active, reused: true };
   }
 
@@ -76,18 +76,39 @@ export async function launchResearchRun(
     pauseForPlanApproval: input.triggerMode === "admin" && Boolean(input.pauseForPlanApproval),
     subjectKey,
     ticker,
-    accessionNumber: input.skillId === "expectations" ? null : input.accessionNumber ?? null,
+    accessionNumber: input.skillId === "earnings" ? input.accessionNumber ?? null : null,
     sourceFingerprint: input.sourceFingerprint ?? null,
     objective,
     referenceInputs: input.referenceInputs ?? [],
     parentRunId: input.parentRunId ?? null,
   };
 
-  const run = await createResearchRunRow(env.DB, spec, skillConfig.maxFollowupRounds);
-  const stub = await getResearchAgentStub(env, runId);
-  if (!stub) {
-    throw new Error("RESEARCH_AGENTS Durable Object binding is not configured");
+  let run: ResearchRunRecord;
+  try {
+    run = await createResearchRunRow(env.DB, spec, skillConfig.maxFollowupRounds);
+  } catch (error) {
+    if (input.skillId === "valuation" && String(error).includes("UNIQUE constraint failed")) {
+      const raced = await findActiveRunBySubject(env.DB, subjectKey);
+      if (raced) return { run: raced, reused: true };
+    }
+    throw error;
   }
-  await stub.startRun(spec);
+  try {
+    const stub = await getResearchAgentStub(env, runId);
+    if (!stub) throw new Error("RESEARCH_AGENTS Durable Object binding is not configured");
+    await stub.startRun(spec);
+  } catch (error) {
+    if (spec.skillId === "valuation") {
+      const current = await getResearchRun(env.DB, runId);
+      if (current?.status === "planning" && !current.plan) {
+        await syncResearchRunProjection(env.DB, runId, {
+          status: "failed",
+          errorMessage: String(error).slice(0, 500),
+          completedAt: new Date().toISOString(),
+        });
+      }
+    }
+    throw error;
+  }
   return { run: (await getResearchRun(env.DB, runId)) ?? run };
 }

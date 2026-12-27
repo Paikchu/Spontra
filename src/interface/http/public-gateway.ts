@@ -142,10 +142,12 @@ export async function handlePublicGatewayRequest(
   const url = new URL(request.url);
   if (url.pathname.startsWith("/api/")) {
     const v2Research = url.pathname.match(/^\/api\/business\/v2\/research(?:\/([^/]+))?\/?$/);
-    if (v2Research) {
+    const valuation = url.pathname.match(/^\/api\/business\/v2\/companies\/([A-Z][A-Z0-9.-]{0,11})\/valuation$/);
+    if (valuation || v2Research) {
+      const detailId = valuation ? "valuation:"+canonicalTicker(valuation[1]!) : v2Research?.[1];
       if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
       if (url.href.length > 2048) return json({ error: "Not found" }, 404);
-      const allowedParams = v2Research[1]
+      const allowedParams = detailId
         ? new Set(["version"])
         : new Set(["skill", "ticker", "accessionNumber", "includeVersions", "limit"]);
       if ([...url.searchParams.keys()].some((k) => !allowedParams.has(k))) {
@@ -160,10 +162,10 @@ export async function handlePublicGatewayRequest(
           out.headers.set("cache-control", "private, no-store");
           return out;
         }
-        if (v2Research[1]) {
+        if (detailId) {
           let id: string;
           try {
-            id = decodeURIComponent(v2Research[1]);
+            id = decodeURIComponent(detailId);
           } catch {
             return json({ error: "Not found" }, 404);
           }

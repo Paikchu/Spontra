@@ -9,7 +9,7 @@ export function yahooSymbol(ticker: string): string {
 }
 
 export type ChartClose = { date: string; close: number };
-export type YahooChart = { symbol: string | null; currency: string | null; instrumentType: string | null; timeZone: string; points: ChartClose[]; url: string };
+export type YahooChart = { closedAt?:string; symbol: string | null; currency: string | null; instrumentType: string | null; timeZone: string; points: ChartClose[]; url: string };
 
 const record = (v: unknown): Record<string, unknown> => v && typeof v === "object" ? v as Record<string, unknown> : {};
 const positive = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
@@ -43,7 +43,9 @@ export async function readYahooChart(url: URL, fetcher: typeof fetch, now: Date)
   const seen = new Set<string>();
   const points = times.flatMap((t, i) => positive(t) && t * 1000 <= now.getTime() && positive(values[i]) ? [{ date: formatter.format(new Date(t * 1000)), close: values[i] as number }] : [])
     .filter(p => { if (p.date > today || (p.date === today && !currentDailySessionClosed) || seen.has(p.date)) return false; seen.add(p.date); return true; }).sort((a, b) => a.date.localeCompare(b.date));
-  return { symbol: text(meta.symbol), currency: text(meta.currency), instrumentType: text(meta.instrumentType), timeZone, points, url: url.href };
+  return { symbol: text(meta.symbol), currency: text(meta.currency), instrumentType: text(meta.instrumentType), timeZone, points, url: url.href,
+    ...(currentDailySessionClosed && points.at(-1)?.date===today ? {closedAt:new Date(regularEnd*1000).toISOString()} : {}),
+  };
 }
 
 function sessionStateOf(meta: Record<string, unknown>, nowSec: number): MarketSessionState {

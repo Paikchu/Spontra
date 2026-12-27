@@ -9,7 +9,7 @@ export const EVENT_TYPES = [
   "map.derived", "extract.published", "filings.indexed", "fundamentals.updated",
   "task.version_changed",
   "transcript.stored", "events.published",
-  "research.published",
+  "research.published", "valuation.review_requested",
   "presentation.unresolved",
   "feature.settings",
 ] as const;
@@ -19,7 +19,7 @@ export const TASK_NAMES = [
   "collect", "history", "reproject", "maintenance", "transcript", "archive", "filing-material",
   "map-derive", "archive-prune",
   "fundamentals", "events", "extract",
-  "research-business", "research-earnings",
+  "research-business", "research-earnings", "research-valuation",
   "storage-sweep", "presentation",
 ] as const;
 export type TaskName = typeof TASK_NAMES[number];
@@ -37,7 +37,7 @@ export type EventDetail = {
   fiscalQuarter?: number;
   provider?: string;
   publicationId?: string;
-  skillId?: "earnings" | "business" | "expectations";
+  skillId?: "earnings" | "business" | "expectations" | "valuation";
   subjectKey?: string;
   versionNumber?: number;
 };
@@ -74,6 +74,8 @@ export const TASKS: Record<TaskName, TaskMeta> = {
   "events": { emits: ["events.published", "filings.indexed"], debounceMs: MINUTE, maxWaitMs: 10 * MINUTE, scope: "map" },
   "extract": { emits: ["extract.published"], debounceMs: MINUTE, maxWaitMs: 10 * MINUTE, scope: "map" },
   "research-business": { emits: ["research.published"], debounceMs: MINUTE, maxWaitMs: 10 * MINUTE, scope: "tree" },
+  // The task launches a separate agent. Only its business and earnings publications trigger this task.
+  "research-valuation": { emits: [], debounceMs: 2 * MINUTE, maxWaitMs: 10 * MINUTE, scope: "valuation" },
   "research-earnings": { emits: ["research.published"], debounceMs: MINUTE, maxWaitMs: 10 * MINUTE, scope: "filings" },
   "storage-sweep": { emits: [], debounceMs: MINUTE, maxWaitMs: 10 * MINUTE, scope: "global" },
   "presentation": { emits: ["maintenance.requested"], debounceMs: 2 * MINUTE, maxWaitMs: 30 * MINUTE, scope: "map" },
@@ -92,6 +94,7 @@ export const SUBSCRIPTIONS: Partial<Record<EventType, readonly Subscription[]>> 
   "archive.requested": [{ task: "archive" }],
   "filing.material.requested": [{ task: "filing-material" }],
   "filing.material.ready": [
+    { task: "research-valuation", when: e => reportedForm(form(e)) || isOfferingForm(form(e)) },
     { task: "research-earnings", when: (e) => reportedForm(form(e)) },
     { task: "research-business", when: (e) => ANNUAL.test(form(e)) },
     { task: "collect", when: (e) => PERIODIC.test(form(e)) || /^(?:6-K|8-K)/.test(form(e)) },
@@ -111,9 +114,12 @@ export const SUBSCRIPTIONS: Partial<Record<EventType, readonly Subscription[]>> 
   ],
   "archive.superseded": [{ task: "archive-prune" }],
   "transcript.stored": [{ task: "research-earnings" }],
-  "map.derived": [{ task: "extract" }],
+  "map.derived": [{ task: "extract" }, {task:"research-valuation"}],
+  "research.published": [{task:"research-valuation",when:e=>e.detail?.skillId==="business"||e.detail?.skillId==="earnings"}],
+  "valuation.review_requested": [{task:"research-valuation"}],
   "presentation.unresolved": [{ task: "presentation" }],
   "feature.settings": [
+    { task: "research-valuation", when: e => e.detail?.feature === "valuation" },
     { task: "extract", when: (e) => e.detail?.feature === "filings" },
     { task: "research-earnings", when: (e) => e.detail?.feature === "filings" },
     { task: "research-business", when: (e) => e.detail?.feature === "tree" },
@@ -126,6 +132,7 @@ export const SOURCES: Record<string, readonly EventType[]> = {
   "invocation": ["task.version_changed"],
   "filing-material-store": ["filing.material.requested"],
   "research-agent": ["research.published"],
+  "valuation-calendar": ["valuation.review_requested"],
 };
 
 export function validateRegistry(): string[] {

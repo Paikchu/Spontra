@@ -44,7 +44,7 @@ export async function featureRuns(db: D1Database, now = Date.now()): Promise<Map
     .catch(() => ({ results: [] }));
 
   for (const row of rows.results) {
-    const feature: Feature | null = row.skill_id === 'earnings' ? 'filings' : row.skill_id === 'business' ? 'tree' : row.skill_id === 'expectations' ? 'valuation' : null;
+    const feature: Feature | null = row.skill_id === 'earnings' ? 'filings' : row.skill_id === 'business' ? 'tree' : (row.skill_id === 'valuation' || row.skill_id === 'expectations') ? 'valuation' : null;
     if (!feature) continue;
     const key = `${feature}:${row.ticker}`;
     const state: 'running' | 'queued' = row.status === 'running' || row.status === 'writing' ? 'running' : 'queued';
@@ -67,10 +67,10 @@ export async function featureRuns(db: D1Database, now = Date.now()): Promise<Map
 const PUBLISHED: Record<Feature, string | null> = {
   filings: "SELECT ticker, max(published_at) at FROM research_current_publications WHERE skill_id = 'earnings' GROUP BY ticker",
   tree: "SELECT ticker, max(published_at) at FROM research_current_publications WHERE skill_id = 'business' GROUP BY ticker",
-  valuation: "SELECT ticker, max(published_at) at FROM research_current_publications WHERE skill_id = 'expectations' GROUP BY ticker",
+  valuation: "SELECT ticker, max(published_at) at FROM research_current_publications WHERE skill_id = 'valuation' GROUP BY ticker",
 };
 
-const LAYER_LABEL: Record<Layer, string> = { map: '财务报表', filings: '财报', tree: '公司业务', valuation: '市场预期' };
+const LAYER_LABEL: Record<Layer, string> = { map: '财务报表', filings: '财报', tree: '公司业务', valuation: '公司估值' };
 const DIRECTORY_PAGE = 50;
 
 function directoryPage(
@@ -244,7 +244,7 @@ export async function handleBusinessMapAdminRequest(request: Request, env: Analy
       const body = await request.json() as { on?: boolean };
       if (!isFeature(feature) || typeof body.on !== 'boolean') return json({ error: '操作参数无效。' }, 400);
       await writeFeatureSetting(db, '*', feature, body.on, new Date().toISOString());
-      if (body.on && feature !== 'valuation') {
+      if (body.on) {
         await emit(env, featureCompaniesFor(await companyPolicyEnvironment(env, { force: true }), feature).map(ticker => ({ type: 'feature.settings' as const, ticker, detail: { feature } })));
       }
       return json({ feature, on: body.on }, 200);

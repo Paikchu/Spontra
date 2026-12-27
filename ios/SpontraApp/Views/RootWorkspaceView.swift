@@ -223,7 +223,8 @@ struct RootWorkspaceView: View {
                     TabView(selection: companySubView) {
                         if store.isCoveredCompany(store.selectedTicker) {
                             Tab(value: CompanySubView.valuation) {
-                                ValuationStageView()
+                                ValuationStageView(ticker: store.selectedTicker)
+                                    .id(store.selectedTicker)
                             } label: {
                                 Image(store.companySubView == .valuation ? "dock-valuation-solid" : "dock-valuation-outline")
                                     .renderingMode(.template)

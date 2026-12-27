@@ -8,7 +8,7 @@ import { SUBSCRIPTIONS, TASKS, type TaskName, type TaskScope } from "./registry.
 import { revisionStatements } from "./revisions.ts";
 import { beforePause, scheduledAnalysisPauses } from "./scheduled-analysis.ts";
 
-const VERSION_FANOUT_SKIP = new Set<TaskName>(["research-business", "research-earnings"]);
+const VERSION_FANOUT_SKIP = new Set<TaskName>(["research-business", "research-earnings", "research-valuation"]);
 
 export async function scopeTickers(env: AnalysisEnv, scope: TaskScope): Promise<string[]> {
   if (scope === "global") return ["*"];
@@ -81,7 +81,7 @@ export async function routeEvents(
     for (const target of list) {
       const key = `${target.ticker}\u0000${target.task}`, before = wanted.get(key);
       const pausedAt = pauses.pausedAt(target.ticker);
-      const parked = pausedAt !== null && event.type === "task.version_changed";
+      const parked = pausedAt !== null && (event.type === "task.version_changed" || target.task === "research-valuation");
       if (parked && before && !before.parked) continue;
       wanted.set(
         key,
@@ -147,7 +147,7 @@ export async function routeEvents(
   statements.push(...revisionStatements(db, events));
   for (const event of events) {
     if (event.type === "research.published" && event.ticker !== "*") {
-      const feature: Feature = event.detail?.skillId === "business" ? "tree" : event.detail?.skillId === "expectations" ? "valuation" : "filings";
+      const feature: Feature = event.detail?.skillId === "business" ? "tree" : (event.detail?.skillId === "expectations" || event.detail?.skillId === "valuation") ? "valuation" : "filings";
       const detail = ["research.published", event.detail?.skillId, event.detail?.accession].filter(Boolean).join(" · ");
       statements.push(...noteAdminMessageStatements(db, event.ticker, feature, "succeeded", detail, at));
     }

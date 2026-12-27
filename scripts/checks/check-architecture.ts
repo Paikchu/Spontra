@@ -92,7 +92,10 @@ for (const skill of Object.values(RESEARCH_SKILLS)) {
     runId: "architecture", ticker: "TEST", objective: "", referenceInputs: [],
     // Exercise the actual skill registration without contacting a live price feed.
     journal: {
-      get: key => key === "snapshot" ? JSON.stringify({
+      get: key => key === "valuation" ? JSON.stringify({
+        basis: {ticker:"TEST", asOf:"2026-01-01T00:00:00Z", business:{drivers:{ticker:"TEST",drivers:[]}}},
+        documents:[],filings:[],previous:null,
+      }) : key === "snapshot" ? JSON.stringify({
         ticker: "TEST", name: "Test", asOf: "2026-01-01T00:00:00Z", currency: null,
         quote: null, closes: [], financials: "", filings: [], prior: null, context: "",
       }) : null,

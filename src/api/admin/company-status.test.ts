@@ -30,7 +30,7 @@ test("a prior publication cannot hide a failed earnings research run", () => {
   assert.equal(status().code, "disabled");
 });
 
-test("publication dates are checked and valuation is always paused", () => {
+test("valuation honors the global pause separately from manual publications", () => {
   const c = base();
   assert.equal(companyLayerStatuses(c, settings, health).map.code, "ready");
   assert.equal(companyLayerStatuses(c, settings, health).valuation.code, "paused");
@@ -39,6 +39,10 @@ test("publication dates are checked and valuation is always paused", () => {
   assert.equal(states.map.code, "outdated");
   assert.match(states.map.detail!, /2027-02-01.*2026-11-01/);
   assert.equal(states.valuation.code, "paused");
+  const enabled={...settings,generation:{...settings.generation,valuation:true}};
+  assert.equal(companyLayerStatuses(c,enabled,health).valuation.code,"disabled");
+  c.features.valuation.on=true;
+  assert.equal(companyLayerStatuses(c,enabled,health).valuation.code,"pending");
 });
 
 test("an unverified formal filing remains visible as partial", () => {

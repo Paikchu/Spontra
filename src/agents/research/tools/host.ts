@@ -23,6 +23,7 @@ export type ResearchJournal = {
 };
 
 export type PreparedSkillContext = {
+  valuation?: import("../skills/valuation/snapshot.ts").ValuationSnapshot;
   researchCutoff?: string;
   workspaceFiles: WorkspaceFile[];
   contextSummary: string;

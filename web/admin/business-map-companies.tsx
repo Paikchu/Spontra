@@ -37,7 +37,7 @@ import './business-map-companies.css';
 
 const stages: Record<string,string> = {identify:'识别公司',waiting_issuer:'等待同公司任务',collect:'采集及核验最新财报',history:'补充季度历史',audit:'检查披露完整性',complete:'任务结束'};
 const TASK_PHASES = ['identify','collect','history','audit'] as const;
-const RUN_LABEL: Record<string,string> = {report:'文件摘要',valuation:'旧版估值','research-expectations':'市场预期'};
+const RUN_LABEL: Record<string,string> = {report:'文件摘要',valuation:'旧版估值','research-valuation':'公司估值','research-expectations':'市场预期'};
 const errors: Record<string,string> = {
   SEC_ISSUER_NOT_FOUND:'SEC 目录无此代码',
   SEC_ACCESS_PAUSED:'SEC 访问受限 · 退避重试',
@@ -69,13 +69,13 @@ const errors: Record<string,string> = {
   DOCUMENT_TOO_LARGE:'文件过大',
 };
 const active = new Set(['queued','running','cancel_requested']);
-const LAYER_LABEL: Record<Layer,string> = {map:'财务报表',filings:'财报解读',tree:'公司业务',valuation:'旧版估值'};
+const LAYER_LABEL: Record<Layer,string> = {map:'财务报表',filings:'财报解读',tree:'公司业务',valuation:'估值复核'};
 const FEATURE_LABEL: Record<Feature,string> = LAYER_LABEL;
 const LAYER_HINT: Record<Layer,string> = {
   map:'利润、现金流、资产负债表与原始文件（其他功能的数据底座）',
   filings:'财报摘要、中文 Markdown 财报分析报告',
   tree:'自动研究主要产品、目标客户、盈利方式、竞争优势与护城河面临的风险',
-  valuation:'此开关仅对应旧版估值。请在「市场预期」页手动发起研究。',
+  valuation:'首次发布公司估值后，重大披露、业务或财报更新、复核到期可自动启动研究并消耗模型额度。',
 };
 function groupIssues(codes:string[]):Array<{code:string;label:string;filings:string[]}> {
   const groups=new Map<string,{code:string;label:string;filings:string[]}>();
@@ -231,7 +231,7 @@ export function BusinessMapCompanies({onUnauthorized,onAuthenticated,companyTick
     {createPortal(<div className="bm-toasts" aria-live="polite">{notice&&<p className="bm-toast" role="status">{notice}</p>}{(error||loadError)&&<p className="bm-toast" data-tone="error" role="alert">{error||loadError}</p>}</div>,document.body)}
     {!companyTicker&&data&&!data.automaticCollection&&<p className="bm-admin-warning">自动采集已暂停</p>}
     {!companyTicker&&data&&FEATURES.some(f=>!data.generation[f])&&<p className="bm-admin-warning">{FEATURES.filter(f=>!data.generation[f]).map(f=>FEATURE_LABEL[f]).join('、')}生成已全局暂停</p>}
-    <p className="sr-only" id="bm-switch-guide">开启财务报表后，可以分别设置财报、公司业务和旧版估值。关闭财务报表会同时关闭这三项。市场预期研究请在「市场预期」页手动发起。全局生成权限与定时分析开关位于顶部全局控制菜单。</p>
+    <p className="sr-only" id="bm-switch-guide">开启财务报表后，可以分别设置财报、公司业务和估值复核。关闭财务报表会同时关闭这三项。首版估值及市场预期研究需手动发起。全局生成权限与定时分析开关位于顶部全局控制菜单。</p>
     {!directory&&!loadError&&<div className="bm-admin-loading" role="status"><span>加载公司</span>{Array.from({length:6},(_,i)=><div key={i} aria-hidden="true"/>)}</div>}
     {companyTicker&&scopedRow&&scopedLayers&&<div className="flex min-w-0 flex-col gap-6">
       <div className="flex flex-wrap items-center gap-4">

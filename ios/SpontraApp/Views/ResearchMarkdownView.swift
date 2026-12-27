@@ -56,6 +56,17 @@ struct ResearchPublicationDetailDTO: Codable, Identifiable, Hashable, Sendable {
     let contentSha256: String
     let availableVersions: [ResearchVersionInfoDTO]
     let aiDisclaimer: String
+    let valuationView: ValuationViewDTO?
+
+    var researchLabel: String {
+        switch skillId {
+        case "earnings": "财报分析"
+        case "business": "公司业务分析"
+        case "expectations": "市场预期"
+        case "valuation": "公司估值"
+        default: "公司研究"
+        }
+    }
 }
 
 struct ResearchPublicationsListResponseDTO: Decodable, Sendable {
@@ -302,7 +313,8 @@ struct ResearchMarkdownView: View {
 
     private var blocks: [MarkdownBlock] {
         let anchors = Dictionary(
-            uniqueKeysWithValues: publication.toc.map { ($0.title.trimmingCharacters(in: .whitespaces), $0.anchor) }
+            publication.toc.map { ($0.title.trimmingCharacters(in: .whitespaces), $0.anchor) },
+            uniquingKeysWith: { first, _ in first }
         )
         return MarkdownBlockParser.parse(publication.bodyMarkdown, tocAnchors: anchors)
     }
@@ -330,23 +342,25 @@ struct ResearchMarkdownView: View {
 
     private func headerSection(proxy: ScrollViewProxy) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Text(publication.skillId == "earnings" ? "财报分析" : "公司业务分析")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.techBlue)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(DesignTokens.Colors.techBlue.opacity(0.12), in: Capsule())
+            if publication.skillId != "valuation" {
+                HStack(spacing: 8) {
+                    Text(publication.researchLabel)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(DesignTokens.Colors.techBlue)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(DesignTokens.Colors.techBlue.opacity(0.12), in: Capsule())
 
-                Text(publication.ticker)
-                    .font(.caption.weight(.bold).monospaced())
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    Text(publication.ticker)
+                        .font(.caption.weight(.bold).monospaced())
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
 
-                Text("v\(publication.versionNumber) · 数据截至 \(publication.dataAsOf)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    Text("v\(publication.versionNumber) · 数据截至 \(publication.dataAsOf.prefix(10))")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
 
-                Spacer(minLength: 0)
+                    Spacer(minLength: 0)
+                }
             }
 
             Text(publication.title)
@@ -381,11 +395,15 @@ struct ResearchMarkdownView: View {
                             Button {
                                 onSelectVersion(ver.versionNumber)
                             } label: {
-                                Text("v\(ver.versionNumber)\(ver.isCurrent ? "（当前）" : "") · \(FinanceFormat.isoDay(ver.publishedAt))")
+                                if publication.skillId == "valuation" {
+                                    Text(ValuationHistory.timestamp(ver.publishedAt, precise: true))
+                                } else {
+                                    Text("v\(ver.versionNumber)\(ver.isCurrent ? "（当前）" : "") · \(FinanceFormat.isoDay(ver.publishedAt))")
+                                }
                             }
                         }
                     } label: {
-                        Label("v\(publication.versionNumber)", systemImage: "clock.arrow.circlepath")
+                        Label(publication.skillId == "valuation" ? "历史" : "v\(publication.versionNumber)", systemImage: "clock.arrow.circlepath")
                             .font(.caption.weight(.medium))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)

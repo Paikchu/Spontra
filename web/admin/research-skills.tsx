@@ -253,6 +253,7 @@ export function ResearchSkillsAdmin({
             <span className="font-medium text-muted-foreground">
               默认研究目标模板（支持占位符 {"{{ticker}} {{companyName}}"}{draft.skillId === "earnings" && " {{form}} {{periodEnd}}"}）
             </span>
+            {draft.skillId === "valuation" && <span className="text-muted-foreground">独立预测默认不联网。修改研究指令不会取消结构化输入、程序复算和独立审查。</span>}
             {draft.skillId === "expectations" && <span className="text-muted-foreground">市场预期仅由管理员按股票代码手动发起。</span>}
             <Textarea
               rows={3}

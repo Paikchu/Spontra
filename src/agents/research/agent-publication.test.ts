@@ -183,7 +183,7 @@ test("business recovery cannot publish a cited but unreviewed draft under an edi
   }), JSON.stringify({ skillId: "business", instructionsMd: "自定义报告" }));
   Object.assign(f.agent, {
     ctx: { storage: { get: async () => undefined } },
-    businessMaterials: async () => ({ docs: [{ id: "ref-1", title: "合同", text: "按月收取" }], entries: [] }),
+    researchMaterials: async () => ({ docs: [{ id: "ref-1", title: "合同", text: "按月收取" }], entries: [] }),
     workspace: { fs: { readFile: async () => "# 商业模式\n\n按月收取 [ref-1]\n\n" + "交付资料。".repeat(70) } },
   });
   await f.agent.recoverSession();

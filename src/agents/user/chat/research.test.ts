@@ -28,7 +28,8 @@ test("UserAgent keeps the market expectations outline and sections separate from
   assert.equal(all.expectations.skillId, "expectations");
   assert.equal(all.expectations.subjectKey, "expectations:ALPHA");
   assert.equal(all.expectations.toc[1].title, "核验依据");
-  assert.equal(all.valuationStatus, "paused");
+  assert.equal(all.valuationStatus, "unavailable");
+  assert.equal(all.valuation, null);
 
   const only = await run("read_company_research", { ticker: "alpha", sections: ["expectations"] });
   assert.deepEqual(only.expectations, all.expectations);
@@ -73,6 +74,7 @@ test("expectations-only coverage is readable but never sent to existing proactiv
   assert.equal(isProactiveResearchSkill("earnings"), true);
   assert.equal(isProactiveResearchSkill("business"), true);
   assert.equal(isProactiveResearchSkill("expectations"), false);
+  assert.equal(isProactiveResearchSkill("valuation"), false);
   const pipelineEnv = { ...env, USER_AGENTS: { idFromName: () => assert.fail(), get: () => assert.fail() } };
   const event = { type: "research.published", ticker: "ALPHA" };
   const expected = { dispatched: 0, triggered: 0 };

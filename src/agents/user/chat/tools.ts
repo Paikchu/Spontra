@@ -103,7 +103,7 @@ const getPortfolioArgs = z.object({
   includeOrdersAndTransactions: z.boolean().optional().describe("Include recent orders and transactions."),
 });
 
-const companySections = ["filings", "business", "expectations", "events"] as const;
+const companySections = ["filings", "business", "expectations", "valuation", "events"] as const;
 
 function reportOutline(publication: ResearchPublicationSummary) {
   const { publicationId, subjectKey, skillId, title, summary, toc, dataAsOf, publishedAt, versionNumber } = publication;
@@ -115,7 +115,7 @@ const readCompanyArgs = z.object({
   sections: z
     .array(z.enum(companySections))
     .optional()
-    .describe("Which sections to load (defaults to all). Use expectations for market expectations and implied operating conditions."),
+    .describe("Which sections to load (defaults to all). Use valuation for independent company estimates, expectations for price-implied conditions."),
 });
 
 const readResearchReportArgs = z.object({
@@ -293,7 +293,7 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
     tool({
       name: "read_company_research",
       label: "正在查阅站内个股研报与动态…",
-      description: "Read published market expectations, business and earnings report summaries, tables of contents and recent SEC events for a ticker. Company valuation reports are unavailable.",
+      description: "Read published company valuations, market expectations, business and earnings report outlines and recent SEC events for a ticker. Only compare a price when valuationStatus is ready and a comparison is provided.",
       schema: readCompanyArgs,
       run: readCompanyResearch,
       replay: "safe",
@@ -302,7 +302,7 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
     tool({
       name: "read_research_report",
       label: "正在阅读研究报告指定章节…",
-      description: "Read a published Spontra v2 Markdown research report (earnings, business or expectations) by publicationId or subjectKey such as expectations:TICKER. Omit sectionIndex for a compact report or outline. Use a 1-based TOC index for one section. The business chapter 估值假设与验证信号 includes structured valuation drivers when available. Pass nextDriverOffset as driverOffset with the returned publication.publicationId and the same sectionIndex to continue.",
+      description: "Read a published Spontra v2 Markdown research report (earnings, business, expectations or valuation) by publicationId or subjectKey such as expectations:TICKER. Omit sectionIndex for a compact report or outline. Use a 1-based TOC index for one section. The business chapter 估值假设与验证信号 includes structured valuation drivers when available. Pass nextDriverOffset as driverOffset with the returned publication.publicationId and the same sectionIndex to continue.",
       schema: readResearchReportArgs,
       run: readResearchReport,
       replay: "safe",
@@ -514,19 +514,24 @@ async function readCompanyResearch(ctx: UserAgentToolContext, args: z.output<typ
     const [publication] = await listResearchPublications(db, { skillId, ticker, limit: 1 }).catch(() => []);
     return publication ? reportOutline(publication) : null;
   };
-  const [earningsPubs, business, expectations, events] = await Promise.all([
+  const [earningsPubs, business, expectations, events, valuation] = await Promise.all([
     sections.has("filings")
       ? listResearchPublications(db, { skillId: "earnings", ticker, limit: 8 }).catch(() => [])
       : [],
     latest("business"),
     latest("expectations"),
     sections.has("events") ? readEventsResponse(db, ticker).catch(() => null) : null,
+    sections.has("valuation") ? getResearchPublication(ctx.env, "valuation:" + ticker).catch(() => null) : null,
   ]);
 
   return trimJsonResult({
     ticker,
-    valuation: null,
-    valuationStatus: "paused",
+    valuation: valuation?.valuationView ? {
+      ...reportOutline(valuation), currency:valuation.valuationView.currency,
+      prices:valuation.valuationView.prices,comparison:valuation.valuationView.comparison,
+      quote:valuation.valuationView.quote,explanation:valuation.valuationView.explanation,
+    } : null,
+    valuationStatus: valuation?.valuationView?.state ?? "unavailable",
     expectations,
     business,
     filings: earningsPubs.map((p) => ({ ...reportOutline(p), accessionNumber: p.accessionNumber })),
@@ -819,7 +824,8 @@ async function attachReportCard(ctx: UserAgentToolContext, args: z.output<typeof
   const card: ReportLinkCard = {
     kind: "report_link",
     cardId: `rep_${crypto.randomUUID().slice(0, 8)}`,
-    badge: target.kind === "research_publication" && target.skillId === "expectations" ? "市场预期" : args.badge,
+    badge: target.kind === "research_publication" && target.skillId === "expectations" ? "市场预期"
+      : target.kind === "research_publication" && target.skillId === "valuation" ? "公司估值" : args.badge,
     title: args.title,
     summary: args.summary,
     ticker,

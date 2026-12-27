@@ -3,7 +3,7 @@ import type { RevenueHistory } from './revenue-history-contract.ts';
 import type { Layer } from '../policy/features-contract.ts';
 export type CompleteFlowReason = 'MISSING_TWO_QUARTERS'|'INCOMPARABLE_QUARTERS'|'MISSING_DISCLOSURE'|'INVALID_SOURCE'|'UNBALANCED_STATEMENT'|'UNSUPPORTED_INDUSTRY'|'SIGNED_LAYOUT_UNSUPPORTED'|'INVALID_PAYLOAD'|'LATEST_PERIOD_NOT_COLLECTED'|'RESTATEMENT_REVIEW_REQUIRED';
 export type CompleteFlowCheck={complete:boolean;reasons:CompleteFlowReason[]};
-export type CompleteFlowPublication={schemaVersion:'complete-business-flow.v1';status:'ready'|'preparing'|'unavailable';flow:PublicBusinessFlow|null;reasons:(CompleteFlowReason|'PREPARING'|'SOURCE_TEMPORARILY_UNAVAILABLE'|'DATA_POLICY_DENIED')[];outdated:boolean;lastAttemptAt:string|null;
+export type CompleteFlowPublication={versionId?:string;schemaVersion:'complete-business-flow.v1';status:'ready'|'preparing'|'unavailable';flow:PublicBusinessFlow|null;reasons:(CompleteFlowReason|'PREPARING'|'SOURCE_TEMPORARILY_UNAVAILABLE'|'DATA_POLICY_DENIED')[];outdated:boolean;lastAttemptAt:string|null;
  history?:RevenueHistory|null;
  reports?:PublicBusinessFlow|null;
  layers?:Record<Layer,boolean>;

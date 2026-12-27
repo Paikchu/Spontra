@@ -631,7 +631,11 @@ extension SpontraStore {
             activeDestination = .company
             isHomeBriefingSheetPresented = false
             Task { await loadCompanyBundle(ticker: normalized, force: false) }
-        case .valuation(let ticker), .companyStream(let ticker):
+        case .valuation(let ticker):
+            selectCompany(ticker.uppercased())
+            companySubView = .valuation
+            isHomeBriefingSheetPresented = false
+        case .companyStream(let ticker):
             selectCompany(ticker.uppercased())
             isHomeBriefingSheetPresented = false
         case .marketReport:

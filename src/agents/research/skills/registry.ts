@@ -3,12 +3,14 @@ import { resolveTools, type SkillTools, type ToolSettings } from "../tools/polic
 import type { ResearchSkillDefinition } from "../tools/host.ts";
 import { businessSkill } from "./business/index.ts";
 import { earningsSkill } from "./earnings/index.ts";
+import { valuationSkill } from "./valuation/index.ts";
 import { expectationsSkill } from "./expectations/index.ts";
 
 export const RESEARCH_SKILLS: Record<ResearchSkillId, ResearchSkillDefinition> = {
   business: businessSkill,
   earnings: earningsSkill,
   expectations: expectationsSkill,
+  valuation: valuationSkill,
 };
 
 export function getResearchSkill(skillId: ResearchSkillId): ResearchSkillDefinition {

@@ -24,7 +24,7 @@ export type FrozenSnapshot = {
   /** Completed daily sessions, oldest first, denominated in quote.currency. */
   closes: ChartClose[];
   quote: {
-    symbol: string; price: number; day: string; currency: string; url: string;
+    symbol: string; price: number; day: string; currency: string; url: string; closedAt?: string;
     low: number; high: number; count: number; startDay: string;
   } | null;
   financials: string;
@@ -153,7 +153,7 @@ function capitalInputs(derived: MapDerived | null, quarters: BusinessFlowQuarter
   ].join("\n\n");
 }
 
-async function statements(db: D1Database, ticker: string, cutoff: number) {
+export async function statements(db: D1Database, ticker: string, cutoff: number) {
   const publication = await readCompletePublicationForTicker(db, ticker);
   const flow = publication.flow;
   if (!flow || flow.ticker !== ticker || publication.status !== "ready"
@@ -170,12 +170,12 @@ async function statements(db: D1Database, ticker: string, cutoff: number) {
   if (!currency || !/^[A-Z]{3}$/.test(currency)) return null;
   const rows = quarters.map(q => quarterRow(q, capital.find(c => c.periodEnd === q.periodEnd)?.cashFlow, cutoff));
   return {
-    financials: [header, ...rows].join("\n"), currency, outdated: publication.outdated,
+    financials: [header, ...rows].join("\n"), currency, outdated: publication.outdated, versionId: publication.versionId, incomeModel: quarters[0]?.incomeModel,
     capital: capitalInputs(derived, quarters, cutoff),
   };
 }
 
-async function closingPrices(ticker: string, now: Date, fetcher: typeof fetch): Promise<Pick<FrozenSnapshot, "quote" | "closes"> | null> {
+export async function closingPrices(ticker: string, now: Date, fetcher: typeof fetch): Promise<Pick<FrozenSnapshot, "quote" | "closes"> | null> {
   const symbol = yahooSymbol(ticker);
   const chart = await readYahooChart(yahooChartUrl(symbol, { range: "3mo", interval: "1d" }), fetcher, now);
   // Preserve the quoted unit verbatim, including case-sensitive units such as GBp.
@@ -193,12 +193,13 @@ async function closingPrices(ticker: string, now: Date, fetcher: typeof fetch): 
     closes,
     quote: {
       symbol, price: latest.close, day: latest.date, currency: chart.currency, url: chart.url,
+      ...(chart.closedAt ? {closedAt:chart.closedAt} : {}),
       low: Math.min(...values), high: Math.max(...values), count: recent.length, startDay: recent[0]!.date,
     },
   };
 }
 
-async function latestResearch(db: D1Database, ticker: string, skillId: ResearchSkillId, cutoff: number) {
+export async function latestResearch(db: D1Database, ticker: string, skillId: ResearchSkillId, cutoff: number) {
   // Current pointers can already refer to a later revision. Select a published edition by cutoff.
   const rows = await listPublishedResearch(db, { ticker, skillId, includeVersions: true, limit: 20 });
   return rows.find(p => p.ticker === ticker && p.skillId === skillId
@@ -231,7 +232,7 @@ async function previousWatch(env: AnalysisEnv, ticker: string, cutoff: number): 
   return watch ? { id: prior.publicationId, publishedAt: prior.publishedAt, watch } : null;
 }
 
-async function filingIndex(db: D1Database, ticker: string, cutoff: number) {
+export async function filingIndex(db: D1Database, ticker: string, cutoff: number) {
   const page = await new D1SecRepository(db).listPublicFilings(ticker, null, 50);
   return page.filings.filter(f => f.ticker === ticker && available(f.filingDate, cutoff)
     && (!f.acceptedAt || available(f.acceptedAt, cutoff)) && isSecUrl(f.documentUrl))

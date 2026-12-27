@@ -12,6 +12,9 @@ import {
 import { extractMarkdownSection, validateMarkdownReport } from "../reports/validate.ts";
 import { valuationDriversSchema, type ValuationDrivers } from "../skills/business/valuation.ts";
 
+import { decodeModel, encodeModel, isReviewedModel, lineageInsert } from "../skills/valuation/publication.ts";
+import type { ReviewedModel } from "../skills/valuation/model.ts";
+
 type PublicationRow = {
   publication_id: string;
   subject_key: string;
@@ -100,6 +103,7 @@ export async function publishMarkdownReport(
     beforeCommit?: () => boolean;
     dataAsOf: string;
     valuationDrivers?: ValuationDrivers;
+    valuation?: ReviewedModel;
     materialsR2Prefix?: string | null;
     publishedAt?: string;
   },
@@ -118,6 +122,23 @@ export async function publishMarkdownReport(
     valuationDrivers = checkedDrivers(input.valuationDrivers, input.ticker, input.dataAsOf, contentSha256);
     if (input.skillId !== "business" || !valuationDrivers) {
       return { ok: false, reason: "估值假设格式错误或与业务报告版本不符，保留已发布版本。" };
+    }
+  }
+
+  const model = input.valuation;
+  if (input.skillId === "valuation" || model !== undefined) {
+    if (
+      input.skillId !== "valuation" ||
+      input.accessionNumber !== null ||
+      !model ||
+      !(await isReviewedModel(model, {
+        ticker: input.ticker,
+        subjectKey: input.subjectKey,
+        dataAsOf: input.dataAsOf,
+        body: validation.markdown,
+      }))
+    ) {
+      return { ok: false, reason: "估值草稿、计算结果或独立审查不匹配，保留上版。" };
     }
   }
 
@@ -140,6 +161,14 @@ export async function publishMarkdownReport(
       if (await (await env.SEC_FILINGS.get(key))?.text() !== json) {
         return { ok: false, reason: "R2 估值假设写入校验失败，未切换线上发布版本。" };
       }
+    }
+    if (model) {
+      const json = await encodeModel(model, publicationId, contentSha256);
+      materialsPrefix = bodyR2Key.slice(0, -3) + "/" + await sha256(json);
+      const key = materialsPrefix + "/valuation.json";
+      await env.SEC_FILINGS.put(key, json, {httpMetadata:{contentType:"application/json; charset=utf-8"}});
+      if (await (await env.SEC_FILINGS.get(key))?.text() !== json)
+        return {ok:false,reason:"估值模型写入校验失败，保留上版。"};
     }
     await env.SEC_FILINGS.put(bodyR2Key, validation.markdown, {
       httpMetadata: { contentType: "text/markdown; charset=utf-8" },
@@ -182,6 +211,7 @@ export async function publishMarkdownReport(
         input.dataAsOf,
         publishedAt,
       ),
+    ...(model ? [lineageInsert(db, model, publicationId, input.runId)] : []),
     db
       .prepare(
         `INSERT INTO research_current_publications (
@@ -220,7 +250,11 @@ export async function publishMarkdownReport(
       },
       publishedAt,
     ),
-  ]);
+  ]).catch(error => {
+    if (model && String(error).includes("valuation inputs changed"))
+      throw new Error("估值期间已有更新的财务、业务或估值版本，保留上版，请按新资料复核。");
+    throw error;
+  });
 
   return {
     ok: true,
@@ -240,6 +274,7 @@ export async function publishMarkdownReport(
       isCurrent: true,
       bodyMarkdown: validation.markdown,
       ...(valuationDrivers ? { valuationDrivers } : {}),
+      ...(model ? { valuation: model } : {}),
       contentSha256,
       availableVersions: [
         {
@@ -285,7 +320,7 @@ export async function listPublishedResearch(
        FROM research_publications p
        LEFT JOIN research_current_publications c ON c.subject_key = p.subject_key
        ${where}
-       ORDER BY p.published_at DESC, p.version_number DESC
+       ORDER BY p.published_at DESC, p.version_number DESC, p.publication_id DESC
        LIMIT ?`,
     )
     .bind(...binds)
@@ -406,11 +441,29 @@ async function loadPublication(
   }));
 
   const summary = rowToSummary(row);
+  let valuation: ReviewedModel | null = null;
+  if (row.skill_id === "valuation") {
+    const base = row.body_r2_key.slice(0, -3) + "/";
+    const prefix = row.materials_r2_prefix;
+    if (!prefix?.startsWith(base) || !row.body_r2_key.endsWith("/" + row.publication_id + ".md")) return null;
+    const digest = prefix.slice(base.length);
+    if (!/^[a-f0-9]{64}$/.test(digest)) return null;
+    const json = await (await env.SEC_FILINGS.get(prefix + "/valuation.json"))?.text();
+    if (!json || (await sha256(json)) !== digest) return null;
+    valuation = await decodeModel(json, row.publication_id, row.content_sha256, {
+      ticker: row.ticker,
+      subjectKey: row.subject_key,
+      dataAsOf: row.data_as_of,
+      body: bodyMarkdown,
+    });
+    if (!valuation) return null;
+  }
   const sections = summary.toc.filter(valuationSection);
   const includeDrivers = sections.length === 1 && (requested === "detail" || sections[0]?.index === requested);
   const valuationDrivers = includeDrivers ? await readDrivers(env.SEC_FILINGS, row, bodyMarkdown) : undefined;
   return {
     ...summary,
+    ...(valuation ? { valuation } : {}),
     ...(valuationDrivers ? { valuationDrivers } : {}),
     bodyMarkdown,
     contentSha256: row.content_sha256,

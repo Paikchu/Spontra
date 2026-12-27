@@ -206,6 +206,7 @@ final class SpontraStore {
     var filingsByTicker: [String: [PublicFilingDigestDTO]] = [:]
     var eventsByTicker: [String: [CompanyEventDTO]] = [:]
     var refreshingCompanyTickers: Set<String> = []
+    var valuationRefreshID = UUID()
 
     private let themeKey = "spontra.ios.theme.v1"
     private let sidebarOrderKey = "spontra.ios.sidebarCompanyOrder.v1"

@@ -81,20 +81,22 @@ export function ResearchMarkdownReader({
   return (
     <article className="flex min-w-0 flex-col gap-5">
       <header className="flex flex-col gap-3 border-b border-border pb-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="ra-badge" data-status="reviewed">{skillLabel}</span>
-          <code className="rounded bg-muted px-2 py-0.5 font-mono text-xs font-semibold text-foreground">
-            {publication.ticker}
-          </code>
-          {publication.skillId === "earnings" && publication.accessionNumber && (
-            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-              {publication.accessionNumber}
+        {publication.skillId !== "valuation" && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="ra-badge" data-status="reviewed">{skillLabel}</span>
+            <code className="rounded bg-muted px-2 py-0.5 font-mono text-xs font-semibold text-foreground">
+              {publication.ticker}
             </code>
-          )}
-          <span className="text-xs text-muted-foreground">
-            v{publication.versionNumber} · 数据截至 {publication.dataAsOf} · 发布于 {fmtDateTime(publication.publishedAt)}
-          </span>
-        </div>
+            {publication.skillId === "earnings" && publication.accessionNumber && (
+              <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+                {publication.accessionNumber}
+              </code>
+            )}
+            <span className="text-xs text-muted-foreground">
+              v{publication.versionNumber} · 数据截至 {publication.dataAsOf} · 发布于 {fmtDateTime(publication.publishedAt)}
+            </span>
+          </div>
+        )}
 
         <div className="flex flex-wrap items-start justify-between gap-3">
           <h2 className="text-xl font-semibold tracking-tight text-foreground">{publication.title}</h2>
@@ -108,7 +110,11 @@ export function ResearchMarkdownReader({
               >
                 {publication.availableVersions.map((v) => (
                   <option key={v.publicationId} value={v.versionNumber}>
-                    v{v.versionNumber}{v.isCurrent ? "（当前）" : ""} · {fmtDateTime(v.publishedAt)}
+                    {publication.skillId === "valuation" ? (
+                      <>{v.isCurrent ? "最新 · " : ""}{fmtDateTime(v.publishedAt)}</>
+                    ) : (
+                      <>v{v.versionNumber}{v.isCurrent ? "（当前）" : ""} · {fmtDateTime(v.publishedAt)}</>
+                    )}
                   </option>
                 ))}
               </select>

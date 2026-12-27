@@ -1,4 +1,4 @@
-export const RESEARCH_SKILL_IDS = ["earnings", "business", "expectations"] as const;
+export const RESEARCH_SKILL_IDS = ["earnings", "business", "expectations", "valuation"] as const;
 export type ResearchSkillId = (typeof RESEARCH_SKILL_IDS)[number];
 
 export function isResearchSkillId(value: unknown): value is ResearchSkillId {
@@ -172,6 +172,8 @@ export type ResearchPublicationVersionInfo = {
 };
 
 export type ResearchPublicationDetail = ResearchPublicationSummary & {
+  valuationView?: ValuationScreen;
+  valuation?: import("./skills/valuation/model.ts").ReviewedModel;
   valuationDrivers?: import("./skills/business/valuation.ts").ValuationDrivers;
   bodyMarkdown: string;
   contentSha256: string;
@@ -195,3 +197,59 @@ export type ResearchRunLaunchSpec = {
 };
 
 export const AI_RESEARCH_DISCLAIMER = "本报告由 AI 自动生成，未经独立人工核查，仅供参考，不构成投资建议。";
+
+export type PriceRecord = { day: string; closedAt?: string | null; price: number; currency: string; source: string };
+// A closed chart vocabulary. Labels, values, axes and units are produced by the host.
+export type ValuationAnalysis = {
+  id: "margin" | "discount" | "cashFlow" | "funding" | "dilution" | "segments" | "cycle" | "returns"
+    | "crossCheck" | "utilization" | "retention" | "orders";
+  title: string;
+  plot: "shock" | "series" | "breakdown" | "comparison";
+  unit: "price" | "currency" | "percent";
+  points: { label: string; value: number; source?: string; input?: number }[];
+  parity?: {label:string;value:number};
+  focus: number;
+  reference?: { label: string; value: number };
+  detail: string;
+  driver: number;
+  reason: string;
+};
+export type ValuationScreen = {
+  schemaVersion: "valuation-screen.v1";
+  state: "ready" | "historical" | "pending" | "failed" | "expired";
+  explanation: string;
+  currency: string;
+  periodEnd: string;
+  reviewOn: string;
+  method: string;
+  reason: string;
+  risks: string;
+  businessId: string;
+  earningsId: string | null;
+  prices: { bear: number; base: number; bull: number };
+  analysis: ValuationAnalysis[];
+  scenarios: {label:string; price:number; relative:number|null; assumption:string;comparison:ValuationScreen["comparison"]}[];
+  previousPublishedAt: string | null;
+  quote: PriceRecord | null;
+  comparison: {
+    relative: number;
+    discount: number;
+    metric: string | null;
+    required: number | null;
+    reference: number;
+    referenceLabel: string;
+    unit: "percent" | "amount" | "perShare";
+    sensitivity: { condition: string; required: number }[];
+  } | null;
+  attribution: import("./skills/valuation/model.ts").ReviewedModel["attribution"];
+  drivers: {
+    id: number;
+    hypothesis: string;
+    indicator: string;
+    reviewAt: string;
+    upside: string;
+    downside: string;
+    reason: string;
+    watch: boolean;
+  }[];
+};

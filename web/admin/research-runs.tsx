@@ -236,7 +236,7 @@ export function ResearchRunsAdmin({
     <div className="flex min-w-0 flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-muted-foreground">
-          市场预期由管理员手动发起。公司业务和财报分析也可由系统自动触发。
+          市场预期和首版估值由管理员发起。已覆盖公司可开启估值自动复核。
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <select

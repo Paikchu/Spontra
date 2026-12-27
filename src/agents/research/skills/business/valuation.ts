@@ -1,3 +1,4 @@
+import { strictBusinessLinesSchema, type BusinessLine } from "./classifier.ts";
 import { createLinkedSourceMatcher } from "./citations.ts";
 import { z } from "zod";
 import { sha256 } from "../../../../lib/sha256.ts";
@@ -33,6 +34,7 @@ export const valuationDriversSchema = z
     ticker: z.string().min(1),
     dataAsOf: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     reportSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    businessLines: strictBusinessLinesSchema.optional(),
     drivers: z.array(driverSchema).min(2).max(4),
   })
   .strict()
@@ -81,6 +83,7 @@ export async function extractValuationDrivers(
   ticker: string,
   dataAsOf: string,
   docs: SourceDocument[],
+  businessLines?: BusinessLine[],
 ): Promise<DriverResult> {
   const body = markdown.replace(/\r\n/g, "\n").trim();
   const { toc } = extractMarkdownMeta(body);
@@ -135,6 +138,7 @@ export async function extractValuationDrivers(
     ticker,
     dataAsOf,
     reportSha256: await sha256(body),
+    ...(businessLines?.length ? { businessLines } : {}),
     drivers,
   });
   return parsed.success ? { ok: true, value: parsed.data } : { ok: false, issue: "估值假设重复或元数据无效。" };

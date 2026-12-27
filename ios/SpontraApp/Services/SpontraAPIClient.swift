@@ -90,6 +90,16 @@ actor SpontraAPIClient {
         return try await request(path)
     }
 
+    func fetchValuation(ticker: String, version: Int?) async throws -> ResearchPublicationDetailDTO {
+        guard ticker.range(of: "^[A-Z][A-Z0-9.-]{0,11}$", options: .regularExpression) != nil else {
+            throw SpontraAPIError.invalidURL
+        }
+        let path = "/api/business/v2/companies/\(ticker)/valuation"
+        let query = version.map { "?version=\($0)" } ?? ""
+        let response: (value: ResearchPublicationDetailDTO, data: Data) = try await request(path + query)
+        return response.value
+    }
+
     func fetchRevisions(ticker: String) async throws -> CompanyRevisionsResponse {
         let encoded = ticker.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ticker
         return try await request("/api/business/v1/companies/\(encoded)/revision").value

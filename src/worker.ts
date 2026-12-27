@@ -202,6 +202,8 @@ const worker = {
     } finally {
       await refreshMacroAndNotifySubscribers(env).catch(error => logScheduledFailure("macro-telemetry", error));
       await refreshPortfolioAndNotifyOwner(env).catch(error => logScheduledFailure("portfolio-cache", error));
+      await import("./pipeline/valuation.ts").then(({refreshValuationData})=>refreshValuationData(env))
+        .catch(error=>logScheduledFailure("valuation-refresh",error));
       await flushOutbox(env).catch(error => logScheduledFailure("pipeline-outbox", error));
       await checkPortfolioNews(env).catch(error => logScheduledFailure("portfolio-news", error));
     }

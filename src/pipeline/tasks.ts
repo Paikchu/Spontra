@@ -141,7 +141,7 @@ export async function runTaskMessage(env: AnalysisEnv, message: TaskMessage, now
     return { outcome: "done", detail: { skipped: `${scope} is off for this company` } };
   }
   const pausedAt = (await scheduledAnalysisPauses(db)).pausedAt(message.ticker);
-  if (beforePause(row.first_requested_at, pausedAt)) {
+  if (beforePause(row.first_requested_at, pausedAt) || (message.task === "research-valuation" && pausedAt !== null)) {
     await db.prepare("UPDATE pipeline_due SET held_at = ? WHERE ticker = ? AND task = ? AND due_at = ?").bind(now.toISOString(), message.ticker, message.task, row.due_at).run();
     return { outcome: "held" };
   }

@@ -8,6 +8,7 @@ import {
   listResearchRuns,
   listResearchSkills,
   readPublishedResearch,
+  presentValuation,
   saveResearchSkill,
   type ResearchReferenceInput,
   type ResearchRunStatus,
@@ -202,7 +203,7 @@ export async function handleResearchAdminRequest(request: Request, env: Analysis
       const versionNumber = versionRaw && /^[1-9]\d{0,5}$/.test(versionRaw) ? Number(versionRaw) : undefined;
       const publication = await readPublishedResearch(env, pubMatch[1]!, versionNumber);
       if (!publication) return json({ error: "报告不存在。" }, 404);
-      return json(publication);
+      return json(publication.valuation ? await presentValuation(db,publication,new Date(),true) : publication);
     }
 
     return json({ error: "Not found" }, 404);

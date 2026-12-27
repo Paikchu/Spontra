@@ -29,6 +29,8 @@ export {
   extractMarkdownSection,
   validateMarkdownReport,
 } from "./reports/validate.ts";
+export { presentValuation, sourceState, refreshReason } from "./skills/valuation/view.ts";
+export { closingPrices } from "./skills/expectations/snapshot.ts";
 export { extractValuationDrivers, type ValuationDrivers } from "./skills/business/valuation.ts";
 export {
   listPublishedResearch,

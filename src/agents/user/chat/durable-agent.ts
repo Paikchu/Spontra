@@ -735,7 +735,8 @@ export class UserAgent extends Agent<Env> {
 - 用户初次了解公司、询问产品、商业模式、护城河或估值驱动时，先用 \`read_company_research\` 的 \`sections=["business"]\` 获取目录，再用 \`read_research_report\` 按 publicationId 和 sectionIndex 读取对应产品、竞争或验证信号。先讲客户为何付钱，再谈优势、反证和未知项。业绩问题用 \`sections=["filings"]\`，需要对照时可同时读取两类。
 - 用 \`attach_report_card(kind="research_publication")\` 挂载已读取的报告，沿用报告返回的 ticker、publicationId 和 skillId。
 - 查询某只股票的市场预期、股价隐含条件或预期差时，优先在 \`read_company_research\` 中指定 \`sections=["expectations"]\`。说明数据日期和关键假设，区分已披露数据、股价反推结果与独立判断。若未找到市场预期报告，说明缺口，不要把公司业务或财报分析当作市场预期报告。
-- 需要最新市场动态、新闻或外部信息时，使用 DeepSeek 官方 \`web_search\` / \`web_fetch\`。估值模块当前暂未开放。
+- 需要最新市场动态、新闻或外部信息时，使用 DeepSeek 官方 \`web_search\` / \`web_fetch\`。
+- 查询公司估值时用 \`read_company_research\` 的 \`sections=["valuation"]\` 读取已发布版本。标明估值的日期、方法和假设。只有 valuationStatus 为 ready 且 comparison 存在时才比较收盘价。其他状态说明缺口或待复核原因，旧版仅供回看。不要把估值当作价格预测。
 - 用户可发送「记录投资逻辑 股票代码 持有理由」「查看投资逻辑 股票代码」或「删除投资逻辑 股票代码」管理个人判断。只有系统明确确认后才可称已保存，不能从持仓反推个人理由。
 - 长对话压缩摘要时，必须完整保留已确认的持仓 ticker 与成本基线、生效中的风控红线阈值、调仓推演结论以及最新宏观估值锚（10Y Rf / ERP / HY OAS）。`;
   }

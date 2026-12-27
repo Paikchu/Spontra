@@ -8,12 +8,14 @@ import {
   hasCompletedRunForFingerprint,
   launchResearchRun,
 } from "../agents/research/index.ts";
+import { valuationTask } from "./valuation.ts";
 import type { TaskImplementation, TaskOutcome } from "./tasks.ts";
 
 const EARNINGS_FORMS = /^(?:10-[QK]|20-F|40-F|8-K|6-K)(?:\/A)?$/;
 const BUSINESS_VERSION = "research-business.v4";
 
 export const RESEARCH_TASKS = {
+  "research-valuation": valuationTask,
   "research-business": {
     version: BUSINESS_VERSION,
     async run(env, ticker): Promise<TaskOutcome> {

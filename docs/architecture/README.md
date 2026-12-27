@@ -30,10 +30,11 @@
 | 技能 | 自动检查时机 | 工作区资料 | 可调用的 `codemode:sec` 方法 |
 | --- | --- | --- | --- |
 | [公司业务 business](../../src/agents/research/skills/business/index.ts) | 财务数据发布、年报材料就绪或 `tree` 设置变化。需要已有可用财务报表 | 公司信息、财务 CSV、申报索引、近一年内最多两篇电话会与补充资料 | `readFiling` 按申报编号查询正文和附件，按关键词定位片段 |
+| [公司估值 valuation](../company-valuation.md) | 管理员手动发布首版。自动复核需开启公司设置，可由业务与财报更新、重大披露或复核到期触发 | 四季财务、资本结构、冻结业务假设、财报分析、申报索引。不挂载行情及上版估值 | `readFiling` 核对生成假设所用的数量原文 |
 | [市场预期 expectations](../../src/agents/research/skills/expectations/index.ts) | 管理员手动按股票发起，无自动推送 | 行情、财务和资本结构线索、申报索引、上期研究信息 | `readFiling` 按申报编号查询 |
 | [财报 earnings](../../src/agents/research/skills/earnings/index.ts) | 符合表单条件的材料就绪、电话会入库或 `filings` 设置变化。自动任务重新选取最近符合条件的申报 | 申报信息、最多 12 期财务 CSV 和补充资料。材料就绪时加入原文和表格，电话会有记录时加入 | `readOriginal` 核对原始出处，`readTranscript` 分段读电话会，`readPriorFiling` 查往期材料 |
 
-市场预期主题键为 `expectations:{ticker}`。业务主题键为 `business:{ticker}`。财报主题键为 `earnings:{ticker}:{accessionNumber}`，没有指定编号时使用 `latest`。存在申报索引不代表已经取得正文。财报的自动分页最多取原文开头 320,000 个 UTF-16 代码单元，完整材料可从挂载文件另行读取。[分页进度](../../src/ai/pi/reading.ts) 只表示已送入模型的部分。
+公司估值主题键为 `valuation:{ticker}`。市场预期主题键为 `expectations:{ticker}`。业务主题键为 `business:{ticker}`。财报主题键为 `earnings:{ticker}:{accessionNumber}`，没有指定编号时使用 `latest`。存在申报索引不代表已经取得正文。财报的自动分页最多取原文开头 320,000 个 UTF-16 代码单元，完整材料可从挂载文件另行读取。[分页进度](../../src/ai/pi/reading.ts) 只表示已送入模型的部分。
 
 公司业务和财报两种技能共用[财务 CSV 转换](../../src/agents/research/skills/workspace-inputs.ts)。利润表取 `figures` 的营收、毛利、营业利润和净利润，按季度的 `scale` 还原为原币金额。现金流取同季度同币种的 `cashFlow`，不代入年初至今累计值。资本开支取投资现金流的 `capex` 分组并反转现金流符号，让支出为正。业务表中的 `cash` 和 `debt` 分别汇总资产与负债的对应分组，现金组可能包含短期投资。没有可用金额时留空，币种记录在 `currency` 列。
 
@@ -51,13 +52,13 @@
 | `codemode:sec` | 见上表中的两套方法 | 仅转发到当前技能提供的方法。缺少授权的方法会拒绝执行，缺材料则按各方法返回状态 |
 | `codemode:business` | [`collectEvidence`](../../src/agents/research/skills/business/evidence.ts) | 仅公司业务研究可用。从已读网页、申报、电话会或补充材料定位引文。关闭联网后仍可核对本地材料 |
 
-[默认配置](../../src/agents/research/store/skills.ts) 允许业务研究执行 20 分钟、800 万 Token、20 次搜索，财报研究执行 25 分钟、1,000 万 Token、12 次搜索。市场预期研究默认执行 20 分钟、800 万 Token、16 次搜索。三者默认都允许补查 2 轮。实际任务采用 D1 中的技能版本和模型选择，可由后台调整。这些数值不代表线上实时设置或费用上限。
+[默认配置](../../src/agents/research/store/skills.ts) 允许业务研究执行 20 分钟、800 万 Token、20 次搜索，财报研究执行 25 分钟、1,000 万 Token、12 次搜索。市场预期研究默认执行 20 分钟、800 万 Token、16 次搜索。公司估值默认 20 分钟、200 万 Token、关闭联网。四者默认都允许补查 2 轮。实际任务采用 D1 中的技能版本和模型选择，可由后台调整。这些数值不代表线上实时设置或费用上限。
 
 [用量控制](../../src/ai/pi/request-budget.ts) 在模型 HTTP 请求发出前预留额度。执行预算包含缓存读取、缓存写入、普通输入和输出，未取得用量时保留预留额。运行列表里的 `tokensUsed` 不计缓存读取，不能直接用它判断还剩多少预算。
 
 ### 报告何时可见
 
-[执行器](../../src/agents/research/agent.ts) 首先取 `/workspace/out/report.md`。文件为空或读取失败时尝试最后一条模型回复。两种来源都经过[同一校验](../../src/agents/research/reports/validate.ts)，包括最少 300 个字符、一级标题、代码围栏和危险标签或链接检查。这一步检查文档结构，不核实财务事实。
+公司估值只读取 `/workspace/out/valuation.json`，正文由程序生成。其他技能的[执行器](../../src/agents/research/agent.ts)首先取 `/workspace/out/report.md`。文件为空或读取失败时尝试最后一条模型回复。两种来源都经过[同一校验](../../src/agents/research/reports/validate.ts)，包括最少 300 个字符、一级标题、代码围栏和危险标签或链接检查。这一步检查文档结构，不核实财务事实。
 
 公司业务报告还要通过[行内引文核对](../../src/agents/research/skills/business/citations.ts)和[独立反方审查](../../src/agents/research/skills/business/review.ts)。`collectEvidence` 只能证明找到了原句。ResearchAgent 会另发审查请求，核对上下文是否支持文中的判断。自定义指令也要经过这两项检查。只有[内置业务模板](../business-research.md)要求六个章节，并从最终稿提取 `valuation-drivers.json`。
 
@@ -77,7 +78,7 @@
 
 | [工具](../../src/agents/user/chat/tools.ts) | 它能做什么 | 读取或修改什么 |
 | --- | --- | --- |
-| `read_company_research` | 查公司有哪些已发布研究和最新动态 | D1 中的财报、公司业务、市场预期报告摘要与目录，以及 SEC 事件 |
+| `read_company_research` | 查公司有哪些已发布研究和最新动态 | D1 中的财报、公司业务、公司估值、市场预期报告摘要与目录，以及 SEC 事件 |
 | `read_research_report` | 按编号读短报告、长报告目录或某个章节。读取业务报告的「估值假设与验证信号」章节时可按页获取结构化假设 | 通过[报告服务](../../src/interface/services/research.ts) 读 D1 和 R2，不能改稿或发起新研究 |
 | `attach_report_card` | 在对话中附带跳转入口 | 报告、申报、公司动态、宏观或持仓的卡片 |
 | `read_macro_monitor` | 读收益率曲线、风险信号、估值参数及历史序列 | [宏观数据快照](../../src/foundation/macro/reader.ts)，可附提醒卡片 |

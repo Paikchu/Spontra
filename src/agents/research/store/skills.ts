@@ -6,7 +6,7 @@ import {
   type ResearchSkillId,
   type ResearchSkillPatch,
 } from "../contract.ts";
-import { BUSINESS_SKILL_MD, EARNINGS_SKILL_MD, EXPECTATIONS_SKILL_MD } from "../prompts-source.ts";
+import { BUSINESS_SKILL_MD, EARNINGS_SKILL_MD, EXPECTATIONS_SKILL_MD, VALUATION_SKILL_MD } from "../prompts-source.ts";
 
 export const DEFAULT_BUSINESS_OBJECTIVE =
   "给初次了解 {{companyName}}（{{ticker}}）的投资者讲清各主要产品如何解决客户问题、如何运作和赚钱、谁供货与谁付费。用产品资料、客户和对手证据交叉检验护城河与替代风险，结合年报和电话会判断重点投入是否值得、外部变化的利弊，以及哪些可跟踪的业务信号会改变估值假设。";
@@ -33,6 +33,18 @@ export type SkillDefaults = {
 };
 
 export const SKILL_DEFAULTS: Record<ResearchSkillId, SkillDefaults> = {
+  valuation: {
+    skillId: "valuation",
+    displayName: "公司估值",
+    reasoningEffort: "high",
+    webSearchEnabled: false,
+    maxWallMs: 20 * 60_000,
+    maxTokens: 2_000_000,
+    maxSearches: 8,
+    maxFollowupRounds: 2,
+    defaultObjective: "基于 {{companyName}}（{{ticker}}）已披露财务和经审查的业务假设，建立独立五年预测，对比保守、基准、乐观情景，列出估值依据、反证与复核条件。",
+    instructionsMd: VALUATION_SKILL_MD,
+  },
   expectations: {
     skillId: "expectations",
     displayName: "市场预期",
@@ -180,7 +192,7 @@ export async function getResearchSkillVersion(
     return { ...rowToConfig(row), ...defaultModelAndProvider(env), isDefault: true };
   }
   if (row) return rowToConfig(row);
-  if (skillId === "business" && version === BUSINESS_DEFAULT_VERSION) {
+  if ((skillId === "business" && version === BUSINESS_DEFAULT_VERSION) || (skillId === "valuation" && version === 1)) {
     return buildDefaultSkillConfig(env, skillId);
   }
   return getActiveResearchSkill(db, env, skillId);
@@ -209,7 +221,7 @@ export async function saveResearchSkill(
     .first<{ max_ver: number }>();
   // Reserve the in-memory business default so an admin save cannot shadow a run
   // that was just launched with that version but has not yet loaded its skill.
-  const nextVersion = Math.max(Number(maxRow?.max_ver ?? 0), skillId === "business" ? BUSINESS_DEFAULT_VERSION : 0) + 1;
+  const nextVersion = Math.max(Number(maxRow?.max_ver ?? 0), skillId === "business" ? BUSINESS_DEFAULT_VERSION : skillId === "valuation" ? 1 : 0) + 1;
   const defaults = buildDefaultSkillConfig(env, skillId);
 
   const next: ResearchSkillConfig = patch.resetToDefault

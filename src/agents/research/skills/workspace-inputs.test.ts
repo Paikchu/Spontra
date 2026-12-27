@@ -92,7 +92,10 @@ test("all research skills mount published income figures and matching capital da
   const snapshot = await captureSnapshot(env, flow.ticker, new Date("2026-11-12"), async () => new Response(null, { status: 503 }));
   for (const skill of Object.values(RESEARCH_SKILLS)) {
     const workspace = await skill.prepareWorkspace(env, {
-      journal: { get: key => key === "snapshot" ? JSON.stringify(snapshot) : null, putOnce: () => assert.fail("unexpected write") },
+      journal: { get: key => key === "snapshot" ? JSON.stringify(snapshot) : key === "valuation" ? JSON.stringify({
+        basis:{ticker:flow.ticker,asOf:snapshot.asOf,business:{drivers:{ticker:flow.ticker,drivers:[]}}},
+        documents:[{id:"financials",title:"测试财务数据",text:snapshot.financials}],filings:[],previous:null,
+      }) : null, putOnce: () => assert.fail("unexpected write") },
       runId: "test", ticker: flow.ticker, objective: "check inputs", referenceInputs: [],
     });
     const filename = skill.id === "earnings" ? "financials-history.csv" : "financials.csv";
@@ -103,7 +106,7 @@ test("all research skills mount published income figures and matching capital da
       assert.equal(workspace.documents?.find(doc => doc.id === "financials")?.text, csv);
     }
     const [row, previous] = parseCsv(csv);
-    if (skill.id === "expectations") {
+    if (skill.id === "expectations" || skill.id === "valuation") {
       assert.deepEqual([row.periodEnd, row.revenue, row.grossProfit, row.operatingIncome, row.netIncome, row.currency],
         [periodEnd, "120000", "60000", "40000", "30000", currency]);
       assert.equal(row.operatingCashFlow, "32000");

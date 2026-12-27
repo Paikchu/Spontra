@@ -1,5 +1,6 @@
 import {
   listPublishedResearch,
+  presentValuation,
   readPublishedResearch,
   readPublishedResearchSection,
   type ResearchPublicationDetail,
@@ -26,7 +27,8 @@ export async function getResearchPublication(
   idOrSubjectKey: string,
   versionNumber?: number,
 ): Promise<ResearchPublicationDetail | null> {
-  return readPublishedResearch(env, idOrSubjectKey, versionNumber);
+  const detail = await readPublishedResearch(env,idOrSubjectKey,versionNumber);
+  return detail?.valuation && env.DB ? presentValuation(env.DB,detail) : detail;
 }
 
 export async function getResearchPublicationSection(

@@ -8,10 +8,11 @@ extension SpontraStore {
 
     func refreshCompanyAsync(ticker: String) async {
         guard !ticker.isEmpty, refreshingCompanyTickers.insert(ticker).inserted else { return }
-        let refreshMarketDaily = companySubView == .valuation
+        if companySubView == .valuation, isCoveredCompany(ticker), selectedTicker == ticker {
+            valuationRefreshID = UUID()
+        }
         defer { refreshingCompanyTickers.remove(ticker) }
         await loadCompanyBundle(ticker: ticker, force: true)
-        if refreshMarketDaily { await loadMarketDaily(ticker: ticker, force: true) }
     }
 
     func loadCompanyBundle(ticker: String, force: Bool) async {

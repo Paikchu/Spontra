@@ -569,7 +569,7 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
     assert.match(legacyDigest, /当前活跃宏观监测信号/);
   });
 
-  it("returns paused valuation status in read_company_research, auto-emits MacroSignalCard on read_macro_monitor(all), and evaluates macro guardrails in get_portfolio_snapshot", async () => {
+  it("returns unavailable when no verified company valuation exists in read_company_research, auto-emits MacroSignalCard on read_macro_monitor(all), and evaluates macro guardrails in get_portfolio_snapshot", async () => {
     const { evalRes, pack } = await buildInvertedMacroFixture();
     const legacyPack = {
       ...pack,
@@ -646,7 +646,7 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
     const companyJson = JSON.parse(await readCompany.execute({ ticker: "ALPHA" }));
     assert.equal(companyJson.ticker, "ALPHA");
     assert.equal(companyJson.valuation, null);
-    assert.equal(companyJson.valuationStatus, "paused");
+    assert.equal(companyJson.valuationStatus, "unavailable");
 
     const readMacro = tools.find((t) => t.name === "read_macro_monitor")!;
     const macroJson = JSON.parse(await readMacro.execute({ focus: "all" }));
