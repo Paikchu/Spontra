@@ -35,7 +35,6 @@ struct ValuationSpectrum: View {
     let model: ValuationViewDTO
     @Binding var selected: Int
     @Environment(\.dynamicTypeSize) private var type
-    @ScaledMetric(relativeTo: .largeTitle) private var size = 38
 
     private var quote: ValuationViewDTO.Quote? { model.comparable != nil ? model.quote : nil }
     private var choice: ValuationViewDTO.Scenario { model.ranges[selected] }
@@ -47,10 +46,10 @@ struct ValuationSpectrum: View {
             layout {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(ValuationDisplay.number(quote?.price ?? model.prices.base))
-                        .font(.system(size: size, weight: .semibold).monospacedDigit())
-                        .tracking(-1.2).minimumScaleFactor(0.65).lineLimit(1)
+                        .heroMetricStyle()
+                        .minimumScaleFactor(0.65).lineLimit(1)
                         .accessibilityLabel((quote == nil ? "基准估值 " : "股价 ") + ValuationDisplay.number(quote?.price ?? model.prices.base))
-                    Text(model.currency).font(.footnote.weight(.medium)).foregroundStyle(Palette.textSecondary)
+                    Text(model.currency).font(DesignTokens.Typography.bodyCompactEmphasis).foregroundStyle(Palette.textSecondary)
                 }
                 if !type.isAccessibilitySize { Spacer(minLength: 6) }
                 if let quote, choice.relative != nil {
@@ -58,20 +57,20 @@ struct ValuationSpectrum: View {
                     VStack(alignment: type.isAccessibilitySize ? .leading : .trailing, spacing: 3) {
                         Text(ValuationDisplay.signed(move))
                             .foregroundStyle(ValuationDisplay.tint(move))
-                            .font(.title2.weight(.semibold).monospacedDigit())
+                            .font(DesignTokens.Typography.metricValueLarge)
                         Text("\(choice.label)估值与股价之差")
-                            .font(.caption).foregroundStyle(Palette.textSecondary)
+                            .font(DesignTokens.Typography.meta).foregroundStyle(Palette.textSecondary)
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityHint(quote.day + " 的股价")
                 } else {
-                    Text("基准估值").font(.subheadline).foregroundStyle(Palette.textSecondary)
+                    Text("基准估值").font(DesignTokens.Typography.bodyCompact).foregroundStyle(Palette.textSecondary)
                 }
             }
             if !type.isAccessibilitySize {
                 range
             } else if let quote {
-                Text(ValuationDisplay.quoteLabel(quote.day)).font(.footnote).foregroundStyle(Palette.textSecondary)
+                Text(ValuationDisplay.quoteLabel(quote.day)).font(DesignTokens.Typography.bodyCompact).foregroundStyle(Palette.textSecondary)
             }
             let options = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) :
                 AnyLayout(HStackLayout(spacing: 0))
@@ -82,7 +81,7 @@ struct ValuationSpectrum: View {
             }
             if !choice.assumption.isEmpty {
                 Text(choice.assumption)
-                    .font(.footnote.monospacedDigit())
+                    .font(DesignTokens.Typography.bodyCompactNumeric)
                     .foregroundStyle(Palette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -99,14 +98,14 @@ struct ValuationSpectrum: View {
         } label: {
             VStack(spacing: 5) {
                 Text(item.label)
-                    .font(.caption.weight(active ? .bold : .regular))
+                    .font(active ? DesignTokens.Typography.metaEmphasis : DesignTokens.Typography.meta)
                     .foregroundStyle(active ? accent : Palette.textSecondary)
                 Text(ValuationDisplay.number(item.price))
-                    .font(.title3.weight(active ? .bold : .medium).monospacedDigit())
+                    .font(active ? DesignTokens.Typography.metricValue.weight(.bold) : DesignTokens.Typography.metricValue)
                     .lineLimit(1).minimumScaleFactor(0.65)
                     .foregroundStyle(active ? accent : Palette.textPrimary)
                 if quote != nil, let move = item.relative {
-                    Text(ValuationDisplay.percent(move, signed: true)).font(.caption.monospacedDigit()).foregroundStyle(ValuationDisplay.tint(move))
+                    Text(ValuationDisplay.percent(move, signed: true)).font(DesignTokens.Typography.metaNumeric).foregroundStyle(ValuationDisplay.tint(move))
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 44)
@@ -154,7 +153,7 @@ struct ValuationSpectrum: View {
                 if let quote {
                     Rectangle().fill(Palette.textPrimary).frame(width: 2, height: 22).position(x: middle, y: 29)
                     Text(ValuationDisplay.quoteLabel(quote.day))
-                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .font(DesignTokens.Typography.badgeNumeric)
                         .position(x: max(50, min(middle, proxy.size.width - 50)), y: 7)
                 }
             }
@@ -178,7 +177,7 @@ struct PriceHurdle: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 13) {
-            Text(comparison.metric ?? "支撑股价的经营条件").font(.headline)
+            Text(comparison.metric ?? "支撑股价的经营条件").font(DesignTokens.Typography.sectionTitle)
             if let required = comparison.required, let reference = comparison.reference {
                 let domain = min(required, reference, 0)...max(required, reference, 0)
                 ValuationBar(title: comparison.unit == "percent" ? "股价隐含（每年相同）" : "股价隐含",
@@ -187,9 +186,9 @@ struct PriceHurdle: View {
                 ValuationBar(title: comparison.referenceLabel ?? "基准模型", value: reference, formatted: format(reference),
                              domain: domain, color: ValuationDisplay.tint(reference))
             } else if let required = comparison.required {
-                Text(format(required)).font(.title3.weight(.semibold))
+                Text(format(required)).font(DesignTokens.Typography.metricValue)
             } else {
-                Text("现有假设无法反推出唯一门槛。").font(.subheadline).foregroundStyle(Palette.textSecondary)
+                Text("现有假设无法反推出唯一门槛。").font(DesignTokens.Typography.bodyCompact).foregroundStyle(Palette.textSecondary)
             }
             if !comparison.sensitivity.isEmpty {
                 DisclosureGroup("其他假设下的门槛") {
@@ -197,7 +196,7 @@ struct PriceHurdle: View {
                         LabeledContent(row.condition, value: format(row.required)).padding(.vertical, 5)
                     }
                 }
-                .font(.subheadline)
+                .font(DesignTokens.Typography.bodyCompactNumeric)
             }
         }
     }
@@ -213,9 +212,9 @@ private struct ValuationBar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
-                Text(title).font(.subheadline).foregroundStyle(Palette.textSecondary)
+                Text(title).font(DesignTokens.Typography.bodyCompact).foregroundStyle(Palette.textSecondary)
                 Spacer(minLength: 4)
-                Text(formatted).font(.subheadline.weight(.semibold).monospacedDigit())
+                Text(formatted).font(DesignTokens.Typography.rowValue)
             }
             GeometryReader { geo in
                 let length = domain.upperBound - domain.lowerBound
@@ -245,14 +244,14 @@ struct ValuationRevision: View {
         VStack(alignment: .leading, spacing: 10) {
             if let change = delta.change {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(change < 0 ? "基准估值下调" : "基准估值上调").font(.headline)
+                    Text(change < 0 ? "基准估值下调" : "基准估值上调").font(DesignTokens.Typography.sectionTitle)
                     Text(ValuationDisplay.percent(change / delta.previousPrice, signed: true))
-                        .font(.headline.monospacedDigit()).foregroundStyle(ValuationDisplay.tint(change))
+                        .font(DesignTokens.Typography.heroDelta).foregroundStyle(ValuationDisplay.tint(change))
                     Spacer()
                     if let updated {
                         Button { onHistory() } label: {
                             Text("较 \(updated)")
-                                .font(.footnote)
+                                .font(DesignTokens.Typography.meta)
                                 .foregroundStyle(Palette.textSecondary)
                                 .frame(minHeight: 44, alignment: .trailing)
                                 .contentShape(Rectangle())
@@ -264,12 +263,14 @@ struct ValuationRevision: View {
                 let ranked = delta.steps.sorted { abs($0.impact) > abs($1.impact) }
                 ForEach(Array((expanded ? ranked : Array(ranked.prefix(1))).enumerated()), id: \.offset) { _, step in
                     HStack {
-                        Text(step.parameter ?? step.label).foregroundStyle(Palette.textSecondary)
+                        Text(step.parameter ?? step.label)
+                            .font(DesignTokens.Typography.bodyCompact)
+                            .foregroundStyle(Palette.textSecondary)
                         Spacer()
-                        Text(ValuationDisplay.signed(step.impact)).monospacedDigit()
+                        Text(ValuationDisplay.signed(step.impact))
+                            .font(DesignTokens.Typography.rowValue)
                             .foregroundStyle(ValuationDisplay.tint(step.impact))
                     }
-                    .font(.subheadline)
                 }
                 if ranked.count > 1 {
                     Button {
@@ -277,7 +278,7 @@ struct ValuationRevision: View {
                         expanded.toggle()
                     } label: {
                         Text(expanded ? "收起" : "其他 \(ranked.count - 1) 项变化")
-                            .font(.footnote.weight(.medium))
+                            .font(DesignTokens.Typography.bodyCompactEmphasis)
                             .frame(minHeight: 44, alignment: .leading)
                             .contentShape(Rectangle())
                     }
@@ -335,7 +336,8 @@ struct ValuationChart: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text((showScope && module.points.first?.source == nil ? "基准 · " : "") + module.title).font(.headline)
+                Text((showScope && module.points.first?.source == nil ? "基准 · " : "") + module.title)
+                    .font(DesignTokens.Typography.sectionTitle)
                 Spacer()
                 Button { expanded.toggle() } label: {
                     Image(systemName: expanded ? "info.circle.fill" : "info.circle")
@@ -351,7 +353,7 @@ struct ValuationChart: View {
                     Text(module.reason)
                     Text(module.detail)
                 }
-                .font(.footnote)
+                .font(DesignTokens.Typography.bodyCompact)
                 .foregroundStyle(Palette.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             }
@@ -367,17 +369,20 @@ struct ValuationChart: View {
                 reading
                 if module.id == "funding" {
                     Text("负值为资金缺口，未计还本付息与新增融资")
-                        .font(.caption).foregroundStyle(Palette.textSecondary)
+                        .font(DesignTokens.Typography.meta).foregroundStyle(Palette.textSecondary)
                 }
                 if !type.isAccessibilitySize {
                     trend
                 }
                 if let parity = module.parity, quote != nil {
                     HStack {
-                        Text(parity.label).foregroundStyle(Palette.textSecondary)
+                        Text(parity.label)
+                            .font(DesignTokens.Typography.bodyCompact)
+                            .foregroundStyle(Palette.textSecondary)
                         Spacer()
-                        Text(ValuationDisplay.percent(parity.value)).fontWeight(.semibold).monospacedDigit()
-                    }.font(.subheadline)
+                        Text(ValuationDisplay.percent(parity.value))
+                            .font(DesignTokens.Typography.rowValue)
+                    }
                 }
                 if expanded || type.isAccessibilitySize {
                     ForEach(Array(module.points.enumerated()), id: \.offset) { i, item in
@@ -395,7 +400,7 @@ struct ValuationChart: View {
                                 Link("原文", destination: url)
                             }
                         }
-                        .font(.footnote.monospacedDigit())
+                        .font(DesignTokens.Typography.bodyCompactNumeric)
                     }
                 }
             }
@@ -419,14 +424,14 @@ struct ValuationChart: View {
         return layout {
             Text(point.label).foregroundStyle(Palette.textSecondary)
             Text(format(point.value) + suffix)
-                .font(.title3.weight(.semibold))
+                .font(DesignTokens.Typography.metricValue)
                 .foregroundStyle(readoutColor)
             if !type.isAccessibilitySize { Spacer(minLength: 4) }
             if let reference {
                 Text("\(reference.label) \(format(reference.value))").foregroundStyle(Palette.textSecondary)
             }
         }
-        .font(.footnote)
+        .font(DesignTokens.Typography.bodyCompactNumeric)
         .monospacedDigit()
         .accessibilityElement(children: .combine)
         .accessibilityAdjustableAction { action in
@@ -477,7 +482,7 @@ struct ValuationChart: View {
                     let title = module.points[i].source == nil ? raw : String(FinanceFormat.dotDate(raw).dropFirst(2).prefix(5))
                     AxisValueLabel(centered: false) {
                         Text(title)
-                            .font(.caption2.monospacedDigit())
+                            .font(DesignTokens.Typography.microNumeric)
                             .foregroundStyle(i == index ? readoutColor : Palette.textSecondary)
                     }
                 }
@@ -487,7 +492,7 @@ struct ValuationChart: View {
             AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { tick in
                 AxisGridLine().foregroundStyle(Palette.hairline)
                 if let n = tick.as(Double.self) {
-                    AxisValueLabel { Text(format(n)).font(.caption2.monospacedDigit()) }
+                    AxisValueLabel { Text(format(n)).font(DesignTokens.Typography.microNumeric) }
                 }
             }
         }

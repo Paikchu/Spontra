@@ -138,7 +138,7 @@ struct ValuationStageView: View {
                     }
                 } label: {
                     Text(tab.label)
-                        .font(.subheadline.weight(tab == section ? .bold : .medium))
+                        .font(tab == section ? DesignTokens.Typography.rowTitleStrong : DesignTokens.Typography.rowTitle)
                         .foregroundStyle(tab == section ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
                         .frame(minHeight: 44)
                         .overlay(alignment: .bottom) {
@@ -180,13 +180,13 @@ struct ValuationStageView: View {
                         Spacer()
                         Button("返回最新") { Task { await load() } }
                     }
-                    .font(.subheadline.weight(.medium))
+                    .font(DesignTokens.Typography.bodyCompactEmphasis)
                     .foregroundStyle(DesignTokens.Colors.financialShift)
                 }
                 if view.comparable == nil {
                     Label(view.explanation, systemImage: "exclamationmark.circle")
                         .foregroundStyle(DesignTokens.Colors.financialShift)
-                        .font(.subheadline)
+                        .font(DesignTokens.Typography.bodyCompact)
                 }
                 ValuationSpectrum(model: view, selected: $selectedCase)
                 if let comparison = view.ranges[selectedCase].comparison {
@@ -222,10 +222,10 @@ struct ValuationStageView: View {
     private func verification(_ view: ValuationViewDTO) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
-                Text("下一次看什么").font(.headline)
+                Text("下一次看什么").font(DesignTokens.Typography.sectionTitle)
                 Spacer()
                 Text("\(FinanceFormat.dotDate(view.reviewOn)) 复核")
-                    .font(.caption).foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .font(DesignTokens.Typography.metaNumeric).foregroundStyle(DesignTokens.Colors.textSecondary)
             }
             ForEach(Array(view.drivers.enumerated()), id: \.offset) { index, driver in
                 DriverSignal(driver: driver, expanded: index == 0)
@@ -243,17 +243,17 @@ struct ValuationStageView: View {
                     Text("财务数据截至 \(view.periodEnd)")
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
-                .font(.subheadline)
+                .font(DesignTokens.Typography.bodyCompact)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 10)
             } label: {
-                Text(view.method + " · 假设与风险").font(.subheadline.weight(.medium)).frame(minHeight: 44)
+                Text(view.method + " · 假设与风险").font(DesignTokens.Typography.rowTitle).frame(minHeight: 44)
             }
             reportButton("估值报告与五年预测", report.publicationId)
             reportButton("业务研究", view.businessId)
             if let id = view.earningsId { reportButton("财报分析", id) }
             Text(report.aiDisclaimer)
-                .font(.footnote)
+                .font(DesignTokens.Typography.meta)
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .padding(.top, 6)
         }
@@ -266,10 +266,10 @@ struct ValuationStageView: View {
             HStack {
                 Text(title)
                 Spacer()
-                Image(systemName: "chevron.right").font(.footnote)
+                Image(systemName: "chevron.right").font(DesignTokens.Typography.meta)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
             }
-            .font(.subheadline.weight(.medium))
+            .font(DesignTokens.Typography.rowTitle)
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
@@ -289,17 +289,17 @@ private struct DriverSignal: View {
                     .accessibilityLabel("支持上调，\(driver.upside)")
                 Label(driver.downside, systemImage: "arrow.down.right").foregroundStyle(DesignTokens.Colors.financialDown)
                     .accessibilityLabel("需要下调，\(driver.downside)")
-                Text(driver.reviewAt).font(.caption).foregroundStyle(DesignTokens.Colors.textSecondary)
+                Text(driver.reviewAt).font(DesignTokens.Typography.meta).foregroundStyle(DesignTokens.Colors.textSecondary)
             }
-            .font(.subheadline)
+            .font(DesignTokens.Typography.bodyCompact)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 6)
         } label: {
             VStack(alignment: .leading, spacing: 4) {
-                Text(driver.hypothesis).font(.subheadline.weight(.semibold))
+                Text(driver.hypothesis).font(DesignTokens.Typography.rowTitleStrong)
                 if driver.hypothesis != driver.indicator || driver.watch {
                     Text((driver.watch ? "仅观察 · " : "") + driver.indicator)
-                        .font(.caption).foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .font(DesignTokens.Typography.meta).foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
             }
             .frame(minHeight: 44)
@@ -326,14 +326,14 @@ struct ValuationHistory: View {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(Self.timestamp(item.publishedAt, precise: sameMinute))
                                     if item.isCurrent {
-                                        Text("最新").font(.caption).foregroundStyle(DesignTokens.Colors.financialUp)
+                                        Text("最新").font(DesignTokens.Typography.meta).foregroundStyle(DesignTokens.Colors.financialUp)
                                     } else if item.publicationId == report.valuationView?.attribution?.previousId {
-                                        Text("上次更新").font(.caption).foregroundStyle(DesignTokens.Colors.textSecondary)
+                                        Text("上次更新").font(DesignTokens.Typography.meta).foregroundStyle(DesignTokens.Colors.textSecondary)
                                     }
                                 }
                                 Spacer(minLength: 4)
                                 if let price = report.valuationPrice(for: item.publicationId), let view = report.valuationView {
-                                    Text(ValuationDisplay.number(price) + " " + view.currency).fontWeight(.semibold)
+                                    Text(ValuationDisplay.number(price) + " " + view.currency).font(DesignTokens.Typography.rowValue)
                                 }
                                 if item.publicationId == report.publicationId { Image(systemName: "checkmark") }
                             }
@@ -351,7 +351,7 @@ struct ValuationHistory: View {
                 }
             }
             .listStyle(.plain)
-            .font(.subheadline.monospacedDigit())
+            .font(DesignTokens.Typography.rowTitle.monospacedDigit())
             .navigationTitle("估值记录")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

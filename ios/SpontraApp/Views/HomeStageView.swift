@@ -140,10 +140,10 @@ struct HomeStageView<Header: View>: View {
 
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Spontra 专属金融 Agent")
-                                .font(.subheadline.weight(.bold))
+                                .font(DesignTokens.Typography.cardTitle)
                                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                             Text("使用受邀账号登录以启用持久线程、离线简报与只读持仓风控")
-                                .font(.caption)
+                                .font(DesignTokens.Typography.bodyCompact)
                                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                         }
                     }
@@ -153,7 +153,7 @@ struct HomeStageView<Header: View>: View {
                         store.companyLookupSheet = .profile
                     } label: {
                         Text("登录受邀账号")
-                            .font(.subheadline.weight(.semibold))
+                            .font(DesignTokens.Typography.ctaLabel)
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
                             .frame(minHeight: 44)
@@ -401,10 +401,10 @@ struct HomeStageView<Header: View>: View {
     private func agentErrorBanner(_ error: String) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .font(.caption)
+                .font(DesignTokens.Typography.meta)
                 .foregroundStyle(DesignTokens.Colors.financialDown)
             Text(error)
-                .font(.caption)
+                .font(DesignTokens.Typography.meta)
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
@@ -412,7 +412,7 @@ struct HomeStageView<Header: View>: View {
                 DesignTokens.selectionTick()
                 Task { await store.loadAgentState(incremental: false) }
             }
-            .font(.caption.weight(.semibold))
+            .font(DesignTokens.Typography.metaEmphasis)
             .foregroundStyle(DesignTokens.Colors.techBlue)
             .frame(minWidth: 44, minHeight: 36)
             .contentShape(Rectangle())
@@ -450,7 +450,7 @@ struct HomeStageView<Header: View>: View {
                     .controlSize(.mini)
                     .tint(DesignTokens.Colors.techCyan)
                 Text(text)
-                    .font(.caption.weight(.medium))
+                    .font(DesignTokens.Typography.pillLabel)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .contentTransition(.opacity)
                     .animation(.easeInOut(duration: 0.2), value: text)
@@ -489,7 +489,7 @@ struct HomeStageView<Header: View>: View {
 
     private func timestampDivider(_ label: String) -> some View {
         Text(label)
-            .font(.caption2.monospacedDigit())
+            .font(DesignTokens.Typography.microNumeric)
             .foregroundStyle(DesignTokens.Colors.textTertiary)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 6)
@@ -542,12 +542,12 @@ private struct UnreadMessageButton: View {
                 .frame(width: 17, height: 17)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(risk?.title ?? "跳到最新未读消息")
-                        .font(.footnote.weight(.semibold))
+                        .font(DesignTokens.Typography.bodyCompactEmphasis)
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
                         .lineLimit(1)
                     if let risk {
                         Text(risk.summary)
-                            .font(.caption)
+                            .font(DesignTokens.Typography.meta)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
@@ -627,7 +627,7 @@ private struct OutgoingMessageRow: View {
             ChatUserMessageRow(item: message.item)
             HStack(spacing: 6) {
                 Text(message.failure ?? "等待发送")
-                    .font(.caption)
+                    .font(DesignTokens.Typography.meta)
                     .foregroundStyle(message.failure == nil ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.financialDown)
                     .lineLimit(2)
                 if message.failure != nil && store.agentSendQueue.stoppingMessageId != message.id {
@@ -647,7 +647,7 @@ private struct OutgoingMessageRow: View {
                 }
                 .fixedSize()
             }
-            .font(.caption.weight(.semibold))
+            .font(DesignTokens.Typography.metaEmphasis)
             .buttonStyle(.plain)
             .foregroundStyle(DesignTokens.Colors.techBlue)
             .padding(.trailing, 4)
@@ -664,7 +664,7 @@ private struct ChatUserMessageRow: View, Equatable {
                 HStack(spacing: 6) {
                     ForEach(item.attachments) { att in
                         Text(att.label)
-                            .font(.caption2.weight(.semibold))
+                            .font(DesignTokens.Typography.badge)
                             .foregroundStyle(DesignTokens.Colors.techCyan)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
@@ -680,7 +680,7 @@ private struct ChatUserMessageRow: View, Equatable {
                         .overlay(alignment: .trailing) {
                             if item.status == "streaming", bubble.id == item.bubbles.last?.id {
                                 Text("发送中")
-                                    .font(.caption2)
+                                    .font(DesignTokens.Typography.micro)
                                     .foregroundStyle(DesignTokens.Colors.textTertiary)
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.6)
@@ -690,7 +690,7 @@ private struct ChatUserMessageRow: View, Equatable {
                         }
                         .layoutPriority(-1)
                     Text(bubble.text)
-                        .font(.body)
+                        .font(DesignTokens.Typography.reportBody)
                         .foregroundStyle(.white)
                         .padding(.horizontal, 15)
                         .padding(.vertical, 10)
@@ -741,7 +741,7 @@ struct AgentMarkdownParagraph: View, Equatable {
 
     var body: some View {
         Text(Self.attributed(text))
-            .font(.body)
+            .font(DesignTokens.Typography.reportBody)
             .lineSpacing(4.5)
             .foregroundStyle(isMuted ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.textPrimary)
             .fixedSize(horizontal: false, vertical: true)

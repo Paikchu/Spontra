@@ -10,7 +10,6 @@ private enum PortfolioPositionFilter: String, CaseIterable, Identifiable {
 struct PortfolioStageView: View {
     @Environment(SpontraStore.self) private var store
     @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .largeTitle) private var heroEquitySize: CGFloat = 34
     @State private var positionFilter: PortfolioPositionFilter = .all
     @State private var selectedAccountId: String = "all"
     @State private var isDiagnosisExpanded = false
@@ -52,11 +51,11 @@ struct PortfolioStageView: View {
     private var signInPromptCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label("需要登录受邀账号", systemImage: "lock.shield")
-                .font(.headline)
+                .font(DesignTokens.Typography.sectionTitle)
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
 
             Text("持仓与风控数据通过 Cloudflare Access 私有网关实时拉取，仅限已配置权限的受邀邮箱访问。")
-                .font(.subheadline)
+                .font(DesignTokens.Typography.bodyCompact)
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
 
             Button {
@@ -64,7 +63,7 @@ struct PortfolioStageView: View {
                 store.companyLookupSheet = .profile
             } label: {
                 Text("前往个人资料登录")
-                    .font(.subheadline.weight(.semibold))
+                    .font(DesignTokens.Typography.ctaLabel)
                     .foregroundStyle(.white)
                     .padding(.horizontal, 18)
                     .frame(minHeight: 44)
@@ -87,10 +86,10 @@ struct PortfolioStageView: View {
     private func errorCard(_ message: String) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Label("持仓数据加载失败", systemImage: "exclamationmark.triangle")
-                .font(.headline)
+                .font(DesignTokens.Typography.sectionTitle)
                 .foregroundStyle(DesignTokens.Colors.financialDown)
             Text(message)
-                .font(.subheadline)
+                .font(DesignTokens.Typography.bodyCompact)
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
             Button("重试") {
                 Task { await store.loadPortfolio(force: true) }
@@ -105,10 +104,10 @@ struct PortfolioStageView: View {
     private var idleEmptyCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label("尚未加载持仓数据", systemImage: "briefcase")
-                .font(.headline)
+                .font(DesignTokens.Typography.sectionTitle)
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
             Text("点击立即拉取 SnapTrade 账户余额、持仓头寸与风控诊断。")
-                .font(.subheadline)
+                .font(DesignTokens.Typography.bodyCompact)
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
             Button("立即加载") {
                 Task { await store.loadPortfolio(force: true) }
@@ -200,10 +199,10 @@ struct PortfolioStageView: View {
     private var unconfiguredCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label("尚未配置 SnapTrade Personal 凭证", systemImage: "key.horizontal")
-                .font(.headline)
+                .font(DesignTokens.Typography.sectionTitle)
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
             Text("请在后端 Worker Secrets 中配置 SNAPTRADE_CLIENT_ID 与 SNAPTRADE_CONSUMER_KEY 后下拉刷新。")
-                .font(.subheadline)
+                .font(DesignTokens.Typography.bodyCompact)
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
         }
         .padding(18)
@@ -262,7 +261,7 @@ struct PortfolioStageView: View {
                     .accessibilityHidden(true)
 
                 Text(badgeText)
-                    .font(.caption.weight(.semibold))
+                    .font(DesignTokens.Typography.badge)
                     .foregroundStyle(badgeColor)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
@@ -273,11 +272,11 @@ struct PortfolioStageView: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text(headline)
-                    .font(.title3.weight(.bold))
+                    .font(DesignTokens.Typography.reportHeading1)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
 
                 Text(detail)
-                    .font(.subheadline)
+                    .font(DesignTokens.Typography.bodyCompact)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -287,11 +286,11 @@ struct PortfolioStageView: View {
             VStack(alignment: .leading, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("最近检查：\(FinanceFormat.monthDayTime(dashboard.retrievedAt))")
-                        .font(.caption2.monospacedDigit())
+                        .font(DesignTokens.Typography.microNumeric)
                         .foregroundStyle(DesignTokens.Colors.textTertiary)
                     if let macro = dashboard.marketContext.macroRegime {
                         Text("宏观：\(macroLabel(macro)) · 流动性：\(liquidityLabel(dashboard.marketContext.liquidityRegime))")
-                            .font(.caption2)
+                            .font(DesignTokens.Typography.micro)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                     }
                 }
@@ -307,10 +306,10 @@ struct PortfolioStageView: View {
                                 .tint(.white)
                         } else {
                             Image(systemName: "arrow.clockwise")
-                                .font(.subheadline.weight(.semibold))
+                                .font(DesignTokens.Typography.ctaLabel)
                         }
                         Text(store.isLoadingPortfolio ? "正在检查…" : buttonTitle)
-                            .font(.subheadline.weight(.semibold))
+                            .font(DesignTokens.Typography.ctaLabel)
                     }
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
@@ -334,7 +333,7 @@ struct PortfolioStageView: View {
     private func connectionsStatusCard(_ connections: [PortfolioConnectionDTO]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("已接入券商连接（\(connections.count)）")
-                .font(.headline)
+                .font(DesignTokens.Typography.sectionTitle)
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
 
             VStack(spacing: 8) {
@@ -357,10 +356,10 @@ struct PortfolioStageView: View {
 
                         VStack(alignment: .leading, spacing: 2) {
                             Text(conn.brokerageName)
-                                .font(.subheadline.weight(.semibold))
+                                .font(DesignTokens.Typography.rowTitleStrong)
                                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                             Text("\(permissionLabel) · \(conn.brokerageSlug)")
-                                .font(.caption)
+                                .font(DesignTokens.Typography.meta)
                                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.82)
@@ -369,7 +368,7 @@ struct PortfolioStageView: View {
                         Spacer()
 
                         Text(statusText)
-                            .font(.caption2.weight(.semibold))
+                            .font(DesignTokens.Typography.badge)
                             .foregroundStyle(statusColor)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
@@ -403,11 +402,11 @@ struct PortfolioStageView: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Text("数据到达后将自动呈现")
-                    .font(.headline)
+                    .font(DesignTokens.Typography.sectionTitle)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                 Spacer()
                 Text("云端缓存 · 本地加速")
-                    .font(.caption2.weight(.medium))
+                    .font(DesignTokens.Typography.badge)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
@@ -419,23 +418,23 @@ struct PortfolioStageView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Image(systemName: item.icon)
-                                .font(.subheadline.weight(.semibold))
+                                .font(DesignTokens.Typography.rowTitleStrong)
                                 .symbolRenderingMode(.hierarchical)
                                 .foregroundStyle(DesignTokens.Colors.techBlue)
                                 .accessibilityHidden(true)
                             Spacer()
                             Text("待同步")
-                                .font(.caption2)
+                                .font(DesignTokens.Typography.micro)
                                 .foregroundStyle(DesignTokens.Colors.textTertiary)
                         }
 
                         Text(item.title)
-                            .font(.subheadline.weight(.semibold))
+                            .font(DesignTokens.Typography.rowTitleStrong)
                             .foregroundStyle(DesignTokens.Colors.textPrimary)
                             .fixedSize(horizontal: false, vertical: true)
 
                         Text(item.subtitle)
-                            .font(.caption)
+                            .font(DesignTokens.Typography.meta)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -448,7 +447,7 @@ struct PortfolioStageView: View {
 
             if !dashboard.fxNote.isEmpty {
                 Text(dashboard.fxNote)
-                    .font(.caption2)
+                    .font(DesignTokens.Typography.micro)
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
             }
         }
@@ -464,10 +463,10 @@ struct PortfolioStageView: View {
                 .padding(.top, 2)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
-                    .font(.footnote.weight(.semibold))
+                    .font(DesignTokens.Typography.bodyCompactEmphasis)
                     .foregroundStyle(tint)
                 Text(detail)
-                    .font(.caption)
+                    .font(DesignTokens.Typography.meta)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
             }
         }
@@ -489,12 +488,11 @@ struct PortfolioStageView: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("估算总净资产（\(dashboard.baseCurrency)）")
-                        .font(.caption.weight(.medium))
+                        .font(DesignTokens.Typography.meta)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
 
                     Text(FinanceFormat.currency(exposure?.netEquity, code: dashboard.baseCurrency))
-                        .font(.system(size: heroEquitySize, weight: .bold, design: .rounded).monospacedDigit())
-                        .tracking(-0.8)
+                        .heroMetricStyle(size: 34)
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.72)
@@ -502,11 +500,11 @@ struct PortfolioStageView: View {
                     if let dayChange = formattedDayChange(exposure: exposure, currency: dashboard.baseCurrency) {
                         HStack(spacing: 5) {
                             Image(systemName: dayChange.isPositive ? "arrow.up.right" : "arrow.down.right")
-                                .font(.caption2.weight(.bold))
+                                .font(DesignTokens.Typography.badge)
                             Text(dayChange.text)
-                                .font(.subheadline.weight(.semibold).monospacedDigit())
+                                .font(DesignTokens.Typography.rowValue)
                             Text("今日")
-                                .font(.caption2.weight(.medium))
+                                .font(DesignTokens.Typography.micro)
                                 .foregroundStyle(DesignTokens.Colors.textTertiary)
                         }
                         .foregroundStyle(dayChange.isPositive ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
@@ -541,14 +539,14 @@ struct PortfolioStageView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text("更新于 \(FinanceFormat.monthDayTime(dashboard.cache?.syncedAt ?? dashboard.retrievedAt))")
-                            .font(.caption2.monospacedDigit())
+                            .font(DesignTokens.Typography.microNumeric)
                             .foregroundStyle(DesignTokens.Colors.textTertiary)
                         if store.isRefreshingPortfolioInBackground && !store.isLoadingPortfolio {
                             HStack(spacing: 4) {
                                 ProgressView()
                                     .controlSize(.mini)
                                 Text("同步中")
-                                    .font(.caption2.weight(.medium))
+                                    .font(DesignTokens.Typography.badge)
                             }
                             .foregroundStyle(DesignTokens.Colors.techCyan)
                             .padding(.horizontal, 6)
@@ -558,13 +556,13 @@ struct PortfolioStageView: View {
                     }
                     if let syncErr = dashboard.cache?.lastSyncError, !syncErr.isEmpty {
                         Text("后台同步暂不可用，当前展示最近缓存快照")
-                            .font(.caption2)
+                            .font(DesignTokens.Typography.micro)
                             .foregroundStyle(DesignTokens.Colors.financialShift)
                             .lineLimit(1)
                     }
                     if let macro = dashboard.marketContext.macroRegime {
                         Text("宏观：\(macroLabel(macro)) · 流动性：\(liquidityLabel(dashboard.marketContext.liquidityRegime))")
-                            .font(.caption2)
+                            .font(DesignTokens.Typography.micro)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                     }
                 }
@@ -605,7 +603,7 @@ struct PortfolioStageView: View {
                         }
                         Text(store.isDiagnosingPortfolio ? "诊断中" : "AI 诊断")
                     }
-                    .font(.caption.weight(.semibold))
+                    .font(DesignTokens.Typography.ctaLabel)
                     .foregroundStyle(.white)
                     .padding(.horizontal, 14)
                     .frame(minHeight: 44)
@@ -641,11 +639,11 @@ struct PortfolioStageView: View {
     private func metricPill(title: String, value: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title)
-                .font(.caption2)
+                .font(DesignTokens.Typography.micro)
                 .foregroundStyle(DesignTokens.Colors.textTertiary)
                 .lineLimit(1)
             Text(value)
-                .font(.subheadline.weight(.semibold).monospacedDigit())
+                .font(DesignTokens.Typography.rowValue)
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.78)
@@ -664,7 +662,7 @@ struct PortfolioStageView: View {
         default: ("保证金预警", DesignTokens.Colors.financialDown)
         }
         return Text(text)
-            .font(.caption2.weight(.semibold))
+            .font(DesignTokens.Typography.badge)
             .foregroundStyle(color)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
@@ -675,18 +673,18 @@ struct PortfolioStageView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Label("AI 仓位风控诊断", systemImage: "sparkles")
-                    .font(.subheadline.weight(.bold))
+                    .font(DesignTokens.Typography.sectionTitle)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                 Spacer()
                 riskRatingBadge(diagnosis.riskRating)
             }
 
             Text(diagnosis.headline)
-                .font(.headline)
+                .font(DesignTokens.Typography.cardTitle)
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
 
             Text(diagnosis.summary)
-                .font(.subheadline)
+                .font(DesignTokens.Typography.bodyCompact)
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
 
             if !diagnosis.topRisks.isEmpty || !diagnosis.suggestedActions.isEmpty {
@@ -694,25 +692,25 @@ struct PortfolioStageView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         if !diagnosis.topRisks.isEmpty {
                             Text("核心风险项")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                                .font(DesignTokens.Typography.subSectionTitle)
+                                .foregroundStyle(DesignTokens.Colors.textPrimary)
                             ForEach(diagnosis.topRisks) { risk in
                                 let sev = riskSeverityPresentation(risk.severity)
                                 VStack(alignment: .leading, spacing: 5) {
                                     HStack(spacing: 6) {
                                         Text(sev.label)
-                                            .font(.caption2.weight(.bold))
+                                            .font(DesignTokens.Typography.badge)
                                             .foregroundStyle(sev.color)
                                             .padding(.horizontal, 6.5)
                                             .padding(.vertical, 2)
                                             .background(sev.color.opacity(0.14), in: Capsule())
                                             .fixedSize()
                                         Text(risk.title)
-                                            .font(.caption.weight(.semibold))
+                                            .font(DesignTokens.Typography.bodyCompactEmphasis)
                                             .foregroundStyle(DesignTokens.Colors.textPrimary)
                                     }
                                     Text(risk.detail)
-                                        .font(.caption)
+                                        .font(DesignTokens.Typography.bodyCompact)
                                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                                         .lineSpacing(2.5)
                                 }
@@ -724,35 +722,35 @@ struct PortfolioStageView: View {
 
                         if !diagnosis.optionAndMarginReview.isEmpty {
                             Text("期权与保证金审查")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                                .font(DesignTokens.Typography.subSectionTitle)
+                                .foregroundStyle(DesignTokens.Colors.textPrimary)
                             Text(diagnosis.optionAndMarginReview)
-                                .font(.caption)
+                                .font(DesignTokens.Typography.bodyCompact)
                                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                                 .lineSpacing(2.5)
                         }
 
                         if !diagnosis.suggestedActions.isEmpty {
                             Text("建议动作（仅研究参考）")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                                .font(DesignTokens.Typography.subSectionTitle)
+                                .foregroundStyle(DesignTokens.Colors.textPrimary)
                             ForEach(diagnosis.suggestedActions) { act in
                                 let prio = actionPriorityPresentation(act.priority)
                                 VStack(alignment: .leading, spacing: 3) {
                                     HStack(spacing: 6) {
                                         Text(prio.label)
-                                            .font(.caption2.weight(.bold))
+                                            .font(DesignTokens.Typography.badge)
                                             .foregroundStyle(prio.color)
                                             .padding(.horizontal, 6.5)
                                             .padding(.vertical, 2)
                                             .background(prio.color.opacity(0.14), in: Capsule())
                                             .fixedSize()
                                         Text(act.action)
-                                            .font(.caption.weight(.semibold))
+                                            .font(DesignTokens.Typography.bodyCompactEmphasis)
                                             .foregroundStyle(DesignTokens.Colors.textPrimary)
                                     }
                                     Text(act.rationale)
-                                        .font(.caption)
+                                        .font(DesignTokens.Typography.bodyCompact)
                                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                                         .lineSpacing(2.5)
                                 }
@@ -765,7 +763,7 @@ struct PortfolioStageView: View {
                     .padding(.top, 8)
                 } label: {
                     Text(isDiagnosisExpanded ? "收起完整风险与行动建议" : "展开风险清单、期权分析与行动建议")
-                        .font(.caption.weight(.semibold))
+                        .font(DesignTokens.Typography.bodyCompactEmphasis)
                         .foregroundStyle(DesignTokens.Colors.techBlue)
                         .frame(minHeight: 36, alignment: .leading)
                 }
@@ -774,7 +772,7 @@ struct PortfolioStageView: View {
 
             HStack {
                 Text("\(diagnosis.model) · \(FinanceFormat.monthDayTime(diagnosis.createdAt))")
-                    .font(.caption2)
+                    .font(DesignTokens.Typography.microNumeric)
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
                 Spacer()
                 if history.count > 1 {
@@ -785,7 +783,7 @@ struct PortfolioStageView: View {
                             }
                         }
                     }
-                    .font(.caption2.weight(.semibold))
+                    .font(DesignTokens.Typography.badge)
                 }
             }
         }
@@ -801,7 +799,7 @@ struct PortfolioStageView: View {
         default: ("高风险", DesignTokens.Colors.financialDown)
         }
         return Text(label)
-            .font(.caption2.weight(.semibold))
+            .font(DesignTokens.Typography.badge)
             .foregroundStyle(color)
             .padding(.horizontal, 9)
             .padding(.vertical, 4)
@@ -811,7 +809,7 @@ struct PortfolioStageView: View {
     private func accountsSection(_ dashboard: PortfolioDashboardDTO) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("券商账户（\(dashboard.accounts.count)）")
-                .font(.headline)
+                .font(DesignTokens.Typography.sectionTitle)
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
 
             ForEach(dashboard.accounts) { acct in
@@ -819,10 +817,10 @@ struct PortfolioStageView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(acct.displayName)
-                                .font(.subheadline.weight(.semibold))
+                                .font(DesignTokens.Typography.rowTitleStrong)
                                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                             Text("\(acct.brokerageName) · \(acct.maskedNumber.isEmpty ? "无尾号" : acct.maskedNumber) · \(accountTypeLabel(acct.cashOrMargin))")
-                                .font(.caption)
+                                .font(DesignTokens.Typography.meta)
                                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                         }
                         Spacer()
@@ -831,10 +829,10 @@ struct PortfolioStageView: View {
                                 acct.reportedNetValue.map { FinanceFormat.currency($0.amount, code: $0.currency) }
                                 ?? FinanceFormat.currency(acct.estimatedBaseNetValue, code: dashboard.baseCurrency)
                             )
-                            .font(.subheadline.weight(.bold).monospacedDigit())
+                            .font(DesignTokens.Typography.rowValue)
                             if let pct = acct.allocationPct {
                                 Text(String(format: "占比 %.1f%%", pct))
-                                    .font(.caption2.monospacedDigit())
+                                    .font(DesignTokens.Typography.microNumeric)
                                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                             }
                         }
@@ -843,29 +841,29 @@ struct PortfolioStageView: View {
                     HStack(spacing: 12) {
                         if !acct.cashBalances.isEmpty {
                             Text("现金：\(acct.cashBalances.map { FinanceFormat.currency($0.amount, code: $0.currency) }.joined(separator: " / "))")
-                                .font(.caption2.monospacedDigit())
+                                .font(DesignTokens.Typography.microNumeric)
                                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                         }
                         if let bp = acct.buyingPower, !bp.isEmpty {
                             Text("买力：\(bp.map { FinanceFormat.currency($0.amount, code: $0.currency) }.joined(separator: " / "))")
-                                .font(.caption2.monospacedDigit())
+                                .font(DesignTokens.Typography.microNumeric)
                                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                         }
                     }
 
                     if let loans = acct.marginLoans, !loans.isEmpty {
                         Text("融资借款：\(loans.map { FinanceFormat.currency($0.amount, code: $0.currency) }.joined(separator: " / "))")
-                            .font(.caption2.monospacedDigit())
+                            .font(DesignTokens.Typography.microNumeric)
                             .foregroundStyle(DesignTokens.Colors.financialShift)
                     }
 
                     HStack {
                         Text("\(acct.positionsCount) 笔持仓")
-                            .font(.caption2)
+                            .font(DesignTokens.Typography.micro)
                             .foregroundStyle(DesignTokens.Colors.textTertiary)
                         Spacer()
                         Text("券商时间：\(FinanceFormat.monthDayTime(acct.balancesAsOf ?? acct.positionsAsOf))")
-                            .font(.caption2)
+                            .font(DesignTokens.Typography.microNumeric)
                             .foregroundStyle(DesignTokens.Colors.textTertiary)
                     }
                 }
@@ -880,7 +878,7 @@ struct PortfolioStageView: View {
 
         return VStack(alignment: .leading, spacing: 10) {
             Text("情景压力测试")
-                .font(.headline)
+                .font(DesignTokens.Typography.sectionTitle)
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
 
             VStack(spacing: 12) {
@@ -892,15 +890,15 @@ struct PortfolioStageView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(alignment: .firstTextBaseline) {
                             Text(item.label)
-                                .font(.subheadline.weight(.medium))
+                                .font(DesignTokens.Typography.rowTitle)
                                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                             Spacer(minLength: 6)
                             HStack(spacing: 8) {
                                 Text(FinanceFormat.signedCurrency(item.estimatedPnl, code: baseCurrency))
-                                    .font(.caption.monospacedDigit())
+                                    .font(DesignTokens.Typography.metaNumeric)
                                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                                 Text(String(format: "%+.2f%%", item.estimatedDrawdownPct))
-                                    .font(.subheadline.weight(.bold).monospacedDigit())
+                                    .font(DesignTokens.Typography.rowValue)
                                     .foregroundStyle(tone)
                                     .frame(minWidth: 64, alignment: .trailing)
                             }
@@ -943,7 +941,7 @@ struct PortfolioStageView: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("统一持仓（\(filtered.count)）")
-                    .font(.headline)
+                    .font(DesignTokens.Typography.sectionTitle)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                 Spacer()
                 if dashboard.accounts.count > 1 {
@@ -954,7 +952,7 @@ struct PortfolioStageView: View {
                         }
                     } label: {
                         Text(selectedAccountId == "all" ? "全部账户" : (dashboard.accounts.first(where: { $0.accountId == selectedAccountId })?.displayName ?? "筛选账户"))
-                            .font(.caption.weight(.medium))
+                            .font(DesignTokens.Typography.pillLabel)
                             .foregroundStyle(DesignTokens.Colors.techBlue)
                     }
                 }
@@ -971,10 +969,10 @@ struct PortfolioStageView: View {
             if snapshot.positions.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Label("当前账户暂无持仓头寸", systemImage: "tray")
-                        .font(.subheadline.weight(.semibold))
+                        .font(DesignTokens.Typography.rowTitleStrong)
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
                     Text("账户现金余额已同步；建仓或下一次券商同步后，下拉刷新即可查看持仓与 AI 诊断。")
-                        .font(.caption)
+                        .font(DesignTokens.Typography.bodyCompact)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
                 .padding(16)
@@ -982,7 +980,7 @@ struct PortfolioStageView: View {
                 .cardSurface(radius: DesignTokens.Layout.subCardRadius)
             } else if filtered.isEmpty {
                 Text("当前筛选条件下暂无持仓")
-                    .font(.subheadline)
+                    .font(DesignTokens.Typography.bodyCompact)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1006,11 +1004,11 @@ struct PortfolioStageView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(pos.displaySymbol)
-                            .font(.subheadline.weight(.bold).monospacedDigit())
+                            .font(DesignTokens.Typography.ticker)
                             .foregroundStyle(DesignTokens.Colors.textPrimary)
                         if pos.cashEquivalent {
                             Text("现金等价")
-                                .font(.caption2)
+                                .font(DesignTokens.Typography.badge)
                                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
@@ -1020,11 +1018,11 @@ struct PortfolioStageView: View {
 
                     if let opt = pos.optionDetails {
                         Text("\(opt.underlyingTicker) · \(opt.optionType.uppercased()) \(opt.strikePrice.map { String(format: "%.1f", $0) } ?? "—") · \(opt.expirationDate)")
-                            .font(.caption2)
+                            .font(DesignTokens.Typography.micro)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                     } else {
                         Text("\(pos.accountName) · 数量 \(FinanceFormat.quantity(pos.quantity))")
-                            .font(.caption2)
+                            .font(DesignTokens.Typography.micro)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                     }
                 }
@@ -1033,13 +1031,13 @@ struct PortfolioStageView: View {
 
                 VStack(alignment: .trailing, spacing: 2) {
                     Text(FinanceFormat.currency(pos.marketValue, code: pos.currency))
-                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                        .font(DesignTokens.Typography.rowValue)
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
 
                     HStack(spacing: 6) {
                         if let pnl = pos.unrealizedPnl {
                             Text(FinanceFormat.signedCurrency(pnl, code: pos.currency))
-                                .font(.caption2.monospacedDigit())
+                                .font(DesignTokens.Typography.microNumeric)
                                 .foregroundStyle(pnl >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
                         }
                         PositionWeightIndicator(weightPct: SpontraStore.signedWeightPct(for: pos), isCompact: true)
@@ -1050,12 +1048,12 @@ struct PortfolioStageView: View {
             if canOpen {
                 HStack(spacing: 6) {
                     Image(systemName: covered ? "doc.text.magnifyingglass" : "chart.xyaxis.line")
-                        .font(.caption2)
+                        .font(DesignTokens.Typography.micro)
                     Text(covered ? "查看公司动态与技术面" : "查看个股概览与技术面")
-                        .font(.caption2.weight(.medium))
+                        .font(DesignTokens.Typography.badge)
                     Spacer()
                     Image(systemName: "chevron.right")
-                        .font(.caption2)
+                        .font(DesignTokens.Typography.micro)
                 }
                 .foregroundStyle(DesignTokens.Colors.techBlue)
                 .padding(.top, 2)
@@ -1082,12 +1080,12 @@ struct PortfolioStageView: View {
     private func recentOrdersSection(_ dashboard: PortfolioDashboardDTO) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("近 24 小时订单（\(dashboard.recentOrders.count)）")
-                .font(.headline)
+                .font(DesignTokens.Typography.sectionTitle)
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
 
             if dashboard.recentOrders.isEmpty {
                 Text("过去 24 小时内投资账户暂无订单记录")
-                    .font(.caption)
+                    .font(DesignTokens.Typography.bodyCompact)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1098,18 +1096,18 @@ struct PortfolioStageView: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("\(order.symbol) · \(orderActionLabel(order.action))")
-                                    .font(.footnote.weight(.semibold))
+                                    .font(DesignTokens.Typography.rowTitle)
                                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                                 Text("\(order.accountName) · \(orderTypeLabel(order.orderType)) · \(orderStatusLabel(order.status))")
-                                    .font(.caption2)
+                                    .font(DesignTokens.Typography.micro)
                                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                             }
                             Spacer()
                             VStack(alignment: .trailing, spacing: 2) {
                                 Text("\(FinanceFormat.quantity(order.filledQuantity ?? 0)) / \(order.totalQuantity.map(FinanceFormat.quantity) ?? "—")")
-                                    .font(.caption.monospacedDigit())
+                                    .font(DesignTokens.Typography.rowValue)
                                 Text(FinanceFormat.monthDayTime(order.timePlaced))
-                                    .font(.caption2.monospacedDigit())
+                                    .font(DesignTokens.Typography.microNumeric)
                                     .foregroundStyle(DesignTokens.Colors.textTertiary)
                             }
                         }
@@ -1127,12 +1125,12 @@ struct PortfolioStageView: View {
     private func transactionsSection(_ dashboard: PortfolioDashboardDTO) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("近期交易流水（\(dashboard.transactions.count)）")
-                .font(.headline)
+                .font(DesignTokens.Typography.sectionTitle)
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
 
             if dashboard.transactions.isEmpty {
                 Text("近 30 天暂无交易与资金流水")
-                    .font(.caption)
+                    .font(DesignTokens.Typography.bodyCompact)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1143,20 +1141,20 @@ struct PortfolioStageView: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("\(tx.symbol ?? orderActionLabel(tx.type)) · \(orderActionLabel(tx.type))")
-                                    .font(.footnote.weight(.semibold))
+                                    .font(DesignTokens.Typography.rowTitle)
                                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                                 Text(tx.description.isEmpty ? tx.accountName : tx.description)
-                                    .font(.caption2)
+                                    .font(DesignTokens.Typography.micro)
                                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                                     .lineLimit(1)
                             }
                             Spacer()
                             VStack(alignment: .trailing, spacing: 2) {
                                 Text(FinanceFormat.signedCurrency(tx.amount, code: tx.currency ?? dashboard.baseCurrency))
-                                    .font(.caption.weight(.semibold).monospacedDigit())
+                                    .font(DesignTokens.Typography.rowValue)
                                     .foregroundStyle((tx.amount ?? 0) >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.textPrimary)
                                 Text(FinanceFormat.monthDayTime(tx.date))
-                                    .font(.caption2.monospacedDigit())
+                                    .font(DesignTokens.Typography.microNumeric)
                                     .foregroundStyle(DesignTokens.Colors.textTertiary)
                             }
                         }

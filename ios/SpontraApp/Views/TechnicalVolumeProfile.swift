@@ -12,26 +12,28 @@ struct TechnicalVolumeProfile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             AdaptiveRow(spacing: 6) {
-                Text("成交密集区").font(.headline)
+                Text("成交密集区").font(DesignTokens.Typography.sectionTitle)
                 Spacer()
                 Text("\(analysis.windowLabel) · 按收盘价估算")
-                    .font(.caption).foregroundStyle(C.textSecondary)
+                    .font(DesignTokens.Typography.meta).foregroundStyle(C.textSecondary)
             }
             if let largest = analysis.rankedBands.first {
                 let current = analysis.bands.first { $0.id == selectedID } ?? largest
                 distribution(peak: largest, current: current)
                 VStack(alignment: .leading, spacing: 5) {
                     Text("\(range(current))  ·  成交占比 \(percent(current))")
-                        .font(.subheadline.weight(.medium))
+                        .font(DesignTokens.Typography.rowTitleStrong)
                     Text("中枢 \(price(current.midpoint))  ·  \(position(current))")
-                        .font(.footnote).foregroundStyle(C.textSecondary)
+                        .font(DesignTokens.Typography.bodyCompact).foregroundStyle(C.textSecondary)
                 }.accessibilityElement(children: .combine)
                 if analysis.volumeDays < analysis.points.count {
                     Text("仅 \(analysis.volumeDays) 天有成交量，比例按有数据的交易日计算。")
-                        .font(.footnote).foregroundStyle(C.financialShift)
+                        .font(DesignTokens.Typography.bodyCompact).foregroundStyle(C.financialShift)
                 }
                 Divider()
-                Text("主要筹码峰").font(.subheadline.weight(.semibold))
+                Text("主要筹码峰")
+                    .font(DesignTokens.Typography.sectionEyebrow)
+                    .foregroundStyle(C.textSecondary)
                 ForEach(Array(analysis.rankedBands.prefix(4).enumerated()), id: \.element.id) { index, band in
                     Button {
                         DesignTokens.selectionTick()
@@ -41,18 +43,18 @@ struct TechnicalVolumeProfile: View {
                     } label: {
                         HStack(alignment: .top, spacing: 10) {
                             Text("\(index + 1)")
-                                .font(.footnote.bold())
+                                .font(DesignTokens.Typography.bodyCompactEmphasis)
                                 .foregroundStyle(current.id == band.id ? C.card : C.textSecondary)
                                 .frame(width: 22, height: 22)
                                 .background(current.id == band.id ? C.textPrimary : C.elevated, in: Circle())
                             VStack(alignment: .leading, spacing: 4) {
                                 AdaptiveRow(spacing: 6) {
-                                    Text(range(band))
+                                    Text(range(band)).font(DesignTokens.Typography.rowTitle)
                                     Spacer()
-                                    Text(percent(band)).fontWeight(.semibold)
-                                }.font(.subheadline)
+                                    Text(percent(band)).font(DesignTokens.Typography.rowValue)
+                                }
                                 Text("中枢 \(price(band.midpoint))  ·  \(position(band))")
-                                    .font(.footnote).foregroundStyle(C.textSecondary)
+                                    .font(DesignTokens.Typography.bodyCompact).foregroundStyle(C.textSecondary)
                             }
                         }
                         .frame(minHeight: 44).contentShape(Rectangle())
@@ -65,7 +67,7 @@ struct TechnicalVolumeProfile: View {
                 Text(analysis.window.high == analysis.window.low
                      ? "样本价格没有波动，暂无法划分成交区间。"
                      : "缺少可用成交量，暂无法估算筹码峰。")
-                    .font(.subheadline).foregroundStyle(C.textSecondary)
+                    .font(DesignTokens.Typography.bodyCompact).foregroundStyle(C.textSecondary)
             }
         }
         .monospacedDigit()
@@ -112,7 +114,7 @@ struct TechnicalVolumeProfile: View {
                         .fill(C.textPrimary).frame(width: 1, height: height)
                         .offset(x: geometry.size.width * fraction, y: 17)
                         .allowsHitTesting(false)
-                    Text("收盘").font(.caption2.weight(.medium))
+                    Text("收盘").font(DesignTokens.Typography.badge)
                         .frame(width: 46)
                         .position(x: min(max(23, geometry.size.width * fraction), geometry.size.width - 23), y: 7)
                         .allowsHitTesting(false)
@@ -122,7 +124,7 @@ struct TechnicalVolumeProfile: View {
                 Text(price(analysis.window.low))
                 Spacer()
                 Text(price(analysis.window.high))
-            }.font(.caption).foregroundStyle(C.textSecondary)
+            }.font(DesignTokens.Typography.metaNumeric).foregroundStyle(C.textSecondary)
         }
     }
 

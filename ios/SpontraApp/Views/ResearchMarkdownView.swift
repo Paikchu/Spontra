@@ -345,18 +345,18 @@ struct ResearchMarkdownView: View {
             if publication.skillId != "valuation" {
                 HStack(spacing: 8) {
                     Text(publication.researchLabel)
-                        .font(.caption.weight(.semibold))
+                        .font(DesignTokens.Typography.badge)
                         .foregroundStyle(DesignTokens.Colors.techBlue)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(DesignTokens.Colors.techBlue.opacity(0.12), in: Capsule())
 
                     Text(publication.ticker)
-                        .font(.caption.weight(.bold).monospaced())
+                        .font(DesignTokens.Typography.tickerCompact)
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
 
                     Text("v\(publication.versionNumber) · 数据截至 \(publication.dataAsOf.prefix(10))")
-                        .font(.caption.monospacedDigit())
+                        .font(DesignTokens.Typography.metaNumeric)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
 
                     Spacer(minLength: 0)
@@ -364,7 +364,7 @@ struct ResearchMarkdownView: View {
             }
 
             Text(publication.title)
-                .font(.title2.weight(.bold))
+                .font(DesignTokens.Typography.reportTitle)
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -384,7 +384,7 @@ struct ResearchMarkdownView: View {
                             }
                         } label: {
                             Label("目录", systemImage: "list.bullet")
-                                .font(.caption.weight(.medium))
+                                .font(DesignTokens.Typography.pillLabel)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 7)
                                 .background(DesignTokens.Colors.elevated, in: Capsule())
@@ -409,7 +409,7 @@ struct ResearchMarkdownView: View {
                             }
                         } label: {
                             Label(publication.skillId == "valuation" ? "历史" : "v\(publication.versionNumber)", systemImage: "clock.arrow.circlepath")
-                                .font(.caption.weight(.medium))
+                                .font(DesignTokens.Typography.pillLabel)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 7)
                                 .background(DesignTokens.Colors.elevated, in: Capsule())
@@ -428,7 +428,7 @@ struct ResearchMarkdownView: View {
                         }
                     } label: {
                         Label(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "doc.on.doc")
-                            .font(.caption.weight(.medium))
+                            .font(DesignTokens.Typography.pillLabel)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 7)
                             .background(DesignTokens.Colors.elevated, in: Capsule())
@@ -438,7 +438,7 @@ struct ResearchMarkdownView: View {
 
                     ShareLink(item: publication.bodyMarkdown, subject: Text(publication.title)) {
                         Label("分享", systemImage: "square.and.arrow.up")
-                            .font(.caption.weight(.medium))
+                            .font(DesignTokens.Typography.pillLabel)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 7)
                             .background(DesignTokens.Colors.elevated, in: Capsule())
@@ -451,11 +451,11 @@ struct ResearchMarkdownView: View {
 
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "info.circle")
-                    .font(.caption)
+                    .font(DesignTokens.Typography.meta)
                     .foregroundStyle(DesignTokens.Colors.financialShift)
                     .padding(.top, 2)
                 Text(publication.aiDisclaimer)
-                    .font(.caption)
+                    .font(DesignTokens.Typography.meta)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .lineSpacing(2.5)
             }
@@ -479,7 +479,7 @@ struct ResearchMarkdownView: View {
                 EmptyView()
             } else {
                 Text(MarkdownBlockParser.safeInlineAttributed(text))
-                    .font(level == 2 ? .title3.weight(.bold) : .headline.weight(.semibold))
+                    .font(level == 2 ? DesignTokens.Typography.reportHeading1 : DesignTokens.Typography.reportHeading2)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .padding(.top, level == 2 ? 12 : 6)
                     .accessibilityAddTraits(.isHeader)
@@ -487,7 +487,7 @@ struct ResearchMarkdownView: View {
 
         case .paragraph(_, let text):
             Text(MarkdownBlockParser.safeInlineAttributed(text))
-                .font(.body)
+                .font(DesignTokens.Typography.reportBody)
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                 .lineSpacing(5)
                 .fixedSize(horizontal: false, vertical: true)
@@ -501,7 +501,7 @@ struct ResearchMarkdownView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                         Text(MarkdownBlockParser.safeInlineAttributed(line))
-                            .font(.subheadline)
+                            .font(DesignTokens.Typography.reportQuote)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                             .lineSpacing(4)
                     }
@@ -517,10 +517,10 @@ struct ResearchMarkdownView: View {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     HStack(alignment: .top, spacing: 8) {
                         Text("•")
-                            .font(.body.weight(.bold))
+                            .font(DesignTokens.Typography.reportBody.weight(.bold))
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                         Text(MarkdownBlockParser.safeInlineAttributed(item))
-                            .font(.body)
+                            .font(DesignTokens.Typography.reportBody)
                             .foregroundStyle(DesignTokens.Colors.textPrimary)
                             .lineSpacing(4)
                             .fixedSize(horizontal: false, vertical: true)
@@ -533,11 +533,11 @@ struct ResearchMarkdownView: View {
                 ForEach(Array(items.enumerated()), id: \.offset) { idx, item in
                     HStack(alignment: .top, spacing: 8) {
                         Text("\(idx + 1).")
-                            .font(.subheadline.weight(.semibold).monospacedDigit())
+                            .font(DesignTokens.Typography.rowValue)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                             .frame(minWidth: 20, alignment: .trailing)
                         Text(MarkdownBlockParser.safeInlineAttributed(item))
-                            .font(.body)
+                            .font(DesignTokens.Typography.reportBody)
                             .foregroundStyle(DesignTokens.Colors.textPrimary)
                             .lineSpacing(4)
                             .fixedSize(horizontal: false, vertical: true)
@@ -548,7 +548,7 @@ struct ResearchMarkdownView: View {
         case .codeBlock(_, _, let code):
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(code)
-                    .font(.caption.monospaced())
+                    .font(DesignTokens.Typography.codeBlock)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .padding(12)
             }
@@ -561,7 +561,7 @@ struct ResearchMarkdownView: View {
                     GridRow {
                         ForEach(Array(headers.enumerated()), id: \.offset) { idx, header in
                             Text(MarkdownBlockParser.safeInlineAttributed(header))
-                                .font(.caption.weight(.semibold))
+                                .font(DesignTokens.Typography.metaEmphasis)
                                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                                 .multilineTextAlignment(textAlignment(alignments[idx]))
                                 .padding(.horizontal, 12)
@@ -576,7 +576,7 @@ struct ResearchMarkdownView: View {
                         GridRow {
                             ForEach(Array(row.enumerated()), id: \.offset) { colIdx, cell in
                                 Text(MarkdownBlockParser.safeInlineAttributed(cell))
-                                    .font(.caption.monospacedDigit())
+                                    .font(DesignTokens.Typography.metaNumeric)
                                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                                     .multilineTextAlignment(textAlignment(alignments[colIdx]))
                                     .padding(.horizontal, 12)

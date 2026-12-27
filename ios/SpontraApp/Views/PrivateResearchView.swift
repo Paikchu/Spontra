@@ -69,12 +69,16 @@ private struct PrivateResearchReader: View {
             VStack(alignment: .leading, spacing: 24) {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(report.title)
-                        .font(.title2.bold())
+                        .font(DesignTokens.Typography.reportTitle)
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
                         .accessibilityAddTraits(.isHeader)
                     Text("资料截至 \(FinanceFormat.isoDay(report.asOf)) · \(report.sources.count) 处原文")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text(report.summary).font(.body.weight(.medium)).lineSpacing(5)
+                        .font(DesignTokens.Typography.metaNumeric)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    Text(report.summary)
+                        .font(DesignTokens.Typography.reportSummary)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .lineSpacing(5)
                 }
                 ForEach(report.findings.indices, id: \.self) { i in
                     finding(report.findings[i])
@@ -87,8 +91,8 @@ private struct PrivateResearchReader: View {
                     paragraph("资料缺口", report.gaps.joined(separator: "\n"))
                 }
                 Text("AI 根据公开申报整理。请结合原文和自身风险承受能力作出判断。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .font(DesignTokens.Typography.meta)
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
             }
             .frame(maxWidth: 680, alignment: .leading)
             .padding(.horizontal, 22)
@@ -101,8 +105,14 @@ private struct PrivateResearchReader: View {
 
     private func paragraph(_ heading: String, _ text: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(heading).font(.headline).accessibilityAddTraits(.isHeader)
-            Text(text).font(.body).lineSpacing(5)
+            Text(heading)
+                .font(DesignTokens.Typography.reportHeading1)
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .accessibilityAddTraits(.isHeader)
+            Text(text)
+                .font(DesignTokens.Typography.reportBody)
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .lineSpacing(5)
         }
     }
 
@@ -110,7 +120,9 @@ private struct PrivateResearchReader: View {
         let sources = finding.refs.compactMap { id in report.sources.first { $0.id == id } }
         return VStack(alignment: .leading, spacing: 12) {
             if let prefix {
-                Text(prefix).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                Text(prefix)
+                    .font(DesignTokens.Typography.sectionEyebrow)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
             }
             paragraph(finding.heading, finding.analysis)
             if !sources.isEmpty {
@@ -118,12 +130,16 @@ private struct PrivateResearchReader: View {
                     ForEach(sources) { source in
                         VStack(alignment: .leading, spacing: 8) {
                             Text("〔\(source.id)〕\(source.ticker) · \(source.form) · \(source.reportDate)")
-                                .font(.subheadline.weight(.semibold))
-                            Text(source.text).font(.subheadline).lineSpacing(3)
+                                .font(DesignTokens.Typography.bodyCompactEmphasis)
+                                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                            Text(source.text)
+                                .font(DesignTokens.Typography.bodyCompact)
+                                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                                .lineSpacing(3)
                             if let original = source.original {
                                 Link(destination: original) {
                                     Label("查看 SEC 文件 · \(source.filingDate)", systemImage: "arrow.up.right.square")
-                                        .font(.footnote.weight(.medium))
+                                        .font(DesignTokens.Typography.metaEmphasis)
                                         .frame(minHeight: 40)
                                 }
                             }
@@ -133,7 +149,7 @@ private struct PrivateResearchReader: View {
                     }
                 } label: {
                     Label("核对原文（\(sources.count)）", systemImage: "doc.text.magnifyingglass")
-                        .font(.subheadline.weight(.medium))
+                        .font(DesignTokens.Typography.rowTitle)
                         .frame(minHeight: 36)
                 }
                 .tint(DesignTokens.Colors.techBlue)

@@ -14,8 +14,6 @@ struct RootWorkspaceView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragTranslation: CGFloat = 0
     @State private var isDockedSidebarOpen = true
-    @ScaledMetric(relativeTo: .headline) private var headerTitleSize: CGFloat = 18
-    @ScaledMetric(relativeTo: .headline) private var companyHeaderTitleSize: CGFloat = 19
 
     var body: some View {
         @Bindable var bindableStore = store
@@ -413,7 +411,7 @@ struct RootWorkspaceView: View {
 
                         if badge > 0 {
                             Text(badge > 9 ? "9+" : "\(badge)")
-                                .font(.system(size: 10, weight: .bold).monospacedDigit())
+                                .font(DesignTokens.Typography.badgeNumeric)
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 5)
                                 .frame(minWidth: 18, minHeight: 18)
@@ -509,7 +507,7 @@ struct RootWorkspaceView: View {
             .frame(width: DesignTokens.Layout.floatingButtonSize, height: DesignTokens.Layout.floatingButtonSize)
 
             Text("Spontra")
-                .font(.caption.weight(.bold))
+                .font(DesignTokens.Typography.metaEmphasis)
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 4)
@@ -524,7 +522,7 @@ struct RootWorkspaceView: View {
             CompanyLogoView(ticker: ticker, size: 34, cornerRadius: 10)
 
             Text(ticker)
-                .font(.system(size: companyHeaderTitleSize, weight: .bold).monospacedDigit())
+                .pageHeaderTitleStyle()
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                 .lineLimit(1)
 
@@ -563,7 +561,7 @@ struct RootWorkspaceView: View {
                 }
 
                 Text(title)
-                    .font(.system(size: headerTitleSize, weight: .bold).monospacedDigit())
+                    .pageHeaderTitleStyle()
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .lineLimit(1)
             }
@@ -770,7 +768,7 @@ struct CompanyLogoView: View {
                     )
                 )
             Text(String(normalizedTicker.prefix(2)))
-                .font(.system(size: max(9, size * 0.34), weight: .bold, design: .rounded).monospacedDigit())
+                .font(.system(size: max(9, size * 0.34), weight: .bold).monospacedDigit())
                 .foregroundStyle(.white)
         }
     }
@@ -807,7 +805,6 @@ private struct WorkspaceBottomBar: View, @MainActor Animatable {
 
 private struct HoldingAssetStageView: View {
     @Environment(SpontraStore.self) private var store
-    @ScaledMetric(relativeTo: .largeTitle) private var priceSize: CGFloat = 36
 
     let ticker: String
 
@@ -887,10 +884,10 @@ private struct HoldingAssetStageView: View {
                 } else {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("当前账户暂未持有 \(normalizedTicker)")
-                            .font(.subheadline.weight(.semibold))
+                            .font(DesignTokens.Typography.cardTitle)
                             .foregroundStyle(DesignTokens.Colors.textPrimary)
                         Text("该标的来自自选列表，暂无持仓头寸或深度研究报告。")
-                            .font(.footnote)
+                            .font(DesignTokens.Typography.bodyCompact)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                     }
                     .padding(16)
@@ -904,10 +901,10 @@ private struct HoldingAssetStageView: View {
                 } label: {
                     HStack {
                         Label("查看完整持仓与风控", systemImage: "briefcase.fill")
-                            .font(.subheadline.weight(.semibold))
+                            .font(DesignTokens.Typography.ctaLabel)
                         Spacer()
                         Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
+                            .font(DesignTokens.Typography.metaEmphasis)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                     }
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
@@ -937,18 +934,18 @@ private struct HoldingAssetStageView: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 8) {
                 Text(displayTitle)
-                    .font(.subheadline.weight(.medium))
+                    .font(DesignTokens.Typography.rowTitle)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
             }
 
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(Self.formatPerShare(priceInfo.price, currency: priceInfo.currency))
-                    .font(.system(size: priceSize, weight: .semibold).monospacedDigit())
+                    .heroMetricStyle()
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
 
                 if let change = dailyChangeFraction {
                     Text(Self.formatSignedPct(change))
-                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                        .font(DesignTokens.Typography.heroDelta)
                         .foregroundStyle(
                             change > 0 ? DesignTokens.Colors.financialUp :
                             change < 0 ? DesignTokens.Colors.financialDown : DesignTokens.Colors.textSecondary
@@ -959,7 +956,7 @@ private struct HoldingAssetStageView: View {
             if let bounds = market?.fiftyTwoWeekBounds {
                 let currency = market?.currency ?? priceInfo.currency
                 Text("52 周区间 \(Self.formatPerShare(bounds.lowerBound, currency: currency)) – \(Self.formatPerShare(bounds.upperBound, currency: currency))")
-                    .font(.caption.monospacedDigit())
+                    .font(DesignTokens.Typography.metaNumeric)
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
             }
         }
@@ -996,11 +993,11 @@ private struct HoldingAssetStageView: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("近 6 个月走势")
-                    .font(.subheadline.weight(.semibold))
+                    .font(DesignTokens.Typography.sectionTitle)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                 Spacer()
                 Text("\(Self.formatPerShare(minClose, currency: currency)) – \(Self.formatPerShare(maxClose, currency: currency))")
-                    .font(.caption2.monospacedDigit())
+                    .font(DesignTokens.Typography.microNumeric)
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
             }
 
@@ -1058,7 +1055,7 @@ private struct HoldingAssetStageView: View {
                     Spacer()
                     Text(lastTime)
                 }
-                .font(.caption2.monospacedDigit())
+                .font(DesignTokens.Typography.microNumeric)
                 .foregroundStyle(DesignTokens.Colors.textTertiary)
             }
         }
@@ -1070,7 +1067,7 @@ private struct HoldingAssetStageView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center) {
                 Text("你的持仓")
-                    .font(.subheadline.weight(.semibold))
+                    .font(DesignTokens.Typography.sectionTitle)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                 Spacer()
                 PositionWeightIndicator(weightPct: totalSignedWeight)
@@ -1079,10 +1076,10 @@ private struct HoldingAssetStageView: View {
             HStack(spacing: 16) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("持仓市值")
-                        .font(.caption)
+                        .font(DesignTokens.Typography.meta)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                     Text(FinanceFormat.currency(totalBaseMarketValue, code: baseCurrency))
-                        .font(.title3.weight(.bold).monospacedDigit())
+                        .font(DesignTokens.Typography.metricValue)
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
                 }
 
@@ -1091,10 +1088,10 @@ private struct HoldingAssetStageView: View {
                 if let pnl = totalUnrealizedPnl {
                     VStack(alignment: .trailing, spacing: 3) {
                         Text("未实现盈亏")
-                            .font(.caption)
+                            .font(DesignTokens.Typography.meta)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                         Text(FinanceFormat.signedCurrency(pnl, code: baseCurrency))
-                            .font(.subheadline.weight(.semibold).monospacedDigit())
+                            .font(DesignTokens.Typography.rowValue)
                             .foregroundStyle(pnl >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
                     }
                 }
@@ -1107,16 +1104,16 @@ private struct HoldingAssetStageView: View {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(pos.displaySymbol)
-                                .font(.subheadline.weight(.semibold).monospacedDigit())
+                                .font(DesignTokens.Typography.ticker)
                                 .foregroundStyle(DesignTokens.Colors.textPrimary)
 
                             if let opt = pos.optionDetails {
                                 Text("\(pos.accountName) · \(opt.optionType.uppercased()) \(opt.strikePrice.map { String(format: "%.1f", $0) } ?? "—") · \(opt.expirationDate)")
-                                    .font(.caption2)
+                                    .font(DesignTokens.Typography.micro)
                                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                             } else {
                                 Text("\(pos.accountName) · 数量 \(FinanceFormat.quantity(pos.quantity))")
-                                    .font(.caption2)
+                                    .font(DesignTokens.Typography.micro)
                                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                             }
                         }
@@ -1125,17 +1122,17 @@ private struct HoldingAssetStageView: View {
 
                         VStack(alignment: .trailing, spacing: 2) {
                             Text(FinanceFormat.currency(pos.marketValue, code: pos.currency))
-                                .font(.subheadline.weight(.semibold).monospacedDigit())
+                                .font(DesignTokens.Typography.rowValue)
                                 .foregroundStyle(DesignTokens.Colors.textPrimary)
 
                             HStack(spacing: 6) {
                                 if let pnl = pos.unrealizedPnl {
                                     Text(FinanceFormat.signedCurrency(pnl, code: pos.currency))
-                                        .font(.caption2.monospacedDigit())
+                                        .font(DesignTokens.Typography.microNumeric)
                                         .foregroundStyle(pnl >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
                                 }
                                 Text(PositionWeightIndicator.format(SpontraStore.signedWeightPct(for: pos)))
-                                    .font(.caption2.monospacedDigit())
+                                    .font(DesignTokens.Typography.microNumeric)
                                     .foregroundStyle(DesignTokens.Colors.textTertiary)
                             }
                         }

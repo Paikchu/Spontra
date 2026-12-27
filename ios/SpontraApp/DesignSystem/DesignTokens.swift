@@ -44,17 +44,17 @@ enum DesignTokens {
         static let textPrimary = adaptive(light: 0x13231F, dark: 0xFFFFFF)
 
         static let textSecondary = adaptive(
-            light: 0x55685F,
-            dark: 0xA1A1A6,
+            light: 0x455850,
+            dark: 0xB4B4BA,
             highContrastLight: 0x1D332D,
-            highContrastDark: 0xD1D1D6
+            highContrastDark: 0xD8D8DE
         )
 
         static let textTertiary = adaptive(
-            light: 0x596D63,
-            dark: 0x959599,
-            highContrastLight: 0x2D473F,
-            highContrastDark: 0xBEBEC4
+            light: 0x6A7A73,
+            dark: 0x84848B,
+            highContrastLight: 0x364E46,
+            highContrastDark: 0xB4B4BC
         )
 
         static let techBlue = adaptive(light: 0x0071E3, dark: 0x0A84FF)
@@ -138,6 +138,51 @@ enum DesignTokens {
 
         static let logoDarkPlate = Color(red: 0.10, green: 0.13, blue: 0.15)
         static let cardLightShadow = adaptive(light: 0x0B1F1A, dark: 0x000000, lightAlpha: 0.04, darkAlpha: 0.0)
+    }
+
+    enum Typography {
+        // MARK: - Report & Long-Form Reading Hierarchy
+        static let reportTitle: Font = .title2.weight(.bold)
+        static let reportHeading1: Font = .title3.weight(.bold)
+        static let reportHeading2: Font = .headline.weight(.semibold)
+        static let reportBody: Font = .body
+        static let reportQuote: Font = .subheadline
+        static let reportSummary: Font = .callout.weight(.medium)
+        static let codeBlock: Font = .caption.monospaced()
+
+        // MARK: - Stage, Card & Section Hierarchy
+        static let sectionTitle: Font = .headline
+        static let cardTitle: Font = .callout.weight(.semibold)
+        static let subSectionTitle: Font = .subheadline.weight(.semibold)
+        static let sectionEyebrow: Font = .footnote.weight(.semibold)
+
+        // MARK: - Metric & Numeric Hierarchy (Unified SF Pro + Tabular Figures)
+        static let metricValueLarge: Font = .title2.weight(.semibold).monospacedDigit()
+        static let metricValue: Font = .title3.weight(.semibold).monospacedDigit()
+        static let heroDelta: Font = .headline.monospacedDigit()
+        static let rowValue: Font = .subheadline.weight(.semibold).monospacedDigit()
+        static let compactValue: Font = .footnote.weight(.semibold).monospacedDigit()
+
+        // MARK: - List Rows, Body & Actions
+        static let rowTitle: Font = .subheadline.weight(.medium)
+        static let rowTitleStrong: Font = .subheadline.weight(.semibold)
+        static let ticker: Font = .subheadline.weight(.semibold).monospacedDigit()
+        static let tickerCompact: Font = .caption.weight(.semibold).monospacedDigit()
+        static let ctaLabel: Font = .subheadline.weight(.semibold)
+        static let bodyCompact: Font = .footnote
+        static let bodyCompactEmphasis: Font = .footnote.weight(.semibold)
+        static let bodyCompactNumeric: Font = .footnote.monospacedDigit()
+
+        // MARK: - Metadata, Pills & Badges
+        static let meta: Font = .caption
+        static let metaEmphasis: Font = .caption.weight(.semibold)
+        static let metaNumeric: Font = .caption.monospacedDigit()
+        static let pillLabel: Font = .caption.weight(.medium)
+        static let pillLabelSelected: Font = .caption.weight(.semibold)
+        static let badge: Font = .caption2.weight(.semibold)
+        static let badgeNumeric: Font = .caption2.weight(.semibold).monospacedDigit()
+        static let micro: Font = .caption2
+        static let microNumeric: Font = .caption2.monospacedDigit()
     }
 
     enum Layout {
@@ -295,7 +340,69 @@ struct CardSurfaceModifier: ViewModifier {
     }
 }
 
+struct ScaledSystemFontModifier: ViewModifier {
+    @ScaledMetric private var size: CGFloat
+    let weight: Font.Weight
+    let monospacedDigit: Bool
+    let tracking: CGFloat
+
+    init(
+        size: CGFloat,
+        relativeTo textStyle: Font.TextStyle,
+        weight: Font.Weight,
+        monospacedDigit: Bool = false,
+        tracking: CGFloat = 0
+    ) {
+        _size = ScaledMetric(wrappedValue: size, relativeTo: textStyle)
+        self.weight = weight
+        self.monospacedDigit = monospacedDigit
+        self.tracking = tracking
+    }
+
+    func body(content: Content) -> some View {
+        let base = Font.system(size: size, weight: weight)
+        content
+            .font(monospacedDigit ? base.monospacedDigit() : base)
+            .tracking(tracking)
+    }
+}
+
 extension View {
+    func heroMetricStyle(size: CGFloat = 36, tracking: CGFloat = -0.8) -> some View {
+        modifier(ScaledSystemFontModifier(
+            size: size,
+            relativeTo: .largeTitle,
+            weight: .bold,
+            monospacedDigit: true,
+            tracking: tracking
+        ))
+    }
+
+    func pageHeaderTitleStyle() -> some View {
+        modifier(ScaledSystemFontModifier(
+            size: 18,
+            relativeTo: .headline,
+            weight: .bold,
+            monospacedDigit: true
+        ))
+    }
+
+    func scaledFont(
+        size: CGFloat,
+        relativeTo textStyle: Font.TextStyle,
+        weight: Font.Weight = .regular,
+        monospacedDigit: Bool = false,
+        tracking: CGFloat = 0
+    ) -> some View {
+        modifier(ScaledSystemFontModifier(
+            size: size,
+            relativeTo: textStyle,
+            weight: weight,
+            monospacedDigit: monospacedDigit,
+            tracking: tracking
+        ))
+    }
+
     func liquidGlass<S: InsettableShape>(_ shape: S, tint: Color? = nil, interactive: Bool = true) -> some View {
         modifier(LiquidGlassModifier(shape: shape, highlightTint: tint, interactive: interactive))
     }
@@ -417,12 +524,12 @@ struct StageLoadingRow: View {
             if axis == .vertical {
                 VStack(spacing: 10) {
                     ProgressView().tint(tint)
-                    Text(text).font(.footnote).foregroundStyle(DesignTokens.Colors.textSecondary)
+                    Text(text).font(DesignTokens.Typography.bodyCompact).foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
             } else {
                 HStack(spacing: 10) {
                     ProgressView().tint(tint)
-                    Text(text).font(.footnote).foregroundStyle(DesignTokens.Colors.textSecondary)
+                    Text(text).font(DesignTokens.Typography.bodyCompact).foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
             }
         }
@@ -439,7 +546,7 @@ struct StageEmptyRow: View {
 
     var body: some View {
         Text(text)
-            .font(.footnote)
+            .font(DesignTokens.Typography.bodyCompact)
             .foregroundStyle(DesignTokens.Colors.textSecondary)
             .padding(.vertical, 16)
     }

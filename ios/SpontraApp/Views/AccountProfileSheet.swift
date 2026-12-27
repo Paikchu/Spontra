@@ -45,7 +45,7 @@ struct AccountProfileSheet: View {
                     .listRowBackground(DesignTokens.Colors.card)
                 if let error = store.account.error {
                     Text(error)
-                        .font(.footnote)
+                        .font(DesignTokens.Typography.bodyCompact)
                         .foregroundStyle(DesignTokens.Colors.financialDown)
                         .listRowBackground(DesignTokens.Colors.card)
                         .accessibilityIdentifier("account-error")
@@ -84,9 +84,9 @@ struct AccountProfileSheet: View {
                 HStack(spacing: 12) {
                     ProfileAvatar(profile: profile, size: 46)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(profile.name).font(.headline)
+                        Text(profile.name).font(DesignTokens.Typography.sectionTitle)
                         Text(profile.email)
-                            .font(.footnote)
+                            .font(DesignTokens.Typography.bodyCompact)
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
                     }
@@ -114,7 +114,7 @@ struct AccountProfileSheet: View {
                 .disabled(store.account.isBusy)
                 .accessibilityIdentifier("account-email-sign-in")
                 Text("仅限受邀邮箱。登录后即可在不同设备上查看自选股。")
-                    .font(.footnote)
+                    .font(DesignTokens.Typography.bodyCompact)
                     .foregroundStyle(.secondary)
             }
             if store.account.isBusy {
@@ -134,7 +134,7 @@ struct AccountProfileSheet: View {
                 ForEach(tickers, id: \.self) { ticker in
                     HStack(spacing: 10) {
                         CompanyLogoView(ticker: ticker, size: 25)
-                        Text(ticker).font(.subheadline.weight(.semibold))
+                        Text(ticker).font(DesignTokens.Typography.ticker)
                     }
                     .accessibilityIdentifier("profile-watchlist-\(ticker)")
                 }

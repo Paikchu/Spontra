@@ -36,26 +36,26 @@ struct MacroSeriesDetailSheet: View {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Text(MacroFormat.metric(activePoint?.value ?? detail.series.latestValue, unit: detail.series.unit))
-                                    .font(.title.weight(.bold).monospacedDigit())
+                                    .heroMetricStyle(size: 28, tracking: -0.4)
                                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                                     .contentTransition(.numericText())
 
                                 if activePoint == nil, let delta = detail.series.deltaAbs {
                                     Text(MacroFormat.signedDelta(delta, unit: detail.series.unit))
-                                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                                        .font(DesignTokens.Typography.rowValue)
                                         .foregroundStyle(
                                             delta > 0 ? DesignTokens.Colors.financialUp :
                                                 delta < 0 ? DesignTokens.Colors.financialDown : DesignTokens.Colors.textSecondary
                                         )
                                 } else if let activePoint {
                                     Text(activePoint.id)
-                                        .font(.subheadline.weight(.medium).monospacedDigit())
+                                        .font(DesignTokens.Typography.rowTitle.monospacedDigit())
                                         .foregroundStyle(DesignTokens.Colors.techCyan)
                                 }
                             }
 
                             Text("\(detail.series.sourceName) · \(detail.series.sourceSeriesCode) · \(activePoint?.id ?? detail.series.latestDate ?? "--")")
-                                .font(.caption.monospacedDigit())
+                                .font(DesignTokens.Typography.metaNumeric)
                                 .foregroundStyle(DesignTokens.Colors.textTertiary)
                         }
 
@@ -85,10 +85,10 @@ struct MacroSeriesDetailSheet: View {
                             Link(destination: url) {
                                 HStack {
                                     Label("打开一手数据源", systemImage: "safari")
-                                        .font(.subheadline.weight(.semibold))
+                                        .font(DesignTokens.Typography.ctaLabel)
                                     Spacer()
                                     Image(systemName: "arrow.up.right")
-                                        .font(.caption.weight(.bold))
+                                        .font(DesignTokens.Typography.metaEmphasis)
                                 }
                                 .foregroundStyle(DesignTokens.Colors.techBlue)
                                 .padding(.horizontal, 14)
@@ -154,7 +154,7 @@ struct MacroSeriesDetailSheet: View {
     private func chartSection(parsed: [ParsedPoint], activePoint: ParsedPoint?) -> some View {
         if parsed.isEmpty {
             Text("该时间窗暂无观察值")
-                .font(.caption)
+                .font(DesignTokens.Typography.bodyCompact)
                 .foregroundStyle(DesignTokens.Colors.textTertiary)
         } else {
             let vals = parsed.map(\.value)
@@ -206,7 +206,7 @@ struct MacroSeriesDetailSheet: View {
                 .chartXAxis {
                     AxisMarks(values: .automatic(desiredCount: 4)) { _ in
                         AxisValueLabel(format: .dateTime.month(.abbreviated).day())
-                            .font(.caption2.monospacedDigit())
+                            .font(DesignTokens.Typography.microNumeric)
                             .foregroundStyle(DesignTokens.Colors.textTertiary)
                     }
                 }
@@ -215,14 +215,14 @@ struct MacroSeriesDetailSheet: View {
                         AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
                             .foregroundStyle(DesignTokens.Colors.hairline)
                         AxisValueLabel()
-                            .font(.caption2.monospacedDigit())
+                            .font(DesignTokens.Typography.microNumeric)
                             .foregroundStyle(DesignTokens.Colors.textTertiary)
                     }
                 }
                 .frame(height: 215)
 
                 Text("按住并横向拖动曲线可查看历史日期数值")
-                    .font(.caption2)
+                    .font(DesignTokens.Typography.micro)
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
             }
             .padding(14)
@@ -233,10 +233,10 @@ struct MacroSeriesDetailSheet: View {
     private func statCell(_ label: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(label)
-                .font(.caption2)
+                .font(DesignTokens.Typography.micro)
                 .foregroundStyle(DesignTokens.Colors.textTertiary)
             Text(value)
-                .font(.subheadline.weight(.semibold).monospacedDigit())
+                .font(DesignTokens.Typography.rowValue)
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
         }
         .accessibilityElement(children: .combine)

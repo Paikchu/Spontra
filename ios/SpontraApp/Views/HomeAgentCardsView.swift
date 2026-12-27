@@ -42,11 +42,11 @@ private struct RebalanceSimCardView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Image(systemName: "slider.horizontal.below.square.and.square.filled")
-                    .font(.subheadline.weight(.semibold))
+                    .font(DesignTokens.Typography.cardTitle)
                     .foregroundStyle(DesignTokens.Colors.techCyan)
 
                 Text(card.title)
-                    .font(.subheadline.weight(.bold))
+                    .font(DesignTokens.Typography.cardTitle)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
 
                 Spacer(minLength: 4)
@@ -55,7 +55,7 @@ private struct RebalanceSimCardView: View {
                     ProgressView().controlSize(.mini)
                 } else {
                     Text("只读推演")
-                        .font(.caption2.weight(.semibold))
+                        .font(DesignTokens.Typography.badge)
                         .foregroundStyle(DesignTokens.Colors.techCyan)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
@@ -65,7 +65,7 @@ private struct RebalanceSimCardView: View {
 
             if !card.summary.isEmpty {
                 Text(card.summary)
-                    .font(.footnote)
+                    .font(DesignTokens.Typography.bodyCompact)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -100,18 +100,18 @@ private struct RebalanceSimCardView: View {
             if !simulation.stressComparison.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("压力测试回撤对比")
-                        .font(.caption2.weight(.semibold))
+                        .font(DesignTokens.Typography.badge)
                         .foregroundStyle(DesignTokens.Colors.textTertiary)
 
                     ForEach(simulation.stressComparison.prefix(2)) { row in
                         HStack(spacing: 6) {
                             Text(row.label)
-                                .font(.caption)
+                                .font(DesignTokens.Typography.meta)
                                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                                 .lineLimit(1)
                             Spacer(minLength: 6)
                             Text("\(FinanceFormat.signedPct(row.beforeDrawdownPct)) → \(FinanceFormat.signedPct(row.afterDrawdownPct))")
-                                .font(.caption.weight(.semibold).monospacedDigit())
+                                .font(DesignTokens.Typography.tickerCompact)
                                 .foregroundStyle(
                                     row.deltaPnl >= 0
                                         ? DesignTokens.Colors.financialUp
@@ -129,11 +129,11 @@ private struct RebalanceSimCardView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text("\(firstAction.ticker) \(firstAction.action == "trim_pct" ? "减仓" : "加仓")比例")
-                            .font(.caption.weight(.semibold))
+                            .font(DesignTokens.Typography.metaEmphasis)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                         Spacer()
                         Text("\(Int(round(currentPct)))%")
-                            .font(.caption.weight(.bold).monospacedDigit())
+                            .font(DesignTokens.Typography.tickerCompact)
                             .foregroundStyle(DesignTokens.Colors.textPrimary)
                     }
                     HStack(spacing: 8) {
@@ -143,7 +143,7 @@ private struct RebalanceSimCardView: View {
                                 rerunWithPct(step, baseAction: firstAction)
                             } label: {
                                 Text("\(Int(step))%")
-                                    .font(.caption.weight(.semibold).monospacedDigit())
+                                    .font((selected ? DesignTokens.Typography.pillLabelSelected : DesignTokens.Typography.pillLabel).monospacedDigit())
                                     .foregroundStyle(selected ? .white : DesignTokens.Colors.textPrimary)
                                     .frame(maxWidth: .infinity)
                                     .frame(minHeight: 34)
@@ -168,7 +168,7 @@ private struct RebalanceSimCardView: View {
                 onPromptFollowUp("基于「\(detail)」的推演结果，帮我细化分批执行的价格区间与触发条件。")
             } label: {
                 Text("细化分批执行计划")
-                    .font(.subheadline.weight(.semibold))
+                    .font(DesignTokens.Typography.ctaLabel)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: 44)
@@ -210,17 +210,17 @@ private struct RebalanceSimCardView: View {
     private func metricDeltaCell(title: String, before: String, after: String, improved: Bool) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title)
-                .font(.caption2)
+                .font(DesignTokens.Typography.micro)
                 .foregroundStyle(DesignTokens.Colors.textTertiary)
             HStack(spacing: 4) {
                 Text(before)
-                    .font(.caption.monospacedDigit())
+                    .font(DesignTokens.Typography.metaNumeric)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                 Image(systemName: "arrow.right")
                     .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
                 Text(after)
-                    .font(.caption.weight(.bold).monospacedDigit())
+                    .font(DesignTokens.Typography.compactValue)
                     .foregroundStyle(improved ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialShift)
             }
             .lineLimit(1)
@@ -246,28 +246,28 @@ private struct GuardrailProposalCardView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: "shield.lefthalf.filled")
-                    .font(.subheadline.weight(.semibold))
+                    .font(DesignTokens.Typography.cardTitle)
                     .foregroundStyle(DesignTokens.Colors.financialShift)
 
                 Text(card.title)
-                    .font(.subheadline.weight(.bold))
+                    .font(DesignTokens.Typography.cardTitle)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
 
                 Spacer()
 
                 if effectiveDecision == "accepted" {
                     Label("已生效", systemImage: "checkmark.circle.fill")
-                        .font(.caption2.weight(.semibold))
+                        .font(DesignTokens.Typography.badge)
                         .foregroundStyle(DesignTokens.Colors.financialUp)
                 } else if effectiveDecision == "dismissed" {
                     Text("已忽略")
-                        .font(.caption2.weight(.medium))
+                        .font(DesignTokens.Typography.badge)
                         .foregroundStyle(DesignTokens.Colors.textTertiary)
                 }
             }
 
             Text(card.rationale)
-                .font(.footnote)
+                .font(DesignTokens.Typography.bodyCompact)
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -281,7 +281,7 @@ private struct GuardrailProposalCardView: View {
                                 ProgressView().controlSize(.mini).tint(.white)
                             }
                             Text("确认启用红线")
-                                .font(.subheadline.weight(.semibold))
+                                .font(DesignTokens.Typography.ctaLabel)
                         }
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
@@ -298,7 +298,7 @@ private struct GuardrailProposalCardView: View {
                         }
                     } label: {
                         Text("忽略")
-                            .font(.subheadline.weight(.medium))
+                            .font(DesignTokens.Typography.rowTitle)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                             .padding(.horizontal, 18)
                             .frame(minHeight: 44)
@@ -350,17 +350,17 @@ private struct ReportLinkCardView: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(card.title)
-                        .font(.subheadline.weight(.bold))
+                        .font(DesignTokens.Typography.cardTitle)
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
                         .lineLimit(2)
 
                     HStack(spacing: 6) {
                         Text(card.badge)
-                            .font(.caption2.weight(.semibold))
+                            .font(DesignTokens.Typography.badge)
                             .foregroundStyle(DesignTokens.Colors.techCyan)
                         if let publishedAt = card.publishedAt, !publishedAt.isEmpty {
                             Text("· \(FinanceFormat.isoDay(publishedAt))")
-                                .font(.caption2.monospacedDigit())
+                                .font(DesignTokens.Typography.microNumeric)
                                 .foregroundStyle(DesignTokens.Colors.textTertiary)
                         }
                     }
@@ -370,7 +370,7 @@ private struct ReportLinkCardView: View {
 
             if !card.summary.isEmpty {
                 Text(card.summary)
-                    .font(.footnote)
+                    .font(DesignTokens.Typography.bodyCompact)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
@@ -381,7 +381,7 @@ private struct ReportLinkCardView: View {
                 store.openBriefingTarget(card.target)
             } label: {
                 Text("查看完整分析报告")
-                    .font(.subheadline.weight(.semibold))
+                    .font(DesignTokens.Typography.ctaLabel)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: 44)
@@ -417,10 +417,10 @@ private struct BrokerageStatusCardView: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(card.title)
-                        .font(.subheadline.weight(.bold))
+                        .font(DesignTokens.Typography.cardTitle)
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
                     Text(card.subtitle)
-                        .font(.caption)
+                        .font(DesignTokens.Typography.bodyCompact)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                         .lineLimit(2)
                 }
@@ -436,7 +436,7 @@ private struct BrokerageStatusCardView: View {
                 }
             } label: {
                 Text(card.actionLabel)
-                    .font(.subheadline.weight(.semibold))
+                    .font(DesignTokens.Typography.ctaLabel)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: 44)
@@ -523,7 +523,7 @@ struct BriefingAnalysisDetailView: View {
                 if bubble.id != item.bubbles.first?.id { Divider() }
                 if bubble.id == item.bubbles.last?.id {
                     Text("核查来源与相关报道")
-                        .font(.subheadline.weight(.semibold))
+                        .font(DesignTokens.Typography.subSectionTitle)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
                 AgentMarkdownParagraph(text: bubble.text, isMuted: bubble.isMuted)
@@ -534,7 +534,7 @@ struct BriefingAnalysisDetailView: View {
                 store.openBriefingTarget(.threadItem(threadItemId: item.itemId))
             } label: {
                 Text("在对话中查看")
-                    .font(.subheadline.weight(.semibold))
+                    .font(DesignTokens.Typography.ctaLabel)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -588,7 +588,7 @@ private struct MacroSignalCardView: View {
         VStack(alignment: .leading, spacing: 11) {
             HStack(alignment: .top, spacing: 8) {
                 Text(card.badge)
-                    .font(.caption2.weight(.bold))
+                    .font(DesignTokens.Typography.badge)
                     .foregroundStyle(severityColor)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
@@ -597,12 +597,12 @@ private struct MacroSignalCardView: View {
                 Spacer(minLength: 4)
 
                 Text(String(card.asOf.prefix(10)))
-                    .font(.caption2.monospacedDigit())
+                    .font(DesignTokens.Typography.microNumeric)
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
             }
 
             Text(card.title)
-                .font(.subheadline.weight(.bold))
+                .font(DesignTokens.Typography.cardTitle)
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -619,10 +619,10 @@ private struct MacroSignalCardView: View {
                         ForEach(card.metrics, id: \.labelEn) { metric in
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(metric.labelZh)
-                                    .font(.caption2)
+                                    .font(DesignTokens.Typography.micro)
                                     .foregroundStyle(DesignTokens.Colors.textTertiary)
                                 Text(metric.value)
-                                    .font(.caption.weight(.bold).monospacedDigit())
+                                    .font(DesignTokens.Typography.compactValue)
                                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                             }
                             .padding(.horizontal, 10)
@@ -635,7 +635,7 @@ private struct MacroSignalCardView: View {
 
             if !card.whatItMeans.isEmpty {
                 Text(card.whatItMeans)
-                    .font(.footnote)
+                    .font(DesignTokens.Typography.bodyCompact)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -666,7 +666,7 @@ private struct MacroSignalCardView: View {
                                 onPromptFollowUp(prompt)
                             } label: {
                                 Text(prompt)
-                                    .font(.caption.weight(.medium))
+                                    .font(DesignTokens.Typography.pillLabel)
                                     .foregroundStyle(DesignTokens.Colors.techBlue)
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 7)
@@ -686,7 +686,7 @@ private struct MacroSignalCardView: View {
                 store.openBriefingTarget(card.target)
             } label: {
                 Text("查看宏观数据")
-                    .font(.subheadline.weight(.semibold))
+                    .font(DesignTokens.Typography.ctaLabel)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: 44)
@@ -714,10 +714,10 @@ private struct MacroSignalCardView: View {
     private func analysisSection(_ title: String, text: String) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title)
-                .font(.footnote.weight(.semibold))
+                .font(DesignTokens.Typography.subSectionTitle)
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
             Text(text)
-                .font(.footnote.monospacedDigit())
+                .font(DesignTokens.Typography.bodyCompactNumeric)
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
@@ -731,14 +731,14 @@ private struct MacroSignalCardView: View {
 
         return HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(holding.ticker)
-                .font(.caption.weight(.bold))
+                .font(DesignTokens.Typography.tickerCompact)
                 .foregroundStyle(color)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
                 .background(color.opacity(0.12), in: Capsule())
                 .fixedSize()
             Text(holding.note)
-                .font(.caption.monospacedDigit())
+                .font(DesignTokens.Typography.bodyCompactNumeric)
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -761,7 +761,7 @@ private struct MacroCompanyDisclosure: View {
                 if let evidence = company.evidence, !evidence.isEmpty {
                     DisclosureGroup("查看原文") {
                         Text(evidence)
-                            .font(.footnote)
+                            .font(DesignTokens.Typography.bodyCompact)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.vertical, 6)
@@ -782,20 +782,20 @@ private struct MacroCompanyDisclosure: View {
                         .padding(.vertical, 6)
                 }
             }
-            .font(.footnote)
+            .font(DesignTokens.Typography.bodyCompact)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.vertical, 8)
         } label: {
             HStack(spacing: 8) {
-                Text(company.ticker).font(.subheadline.bold())
+                Text(company.ticker).font(DesignTokens.Typography.ticker)
                 if let weight = company.weightPct {
                     Text("\(weight.formatted(.number.precision(.fractionLength(0...2))))%")
-                        .font(.footnote.monospacedDigit())
+                        .font(DesignTokens.Typography.bodyCompactNumeric)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
                 if company.status != "analyzed" {
                     Text("资料不足")
-                        .font(.caption)
+                        .font(DesignTokens.Typography.meta)
                         .foregroundStyle(DesignTokens.Colors.financialShift)
                 }
             }
@@ -809,8 +809,11 @@ private struct MacroCompanyDisclosure: View {
     private func paragraph(_ title: String, _ body: String) -> some View {
         if !body.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
-                Text(title).fontWeight(.semibold)
+                Text(title)
+                    .font(DesignTokens.Typography.bodyCompactEmphasis)
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
                 Text(body)
+                    .font(DesignTokens.Typography.bodyCompact)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .lineSpacing(3)
                     .textSelection(.enabled)

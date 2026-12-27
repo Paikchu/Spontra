@@ -76,7 +76,7 @@ struct HomeBriefingSheetView: View {
                             DesignTokens.notifySuccess()
                             store.markAllBriefingsRead()
                         }
-                        .font(.subheadline)
+                        .font(DesignTokens.Typography.rowTitle)
                     } else if segment == .guardrails {
                         Button {
                             if !availableRuleKinds.contains(where: { $0.id == newRuleKind }),
@@ -139,7 +139,7 @@ struct HomeBriefingSheetView: View {
                                         .frame(width: 7, height: 7)
                                 }
                                 Text(item.categoryLabel)
-                                    .font(.caption2.weight(.bold))
+                                    .font(DesignTokens.Typography.badge)
                                     .foregroundStyle(item.accentColor)
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 2)
@@ -147,34 +147,34 @@ struct HomeBriefingSheetView: View {
 
                                 if let ticker = item.ticker, !ticker.isEmpty {
                                     Text(ticker)
-                                        .font(.caption2.weight(.bold).monospacedDigit())
+                                        .font(DesignTokens.Typography.badgeNumeric)
                                         .foregroundStyle(DesignTokens.Colors.textPrimary)
                                 }
 
                                 Spacer()
 
                                 Text(FinanceFormat.monthDayTime(item.createdAt))
-                                    .font(.caption2.monospacedDigit())
+                                    .font(DesignTokens.Typography.microNumeric)
                                     .foregroundStyle(DesignTokens.Colors.textTertiary)
                             }
 
                             Text(item.title)
-                                .font(.subheadline.weight(.semibold))
+                                .font(DesignTokens.Typography.rowTitleStrong)
                                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                                 .multilineTextAlignment(.leading)
 
                             Text(item.summary)
-                                .font(.footnote)
+                                .font(DesignTokens.Typography.bodyCompact)
                                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                                 .lineLimit(unavailable || item.isRiskBriefing ? nil : 2)
                                 .multilineTextAlignment(.leading)
                             if unavailable {
                                 Text("暂时无法定位到原消息")
-                                    .font(.caption)
+                                    .font(DesignTokens.Typography.meta)
                                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                                 if item.isUnread, case .threadItem = item.target {
                                     Text("点按标为已读")
-                                        .font(.caption)
+                                        .font(DesignTokens.Typography.meta)
                                         .foregroundStyle(DesignTokens.Colors.techBlue)
                                 }
                             }
@@ -204,7 +204,7 @@ struct HomeBriefingSheetView: View {
             if !store.agentHasPortfolioAccess {
                 Section {
                     Text("当前账号尚未接入只读持仓连接，仅可添加和监控宏观预警红线；接入持仓后可配置单票与仓位红线。")
-                        .font(.footnote)
+                        .font(DesignTokens.Typography.bodyCompact)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
                 .listRowBackground(DesignTokens.Colors.card)
@@ -217,7 +217,7 @@ struct HomeBriefingSheetView: View {
             Section {
                 if store.agentGuardrails.isEmpty {
                     Text("尚未设定风控红线。你可以点左上角「+」手动添加，或在主页对话里直接告诉 Spontra（例如「帮我把单票上限设为 25%，或利差跌破 0 bps 提醒我」）。")
-                        .font(.footnote)
+                        .font(DesignTokens.Typography.bodyCompact)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                         .listRowBackground(DesignTokens.Colors.card)
                 } else {
@@ -226,12 +226,12 @@ struct HomeBriefingSheetView: View {
                                 VStack(alignment: .leading, spacing: 4) {
                                     HStack(spacing: 6) {
                                         Text(rule.label)
-                                            .font(.subheadline.weight(.semibold))
+                                            .font(DesignTokens.Typography.rowTitleStrong)
                                             .foregroundStyle(DesignTokens.Colors.textPrimary)
 
                                         if rule.isBreached {
                                             Text("已触发")
-                                                .font(.caption2.weight(.bold))
+                                                .font(DesignTokens.Typography.badge)
                                                 .foregroundStyle(DesignTokens.Colors.financialDown)
                                                 .padding(.horizontal, 6)
                                                 .padding(.vertical, 2)
@@ -241,7 +241,7 @@ struct HomeBriefingSheetView: View {
 
                                     if let obs = rule.lastObservedValue {
                                         Text("最新观测：\(formatObserved(obs, unit: rule.unit))")
-                                            .font(.caption.monospacedDigit())
+                                            .font(DesignTokens.Typography.metaNumeric)
                                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                                     }
                                 }
@@ -312,7 +312,7 @@ struct HomeBriefingSheetView: View {
                     Spacer()
                     if isSavingRule { ProgressView().controlSize(.small) }
                     Text("保存并启用")
-                        .font(.subheadline.weight(.semibold))
+                        .font(DesignTokens.Typography.ctaLabel)
                     Spacer()
                 }
             }

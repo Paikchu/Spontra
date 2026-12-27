@@ -6,12 +6,6 @@ struct WorkspaceSidebar: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @ScaledMetric(relativeTo: .title3) private var primaryTitleSize: CGFloat = 22
-    @ScaledMetric(relativeTo: .callout) private var companyTitleSize: CGFloat = 17.5
-    @ScaledMetric(relativeTo: .largeTitle) private var heroAmountSize: CGFloat = 44
-    @ScaledMetric(relativeTo: .title2) private var heroCurrencySize: CGFloat = 26
-    @ScaledMetric(relativeTo: .title) private var dockedHeroAmountSize: CGFloat = 32
-    @ScaledMetric(relativeTo: .title3) private var dockedHeroCurrencySize: CGFloat = 20
     @State private var pullDownOffset: CGFloat = 0
     @State private var draggingTicker: String?
 
@@ -334,9 +328,9 @@ struct WorkspaceSidebar: View {
                     if let syncFailureDateText = summary.syncFailureDateText {
                         HStack(spacing: 4) {
                             Image(systemName: "exclamationmark.circle.fill")
-                                .font(.system(size: isDocked ? 10 : 11, weight: .semibold))
+                                .font(DesignTokens.Typography.badge)
                             Text("同步失败 · \(syncFailureDateText)")
-                                .font(.caption2.weight(.semibold).monospacedDigit())
+                                .font(DesignTokens.Typography.badgeNumeric)
                         }
                         .foregroundStyle(DesignTokens.Colors.financialShift)
                         .lineLimit(1)
@@ -346,12 +340,11 @@ struct WorkspaceSidebar: View {
 
                     HStack(alignment: .firstTextBaseline, spacing: 2) {
                         Text(amountPrefix)
-                            .font(.system(size: isDocked ? dockedHeroCurrencySize : heroCurrencySize, weight: .semibold, design: .rounded))
+                            .scaledFont(size: isDocked ? 18 : 24, relativeTo: .title2, weight: .semibold)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
 
                         Text(formattedDecimalMagnitude(summary.netEquity))
-                            .font(.system(size: isDocked ? dockedHeroAmountSize : heroAmountSize, weight: .bold, design: .rounded).monospacedDigit())
-                            .tracking(-1.0)
+                            .heroMetricStyle(size: isDocked ? 30 : 42, tracking: -1.0)
                             .foregroundStyle(DesignTokens.Colors.textPrimary)
                             .contentTransition(.numericText(value: summary.netEquity))
 
@@ -366,7 +359,7 @@ struct WorkspaceSidebar: View {
                     if summary.dayPnl != nil || summary.dayChangePct != nil {
                         let isPositive = (summary.dayPnl ?? summary.dayChangePct ?? 0) >= 0
                         Text(dayChangeText)
-                            .font(.subheadline.weight(.semibold).monospacedDigit())
+                            .font(DesignTokens.Typography.rowValue)
                             .foregroundStyle(isPositive ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
@@ -390,11 +383,11 @@ struct WorkspaceSidebar: View {
             } label: {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("同步持仓中…")
-                        .font(.system(size: isDocked ? 22 : 28, weight: .bold, design: .rounded))
+                        .scaledFont(size: isDocked ? 20 : 26, relativeTo: .title2, weight: .bold)
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
 
                     Text(detail)
-                        .font(.subheadline)
+                        .font(DesignTokens.Typography.bodyCompact)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                         .lineLimit(1)
                         .padding(.top, 4)
@@ -433,7 +426,7 @@ struct WorkspaceSidebar: View {
         }
 
         return Text(title)
-            .font(.subheadline.weight(.semibold))
+            .font(DesignTokens.Typography.sectionEyebrow)
             .foregroundStyle(DesignTokens.Colors.textSecondary)
             .textCase(nil)
             .padding(.leading, contentLeadingInset)
@@ -458,7 +451,7 @@ struct WorkspaceSidebar: View {
                 store.companyLookupSheet = .profile
             } label: {
                 Text(store.account.isSignedIn ? "在个人资料中添加自选" : "登录后查看自选")
-                    .font(.subheadline)
+                    .font(DesignTokens.Typography.bodyCompact)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
             }
         }
@@ -479,12 +472,12 @@ struct WorkspaceSidebar: View {
 
                 AdaptiveRow(spacing: 10, verticalSpacing: 2, horizontalAlignment: .center, forceVertical: isDocked) {
                     Text(company.ticker)
-                        .font(.system(size: companyTitleSize, weight: .semibold).monospacedDigit())
+                        .scaledFont(size: 17, relativeTo: .callout, weight: .semibold, monospacedDigit: true)
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
                         .fixedSize(horizontal: true, vertical: false)
 
                     Text(company.displayName)
-                        .font(isDocked ? .caption : .callout)
+                        .font(isDocked ? DesignTokens.Typography.meta : DesignTokens.Typography.bodyCompact)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                         .lineLimit(2)
                 }
@@ -510,10 +503,10 @@ struct WorkspaceSidebar: View {
             HStack(spacing: 10) {
                 CompanyLogoView(ticker: company.ticker, size: isDocked ? 22 : 25, cornerRadius: 7)
                 Text(company.ticker)
-                    .font(.system(size: companyTitleSize, weight: .semibold).monospacedDigit())
+                    .scaledFont(size: 17, relativeTo: .callout, weight: .semibold, monospacedDigit: true)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                 Text(company.displayName)
-                    .font(isDocked ? .caption : .subheadline)
+                    .font(isDocked ? DesignTokens.Typography.meta : DesignTokens.Typography.bodyCompact)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .lineLimit(1)
             }
@@ -536,7 +529,7 @@ struct WorkspaceSidebar: View {
 
     private func brokerDisconnectionBadge(_ label: String) -> some View {
         Text(label)
-            .font(.caption2.weight(.medium))
+            .font(DesignTokens.Typography.badge)
             .foregroundStyle(DesignTokens.Colors.financialShift)
             .padding(.horizontal, 6)
             .padding(.vertical, 3)
@@ -558,12 +551,12 @@ struct WorkspaceSidebar: View {
         sidebarRow(isSelected: isSelected, minHeight: isDocked ? 50 : 54, stretchSlot: stretchSlot, action: action) {
             HStack(spacing: isDocked ? 12 : 15) {
                 Image(systemName: icon)
-                    .font(.system(size: isDocked ? 18 : 21, weight: isSelected ? .semibold : .medium))
+                    .scaledFont(size: isDocked ? 18 : 21, relativeTo: .title3, weight: isSelected ? .semibold : .medium)
                     .foregroundStyle(isSelected ? DesignTokens.Colors.techBlue : DesignTokens.Colors.textPrimary)
                     .frame(width: 26, height: 26, alignment: .center)
 
                 Text(title)
-                    .font(.system(size: isDocked ? 18 : primaryTitleSize, weight: isSelected ? .bold : .semibold))
+                    .scaledFont(size: isDocked ? 18 : 21, relativeTo: .title3, weight: isSelected ? .bold : .semibold)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
 
                 if let brokerBadge {
@@ -574,7 +567,7 @@ struct WorkspaceSidebar: View {
 
                 if unreadCount > 0 {
                     Text(unreadCount > 9 ? "9+" : "\(unreadCount)")
-                        .font(.caption2.weight(.bold).monospacedDigit())
+                        .font(DesignTokens.Typography.badgeNumeric)
                         .foregroundStyle(.white)
                         .padding(.horizontal, 6)
                         .frame(minWidth: 20, minHeight: 20)
@@ -716,7 +709,7 @@ struct PositionWeightIndicator: View {
 
         HStack(spacing: 5) {
             Text(Self.format(weightPct))
-                .font(.caption.weight(.semibold).monospacedDigit())
+                .font(DesignTokens.Typography.tickerCompact)
                 .foregroundStyle(isShort ? DesignTokens.Colors.financialDown : DesignTokens.Colors.textSecondary)
                 .contentTransition(.numericText(value: weightPct))
                 .fixedSize()
@@ -819,7 +812,7 @@ struct MenuBottomFloatingBar: View {
                     ProfileAvatar(profile: store.account.profile, size: 28)
                     if !isCompact {
                         Text(store.account.profile?.name ?? (store.account.isSignedIn ? "已登录" : "个人资料"))
-                            .font(.subheadline.weight(.semibold))
+                            .font(DesignTokens.Typography.ctaLabel)
                             .lineLimit(1)
                     }
                 }
@@ -872,7 +865,7 @@ struct TickerWatchlistManagerSheet: View {
         NavigationStack {
             List {
                 if let error = store.account.error {
-                    Text(error).font(.footnote).foregroundStyle(.red)
+                    Text(error).font(DesignTokens.Typography.bodyCompact).foregroundStyle(.red)
                 }
                 if filteredCompanies.isEmpty {
                     ContentUnavailableView.search(text: query)
@@ -889,10 +882,10 @@ struct TickerWatchlistManagerSheet: View {
                                     VStack(alignment: .leading, spacing: 2) {
                                         HStack(spacing: 6) {
                                             Text(company.ticker)
-                                                .font(.subheadline.weight(.bold).monospacedDigit())
+                                                .font(DesignTokens.Typography.ticker)
                                                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                                             Text(company.displayName)
-                                                .font(.footnote)
+                                                .font(DesignTokens.Typography.bodyCompact)
                                                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                                         }
                                         Text(
@@ -902,7 +895,7 @@ struct TickerWatchlistManagerSheet: View {
                                                     : "自选个股 · 实时行情")
                                                 : "\(company.formattedFiscalLabel) · 营收 \(FinanceFormat.compactMoney(company.revenue?.value, currency: company.revenue?.currency ?? "USD"))"
                                         )
-                                            .font(.caption2.monospacedDigit())
+                                            .font(DesignTokens.Typography.microNumeric)
                                             .foregroundStyle(DesignTokens.Colors.textTertiary)
                                     }
                                 }
@@ -964,7 +957,7 @@ struct TickerWatchlistManagerSheet: View {
                 }
 
             TextField("输入 Ticker 或公司名", text: $query)
-                .font(.body)
+                .font(DesignTokens.Typography.reportBody)
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled(true)

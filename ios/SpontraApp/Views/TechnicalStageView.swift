@@ -15,11 +15,11 @@ struct TechnicalStageView: View {
                     if status == .failed {
                         AdaptiveRow(spacing: 8, horizontalAlignment: .center) {
                             Label("刷新失败，当前为缓存行情", systemImage: "clock.arrow.circlepath")
-                                .font(.footnote)
+                                .font(DesignTokens.Typography.bodyCompact)
                                 .foregroundStyle(DesignTokens.Colors.financialShift)
                             Spacer(minLength: 0)
                             Button("重试") { Task { await store.loadMarketDaily(ticker: symbol, force: true) } }
-                                .font(.subheadline.weight(.semibold))
+                                .font(DesignTokens.Typography.ctaLabel)
                                 .foregroundStyle(DesignTokens.Colors.techCyan)
                                 .frame(minWidth: 44, minHeight: 44)
                                 .accessibilityIdentifier("technical.retry")
@@ -125,12 +125,12 @@ private struct TechnicalIndicators: View {
                 Text("S2 取成交量前六个区间中位于收盘价下方的最近中枢。R1 取 20 日高点和 50 日均线的较高者。R2 依次参考高于 R1 的 200 日线、60 日高点、样本高点。缺少合适价位时留空。")
                 Text("成交分布将样本高低点之间等分为 12 档，按每天的收盘价归入全天成交量。它只能估算成交集中位置，无法还原盘中每笔成交或实际持仓成本。")
             }
-            .font(.footnote)
+            .font(DesignTokens.Typography.bodyCompact)
             .lineSpacing(3)
             .padding(.top, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .font(.subheadline)
+        .font(DesignTokens.Typography.rowTitle)
         .foregroundStyle(C.textSecondary)
         .tint(C.textTertiary)
         .padding(.vertical, 10)
@@ -140,27 +140,27 @@ private struct TechnicalIndicators: View {
         let trend = analysis.trend
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("趋势与动能").font(.headline)
+                Text("趋势与动能").font(DesignTokens.Typography.sectionTitle)
                 Spacer()
-                Text(trend.title).font(.subheadline.weight(.semibold))
+                Text(trend.title).font(DesignTokens.Typography.rowTitleStrong)
             }
-            Text(trend.detail).font(.subheadline).foregroundStyle(C.textSecondary)
+            Text(trend.detail).font(DesignTokens.Typography.bodyCompact).foregroundStyle(C.textSecondary)
             if let alignment = analysis.alignment {
                 Label(alignment, systemImage: "waveform.path")
-                    .font(.footnote).foregroundStyle(C.textSecondary)
+                    .font(DesignTokens.Typography.bodyCompact).foregroundStyle(C.textSecondary)
             }
             Divider()
             if let rsi = analysis.rsi {
                 HStack(alignment: .firstTextBaseline) {
-                    Text("RSI · 14 日").font(.subheadline.weight(.medium))
+                    Text("RSI · 14 日").font(DesignTokens.Typography.rowTitle)
                     Spacer()
-                    Text(String(format: "%.1f", rsi)).font(.title3.weight(.semibold).monospacedDigit())
-                    Text(TechnicalAnalysis.strengthLabel(rsi)).font(.subheadline.weight(.medium))
+                    Text(String(format: "%.1f", rsi)).font(DesignTokens.Typography.metricValue)
+                    Text(TechnicalAnalysis.strengthLabel(rsi)).font(DesignTokens.Typography.bodyCompactEmphasis)
                         .foregroundStyle(rsi > 70 || rsi < 30 ? C.financialShift : C.textSecondary)
                 }
                 RSIScale(value: rsi)
             } else {
-                Text("RSI 需要 15 个交易日的收盘价。").font(.footnote).foregroundStyle(C.textSecondary)
+                Text("RSI 需要 15 个交易日的收盘价。").font(DesignTokens.Typography.bodyCompact).foregroundStyle(C.textSecondary)
             }
         }
         .padding(16)
@@ -169,7 +169,7 @@ private struct TechnicalIndicators: View {
 
     private var ranges: some View {
         VStack(alignment: .leading, spacing: 15) {
-            Text("价格区间").font(.headline)
+            Text("价格区间").font(DesignTokens.Typography.sectionTitle)
             rangeRow(analysis.fullYear ? "52 周" : "全部样本", bounds: analysis.window)
             if let sixty = analysis.sixty {
                 Divider()
@@ -181,7 +181,7 @@ private struct TechnicalIndicators: View {
             }
             if analysis.sixty == nil {
                 Text("不足 \(analysis.twenty == nil ? "20 / 60" : "60") 个交易日，相应区间暂不显示。")
-                    .font(.footnote).foregroundStyle(C.textSecondary)
+                    .font(DesignTokens.Typography.bodyCompact).foregroundStyle(C.textSecondary)
             }
         }.padding(16).cardSurface(lineWidth: 0.5)
     }
@@ -192,11 +192,11 @@ private struct TechnicalIndicators: View {
             AdaptiveRow(spacing: 6) {
                 Text(money(bounds.low))
                 Spacer(minLength: 0)
-                Text(label).font(.footnote).foregroundStyle(C.textSecondary)
+                Text(label).font(DesignTokens.Typography.bodyCompact).foregroundStyle(C.textSecondary)
                 Spacer(minLength: 0)
                 Text(money(bounds.high))
             }
-            .font(.subheadline.weight(.medium).monospacedDigit())
+            .font(DesignTokens.Typography.rowValue)
             GeometryReader { proxy in
                 Capsule().fill(C.elevated)
                     .overlay(alignment: .leading) {
@@ -211,24 +211,24 @@ private struct TechnicalIndicators: View {
                 Text("距低点 \(TechnicalFormat.difference(analysis.close, from: bounds.low))")
                 Spacer(minLength: 0)
                 Text("距高点 \(TechnicalFormat.difference(analysis.close, from: bounds.high))")
-            }.font(.caption.monospacedDigit()).foregroundStyle(C.textSecondary)
+            }.font(DesignTokens.Typography.metaNumeric).foregroundStyle(C.textSecondary)
         }.accessibilityElement(children: .combine)
     }
 
     private var levels: some View {
         VStack(alignment: .leading, spacing: 13) {
             HStack(alignment: .firstTextBaseline) {
-                Text("支撑与阻力").font(.headline)
+                Text("支撑与阻力").font(DesignTokens.Typography.sectionTitle)
                 Spacer()
-                Text("距收盘").font(.footnote).foregroundStyle(C.textSecondary)
+                Text("距收盘").font(DesignTokens.Typography.meta).foregroundStyle(C.textSecondary)
             }
             ForEach(analysis.levels) { item in
                 if item.id == "R1" { Divider() }
                 AdaptiveRow(spacing: 9, horizontalAlignment: .center) {
-                    Text(item.id).font(.footnote.bold().monospacedDigit())
+                    Text(item.id).font(DesignTokens.Typography.compactValue)
                         .foregroundStyle(item.id.hasPrefix("S") ? C.financialUp : C.financialShift)
                         .frame(minWidth: 20, alignment: .leading)
-                    Text(item.basis).font(.footnote).foregroundStyle(C.textSecondary)
+                    Text(item.basis).font(DesignTokens.Typography.bodyCompact).foregroundStyle(C.textSecondary)
                     Spacer(minLength: 0)
                     priceDistance(item.price)
                 }
@@ -236,10 +236,13 @@ private struct TechnicalIndicators: View {
             }
             if !rules.isEmpty {
                 Divider()
-                Text("我的价格提醒").font(.subheadline.weight(.semibold))
+                Text("我的价格提醒")
+                    .font(DesignTokens.Typography.sectionEyebrow)
+                    .foregroundStyle(C.textSecondary)
                 ForEach(rules) { rule in
                     AdaptiveRow(spacing: 8) {
-                        Text(rule.kind == "price_above" ? "突破目标价" : "跌破警戒价").font(.subheadline)
+                        Text(rule.kind == "price_above" ? "突破目标价" : "跌破警戒价")
+                            .font(DesignTokens.Typography.rowTitle)
                         Spacer()
                         priceDistance(rule.threshold)
                     }.accessibilityElement(children: .combine)
@@ -250,9 +253,9 @@ private struct TechnicalIndicators: View {
 
     private func priceDistance(_ value: Double?) -> some View {
         HStack(spacing: 6) {
-            Text(value.map(money) ?? "—").font(.subheadline.weight(.medium))
+            Text(value.map(money) ?? "—").font(DesignTokens.Typography.rowValue)
             Text(value.map { TechnicalFormat.difference($0, from: analysis.close) } ?? "—")
-                .font(.footnote).foregroundStyle(C.textSecondary)
+                .font(DesignTokens.Typography.bodyCompactNumeric).foregroundStyle(C.textSecondary)
                 .frame(minWidth: 70, alignment: .trailing)
         }.monospacedDigit().fixedSize(horizontal: true, vertical: false)
     }
@@ -276,7 +279,7 @@ private struct RSIScale: View {
                 Text("超卖 < 30")
                 Spacer()
                 Text("超买 > 70")
-            }.font(.caption2).foregroundStyle(DesignTokens.Colors.textSecondary)
+            }.font(DesignTokens.Typography.microNumeric).foregroundStyle(DesignTokens.Colors.textSecondary)
         }
     }
 }

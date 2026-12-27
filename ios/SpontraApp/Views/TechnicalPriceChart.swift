@@ -10,7 +10,6 @@ struct TechnicalPriceChart: View {
     @State private var hidden: Set<Int> = []
     @State private var selection: Int?
     @Namespace private var rangeNamespace
-    @ScaledMetric(relativeTo: .largeTitle) private var priceSize: CGFloat = 36
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -31,7 +30,7 @@ struct TechnicalPriceChart: View {
             header(point, previous: prior >= 0 ? analysis.points[prior].bar.close : nil, inspecting: active != nil)
             if let live = analysis.intraday, active == nil {
                 Text("盘中参考 \(price(live.close)) · 指标采用上次收盘")
-                    .font(.footnote).foregroundStyle(C.textSecondary)
+                    .font(DesignTokens.Typography.bodyCompact).foregroundStyle(C.textSecondary)
             }
             if sample.count > 1 {
                 PricePlot(points: sample, periods: analysis.periods, hidden: hidden, selection: $selection)
@@ -58,7 +57,7 @@ struct TechnicalPriceChart: View {
                                 }
                             } label: {
                                 Text(range == 0 ? (analysis.fullYear ? "1 年" : "全部") : "\(range) 个月")
-                                    .font(.subheadline.weight(selected ? .semibold : .regular))
+                                    .font(selected ? DesignTokens.Typography.pillLabelSelected : DesignTokens.Typography.pillLabel)
                                     .foregroundStyle(selected ? C.textPrimary : C.textSecondary)
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 6)
@@ -85,10 +84,10 @@ struct TechnicalPriceChart: View {
             averages(point)
             if active != nil {
                 Text("下方指标仍以 \(FinanceFormat.dotDate(analysis.latest.id)) 收盘为准。")
-                    .font(.caption).foregroundStyle(C.textSecondary)
+                    .font(DesignTokens.Typography.meta).foregroundStyle(C.textSecondary)
             }
             if !analysis.fullYear || analysis.points.count < 200 {
-                Text(historyNote).font(.footnote).foregroundStyle(C.textSecondary)
+                Text(historyNote).font(DesignTokens.Typography.bodyCompact).foregroundStyle(C.textSecondary)
             }
         }
         .monospacedDigit()
@@ -105,22 +104,22 @@ struct TechnicalPriceChart: View {
     private func header(_ point: TechnicalAnalysis.Point, previous: Double?, inspecting: Bool) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             AdaptiveRow(spacing: 6) {
-                Text(inspecting ? "历史收盘" : "技术面").fontWeight(.semibold)
+                Text(inspecting ? "历史收盘" : "技术面").font(DesignTokens.Typography.sectionEyebrow)
                 Text(FinanceFormat.dotDate(point.id) + (inspecting ? "" : " 收盘"))
                 Spacer(minLength: 0)
                 if !inspecting {
                     Text("\(analysis.points.count) 个交易日")
                 }
             }
-            .font(.footnote)
+            .font(DesignTokens.Typography.bodyCompact)
             .foregroundStyle(C.textSecondary)
             AdaptiveRow(spacing: 10, horizontalAlignment: .center) {
                 Text(price(point.bar.close))
-                    .font(.system(size: priceSize, weight: .semibold))
+                    .heroMetricStyle()
                     .lineLimit(1).minimumScaleFactor(0.7)
                 if let previous {
                     Text(TechnicalFormat.difference(point.bar.close, from: previous))
-                        .font(.headline).foregroundStyle(TechnicalFormat.direction(point.bar.close - previous))
+                        .font(DesignTokens.Typography.heroDelta).foregroundStyle(TechnicalFormat.direction(point.bar.close - previous))
                 }
                 Spacer(minLength: 0)
                 if inspecting {
@@ -136,7 +135,7 @@ struct TechnicalPriceChart: View {
     private func detail(_ bar: DailyPriceBarDTO) -> some View {
         let volume = bar.volume.map { $0.formatted(.number.notation(.compactName)) } ?? "—"
         return Text("开 \(price(bar.open))  高 \(price(bar.high))  低 \(price(bar.low))  量 \(volume)")
-            .font(.caption).foregroundStyle(C.textSecondary)
+            .font(DesignTokens.Typography.metaNumeric).foregroundStyle(C.textSecondary)
     }
 
     private func averages(_ point: TechnicalAnalysis.Point) -> some View {
@@ -158,15 +157,15 @@ struct TechnicalPriceChart: View {
                             Image(systemName: on ? "checkmark.circle.fill" : "circle")
                                 .foregroundStyle(on ? Self.lineColor(days) : C.textTertiary)
                             Text("MA\(days)").foregroundStyle(C.textSecondary)
-                        }.font(.footnote.weight(.medium))
+                        }.font(DesignTokens.Typography.bodyCompactEmphasis)
                         Text(average.map(price) ?? "—")
-                            .font(.headline).lineLimit(1).minimumScaleFactor(0.75)
+                            .font(DesignTokens.Typography.sectionTitle).lineLimit(1).minimumScaleFactor(0.75)
                         if let average {
                             Text(TechnicalFormat.difference(point.bar.close, from: average))
-                                .font(.footnote.weight(.medium))
+                                .font(DesignTokens.Typography.bodyCompactNumeric)
                                 .foregroundStyle(TechnicalFormat.direction(point.bar.close - average))
                         } else {
-                            Text("样本不足").font(.caption).foregroundStyle(C.textSecondary)
+                            Text("样本不足").font(DesignTokens.Typography.meta).foregroundStyle(C.textSecondary)
                         }
                     }
                     .opacity(on || analysis.latest.averages[days] == nil ? 1.0 : 0.52)
@@ -201,7 +200,7 @@ private struct PricePlot: View {
     @Binding var selection: Int?
 
     private var visible: [Int] { periods.filter { !hidden.contains($0) } }
-    private let right: CGFloat = 49
+    @ScaledMetric(relativeTo: .caption2) private var right: CGFloat = 49
     private let padding: CGFloat = 5
 
     var body: some View {
@@ -244,7 +243,7 @@ private struct PricePlot: View {
                         context.stroke(grid, with: .color(C.textTertiary.opacity(0.24)),
                                        style: StrokeStyle(lineWidth: 0.6, dash: [3, 4]))
                         let label = Text(String(format: value >= 1000 ? "%.0f" : "%.2f", value))
-                            .font(.system(size: 11).monospacedDigit()).foregroundColor(C.textSecondary)
+                            .font(DesignTokens.Typography.microNumeric).foregroundColor(C.textSecondary)
                         context.draw(label, at: .init(x: size.width, y: y(value)), anchor: .trailing)
                     }
                     let trace = path { $0.bar.close }
@@ -272,7 +271,7 @@ private struct PricePlot: View {
                             let color = bar.close >= bar.open ? C.financialUp : C.financialDown
                             context.fill(Path(rect), with: .color(color.opacity(0.6)))
                         }
-                        context.draw(Text("成交量").font(.system(size: 11)).foregroundColor(C.textSecondary),
+                        context.draw(Text("成交量").font(DesignTokens.Typography.micro).foregroundColor(C.textSecondary),
                                      at: .init(x: size.width, y: size.height - 10), anchor: .trailing)
                     }
                     let i = cursor.flatMap { series.indices.contains($0) ? $0 : nil } ?? series.endIndex - 1
@@ -298,7 +297,7 @@ private struct PricePlot: View {
                     }
                 }
             }
-            .font(.caption2.monospacedDigit()).foregroundStyle(C.textSecondary)
+            .font(DesignTokens.Typography.microNumeric).foregroundStyle(C.textSecondary)
             .padding(.trailing, right)
         }
     }

@@ -121,12 +121,12 @@ struct MacroStageView: View {
                     .accessibilityHidden(true)
 
                 Text(regimeLabel(snapshot.regime))
-                    .font(.headline.weight(.bold))
+                    .font(DesignTokens.Typography.reportHeading1)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
 
                 if let conf = snapshot.regimeConfidence, conf.isFinite {
                     Text("置信度 \(Int((conf * 100).rounded()))%")
-                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .font(DesignTokens.Typography.badgeNumeric)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
@@ -137,7 +137,7 @@ struct MacroStageView: View {
 
                 if let asOf = snapshot.asOf {
                     Text(asOf)
-                        .font(.caption2.monospacedDigit())
+                        .font(DesignTokens.Typography.microNumeric)
                         .foregroundStyle(DesignTokens.Colors.textTertiary)
                 }
             }
@@ -146,9 +146,9 @@ struct MacroStageView: View {
                 let liqColor = liquidityTint(liq)
                 HStack(spacing: 6) {
                     Image(systemName: "drop.fill")
-                        .font(.caption2)
+                        .font(DesignTokens.Typography.badge)
                     Text(liquidityLabel(liq))
-                        .font(.caption.weight(.semibold))
+                        .font(DesignTokens.Typography.metaEmphasis)
                 }
                 .foregroundStyle(liqColor)
                 .padding(.horizontal, 9)
@@ -158,7 +158,7 @@ struct MacroStageView: View {
 
             if let summary = snapshot.summaryZh, !summary.isEmpty {
                 Text(summary)
-                    .font(.subheadline)
+                    .font(DesignTokens.Typography.bodyCompact)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .lineSpacing(3.5)
                     .fixedSize(horizontal: false, vertical: true)
@@ -208,11 +208,11 @@ struct MacroStageView: View {
     private func heroMetricCell(label: String, value: String, tint: Color) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(label)
-                .font(.caption2)
+                .font(DesignTokens.Typography.micro)
                 .foregroundStyle(DesignTokens.Colors.textTertiary)
                 .lineLimit(1)
             Text(value)
-                .font(.subheadline.weight(.bold).monospacedDigit())
+                .font(DesignTokens.Typography.rowValue)
                 .foregroundStyle(tint)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
@@ -230,7 +230,7 @@ struct MacroStageView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("八大支柱评分")
-                    .font(.subheadline.weight(.semibold))
+                    .font(DesignTokens.Typography.sectionTitle)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                 Spacer()
                 if selectedPillar != "all" {
@@ -240,7 +240,7 @@ struct MacroStageView: View {
                             selectedPillar = "all"
                         }
                     }
-                    .font(.caption.weight(.semibold))
+                    .font(DesignTokens.Typography.metaEmphasis)
                     .foregroundStyle(DesignTokens.Colors.techBlue)
                 }
             }
@@ -274,11 +274,11 @@ struct MacroStageView: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     Text(label)
-                        .font(.caption.weight(.semibold))
+                        .font(DesignTokens.Typography.metaEmphasis)
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
                     Spacer(minLength: 4)
                     Text(String(format: "%+.0f", score.score))
-                        .font(.caption.weight(.bold).monospacedDigit())
+                        .font(DesignTokens.Typography.metaEmphasis.monospacedDigit())
                         .foregroundStyle(tone)
                 }
 
@@ -296,7 +296,7 @@ struct MacroStageView: View {
 
                 if let headline = score.headlineZh, !headline.isEmpty {
                     Text(headline)
-                        .font(.caption2.monospacedDigit())
+                        .font(DesignTokens.Typography.microNumeric)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
@@ -327,11 +327,11 @@ struct MacroStageView: View {
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Label("美债收益率曲线", systemImage: "waveform.path.ecg")
-                    .font(.subheadline.weight(.bold))
+                    .font(DesignTokens.Typography.sectionTitle)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                 Spacer(minLength: 4)
                 Text(curveStatusLabel(curve.status))
-                    .font(.caption2.weight(.semibold))
+                    .font(DesignTokens.Typography.badge)
                     .foregroundStyle(statusTone)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3.5)
@@ -351,20 +351,20 @@ struct MacroStageView: View {
                             HStack(spacing: 6) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(sp.pair)
-                                        .font(.caption2.weight(.semibold).monospacedDigit())
+                                        .font(DesignTokens.Typography.badgeNumeric)
                                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                                     Text(sp.spreadBps.map { MacroFormat.signedDelta($0, unit: "bps") } ?? "—")
-                                        .font(.subheadline.weight(.bold).monospacedDigit())
+                                        .font(DesignTokens.Typography.rowValue)
                                         .foregroundStyle(sp.isInverted ? DesignTokens.Colors.financialDown : DesignTokens.Colors.textPrimary)
                                 }
                                 Spacer(minLength: 2)
                                 if let d5 = sp.delta5dBps, d5.isFinite {
                                     VStack(alignment: .trailing, spacing: 1) {
                                         Text("5D")
-                                            .font(.system(size: 9, weight: .medium))
+                                            .font(DesignTokens.Typography.micro)
                                             .foregroundStyle(DesignTokens.Colors.textTertiary)
                                         Text(MacroFormat.signedDelta(d5, unit: "bps"))
-                                            .font(.caption2.weight(.medium).monospacedDigit())
+                                            .font(DesignTokens.Typography.microNumeric)
                                             .foregroundStyle(d5 >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
                                     }
                                 }
@@ -384,12 +384,12 @@ struct MacroStageView: View {
                 DisclosureGroup(isExpanded: $isCurveDetailExpanded) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(whatItMeans)
-                            .font(.footnote)
+                            .font(DesignTokens.Typography.bodyCompact)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                             .lineSpacing(3)
                         if let impact = curve.portfolioImpactZh, !impact.isEmpty {
                             Text(impact)
-                                .font(.footnote)
+                                .font(DesignTokens.Typography.bodyCompact)
                                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                                 .lineSpacing(3)
                                 .padding(10)
@@ -400,7 +400,7 @@ struct MacroStageView: View {
                     .padding(.top, 6)
                 } label: {
                     Text(isCurveDetailExpanded ? "收起曲线解读" : "查看曲线解读与组合建议")
-                        .font(.caption.weight(.semibold))
+                        .font(DesignTokens.Typography.metaEmphasis)
                         .foregroundStyle(DesignTokens.Colors.techBlue)
                         .frame(minHeight: 36, alignment: .leading)
                 }
@@ -418,10 +418,10 @@ struct MacroStageView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("活跃监控信号")
-                    .font(.subheadline.weight(.semibold))
+                    .font(DesignTokens.Typography.sectionTitle)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                 Text("\(signals.count)")
-                    .font(.caption2.weight(.bold).monospacedDigit())
+                    .font(DesignTokens.Typography.badgeNumeric)
                     .foregroundStyle(DesignTokens.Colors.financialDown)
                     .padding(.horizontal, 6.5)
                     .padding(.vertical, 2)
@@ -443,7 +443,7 @@ struct MacroStageView: View {
         return VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .top, spacing: 8) {
                 Text(badge.label)
-                    .font(.caption2.weight(.bold))
+                    .font(DesignTokens.Typography.badge)
                     .foregroundStyle(badge.color)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
@@ -451,7 +451,7 @@ struct MacroStageView: View {
                     .fixedSize()
 
                 Text(sig.titleZh)
-                    .font(.subheadline.weight(.semibold))
+                    .font(DesignTokens.Typography.rowTitleStrong)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -459,7 +459,7 @@ struct MacroStageView: View {
             }
 
             Text(sig.summaryZh)
-                .font(.footnote.monospacedDigit())
+                .font(DesignTokens.Typography.bodyCompactNumeric)
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .lineSpacing(3)
 
@@ -469,10 +469,10 @@ struct MacroStageView: View {
                         ForEach(metrics, id: \.labelEn) { metric in
                             let chip = HStack(spacing: 5) {
                                 Text(metric.labelZh)
-                                    .font(.caption2)
+                                    .font(DesignTokens.Typography.micro)
                                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                                 Text(metric.value)
-                                    .font(.caption2.weight(.bold).monospacedDigit())
+                                    .font(DesignTokens.Typography.badgeNumeric)
                                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                             }
                             .padding(.horizontal, 9)
@@ -503,18 +503,18 @@ struct MacroStageView: View {
                         Divider().overlay(DesignTokens.Colors.hairline)
                         if let meaning = sig.whatItMeansZh, !meaning.isEmpty {
                             Text(meaning)
-                                .font(.footnote)
+                                .font(DesignTokens.Typography.bodyCompact)
                                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                                 .lineSpacing(3)
                         }
                         if let impact = sig.portfolioImpactZh, !impact.isEmpty {
                             HStack(alignment: .top, spacing: 6) {
                                 Image(systemName: "briefcase.fill")
-                                    .font(.caption2)
+                                    .font(DesignTokens.Typography.badge)
                                     .foregroundStyle(DesignTokens.Colors.techCyan)
                                     .padding(.top, 2)
                                 Text(impact)
-                                    .font(.footnote)
+                                    .font(DesignTokens.Typography.bodyCompact)
                                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                                     .lineSpacing(3)
                             }
@@ -537,9 +537,9 @@ struct MacroStageView: View {
                 } label: {
                     HStack(spacing: 4) {
                         Text(isExpanded ? "收起解读" : "查看解读与组合影响")
-                            .font(.caption.weight(.semibold))
+                            .font(DesignTokens.Typography.metaEmphasis)
                         Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                            .font(.caption2.weight(.semibold))
+                            .font(DesignTokens.Typography.badge)
                     }
                     .foregroundStyle(DesignTokens.Colors.techBlue)
                     .frame(minHeight: 36, alignment: .leading)
@@ -573,7 +573,7 @@ struct MacroStageView: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("核心指标（\(filtered.count)）")
-                    .font(.subheadline.weight(.semibold))
+                    .font(DesignTokens.Typography.sectionTitle)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                 Spacer()
                 if isFiltering {
@@ -582,7 +582,7 @@ struct MacroStageView: View {
                         selectedPillar = "all"
                         searchQuery = ""
                     }
-                    .font(.caption.weight(.semibold))
+                    .font(DesignTokens.Typography.metaEmphasis)
                     .foregroundStyle(DesignTokens.Colors.techBlue)
                 }
             }
@@ -590,12 +590,12 @@ struct MacroStageView: View {
             // 指标内联搜索栏
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
-                    .font(.footnote.weight(.medium))
+                    .font(DesignTokens.Typography.bodyCompactEmphasis)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .accessibilityHidden(true)
 
                 TextField("搜索宏观指标或数据源…", text: $searchQuery)
-                    .font(.subheadline)
+                    .font(DesignTokens.Typography.reportBody)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled(true)
@@ -605,7 +605,7 @@ struct MacroStageView: View {
                         searchQuery = ""
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.subheadline)
+                            .font(DesignTokens.Typography.rowTitle)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                             .frame(width: 36, height: 36)
                             .contentShape(Rectangle())
@@ -635,10 +635,10 @@ struct MacroStageView: View {
             if displayed.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("没有匹配的宏观指标")
-                        .font(.subheadline.weight(.semibold))
+                        .font(DesignTokens.Typography.cardTitle)
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
                     Text("试试更换关键词，或切换回全部支柱查看。")
-                        .font(.caption)
+                        .font(DesignTokens.Typography.bodyCompact)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
                 .padding(16)
@@ -664,9 +664,9 @@ struct MacroStageView: View {
                     } label: {
                         HStack(spacing: 6) {
                             Text("展开其余 \(filtered.count - displayed.count) 项指标")
-                                .font(.subheadline.weight(.semibold))
+                                .font(DesignTokens.Typography.ctaLabel)
                             Image(systemName: "chevron.down")
-                                .font(.caption.weight(.semibold))
+                                .font(DesignTokens.Typography.metaEmphasis)
                         }
                         .foregroundStyle(DesignTokens.Colors.techBlue)
                         .frame(maxWidth: .infinity, minHeight: 44)
@@ -688,9 +688,9 @@ struct MacroStageView: View {
         } label: {
             HStack(spacing: 4) {
                 Text(label)
-                    .font(.caption.weight(active ? .semibold : .medium))
+                    .font(active ? DesignTokens.Typography.pillLabelSelected : DesignTokens.Typography.pillLabel)
                 Text("\(count)")
-                    .font(.caption2.monospacedDigit())
+                    .font(DesignTokens.Typography.microNumeric)
                     .opacity(active ? 0.85 : 0.65)
             }
             .foregroundStyle(active ? .white : DesignTokens.Colors.textSecondary)
@@ -718,19 +718,19 @@ struct MacroStageView: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(row.titleZh)
-                        .font(.subheadline.weight(.medium))
+                        .font(DesignTokens.Typography.rowTitle)
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
                         .lineLimit(1)
 
                     HStack(spacing: 6) {
                         Text("\(row.sourceName) · \(row.latestDate ?? "--")")
-                            .font(.caption2.monospacedDigit())
+                            .font(DesignTokens.Typography.microNumeric)
                             .foregroundStyle(DesignTokens.Colors.textTertiary)
                             .lineLimit(1)
 
                         if isExtreme, let pct = row.pctRank3y {
                             Text("3Y \(Int(pct.rounded()))% 分位")
-                                .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                                .font(DesignTokens.Typography.badgeNumeric)
                                 .foregroundStyle(DesignTokens.Colors.financialShift)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1.5)
@@ -744,12 +744,12 @@ struct MacroStageView: View {
 
                 VStack(alignment: .trailing, spacing: 2) {
                     Text(MacroFormat.metric(row.latestValue, unit: row.unit))
-                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                        .font(DesignTokens.Typography.rowValue)
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
                         .fixedSize()
                     if let delta = row.deltaAbs, delta.isFinite {
                         Text(MacroFormat.signedDelta(delta, unit: row.unit))
-                            .font(.caption2.weight(.medium).monospacedDigit())
+                            .font(DesignTokens.Typography.microNumeric)
                             .foregroundStyle(
                                 delta > 0 ? DesignTokens.Colors.financialUp :
                                     delta < 0 ? DesignTokens.Colors.financialDown : DesignTokens.Colors.textTertiary
@@ -759,7 +759,7 @@ struct MacroStageView: View {
                 }
 
                 Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.semibold))
+                    .font(DesignTokens.Typography.badge)
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
                     .accessibilityHidden(true)
             }

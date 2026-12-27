@@ -50,14 +50,14 @@ struct HomeMessageComposer: View {
                         ForEach(draft.attachments) { att in
                             HStack(spacing: 5) {
                                 Text(att.label)
-                                    .font(.caption.weight(.semibold))
+                                    .font(DesignTokens.Typography.pillLabelSelected)
                                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                                 Button {
                                     DesignTokens.selectionTick()
                                     draft.attachments.removeAll { $0.id == att.id }
                                 } label: {
                                     Image(systemName: "xmark.circle.fill")
-                                        .font(.caption)
+                                        .font(DesignTokens.Typography.meta)
                                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                                         .frame(minWidth: 28, minHeight: 28)
                                         .contentShape(Circle())
@@ -142,7 +142,7 @@ struct HomeMessageComposer: View {
                     text: $draft.text,
                     axis: .vertical
                 )
-                .font(.body)
+                .font(DesignTokens.Typography.reportBody)
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                 .lineLimit(1...5)
                 .focused($isComposerFocused)

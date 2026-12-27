@@ -36,7 +36,7 @@ struct CompanyStreamStageView: View {
                                         .font(.system(size: 10, weight: .bold))
                                 }
                                 Text(category.label)
-                                    .font(.caption.weight(isOn ? .semibold : .medium))
+                                    .font(isOn ? DesignTokens.Typography.pillLabelSelected : DesignTokens.Typography.pillLabel)
                             }
                             .foregroundStyle(
                                 isOn
@@ -90,7 +90,7 @@ struct CompanyStreamStageView: View {
                                     } label: {
                                         Text("\(FinanceFormat.dotDate(day)) · \(trades.count) 条内部人买入")
                                             .foregroundStyle(DesignTokens.Colors.textPrimary)
-                                            .font(.subheadline.weight(.semibold))
+                                            .font(DesignTokens.Typography.rowTitleStrong)
                                             .frame(minHeight: 44, alignment: .leading)
                                     }
                                     Divider()
@@ -271,7 +271,7 @@ struct CompanyStreamStageView: View {
                     AdaptiveRow(spacing: 7) {
                         if let form = item.filingForm {
                             Text(form)
-                                .font(.caption.weight(.semibold).monospacedDigit())
+                                .font(DesignTokens.Typography.tickerCompact)
                                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 3)
@@ -279,7 +279,7 @@ struct CompanyStreamStageView: View {
                                 .fixedSize()
                         }
                         Text(item.title)
-                            .font(.subheadline.weight(.semibold))
+                            .font(DesignTokens.Typography.rowTitleStrong)
                             .foregroundStyle(DesignTokens.Colors.textPrimary)
                             .multilineTextAlignment(.leading)
 
@@ -296,7 +296,7 @@ struct CompanyStreamStageView: View {
                                     highlightSignalBadge(point.signal)
 
                                     Text(point.text)
-                                        .font(.footnote)
+                                        .font(DesignTokens.Typography.bodyCompact)
                                         .foregroundStyle(DesignTokens.Colors.highlightText)
                                         .multilineTextAlignment(.leading)
                                         .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
@@ -316,14 +316,14 @@ struct CompanyStreamStageView: View {
                         }
                     } else if let headline = item.fallbackHeadline, !headline.isEmpty {
                         Text(headline)
-                            .font(.footnote)
+                            .font(DesignTokens.Typography.bodyCompact)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                             .multilineTextAlignment(.leading)
                             .lineLimit(2)
                     }
 
                     Text(item.metaLine)
-                        .font(.caption2.monospacedDigit())
+                        .font(DesignTokens.Typography.microNumeric)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -413,13 +413,13 @@ struct CompanyStreamStageView: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.title)
-                        .font(.subheadline.weight(.medium))
+                        .font(DesignTokens.Typography.rowTitle)
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
                         .multilineTextAlignment(.leading)
                         .lineLimit(2)
 
                     Text(item.metaLine)
-                        .font(.caption2.monospacedDigit())
+                        .font(DesignTokens.Typography.microNumeric)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                         .lineLimit(1)
                 }
@@ -482,19 +482,19 @@ struct EarningsReportFullScreenView: View {
                         CompanyLogoView(ticker: ticker, size: 24, cornerRadius: 7)
 
                         Text(ticker.uppercased())
-                            .font(.subheadline.weight(.bold).monospacedDigit())
+                            .font(DesignTokens.Typography.ticker)
                             .foregroundStyle(DesignTokens.Colors.textPrimary)
                             .lineLimit(1)
 
                         if let form = item.filingForm {
                             Text(form)
-                                .font(.subheadline.weight(.semibold).monospacedDigit())
+                                .font(DesignTokens.Typography.ticker)
                                 .fixedSize()
                         }
 
                         if !item.quarterHeading.isEmpty {
                             Text(item.quarterHeading)
-                                .font(.caption.weight(.medium).monospacedDigit())
+                                .font(DesignTokens.Typography.pillLabel.monospacedDigit())
                                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
@@ -631,32 +631,34 @@ private struct FilingReportBodyView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Text(item.metaLine)
-                    .font(.caption2.monospacedDigit())
+                    .font(DesignTokens.Typography.metaNumeric)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
 
                 Text(item.title)
-                    .font(.headline.weight(.bold))
-                    .fontDesign(.serif)
+                    .font(DesignTokens.Typography.reportTitle)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
 
                 Divider().overlay(DesignTokens.Colors.hairline)
 
                 if let reportMarkdown = detail?.filing?.summary?.report, !reportMarkdown.isEmpty {
                     Text(reportMarkdown)
-                        .font(.footnote)
+                        .font(DesignTokens.Typography.reportBody)
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        .lineSpacing(4)
+                        .lineSpacing(5)
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("披露摘要")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        Text(item.detailBody)
-                            .font(.footnote)
+                            .font(DesignTokens.Typography.reportHeading2)
                             .foregroundStyle(DesignTokens.Colors.textPrimary)
-                            .lineSpacing(4)
+                            .accessibilityAddTraits(.isHeader)
+                        Text(item.detailBody)
+                            .font(DesignTokens.Typography.reportBody)
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                            .lineSpacing(5)
                         Text(item.sourceLabel)
-                            .font(.caption2.monospacedDigit())
+                            .font(DesignTokens.Typography.metaNumeric)
                             .foregroundStyle(DesignTokens.Colors.textTertiary)
                     }
                 }
@@ -666,8 +668,9 @@ private struct FilingReportBodyView: View {
                     let versionTag = (detail?.filing?.reportBundle?.version ?? 0) > 1 ? " · v\(detail!.filing!.reportBundle!.version!)" : ""
                     VStack(alignment: .leading, spacing: 8) {
                         Text("数据来源\(versionTag)")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            .font(DesignTokens.Typography.reportHeading2)
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                            .accessibilityAddTraits(.isHeader)
 
                         ForEach(sources) { src in
                             let labelText = "\(src.form) · \(src.kindLabelZh) · \(src.filingDate)\(src.title.map { " · \($0)" } ?? "")"
@@ -676,11 +679,11 @@ private struct FilingReportBodyView: View {
                                     HStack {
                                         Image(systemName: "doc.text")
                                         Text(labelText)
-                                            .font(.footnote.weight(.medium))
+                                            .font(DesignTokens.Typography.bodyCompactEmphasis)
                                             .lineLimit(2)
                                         Spacer()
                                         Image(systemName: "arrow.up.right")
-                                            .font(.caption2.weight(.bold))
+                                            .font(DesignTokens.Typography.badge)
                                     }
                                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                                     .padding(.horizontal, 12)
@@ -690,7 +693,7 @@ private struct FilingReportBodyView: View {
                                 }
                             } else {
                                 Text(labelText)
-                                    .font(.footnote)
+                                    .font(DesignTokens.Typography.bodyCompact)
                                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                             }
                         }
@@ -701,10 +704,10 @@ private struct FilingReportBodyView: View {
                         HStack {
                             Image(systemName: "safari")
                             Text("在 SEC EDGAR 查看原始文件")
-                                .font(.footnote.weight(.semibold))
+                                .font(DesignTokens.Typography.ctaLabel)
                             Spacer()
                             Image(systemName: "arrow.up.right")
-                                .font(.caption2.weight(.bold))
+                                .font(DesignTokens.Typography.badge)
                         }
                         .foregroundStyle(.white)
                         .padding(.horizontal, 14)
@@ -736,7 +739,7 @@ struct CompanyFeedFailure: View {
                 Task { await store.loadFeed(feed, ticker: ticker) }
             }
         }
-        .font(.subheadline)
+        .font(DesignTokens.Typography.bodyCompact)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
