@@ -8,7 +8,16 @@ const stripLinks = (text: string) => text.replace(inline, "").replace(naked, "")
 const bodyOf = (url: string) => url.split("#")[0]!;
 
 /** Only actual document bodies or supplied excerpts can satisfy a citation. */
+export function createLinkedSourceMatcher(docs: SourceDocument[]) {
+  const candidates = docs.filter((d) => /\S/.test(d.text));
+  return (text: string) => matchLinkedSources(text, candidates);
+}
+
 export function linkedSources(text: string, docs: SourceDocument[]) {
+  return createLinkedSourceMatcher(docs)(text);
+}
+
+function matchLinkedSources(text: string, candidates: SourceDocument[]) {
   const links = new Set<string>();
   const plain = text
     .replace(inline, (_m, _label, angle, bare) => {
@@ -21,7 +30,6 @@ export function linkedSources(text: string, docs: SourceDocument[]) {
     });
   if (/https?:\/\/|\]\(|\]\[[^\]]*\]|^\s*\[[^\]]+\]:\s+/i.test(plain)) return null;
   const tokens = new Set(plain.split(/[^A-Za-z0-9_-]+/));
-  const candidates = docs.filter((d) => /\S/.test(d.text));
   const sources = new Map<string, { id: string; url?: string }>();
   for (const url of links) {
     const all = candidates.filter((d) => d.url && bodyOf(d.url) === url);
@@ -48,6 +56,7 @@ export type Check = { id: number; line: number; sourceIds: string[]; quote?: str
 
 function bindChecks(body: string, docs: SourceDocument[], entries: EvidenceEntry[]) {
   const raw = reportLines(body);
+  const matchSources = createLinkedSourceMatcher(docs);
   const checks: Check[] = [];
   const missing: number[] = [];
   const prose: string[] = [];
@@ -65,7 +74,7 @@ function bindChecks(body: string, docs: SourceDocument[], entries: EvidenceEntry
     }
     if (fence) continue;
     if (/^##\s+/.test(text)) bibliography = text.includes("参考资料");
-    const sources = linkedSources(text, docs);
+    const sources = matchSources(text);
     if (!sources) {
       missing.push(i + 1);
       continue;

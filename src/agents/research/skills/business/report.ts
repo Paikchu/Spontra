@@ -1,4 +1,4 @@
-import { linkedSources } from "./citations.ts";
+import { createLinkedSourceMatcher } from "./citations.ts";
 import { BUSINESS_SKILL_MD } from "../../prompts-source.ts";
 import { extractMarkdownMeta, extractMarkdownSection } from "../../reports/validate.ts";
 import type { ResearchSkillDefinition } from "../../tools/host.ts";
@@ -56,7 +56,8 @@ export const businessReportIssue: NonNullable<ResearchSkillDefinition["reportIss
 
   // Only a successful web.read supplies a page. Neither search snippets nor recordSource count.
   const pages = Object.values(web.fetched);
-  const pageIds = new Set(markdown.split("\n").flatMap((line) => linkedSources(line, pages)?.map((s) => s.id) ?? []));
+  const matchSources = createLinkedSourceMatcher(pages);
+  const pageIds = new Set(markdown.split("\n").flatMap((line) => matchSources(line)?.map((s) => s.id) ?? []));
   const cited = pages.filter((page) => pageIds.has(page.id));
   const limitation = references
     .split("资料局限")[1]

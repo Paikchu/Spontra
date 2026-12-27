@@ -1,4 +1,4 @@
-import { linkedSources } from "./citations.ts";
+import { createLinkedSourceMatcher } from "./citations.ts";
 import { z } from "zod";
 import { sha256 } from "../../../../lib/sha256.ts";
 import { extractMarkdownMeta, extractMarkdownSection } from "../../reports/validate.ts";
@@ -96,6 +96,7 @@ export async function extractValuationDrivers(
   if (headings.length < 2 || headings.length > 4)
     return { ok: false, issue: "估值假设与验证信号章需按指定格式写 2–4 个三级标题，各列九个字段。" };
   const drivers = [];
+  const matchSources = createLinkedSourceMatcher(docs);
   for (const heading of headings) {
     const block = extractMarkdownSection(body, heading.index);
     const { values: f, issue } = fields(block?.content ?? "");
@@ -104,8 +105,8 @@ export async function extractValuationDrivers(
     if (issue) return problem(issue);
     if (missing.length) return problem("缺少字段：" + missing.join("、"));
     const evidence = f.get("依据")!;
-    const sources = linkedSources(evidence, docs);
-    const counterSources = linkedSources(f.get("反证")!, docs);
+    const sources = matchSources(evidence);
+    const counterSources = matchSources(f.get("反证")!);
     if (!sources || !counterSources) return problem("依据或反证含有未定位的链接，请核对已读网址或删除不支持的引用。");
     const strength = f.get("信心")?.match(/^[高中低]/)?.[0];
     if (!sources.length && !(strength === "低" && evidence.includes("待核实"))) {

@@ -115,3 +115,26 @@ test("an adjacent shorthand citation has its own judgement and must never guess 
     assert.match(citationIssue(before + "\n" + statement, docs, [])!, /同上/);
   }
 });
+
+test("citation validation scans source bodies once per report, keeping same-URL selection and blank-source rejection", () => {
+  let reads = 0;
+  const counted = (id: string, url: string, body: string): SourceDocument => ({
+    id, url, title: id,
+    get text() { reads++; return body; },
+  });
+  const docs = [
+    counted("ref-1", doc.url + "#first", "第一个证据"),
+    counted("ref-2", doc.url + "#second", "第二个证据"),
+    counted("ref-3", "https://demo.test/empty", " \n "),
+  ];
+  const body = Array.from({ length: 40 }, (_, i) =>
+    `已披露的收费规则 ${i} ref-2 [来源](${doc.url})`,
+  ).join("\n");
+  assert.equal(citationIssue(body, docs, []), null);
+  assert.equal(reads, docs.length, "source eligibility is unchanged across lines");
+  const input = reviewInput(body, docs, []);
+  assert.ok(input.checks.every(c => c.sourceIds.join() === "ref-2"));
+  assert.deepEqual(linkedSources(fact, docs)?.map(s => s.id), ["ref-1", "ref-2"]);
+  assert.equal(linkedSources("空材料 ref-3", docs), null);
+  assert.equal(linkedSources("空材料 [链接](https://demo.test/empty)", docs), null);
+});

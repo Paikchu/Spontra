@@ -136,8 +136,17 @@ export function verifyMaterialHtmlCoverage(html: string, parsed: ParsedMaterialD
     if (found) { mappedLeaves++; mappedTextChars += leaf.text.length; }
     else issues.push(`INDEPENDENT_HTML_TEXT:${leaf.start}:${leaf.end}`);
   }
-  const mappedTables = inventory.tables.filter(table => parsed.blocks.some(block => block.kind === "table" && block.locator.start === table.start && block.locator.end! >= table.end)).length;
-  for (const table of inventory.tables) if (!parsed.blocks.some(block => block.kind === "table" && block.locator.start === table.start && block.locator.end! >= table.end)) issues.push(`INDEPENDENT_HTML_TABLE:${table.start}`);
+  const tableEnds = new Map<number, number>();
+  for (const block of parsed.blocks) {
+    const { start, end } = block.locator;
+    if (block.kind !== "table" || start === null || end === null) continue;
+    tableEnds.set(start, Math.max(tableEnds.get(start) ?? -Infinity, end));
+  }
+  let mappedTables = 0;
+  for (const table of inventory.tables) {
+    if ((tableEnds.get(table.start) ?? -Infinity) >= table.end) mappedTables++;
+    else issues.push(`INDEPENDENT_HTML_TABLE:${table.start}`);
+  }
   const imageStarts = new Set(parsed.blocks.filter(block => block.kind === "image").map(block => block.locator.start));
   for (const image of inventory.images) if (!imageStarts.has(image)) issues.push(`INDEPENDENT_HTML_IMAGE:${image}`);
   parsed.coverage.htmlBaseline = { method: "independent-raw-token-inventory.v1", textLeaves: inventory.leaves.length, mappedLeaves,
