@@ -90,6 +90,7 @@ struct RootWorkspaceView: View {
             )
         }
         .allowsHitTesting(store.briefingAnalysis == nil)
+        .accessibilityElement(children: .contain)
         .accessibilityHidden(store.briefingAnalysis != nil)
         .overlay {
             if let route = store.briefingAnalysis, store.isCurrentAnalysis(route) {
