@@ -143,6 +143,42 @@ function scalePosition(pos: PortfolioPosition, factor: number): number {
   return round2(pos.estimatedBaseMarketValue - prevValue);
 }
 
+function buildSyntheticPosition(params: {
+  ticker: string;
+  positionIndex: number;
+  marketValue: number;
+  weightPct: number;
+  baseCurrency: string;
+}): PortfolioPosition {
+  const { ticker, positionIndex, marketValue, weightPct, baseCurrency } = params;
+  const absValue = Math.abs(marketValue);
+  return {
+    positionId: `sim_${ticker}_${positionIndex}`,
+    accountId: "simulated",
+    accountName: "Simulated Rebalance",
+    brokerageName: "Simulated",
+    ticker,
+    displaySymbol: ticker,
+    description: `${ticker} (模拟新增)`,
+    assetType: "equity",
+    quantity: marketValue >= 0 ? 1 : -1,
+    price: absValue,
+    costBasis: absValue,
+    marketValue,
+    estimatedBaseMarketValue: round2(marketValue),
+    unrealizedPnl: 0,
+    unrealizedPnlPct: 0,
+    weightPct,
+    currency: baseCurrency,
+    fxRateToBase: 1,
+    sector: null,
+    beta: 1.05,
+    cashEquivalent: false,
+    optionDetails: null,
+    researchLink: null,
+  };
+}
+
 export function simulatePortfolioRebalance(
   snapshot: PortfolioRiskSnapshot,
   actions: readonly RebalanceActionInput[],
@@ -210,60 +246,27 @@ export function simulatePortfolioRebalance(
           totalDeltaBase += scalePosition(pos, 0);
         }
         if (targetValue > 0) {
-          positions.push({
-            positionId: `sim_${ticker}_${positions.length}`,
-            accountId: "simulated",
-            accountName: "Simulated Rebalance",
-            brokerageName: "Simulated",
-            ticker,
-            displaySymbol: ticker,
-            description: `${ticker} (模拟新增)`,
-            assetType: "equity",
-            quantity: 1,
-            price: targetValue,
-            costBasis: targetValue,
-            marketValue: targetValue,
-            estimatedBaseMarketValue: round2(targetValue),
-            unrealizedPnl: 0,
-            unrealizedPnlPct: 0,
-            weightPct: round2(targetPct),
-            currency: snapshot.baseCurrency,
-            fxRateToBase: 1,
-            sector: null,
-            beta: 1.05,
-            cashEquivalent: false,
-            optionDetails: null,
-            researchLink: null,
-          });
+          positions.push(
+            buildSyntheticPosition({
+              ticker,
+              positionIndex: positions.length,
+              marketValue: targetValue,
+              weightPct: round2(targetPct),
+              baseCurrency: snapshot.baseCurrency,
+            }),
+          );
           totalDeltaBase = round2(totalDeltaBase + targetValue);
         }
       } else if (targetValue > 0) {
-        const synthetic: PortfolioPosition = {
-          positionId: `sim_${ticker}_${positions.length}`,
-          accountId: "simulated",
-          accountName: "Simulated Rebalance",
-          brokerageName: "Simulated",
-          ticker,
-          displaySymbol: ticker,
-          description: `${ticker} (模拟新增)`,
-          assetType: "equity",
-          quantity: 1,
-          price: targetValue,
-          costBasis: targetValue,
-          marketValue: targetValue,
-          estimatedBaseMarketValue: round2(targetValue),
-          unrealizedPnl: 0,
-          unrealizedPnlPct: 0,
-          weightPct: round2(targetPct),
-          currency: snapshot.baseCurrency,
-          fxRateToBase: 1,
-          sector: null,
-          beta: 1.05,
-          cashEquivalent: false,
-          optionDetails: null,
-          researchLink: null,
-        };
-        positions.push(synthetic);
+        positions.push(
+          buildSyntheticPosition({
+            ticker,
+            positionIndex: positions.length,
+            marketValue: targetValue,
+            weightPct: round2(targetPct),
+            baseCurrency: snapshot.baseCurrency,
+          }),
+        );
         totalDeltaBase = round2(targetValue);
       }
       appliedSummary.push(`将 ${ticker} 目标权重调整至 ${round2(targetPct)}%`);
@@ -288,61 +291,29 @@ export function simulatePortfolioRebalance(
             totalDeltaBase += scalePosition(pos, 0);
           }
           if (nextTotal > 0.01) {
-            positions.push({
-              positionId: `sim_${ticker}_${positions.length}`,
-              accountId: "simulated",
-              accountName: "Simulated Rebalance",
-              brokerageName: "Simulated",
-              ticker,
-              displaySymbol: ticker,
-              description: `${ticker} (模拟新增)`,
-              assetType: "equity",
-              quantity: 1,
-              price: nextTotal,
-              costBasis: nextTotal,
-              marketValue: nextTotal,
-              estimatedBaseMarketValue: round2(nextTotal),
-              unrealizedPnl: 0,
-              unrealizedPnlPct: 0,
-              weightPct: round2((nextTotal / denom) * 100),
-              currency: snapshot.baseCurrency,
-              fxRateToBase: 1,
-              sector: null,
-              beta: 1.05,
-              cashEquivalent: false,
-              optionDetails: null,
-              researchLink: null,
-            });
+            positions.push(
+              buildSyntheticPosition({
+                ticker,
+                positionIndex: positions.length,
+                marketValue: nextTotal,
+                weightPct: round2((nextTotal / denom) * 100),
+                baseCurrency: snapshot.baseCurrency,
+              }),
+            );
             totalDeltaBase = round2(totalDeltaBase + nextTotal);
           }
         }
       } else if (delta !== 0) {
         const nextDelta = delta;
-        positions.push({
-          positionId: `sim_${ticker}_${positions.length}`,
-          accountId: "simulated",
-          accountName: "Simulated Rebalance",
-          brokerageName: "Simulated",
-          ticker,
-          displaySymbol: ticker,
-          description: `${ticker} (模拟新增)`,
-          assetType: "equity",
-          quantity: nextDelta >= 0 ? 1 : -1,
-          price: Math.abs(nextDelta),
-          costBasis: Math.abs(nextDelta),
-          marketValue: nextDelta,
-          estimatedBaseMarketValue: nextDelta,
-          unrealizedPnl: 0,
-          unrealizedPnlPct: 0,
-          weightPct: round2((Math.abs(nextDelta) / denom) * 100),
-          currency: snapshot.baseCurrency,
-          fxRateToBase: 1,
-          sector: null,
-          beta: 1.05,
-          cashEquivalent: false,
-          optionDetails: null,
-          researchLink: null,
-        });
+        positions.push(
+          buildSyntheticPosition({
+            ticker,
+            positionIndex: positions.length,
+            marketValue: nextDelta,
+            weightPct: round2((Math.abs(nextDelta) / denom) * 100),
+            baseCurrency: snapshot.baseCurrency,
+          }),
+        );
         totalDeltaBase = nextDelta;
       }
       appliedSummary.push(
@@ -485,6 +456,23 @@ export type GuardrailEvaluationResult = {
   detail: string;
 };
 
+function buildGuardrailEvaluationResult(
+  rule: UserRiskGuardrail,
+  breached: boolean,
+  observedValue: number | null,
+  detail: string,
+): GuardrailEvaluationResult {
+  const nextState: "ok" | "breached" = breached ? "breached" : "ok";
+  return {
+    ruleId: rule.ruleId,
+    previousState: rule.lastState,
+    nextState,
+    newlyBreached: rule.lastState !== "breached" && nextState === "breached",
+    observedValue,
+    detail,
+  };
+}
+
 export function evaluateRiskGuardrails(
   snapshot: PortfolioRiskSnapshot | null,
   guardrails: readonly UserRiskGuardrail[],
@@ -585,15 +573,7 @@ export function evaluateRiskGuardrails(
         continue;
     }
 
-    const nextState: "ok" | "breached" = breached ? "breached" : "ok";
-    results.push({
-      ruleId: rule.ruleId,
-      previousState: rule.lastState,
-      nextState,
-      newlyBreached: rule.lastState !== "breached" && nextState === "breached",
-      observedValue: observed,
-      detail,
-    });
+    results.push(buildGuardrailEvaluationResult(rule, breached, observed, detail));
   }
 
   return results;
@@ -654,15 +634,7 @@ export function evaluateMacroGuardrails(
         continue;
     }
 
-    const nextState: "ok" | "breached" = breached ? "breached" : "ok";
-    results.push({
-      ruleId: rule.ruleId,
-      previousState: rule.lastState,
-      nextState,
-      newlyBreached: rule.lastState !== "breached" && nextState === "breached",
-      observedValue: observed,
-      detail,
-    });
+    results.push(buildGuardrailEvaluationResult(rule, breached, observed, detail));
   }
 
   return results;

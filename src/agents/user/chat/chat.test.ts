@@ -3,10 +3,12 @@ import { describe, it } from "node:test";
 import { defaultProviderFor, effectiveProviderFor, modelFor, reasoningFor } from "../../../ai/config.ts";
 import { OPENROUTER_BASE_URL, type StoredProvider } from "../../../ai/providers/index.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
+import type { MacroValuationPack } from "../../../foundation/macro/index.ts";
 import type { PortfolioRiskSnapshot } from "../portfolio-risk/index.ts";
 import { splitIntoDotsBubbles } from "./bubbles.ts";
 import { evaluateFinancialDomainGuard, sanitizeUserChatAttachments } from "./guard.ts";
 import {
+  evaluateMacroGuardrails,
   evaluateRiskGuardrails,
   normalizeGuardrailInput,
   simulatePortfolioRebalance,
@@ -230,6 +232,150 @@ describe("user/chat simulator and guardrails", () => {
     assert.equal(sanitized.length, 2);
     assert.deepEqual(sanitized[0], { kind: "ticker", ticker: "ALPHA", label: "Alpha script" });
     assert.deepEqual(sanitized[1], { kind: "macro_monitor", label: "宏观 实时" });
+  });
+
+  it("simulates short-to-long flips and new synthetic positions for set_target_weight_pct and delta_amount", () => {
+    const base = sampleSnapshot();
+    const shortSnap: PortfolioRiskSnapshot = {
+      ...base,
+      positions: [
+        base.positions[0]!,
+        {
+          ...base.positions[1]!,
+          quantity: -100,
+          price: 200,
+          marketValue: -20_000,
+          estimatedBaseMarketValue: -20_000,
+          weightPct: -20,
+        },
+      ],
+      exposure: {
+        ...base.exposure,
+        netEquity: 100_000,
+        cashTotal: 80_000,
+        cashWeightPct: 80,
+      },
+    };
+
+    // set_target_weight_pct: short-to-long flip
+    const flipTargetSim = simulatePortfolioRebalance(shortSnap, [
+      { ticker: "BETA", action: "set_target_weight_pct", value: 15 },
+    ]);
+    assert.equal(flipTargetSim.after.cashTotal, 45_000);
+    assert.equal(flipTargetSim.after.grossExposure, 55_000);
+    assert.equal(flipTargetSim.after.netExposure, 55_000);
+    assert.deepEqual(flipTargetSim.tickerDeltas[0], {
+      ticker: "BETA",
+      beforeWeightPct: 50,
+      afterWeightPct: 15,
+      deltaAmountBase: 35_000,
+    });
+
+    // set_target_weight_pct: new ticker
+    const newTargetSim = simulatePortfolioRebalance(base, [
+      { ticker: "GAMMA", action: "set_target_weight_pct", value: 10 },
+    ]);
+    assert.equal(newTargetSim.after.cashTotal, 0);
+    assert.equal(newTargetSim.after.grossExposure, 100_000);
+    assert.equal(newTargetSim.after.netExposure, 100_000);
+    assert.deepEqual(newTargetSim.tickerDeltas[0], {
+      ticker: "GAMMA",
+      beforeWeightPct: 0,
+      afterWeightPct: 10,
+      deltaAmountBase: 10_000,
+    });
+
+    // delta_amount: short-to-long flip
+    const flipDeltaSim = simulatePortfolioRebalance(shortSnap, [
+      { ticker: "BETA", action: "delta_amount", value: 32_000 },
+    ]);
+    assert.equal(flipDeltaSim.after.cashTotal, 48_000);
+    assert.equal(flipDeltaSim.after.grossExposure, 52_000);
+    assert.equal(flipDeltaSim.after.netExposure, 52_000);
+    assert.deepEqual(flipDeltaSim.tickerDeltas[0], {
+      ticker: "BETA",
+      beforeWeightPct: 50,
+      afterWeightPct: 12,
+      deltaAmountBase: 32_000,
+    });
+
+    // delta_amount: new positive ticker
+    const newLongDeltaSim = simulatePortfolioRebalance(base, [
+      { ticker: "GAMMA", action: "delta_amount", value: 8_000 },
+    ]);
+    assert.equal(newLongDeltaSim.after.cashTotal, 2_000);
+    assert.equal(newLongDeltaSim.after.grossExposure, 98_000);
+    assert.equal(newLongDeltaSim.after.netExposure, 98_000);
+    assert.deepEqual(newLongDeltaSim.tickerDeltas[0], {
+      ticker: "GAMMA",
+      beforeWeightPct: 0,
+      afterWeightPct: 8,
+      deltaAmountBase: 8_000,
+    });
+
+    // delta_amount: new negative ticker (synthetic short)
+    const newShortDeltaSim = simulatePortfolioRebalance(base, [
+      { ticker: "DELTA", action: "delta_amount", value: -12_000 },
+    ]);
+    assert.equal(newShortDeltaSim.after.cashTotal, 22_000);
+    assert.equal(newShortDeltaSim.after.cashWeightPct, 22);
+    assert.equal(newShortDeltaSim.after.grossExposure, 102_000);
+    assert.equal(newShortDeltaSim.after.netExposure, 78_000);
+    assert.deepEqual(newShortDeltaSim.tickerDeltas[0], {
+      ticker: "DELTA",
+      beforeWeightPct: 0,
+      afterWeightPct: 12,
+      deltaAmountBase: -12_000,
+    });
+  });
+
+  it("tracks newlyBreached transitions across risk and macro guardrails", () => {
+    const snap = sampleSnapshot();
+    const nowIso = "2026-12-11T21:00:00Z";
+
+    const riskRules = [
+      { ...normalizeGuardrailInput({ kind: "max_single_weight", ticker: "BETA", threshold: 35 }, nowIso), lastState: "ok" as const },
+      { ...normalizeGuardrailInput({ kind: "min_cash_pct", threshold: 15 }, nowIso), lastState: "breached" as const },
+      { ...normalizeGuardrailInput({ kind: "min_margin_excess", threshold: 50_000 }, nowIso), lastState: "breached" as const },
+      { ...normalizeGuardrailInput({ kind: "max_option_notional_pct", threshold: 25 }, nowIso), lastState: "ok" as const },
+    ];
+    const riskResults = evaluateRiskGuardrails(snap, riskRules);
+    assert.equal(riskResults.length, 4);
+    assert.deepEqual(
+      riskResults.map((r) => [r.previousState, r.nextState, r.newlyBreached]),
+      [
+        ["ok", "breached", true],
+        ["breached", "breached", false],
+        ["breached", "ok", false],
+        ["ok", "ok", false],
+      ],
+    );
+
+    const macroPack = {
+      discountAnchors: {
+        curveSlope10y2yBps: -25,
+        curveSlope10y3mBps: 15,
+        hyOasBps: 500,
+        realRate10y: 0.015,
+      },
+    } as unknown as MacroValuationPack;
+    const macroRules = [
+      { ...normalizeGuardrailInput({ kind: "macro_curve_10y_2y_below", threshold: 0 }, nowIso), lastState: "ok" as const },
+      { ...normalizeGuardrailInput({ kind: "macro_hy_oas_above", threshold: 450 }, nowIso), lastState: "breached" as const },
+      { ...normalizeGuardrailInput({ kind: "macro_curve_10y_3m_below", threshold: 0 }, nowIso), lastState: "breached" as const },
+      { ...normalizeGuardrailInput({ kind: "macro_real_10y_above", threshold: 2.5 }, nowIso), lastState: "ok" as const },
+    ];
+    const macroResults = evaluateMacroGuardrails(macroPack, macroRules);
+    assert.equal(macroResults.length, 4);
+    assert.deepEqual(
+      macroResults.map((r) => [r.previousState, r.nextState, r.newlyBreached]),
+      [
+        ["ok", "breached", true],
+        ["breached", "breached", false],
+        ["breached", "ok", false],
+        ["ok", "ok", false],
+      ],
+    );
   });
 });
 
