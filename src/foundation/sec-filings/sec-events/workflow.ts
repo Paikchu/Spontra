@@ -107,7 +107,8 @@ export async function refreshCompanyEvents(
   if (!cik) return { published: false, insiderReads: 0, exhibitReads: 0, pending: 0, progressed: false };
   const cikNumber = Number(cik);
   const listings = edgarListings(env, { fetcher, delayMs: 200 });
-  const listDue = options.forceList || !publication || now.getTime() - Date.parse(publication.checkedAt) >= REFRESH_MS;
+  const listDue = options.forceList || !publication || publication.pendingInsider > 0
+    || now.getTime() - Date.parse(publication.checkedAt) >= REFRESH_MS;
   let raw: RawEventFiling[];
   let checkedAt = publication?.checkedAt ?? now.toISOString();
   if (listDue) {
@@ -131,10 +132,11 @@ export async function refreshCompanyEvents(
     const documentUrl = secArchiveDocumentUrl(archiveRoot, filing.primaryDocument);
     let insider: InsiderTransaction | null = prior?.insider ?? null;
     if (isInsider && !insider) {
-      const cached = (await repository.getCache<InsiderCacheEntry>(insiderCacheKey(ticker, filing.accessionNumber)))?.payload;
+      const record = await repository.getCache<InsiderCacheEntry>(insiderCacheKey(ticker, filing.accessionNumber));
+      const cached = record?.payload;
       if (cached && "otherIssuer" in cached) continue;
       if (cached && !("unreadable" in cached)) insider = cached;
-      else if (!cached && insiderReads < LIMITS.insiderReads) {
+      else if ((!record || (Date.parse(record.fetchedAt) || 0) <= now.getTime() - REFRESH_MS) && insiderReads < LIMITS.insiderReads) {
         insiderReads++;
         try {
           let parsed: InsiderTransaction | null = null;

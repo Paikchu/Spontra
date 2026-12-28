@@ -5,7 +5,7 @@ import test from "node:test";
 import { earningsTarget, launchResearchRun } from "../agents/research/index.ts";
 import { runHistoryStep } from "../foundation/financials/data/history.ts";
 import { readFilingMaterialState } from "../foundation/filing-material/store.ts";
-import { D1SecRepository, isEarningsFiling, refreshCompanyEvents } from "../foundation/sec-filings/index.ts";
+import { D1SecRepository, isEarningsFiling, readEventsResponse, refreshCompanyEvents } from "../foundation/sec-filings/index.ts";
 import { secArchiveDocumentUrl, secArchiveRoot } from "../foundation/sec-archive/sec-sources.ts";
 import { D1CacheStore } from "../foundation/storage/sec-cache.ts";
 import { discoveryStateKey, runSecDiscovery, type DiscoveryState } from "./discovery.ts";
@@ -177,4 +177,32 @@ test("waiting for the filing archive does not use up the history reader's failur
   assert.equal((await runHistoryStep(db, reader, target, now)).retry?.attempts, 1);
   assert.equal((await runHistoryStep(db, reader, target, now)).retry?.attempts, 2);
   assert.deepEqual((await runHistoryStep(db, reader, target, now)).issues, [accession + ":SOURCE_RETRY_EXHAUSTED"]);
+});
+
+test("a transient Form 4 read failure cools down and recovers without replaying a successful filing", async t => {
+  const sql = new DatabaseSync(":memory:");
+  t.after(() => sql.close());
+  const env = { DB: migratedDatabase(sql), SEC_USER_AGENT: "events-test" };
+  const ticker = "TEST", cik = "0000000011", acc = "0000000012-26-000001";
+  const now = new Date("2026-12-10T12:00:00Z");
+  await new D1CacheStore(env.DB).setCache(discoveryStateKey(ticker), { cik }, now.toISOString());
+  const xml = '<ownershipDocument><issuer><issuerCik>11</issuerCik></issuer>' +
+    '<reportingOwner><rptOwnerCik>12</rptOwnerCik><rptOwnerName>Test Owner</rptOwnerName></reportingOwner></ownershipDocument>';
+  let reads = 0;
+  const fetcher: typeof fetch = async url => {
+    if (String(url).endsWith(".json")) return Response.json({ cik, filings: { recent: {
+      form: ["4"], accessionNumber: [acc], filingDate: ["2026-12-08"], reportDate: ["2026-12-07"],
+      primaryDocument: ["xslF345X06/ownership.xml"],
+    } } });
+    assert.equal(String(url), secArchiveDocumentUrl(secArchiveRoot(11, acc), "ownership.xml"));
+    return ++reads === 1 ? new Response("", { status: 503 }) : new Response(xml);
+  };
+  const refresh = (minutes: number) => refreshCompanyEvents(env, ticker, fetcher, new Date(+now + minutes * 60_000));
+  assert.equal((await refresh(0)).pending, 1);
+  assert.equal((await refresh(5)).pending, 1);
+  assert.equal(reads, 1);
+  assert.equal((await refresh(361)).pending, 0);
+  assert.equal((await readEventsResponse(env.DB, ticker)).events?.events[0]?.id, acc);
+  assert.equal((await refresh(800)).pending, 0);
+  assert.equal(reads, 2);
 });
