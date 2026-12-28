@@ -1,4 +1,5 @@
 export type * from "./contract.ts";
+export { REBALANCE_ACTION_TYPES, USER_RISK_GUARDRAIL_KINDS } from "./contract.ts";
 export {
   defaultGuardrailLabel,
   evaluateMacroGuardrails,
