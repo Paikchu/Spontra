@@ -295,6 +295,48 @@ struct PortfolioUnderlyingGroup: Identifiable, Equatable, Sendable {
     var isShort: Bool { netWeightPct < -0.05 || netBaseMarketValue < -0.01 }
 }
 
+struct PortfolioNotionalSummary: Equatable, Sendable {
+    let grossNotionalBase: Double
+    let grossNotionalRatio: Double
+    let directionalNetNotionalBase: Double
+    let directionalNetPct: Double
+    let optionNotionalBaseAbs: Double
+    let shortOptionNotionalBaseAbs: Double
+
+    var hasOptionOverlay: Bool { optionNotionalBaseAbs > 0.01 }
+}
+
+struct PortfolioRiskLookthroughItem: Identifiable, Equatable, Sendable {
+    let ticker: String
+    let displayName: String?
+    let isETF: Bool
+    let isIndividualStock: Bool
+    let sector: String?
+    let researchLink: PortfolioResearchLinkDTO?
+    let legs: [PortfolioPositionDTO]
+    let equityShares: Double
+    let equityBaseAbs: Double
+    let optionPremiumBaseAbs: Double
+    let bookBaseExposure: Double
+    let bookWeightPct: Double
+    let optionNotionalBaseAbs: Double
+    let shortOptionNotionalBaseAbs: Double
+    let effectiveNotionalBase: Double
+    let effectiveWeightPct: Double
+    let optionLegsCount: Int
+    let netOptionContracts: Double
+    let hasShortOption: Bool
+    let hasShortEquity: Bool
+    let primaryOptionContract: String?
+    let nearestExpirationDate: String?
+    let optionLeverageMultiple: Double?
+    let crossCategoryOptionOverlayPct: Double
+
+    var id: String { ticker }
+    var hasOptionOverlay: Bool { optionNotionalBaseAbs > 0.01 }
+    var hasEquityAndOptionStack: Bool { equityBaseAbs > 0.01 && optionNotionalBaseAbs > 0.01 }
+}
+
 @MainActor
 enum PortfolioHoldingsMetrics {
     static func isOption(_ pos: PortfolioPositionDTO) -> Bool {
@@ -646,6 +688,212 @@ enum PortfolioHoldingsMetrics {
             : String(format: "%.1f", strike)
         return "$\(strikeText) \(side)"
     }
+
+    static func compactOptionContractCode(_ opt: PortfolioOptionDetailsDTO) -> String {
+        let suffix = opt.optionType.lowercased() == "put" ? "P" : "C"
+        guard let strike = opt.strikePrice, strike.isFinite else {
+            return suffix
+        }
+        let strikeText = abs(strike.rounded() - strike) < 0.001
+            ? String(format: "%.0f", strike)
+            : String(format: "%.1f", strike)
+        return "\(strikeText)\(suffix)"
+    }
+
+    static func resolvedOptionNotionalBase(for pos: PortfolioPositionDTO) -> Double {
+        guard isOption(pos) else { return 0 }
+        // Backend buildOptionDetails already converts notionalValue into baseCurrency
+        if let notional = pos.optionDetails?.notionalValue, notional.isFinite, abs(notional) > 0.01 {
+            return abs(notional)
+        }
+        let fx = fxRateToBase(for: pos)
+        if let opt = pos.optionDetails, let strike = opt.strikePrice, strike.isFinite, strike > 0 {
+            let mult = (opt.multiplier?.isFinite == true && (opt.multiplier ?? 0) > 0) ? (opt.multiplier ?? 100) : 100
+            return abs(pos.quantity) * strike * mult * fx
+        }
+        return abs(pos.estimatedBaseMarketValue)
+    }
+
+    static func portfolioNotionalSummary(snapshot: PortfolioRiskSnapshotDTO) -> PortfolioNotionalSummary {
+        let netEquity = max(snapshot.exposure.netEquity, 1)
+        var grossNotional: Double = 0
+        var directionalNet: Double = 0
+        var optionNotionalAbs: Double = 0
+        var shortOptionNotionalAbs: Double = 0
+
+        for pos in snapshot.positions where !pos.cashEquivalent {
+            if isOption(pos) {
+                let notionalAbs = resolvedOptionNotionalBase(for: pos)
+                guard notionalAbs > 0.01 else { continue }
+                grossNotional += notionalAbs
+                optionNotionalAbs += notionalAbs
+
+                let shortLeg = isShort(pos)
+                if shortLeg {
+                    shortOptionNotionalAbs += notionalAbs
+                }
+                let isPut = pos.optionDetails?.optionType.lowercased() == "put"
+                // Long Call / Short Put -> positive directional notional; Short Call / Long Put -> negative
+                let directionalSign: Double = (isPut == shortLeg) ? 1.0 : -1.0
+                directionalNet += directionalSign * notionalAbs
+            } else {
+                let baseAbs = abs(pos.estimatedBaseMarketValue)
+                guard baseAbs > 0.01 else { continue }
+                grossNotional += baseAbs
+                directionalNet += isShort(pos) ? -baseAbs : baseAbs
+            }
+        }
+
+        if grossNotional < 0.01 {
+            grossNotional = max(0, snapshot.exposure.grossExposure)
+            directionalNet = snapshot.exposure.netExposure ?? snapshot.exposure.grossExposure
+        }
+
+        return PortfolioNotionalSummary(
+            grossNotionalBase: grossNotional,
+            grossNotionalRatio: grossNotional / netEquity,
+            directionalNetNotionalBase: directionalNet,
+            directionalNetPct: (directionalNet / netEquity) * 100.0,
+            optionNotionalBaseAbs: optionNotionalAbs,
+            shortOptionNotionalBaseAbs: shortOptionNotionalAbs
+        )
+    }
+
+    @MainActor
+    static func riskLookthroughItems(
+        accountPositions: [PortfolioPositionDTO],
+        filter: PortfolioHoldingsFilter,
+        netEquity: Double,
+        companiesByTicker: [String: HomeCompanyDTO] = [:],
+        excludedStockTickers: Set<String> = []
+    ) -> [PortfolioRiskLookthroughItem] {
+        let safeEquity = max(netEquity, 1)
+
+        // Precompute full-account option notional per underlying so even filtered views preserve overlay context
+        var accountOptionNotionalByTicker: [String: Double] = [:]
+        for pos in accountPositions where !pos.cashEquivalent && isOption(pos) {
+            let ticker = SpontraStore.resolvedPositionTicker(pos)
+            accountOptionNotionalByTicker[ticker, default: 0] += resolvedOptionNotionalBase(for: pos)
+        }
+
+        let filtered = accountPositions.filter { pos in
+            !pos.cashEquivalent && matchesFilter(pos, filter: filter, excludedStockTickers: excludedStockTickers)
+        }
+
+        let grouped = Dictionary(grouping: filtered) { pos in
+            SpontraStore.resolvedPositionTicker(pos)
+        }
+
+        let items: [PortfolioRiskLookthroughItem] = grouped.compactMap { ticker, legs in
+            guard !ticker.isEmpty else { return nil }
+            let sortedLegs = legs.sorted { lhs, rhs in
+                let lExp = isOption(lhs) ? resolvedOptionNotionalBase(for: lhs) : abs(lhs.estimatedBaseMarketValue)
+                let rExp = isOption(rhs) ? resolvedOptionNotionalBase(for: rhs) : abs(rhs.estimatedBaseMarketValue)
+                return lExp > rExp
+            }
+
+            let isETF = sortedLegs.contains(where: SpontraStore.isETFPosition) || SpontraStore.isKnownETFTicker(ticker)
+            let isStock = !isETF && sortedLegs.contains {
+                SpontraStore.isIndividualStockPosition($0, excludedTickers: excludedStockTickers)
+            }
+            let companyName = companiesByTicker[ticker]?.displayName
+                ?? sortedLegs.first(where: { !isOption($0) })?.description?.trimmedNonEmpty
+                ?? sortedLegs.compactMap { $0.description?.trimmedNonEmpty }.first
+                ?? HomeCompanyDTO.fallbackDisplayName(for: ticker)
+
+            let sector = sortedLegs.compactMap { $0.sector?.trimmedNonEmpty }.first
+            let researchLink = sortedLegs.compactMap(\.researchLink).first(where: \.covered)
+                ?? sortedLegs.compactMap(\.researchLink).first
+
+            var equityShares: Double = 0
+            var equityBaseAbs: Double = 0
+            var optionPremiumAbs: Double = 0
+            var optionNotionalAbs: Double = 0
+            var shortOptionNotionalAbs: Double = 0
+            var optionLegsCount = 0
+            var netOptionContracts: Double = 0
+            var hasShortOption = false
+            var hasShortEquity = false
+            var primaryContract: String? = nil
+            var expirations: [String] = []
+
+            for leg in sortedLegs {
+                if isOption(leg) {
+                    optionLegsCount += 1
+                    netOptionContracts += leg.quantity
+                    let prem = abs(leg.estimatedBaseMarketValue)
+                    let notional = resolvedOptionNotionalBase(for: leg)
+                    optionPremiumAbs += prem
+                    optionNotionalAbs += notional
+                    if isShort(leg) {
+                        hasShortOption = true
+                        shortOptionNotionalAbs += notional
+                    }
+                    if let opt = leg.optionDetails {
+                        if primaryContract == nil {
+                            primaryContract = compactOptionContractCode(opt)
+                        }
+                        if !opt.expirationDate.isEmpty {
+                            expirations.append(opt.expirationDate)
+                        }
+                    }
+                } else {
+                    equityShares += leg.quantity
+                    equityBaseAbs += abs(leg.estimatedBaseMarketValue)
+                    if isShort(leg) {
+                        hasShortEquity = true
+                    }
+                }
+            }
+
+            let bookExposure = equityBaseAbs + optionPremiumAbs
+            let effectiveNotional = equityBaseAbs + optionNotionalAbs
+            let leverage: Double? = (optionPremiumAbs > 1 && optionNotionalAbs > optionPremiumAbs * 1.1)
+                ? (optionNotionalAbs / optionPremiumAbs)
+                : nil
+
+            let totalAcctOpt = accountOptionNotionalByTicker[ticker] ?? 0
+            let hiddenOptNotional = max(0, totalAcctOpt - optionNotionalAbs)
+            let crossOverlayPct = (hiddenOptNotional / safeEquity) * 100.0
+
+            return PortfolioRiskLookthroughItem(
+                ticker: ticker,
+                displayName: companyName,
+                isETF: isETF,
+                isIndividualStock: isStock,
+                sector: sector,
+                researchLink: researchLink,
+                legs: sortedLegs,
+                equityShares: equityShares,
+                equityBaseAbs: equityBaseAbs,
+                optionPremiumBaseAbs: optionPremiumAbs,
+                bookBaseExposure: bookExposure,
+                bookWeightPct: (bookExposure / safeEquity) * 100.0,
+                optionNotionalBaseAbs: optionNotionalAbs,
+                shortOptionNotionalBaseAbs: shortOptionNotionalAbs,
+                effectiveNotionalBase: effectiveNotional,
+                effectiveWeightPct: (effectiveNotional / safeEquity) * 100.0,
+                optionLegsCount: optionLegsCount,
+                netOptionContracts: netOptionContracts,
+                hasShortOption: hasShortOption,
+                hasShortEquity: hasShortEquity,
+                primaryOptionContract: primaryContract,
+                nearestExpirationDate: expirations.sorted().first,
+                optionLeverageMultiple: leverage,
+                crossCategoryOptionOverlayPct: crossOverlayPct
+            )
+        }
+
+        return items.sorted { lhs, rhs in
+            if abs(lhs.effectiveNotionalBase - rhs.effectiveNotionalBase) > 0.01 {
+                return lhs.effectiveNotionalBase > rhs.effectiveNotionalBase
+            }
+            if lhs.hasShortOption != rhs.hasShortOption {
+                return lhs.hasShortOption
+            }
+            return lhs.ticker < rhs.ticker
+        }
+    }
 }
 
 #if DEBUG
@@ -804,13 +1052,13 @@ enum PortfolioPreviewFixtures {
                         unrealizedPnl: 14406,
                         weightPct: 29.9,
                         currency: "USD",
-                        sector: "Semiconductors",
+                        sector: nil,
                         cashEquivalent: false,
                         optionDetails: nil,
                         researchLink: PortfolioResearchLinkDTO(
                             covered: true,
-                            pricePosition: "within",
-                            gapToBasePct: 8.4
+                            pricePosition: nil,
+                            gapToBasePct: nil
                         ),
                         price: 142.50,
                         costBasis: 108.20,
@@ -833,7 +1081,7 @@ enum PortfolioPreviewFixtures {
                         unrealizedPnl: 7420,
                         weightPct: 36.2,
                         currency: "USD",
-                        sector: "Broad Tech ETF",
+                        sector: "指数与 ETF",
                         cashEquivalent: false,
                         optionDetails: nil,
                         researchLink: nil,
@@ -883,7 +1131,7 @@ enum PortfolioPreviewFixtures {
                         unrealizedPnl: 810,
                         weightPct: 2.1,
                         currency: "USD",
-                        sector: "Semiconductors",
+                        sector: nil,
                         cashEquivalent: false,
                         optionDetails: PortfolioOptionDetailsDTO(
                             underlyingTicker: "NVDA",
@@ -913,7 +1161,7 @@ enum PortfolioPreviewFixtures {
                         unrealizedPnl: 1250,
                         weightPct: 3.1,
                         currency: "USD",
-                        sector: "Enterprise Software",
+                        sector: nil,
                         cashEquivalent: false,
                         optionDetails: PortfolioOptionDetailsDTO(
                             underlyingTicker: "ORCL",
@@ -943,7 +1191,7 @@ enum PortfolioPreviewFixtures {
                         unrealizedPnl: 640,
                         weightPct: -1.6,
                         currency: "USD",
-                        sector: "Cloud & Productivity",
+                        sector: nil,
                         cashEquivalent: false,
                         optionDetails: PortfolioOptionDetailsDTO(
                             underlyingTicker: "MSFT",
@@ -980,22 +1228,28 @@ enum PortfolioPreviewFixtures {
                 ),
                 stressTests: [
                     PortfolioStressTestDTO(
-                        scenarioId: "spy_down_10",
-                        label: "标普急跌 -10%",
-                        estimatedDrawdownPct: -12.4,
-                        estimatedPnl: -24840
+                        scenarioId: "market_pullback_15",
+                        label: "大盘温和回调 −15%",
+                        estimatedDrawdownPct: -14.7,
+                        estimatedPnl: -29484
                     ),
                     PortfolioStressTestDTO(
-                        scenarioId: "spy_down_20",
-                        label: "深度回撤 -20%",
-                        estimatedDrawdownPct: -24.8,
-                        estimatedPnl: -49680
+                        scenarioId: "growth_tech_25",
+                        label: "高弹性成长回撤 −25%",
+                        estimatedDrawdownPct: -21.8,
+                        estimatedPnl: -43660
                     ),
                     PortfolioStressTestDTO(
-                        scenarioId: "spy_up_10",
-                        label: "风险偏好回升 +10%",
-                        estimatedDrawdownPct: 12.4,
-                        estimatedPnl: 24840
+                        scenarioId: "systemic_crash_30",
+                        label: "系统性流动性冲击 −30%",
+                        estimatedDrawdownPct: -26.6,
+                        estimatedPnl: -53240
+                    ),
+                    PortfolioStressTestDTO(
+                        scenarioId: "rates_up_vol_spike",
+                        label: "利率上行 +100bp 与波动率飙升",
+                        estimatedDrawdownPct: -5.6,
+                        estimatedPnl: -11280
                     ),
                 ]
             ),

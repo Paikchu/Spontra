@@ -423,7 +423,7 @@ struct RootWorkspaceView: View {
                 }
 
             case .portfolio:
-                pageHeaderButton(title: "持仓", symbolName: "briefcase.fill", docked: docked)
+                pageHeaderButton(title: "持仓", symbolName: nil, docked: docked)
 
             case .macro:
                 pageHeaderButton(title: "宏观", symbolName: "globe.asia.australia.fill", docked: docked)
@@ -473,6 +473,14 @@ struct RootWorkspaceView: View {
                 }
                 .buttonStyle(LiquidGlassPressStyle())
                 .accessibilityLabel(store.homeHeaderBadgeCount > 0 ? "离线简报与风控红线，\(store.homeHeaderBadgeCount) 项待关注" : "离线简报与风控红线")
+            } else if store.activeDestination == .portfolio {
+                Color.clear
+                    .frame(
+                        width: DesignTokens.Layout.floatingButtonSize,
+                        height: DesignTokens.Layout.floatingButtonSize
+                    )
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             } else {
                 Button {
                     if isCompany {
@@ -580,28 +588,30 @@ struct RootWorkspaceView: View {
         .contentShape(Rectangle())
     }
 
-    private func pageHeaderButton(title: String, symbolName: String, docked: Bool) -> some View {
+    private func pageHeaderButton(title: String, symbolName: String?, docked: Bool) -> some View {
         Button {
             toggleSidebar(docked: docked)
         } label: {
             HStack(spacing: 8) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    DesignTokens.Colors.techBlue,
-                                    DesignTokens.Colors.techCyan.opacity(0.85)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
+                if let symbolName {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [
+                                        DesignTokens.Colors.techBlue,
+                                        DesignTokens.Colors.techCyan.opacity(0.85)
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
                             )
-                        )
-                        .frame(width: 28, height: 28)
+                            .frame(width: 28, height: 28)
 
-                    Image(systemName: symbolName)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
+                        Image(systemName: symbolName)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
                 }
 
                 Text(title)

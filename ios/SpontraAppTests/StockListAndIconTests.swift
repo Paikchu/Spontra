@@ -472,4 +472,76 @@ struct StockListAndIconTests {
             #expect(SidebarCompanyList.watchlist.rows(from: items, positions: snapshot) == [nvda, aapl, msft])
         }
     }
+
+    @Test @MainActor func portfolioRiskLookthroughRevealsStackedNotionalAndShortOptionObligations() throws {
+        let dashboard = PortfolioPreviewFixtures.populated
+        let snapshot = try #require(dashboard.snapshot)
+        let excluded = SpontraStore.nonIndividualStockTickers(in: snapshot.positions)
+
+        let summary = PortfolioHoldingsMetrics.portfolioNotionalSummary(snapshot: snapshot)
+        #expect(summary.hasOptionOverlay)
+        #expect(abs(summary.grossNotionalBase - 362_820) < 0.5)
+        #expect(abs(summary.grossNotionalRatio - (362_820.0 / 200_340.0)) < 0.005)
+        #expect(abs(summary.shortOptionNotionalBaseAbs - 88_400) < 0.5)
+        #expect(abs(summary.directionalNetNotionalBase - 186_020) < 0.5)
+
+        let items = PortfolioHoldingsMetrics.riskLookthroughItems(
+            accountPositions: snapshot.positions,
+            filter: .all,
+            netEquity: snapshot.exposure.netEquity,
+            excludedStockTickers: excluded
+        )
+        #expect(items.map(\.ticker) == ["NVDA", "MSFT", "ORCL", "QQQ", "DRAM"])
+
+        let nvda = try #require(items.first { $0.ticker == "NVDA" })
+        #expect(nvda.hasEquityAndOptionStack)
+        #expect(abs(nvda.effectiveNotionalBase - 102_600) < 0.5)
+        #expect(abs(nvda.effectiveWeightPct - 51.21) < 0.1)
+        #expect(abs(nvda.bookWeightPct - 32.0) < 0.1)
+
+        let msft = try #require(items.first { $0.ticker == "MSFT" })
+        #expect(msft.hasShortOption)
+        #expect(abs(msft.effectiveNotionalBase - 88_400) < 0.5)
+        #expect(abs(msft.effectiveWeightPct - 44.12) < 0.1)
+
+        // When filtering individual stocks only, NVDA still reports its hidden 21.3% option overlay
+        let stockOnly = PortfolioHoldingsMetrics.riskLookthroughItems(
+            accountPositions: snapshot.positions,
+            filter: .stock,
+            netEquity: snapshot.exposure.netEquity,
+            excludedStockTickers: excluded
+        )
+        #expect(stockOnly.count == 1)
+        #expect(abs(stockOnly[0].crossCategoryOptionOverlayPct - 21.34) < 0.1)
+
+        // Backend optionDetails.notionalValue is already in baseCurrency; do not double-apply fxRateToBase
+        let cadOpt = PortfolioPositionDTO(
+            positionId: "cad-opt",
+            accountId: "a2",
+            accountName: "CAD",
+            ticker: "SHOP",
+            displaySymbol: "SHOP 270115C120",
+            description: nil,
+            assetType: "option",
+            quantity: 2,
+            marketValue: 1800,
+            estimatedBaseMarketValue: 1296,
+            unrealizedPnl: nil,
+            weightPct: 0.65,
+            currency: "CAD",
+            sector: nil,
+            cashEquivalent: false,
+            optionDetails: PortfolioOptionDetailsDTO(
+                underlyingTicker: "SHOP",
+                optionType: "call",
+                strikePrice: 120,
+                expirationDate: "2027-01-15",
+                multiplier: 100,
+                notionalValue: 17280
+            ),
+            researchLink: nil,
+            fxRateToBase: 0.72
+        )
+        #expect(PortfolioHoldingsMetrics.resolvedOptionNotionalBase(for: cadOpt) == 17_280)
+    }
 }
