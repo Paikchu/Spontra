@@ -100,7 +100,7 @@ export function ResearchMarkdownReader({
   const skillLabel = skillLabels[publication.skillId].name;
 
   return (
-    <article className="flex min-w-0 flex-col gap-6">
+    <article className="flex min-w-0 flex-col gap-6 [overflow-wrap:anywhere]">
       <header className="flex flex-col gap-3 border-b border-border pb-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 space-y-1.5">
@@ -225,7 +225,7 @@ export function ResearchMarkdownReader({
               ),
               table: ({ children }) => (
                 <div className="my-5 w-full overflow-x-auto rounded-[var(--sp-radius-sm)] border border-border">
-                  <table className={`w-full border-collapse text-[13px] tabular-nums [&_td:first-child]:min-w-28 [&_th:first-child]:min-w-28 [&_td:not(:first-child)]:whitespace-nowrap [&_th:not(:first-child)]:whitespace-nowrap ${isBusiness ? "[&_td:first-child]:[overflow-wrap:anywhere] max-sm:[&_td]:px-2 max-sm:[&_th]:px-2" : "min-w-[30rem]"}`}>{children}</table>
+                  <table className={`w-full border-collapse text-[13px] tabular-nums [&_td]:min-w-28 [&_th]:min-w-28 [&_td]:max-w-[25rem] [&_th]:max-w-[25rem] ${isBusiness ? "max-sm:[&_td]:px-2 max-sm:[&_th]:px-2" : "min-w-[30rem]"}`}>{children}</table>
                 </div>
               ),
               thead: ({ children }) => <thead className="bg-muted/65 text-left text-xs font-medium text-muted-foreground">{children}</thead>,
