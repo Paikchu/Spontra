@@ -62,13 +62,19 @@ export function comparableCashLines<G extends string>(result: CashFlowSection<G>
   const label = (s: string) => s.replace(/\s+\(related party of .+\)$/i, "").trim().toLowerCase();
   const match = (x: CapitalLine<G>, y: CapitalLine<G>) => x.group === y.group &&
     (x.concept && y.concept ? x.concept === y.concept : !!label(x.label) && label(x.label) === label(y.label));
-  const lines: CapitalLine<G>[] = [];
+  const lines: CapitalLine<G>[] = [], added: CapitalLine<G>[] = [];
+  let paired = 0;
   for (const line of a) {
     const matches = b.filter(p => match(line, p));
+    if (!matches.length) added.push(line);
     if (matches.length !== 1 || a.filter(n => match(n, matches[0]!)).length !== 1) continue;
+    paired++;
     const value = Number(line.value) - Number(matches[0]!.value);
     if (value) lines.push({ ...line, value: String(value) });
   }
+  // As in quarterCashFlow, a new line belongs to this quarter only when
+  // both subtotals reconcile and every earlier line maps one-to-one.
+  if (paired && paired === b.length && paired + added.length === a.length) lines.push(...added);
   if (!lines.length) return result;
   const residual = Number(result.total) - sum(lines);
   if (residual) lines.push({ id: "unmatched-net", group: "other" as G, concept: "",

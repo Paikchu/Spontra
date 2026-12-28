@@ -7,7 +7,7 @@ import type {
 } from "../capital-structure-contract.ts";
 import { daysBetween as days } from "../../../lib/dates.ts";
 
-export const CAPITAL_VERSION = "sec-capital-structure.v7";
+export const CAPITAL_VERSION = "sec-capital-structure.v8";
 
 type Fact = StatementCell["facts"][number];
 type Row = { label: string; concept: string; value: number | null; dimensional?: boolean };
@@ -179,10 +179,11 @@ const INVESTING_RULES: Array<[InvestingGroup, RegExp]> = [
 ];
 const FINANCING_RULES: Array<[FinancingGroup, RegExp]> = [
   ["leasePrincipal", /FinanceLeasePrincipal|CapitalLeaseObligations|finance lease/i],
+  ["equityIssued", /ProceedsFromIssuance(?:Of)?(?:InitialPublicOffering|CapitalStock)|proceeds from (?:an? |the )?(?:IPO\b|employee equity (?:award|incentive) plans?\b|issuance of capital stock\b)/i],
   ["equityIssued", /sale of treasury (?:stock|shares)|proceeds from (?:the )?issuance of [^,;]*warrants|ProceedsFromIssuanceOf\w*(?:CommonStock|PrivatePlacement|InitialPublicOffering|PreferredStock|Warrants)|ProceedsFromStockOptionsExercised|ProceedsFromStockPlans|ProceedsFromIssuanceOfSharesUnder|EmployeeStockPurchase|issuances? of [^,;]*?(?:common|preferred|ordinary) (?:stock|shares)|initial public offering|private placement|exercises? of (?:stock |share )?options|at-the-market|employee stock purchase/i],
   ["debtRepaid", /^Repayments|RepaymentsOf|repayments? of|principal payments on|redemptions? of (?:notes|debt|convertible)|extinguishment/i],
   ["debtIssued", /^ProceedsFrom.*(?:Debt|Notes|Borrowing|LinesOfCredit|Loan|CommercialPaper)|proceeds from (?:the )?(?:issuance of )?(?:debt|notes|borrowings|term loans?|credit facilit|convertible|senior)|borrowings under/i],
-  ["buybacks", /PaymentsForRepurchaseOf(?:Common|Equity)|repurchases? of (?:common |class [a-z] )?(?:stock|shares)|share repurchase|treasury stock/i],
+  ["buybacks", /PaymentsForRepurchaseOf(?:Common|Equity)|repurchases? of (?:common and (?:redeemable )?(?:convertible )?preferred |common |class [a-z] )?(?:stock|shares)|share repurchase|treasury stock/i],
   ["dividends", /PaymentsOfDividends|dividends? paid|payments? of dividends/i],
 ];
 const debtBySign = (group: FinancingGroup, value: number): FinancingGroup => group === "debtIssued" || group === "debtRepaid" ? value >= 0 ? "debtIssued" : "debtRepaid" : group;

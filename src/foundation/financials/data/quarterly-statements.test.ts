@@ -5,7 +5,7 @@ import { extractBalanceSheet, extractCashFlow, quarterCashFlow } from "../runtim
 import { STATEMENTS_VERSION, type FinancialStatements } from "../runtime/financial-statements.ts";
 import { secArchiveDocumentUrl, secArchiveRoot } from "../../sec-archive/sec-sources.ts";
 import type { StoredAudit, DisclosureArchiveEnv } from "./disclosure-audit.ts";
-import type { PublicBusinessFlow } from "../business-flow-contract.ts";
+import { capitalLineRows, type PublicBusinessFlow } from "../business-flow-contract.ts";
 import type { CapitalSource, PublicCapitalStructure } from "../capital-structure-contract.ts";
 
 const end = "2026-09-30";
@@ -174,4 +174,49 @@ test("a shared snapshot recovers the single quarter without using a trailing yea
   assert.equal(q.yearToDate?.operating.total, "112");
   assert.equal(capital.quarters[0]?.cashFlow, null);
   assert.equal((await quarterlyCapital(env, ticker, capital, [{ ...audit, ticker: "OTHER" }]))?.quarters[0]?.cashFlow, null);
+});
+
+test("equity proceeds and repurchases retain their category in untagged financing statements", () => {
+  for (const [label, group] of [
+    ["Proceeds from IPO, net of issuance costs", "equityIssued"],
+    ["Proceeds from employee equity award plans", "equityIssued"],
+    ["Proceeds from issuance of capital stock", "equityIssued"],
+    ["Payments for repurchase of common and convertible preferred stock", "buybacks"],
+    ["Payment of IPO expenses", "other"],
+    ["Proceeds from debt", "debtIssued"],
+  ] as const) {
+    const statements = prospectus();
+    statements.tables[1]!.rows[6]!.cells[0]!.text = label;
+    assert.equal(extractCashFlow(statements, source, [], 3, column)?.financing.lines?.[0]?.group, group, label);
+  }
+});
+
+test("an untagged prior can isolate new cash flows only after all earlier lines are accounted for", () => {
+  const line = (label: string, value: string, tagged = true) => ({
+    id: tagged ? label : label.toLowerCase(), label, value, group: "equityIssued" as const, concept: tagged ? "us-gaap:" + label : "",
+  });
+  const current = { total: "97", lines: [line("Employee awards", "7"), line("New offering", "90")] };
+  const prior = { total: "4", lines: [line("Employee awards", "4", false)] };
+  const result = { total: "93", lines: null };
+  assert.deepEqual(comparableCashLines(result, current, prior).lines?.map(l => [l.label, l.value]),
+    [["Employee awards", "3"], ["New offering", "90"]]);
+  const reclassified = { total: "4", lines: [line("Employee awards", "3", false), line("Other", "1", false)] };
+  assert.deepEqual(comparableCashLines(result, current, reclassified).lines?.map(l => [l.id, l.value]),
+    [["Employee awards", "4"], ["unmatched-net", "89"]]);
+  const ambiguous = { total: "4", lines: [line("Employee awards", "1", false), line("Employee awards", "3", false)] };
+  assert.equal(comparableCashLines(result, current, ambiguous).lines, null);
+  assert.equal(comparableCashLines(result, current, { ...prior, total: "6" }).lines, null);
+});
+
+test("display aligns identical headings across tags without merging simultaneous or differently classified lines", () => {
+  const periods = ["2026-03-31", "2025-12-31"].map(periodEnd => ({
+    periodEnd, balanceSheet: null, cashFlow: null, yearToDate: null,
+  }));
+  const printed = { id: "cash", label: "Cash", group: "cash", concept: "", value: "9" };
+  const tagged = { ...printed, id: "CashValue", label: "CASH ", concept: "us-gaap:CashValue", value: "15" };
+  const rows = capitalLineRows(periods, q => q === periods[0] ? [tagged] : [printed]);
+  assert.equal(rows.length, 1);
+  assert.deepEqual([...rows[0]!.values], [["2026-03-31", 15], ["2025-12-31", 9]]);
+  assert.equal(capitalLineRows(periods, () => [printed, tagged]).length, 2);
+  assert.equal(capitalLineRows(periods, q => q === periods[0] ? [tagged] : [{ ...printed, group: "other" }]).length, 2);
 });

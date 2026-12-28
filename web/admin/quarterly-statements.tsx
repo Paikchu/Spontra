@@ -2,7 +2,7 @@ import "./quarterly-statements.css";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/web/shared/ui/table";
 import { useEffect, useRef, useState } from 'react';
 import type { BusinessMapCharts } from '@/src/api/admin/types/business-map-admin';
-import { FLOW_METRICS, incomeDetailsBefore, incomeDetailId, type BusinessFlowQuarter, type FlowAmount, type FlowMetric } from '@/src/foundation/financials/business-flow-contract';
+import { FLOW_METRICS, capitalLineRows, incomeDetailsBefore, incomeDetailId, type BusinessFlowQuarter, type FlowAmount, type FlowMetric } from '@/src/foundation/financials/business-flow-contract';
 import type { CapitalLine, CapitalQuarter } from '@/src/foundation/financials/capital-structure-contract';
 import { translateStatementLabel } from './financial-statement-presentation';
 import { adminApi } from './admin-api';
@@ -42,11 +42,9 @@ function profitRows(quarters: BusinessFlowQuarter[]): Row[] {
 }
 
 function lineRows<G extends string>(head: string, quarters: CapitalQuarter[], lines: (q: CapitalQuarter) => CapitalLine<G>[] | null | undefined, total?: [string, (q: CapitalQuarter) => string | null | undefined]): Row[] {
-  const known = new Map<string, CapitalLine<G>>();
-  for (const q of quarters) for (const l of lines(q) ?? []) if (!known.has(l.id)) known.set(l.id, l);
   const rows: Row[] = [{ key: `h-${head}`, label: head, values: new Map(), kind: 'head' }];
-  for (const [id, line] of known) rows.push({ key: `${head}-${id}`, label: translateStatementLabel(line.label), original: line.label,
-    values: new Map(quarters.map(q => { const l = lines(q)?.find(x => x.id === id); return [q.periodEnd, l ? Number(l.value) : null]; })) });
+  for (const { line, values } of capitalLineRows(quarters, lines)) rows.push({
+    key: `${head}-${line.id}`, label: translateStatementLabel(line.label), original: line.label, values });
   if (total) rows.push({ key: `${head}-total`, label: total[0], kind: 'total', values: new Map(quarters.map(q => { const v = total[1](q); return [q.periodEnd, v == null ? null : Number(v)]; })) });
   return rows;
 }
@@ -64,10 +62,11 @@ function cashRows(quarters: CapitalQuarter[]): Row[] {
 
 function balanceRows(quarters: CapitalQuarter[]): Row[] {
   const bs = (q: CapitalQuarter) => q.balanceSheet;
+  const redeemable = quarters.some(q => bs(q)?.equity.some(l => l.group === 'redeemable'));
   return [
     ...lineRows('资产', quarters, q => bs(q)?.assets, ['总资产', q => bs(q)?.totals.assets]),
     ...lineRows('负债', quarters, q => bs(q)?.liabilities, ['总负债', q => bs(q)?.totals.liabilities]),
-    ...lineRows('权益', quarters, q => bs(q)?.equity, ['总权益', q => bs(q)?.totals.equity]),
+    ...lineRows('权益', quarters, q => bs(q)?.equity, [redeemable ? '权益合计（含可赎回权益）' : '总权益', q => bs(q)?.totals.equity]),
   ];
 }
 
