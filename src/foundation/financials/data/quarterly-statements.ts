@@ -1,5 +1,5 @@
 import type { PublicCapitalStructure, CashFlowStatement, CashFlowSection, CapitalSource, CapitalQuarter, CapitalLine } from "../capital-structure-contract.ts";
-import type { BusinessFlowQuarter, PublicBusinessFlow } from "../business-flow-contract.ts";
+import { capitalLineLabel, type BusinessFlowQuarter, type PublicBusinessFlow } from "../business-flow-contract.ts";
 import type { DisclosureArchiveEnv, StoredAudit } from "./disclosure-audit.ts";
 import { getFinancialStatements, readStoredAudits } from "./disclosure-audit.ts";
 import { extractBalanceSheet, extractCashFlow, quarterCashFlow } from "../runtime/capital-structure.ts";
@@ -59,9 +59,9 @@ export function comparableCashLines<G extends string>(result: CashFlowSection<G>
   const sum = (lines: CapitalLine<G>[]) => lines.reduce((n, l) => n + Number(l.value), 0);
   if (sum(a) !== Number(current.total) || sum(b) !== Number(prior.total) ||
     Number(current.total) - Number(prior.total) !== Number(result.total)) return result;
-  const label = (s: string) => s.replace(/\s+\(related party of .+\)$/i, "").trim().toLowerCase();
+  const label = (line: CapitalLine<G>) => capitalLineLabel(line).replace(/\s+\(related party of .+\)$/i, "").trim().toLowerCase();
   const match = (x: CapitalLine<G>, y: CapitalLine<G>) => x.group === y.group &&
-    (x.concept && y.concept ? x.concept === y.concept : !!label(x.label) && label(x.label) === label(y.label));
+    (x.concept && y.concept ? x.concept === y.concept : !!label(x) && label(x) === label(y));
   const lines: CapitalLine<G>[] = [], added: CapitalLine<G>[] = [];
   let paired = 0;
   for (const line of a) {

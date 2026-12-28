@@ -442,3 +442,21 @@ test("an unsolicited reviewer summary cannot approve a draft or hide explicit ob
   );
   assert.equal(parseChecks({ checks, status: "存在证据缺口" }), null);
 });
+
+test("a securities investment may be valued separately but cannot fund a cash shortfall", async () => {
+  for (const caption of ["Non-marketable securities", "Marketable equity securities", "Equity investments at fair value", "NonMarketableSecurities"]) {
+    const data = inputs();
+    const entry = { sourceId: "capital", quote: caption + " | USD | 60", amount: 60, scale: 1 as const };
+    data.documents[1]!.text += "\n" + entry.quote;
+    data.proposal.bridge!.cash = [entry];
+    await assert.rejects(compile(data), /投资.*现金/);
+    data.proposal.bridge!.cash = inputs().proposal.bridge!.cash;
+    data.proposal.bridge!.nonOperatingAssets = [entry];
+    await compile(data);
+  }
+  const eligible = inputs();
+  const quote = "Marketable debt securities | USD | 60";
+  eligible.documents[1]!.text += "\n" + quote;
+  eligible.proposal.bridge!.cash[0]!.quote = quote;
+  await compile(eligible);
+});

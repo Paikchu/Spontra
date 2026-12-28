@@ -19,16 +19,18 @@ type Fact = { id: string; value: number };
 const valueOf = (facts: readonly Fact[], id: string) => facts.find(f => f.id === id)?.value ?? null;
 
 export const NET_DEBT_LABEL = ["Net debt excluding operating leases", "净债务（不含经营租赁）"] satisfies [string, string];
-export const NET_DEBT_FORMULA = "debt + finance leases + preferred stock + minority interests + other senior claims − cash − investments; operating leases excluded";
+export const NET_DEBT_FORMULA = "debt + finance leases + preferred stock + minority interests + other senior claims − cash and short-term investments; other investments and operating leases excluded";
 
 export function balanceSheetFinancingFacts(sheet: BalanceSheet | null): FinancingFact[] {
   if (!sheet) return [];
   const fact = (id: string, label: string, value: number, lines: CapitalLine<string>[], basis: FinancingFact["basis"] = "derived", rationale: string | null = null): FinancingFact => ({ id, label, value, unit: sheet.currency, currency: sheet.currency, periodType: "instant", periodStart: null, periodEnd: sheet.asOf, basis, formula: `sum(${lines.map(l => l.concept).join(", ")})`, sourceRefs: [...lines.map(l => l.concept), sheet.source.accession], rationale });
   const groupFact = (id: string, label: string, lines: CapitalLine<string>[]) => fact(id, label, lines.reduce((sum, l) => sum + Number(l.value), 0), lines, "reported");
+  const debt = sheet.liabilities.filter(l => l.group === "debt");
+  const cash = sheet.assets.filter(l => l.group === "cash");
   const rows = sheet.liabilities.filter(l => l.group === "leases");
   const out = [
-    groupFact("debt", "Debt, newest balance sheet", sheet.liabilities.filter(l => l.group === "debt")),
-    groupFact("cash", "Cash and equivalents, newest balance sheet", sheet.assets.filter(l => l.group === "cash")),
+    ...(debt.length ? [groupFact("debt", "Debt, newest balance sheet", debt)] : []),
+    ...(cash.length ? [groupFact("cash", "Cash and short-term investments, newest balance sheet", cash)] : []),
     groupFact("investments", "Investments, newest balance sheet", sheet.assets.filter(l => l.group === "investments")),
     groupFact("leases", "Total operating and finance lease liabilities", rows),
   ];
@@ -70,5 +72,5 @@ export function missingFinancingFactIds(facts: readonly Fact[]): string[] {
 export function operatingExpenseNetDebt(facts: readonly Fact[]): number | null {
   const debt = valueOf(facts, "debt"), cash = valueOf(facts, "cash"), finance = financeLeaseAmount(facts);
   if (debt == null || cash == null || finance == null || valueOf(facts, "finance_lease_debt_overlap") === 1) return null;
-  return debt + finance + (valueOf(facts, "preferred_stock") ?? 0) + (valueOf(facts, "minority_interest") ?? 0) + (valueOf(facts, "other_senior_claims") ?? 0) - cash - (valueOf(facts, "investments") ?? 0);
+  return debt + finance + (valueOf(facts, "preferred_stock") ?? 0) + (valueOf(facts, "minority_interest") ?? 0) + (valueOf(facts, "other_senior_claims") ?? 0) - cash;
 }

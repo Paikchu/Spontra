@@ -1,5 +1,9 @@
 export type CapitalSource = { accession: string; url: string; filedAt: string; form: string };
 
+// Captions and inline filing tags can name the same instrument differently.
+export const RESTRICTED_FUNDS = /\brestricted[- ]?(?:cash|funds)|(?:And|Equivalents)RestrictedCash|受限(?:资金|现金)/i;
+export const NON_CASH_INVESTMENT = /non[- ]?marketable|equity[- ]?(?:securities|investments)|long[- ]?term[- ]?investments|(?:securities|investments)[, -]*non[- ]?current|non[- ]?current[- ]?(?:marketable[- ]?)?(?:securities|investments)|非(?:流通|上市|公开交易)证券|股权投资|权益证券/i;
+
 export type AssetGroup = "cash" | "receivables" | "inventory" | "productive" | "leaseAssets" | "intangibles" | "investments" | "other";
 export type LiabilityGroup = "debt" | "leases" | "customerAdvances" | "payables" | "deferredTax" | "other";
 export type EquityGroup = "paidIn" | "retained" | "otherEquity" | "noncontrolling" | "redeemable";

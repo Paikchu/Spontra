@@ -43,8 +43,8 @@ function profitRows(quarters: BusinessFlowQuarter[]): Row[] {
 
 function lineRows<G extends string>(head: string, quarters: CapitalQuarter[], lines: (q: CapitalQuarter) => CapitalLine<G>[] | null | undefined, total?: [string, (q: CapitalQuarter) => string | null | undefined]): Row[] {
   const rows: Row[] = [{ key: `h-${head}`, label: head, values: new Map(), kind: 'head' }];
-  for (const { line, values } of capitalLineRows(quarters, lines)) rows.push({
-    key: `${head}-${line.id}`, label: translateStatementLabel(line.label), original: line.label, values });
+  for (const { line, label, values } of capitalLineRows(quarters, lines)) rows.push({
+    key: `${head}-${line.id}`, label: translateStatementLabel(label), original: line.label, values });
   if (total) rows.push({ key: `${head}-total`, label: total[0], kind: 'total', values: new Map(quarters.map(q => { const v = total[1](q); return [q.periodEnd, v == null ? null : Number(v)]; })) });
   return rows;
 }

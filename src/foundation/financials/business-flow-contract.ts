@@ -83,20 +83,38 @@ export function incomeDetailId(metric: FlowMetric, id: string) {
   return (metric === "operatingExpenses" ? "expense" : metric === "net" ? "afterTax" : "other") + ":" + id;
 }
 
+// A cumulative loss can contain a profitable quarter, and vice versa.
+export function capitalLineLabel(line: CapitalLine<string>) {
+  const label = line.label.trim().replace(/\s+/g, " ");
+  return line.group === "netIncome" && /^net (?:income|loss|earnings)(?: \((?:income|loss|earnings)\))?$/i.test(label)
+    ? "Net income (loss)" : label;
+}
+
+// Footnote amounts and share counts change with each filing. Keep them in
+// the source label, not as the heading over every period in the table.
+function statementHeading(line: CapitalLine<string>) {
+  return capitalLineLabel(line)
+    .replace(/\s+\(related party of \$.+\)$/i, "")
+    .replace(/, net of (?:allowances? for (?:doubtful accounts|credit losses)|accumulated depreciation) of \$.+$/i, ", net")
+    .replace(/, (?:par value \$?[\d.]+|\$[\d.]+ par value)(?: per share)?(?:, [\d,]+ shares authorized)?$/i, "")
+    .replace(/, \$[\d.]+ par value and additional paid[- ]in capital.*$/i, " and additional paid-in capital")
+    .replace(/ [–—-] shares authorized .+$/i, "");
+}
+
 // A prospectus can print the same line as a later tagged filing. Align only
 // for display, and never combine two amounts from the same period.
 export function capitalLineRows<G extends string>(quarters: CapitalQuarter[],
   select: (q: CapitalQuarter) => CapitalLine<G>[] | null | undefined) {
-  type Row = { line: CapitalLine<G>; values: Map<string, number> };
+  type Row = { line: CapitalLine<G>; label: string; values: Map<string, number> };
   const byId = new Map<string, Row>();
   for (const q of quarters) for (const line of select(q) ?? []) {
-    const row = byId.get(line.id) ?? { line, values: new Map<string, number>() };
+    const row = byId.get(line.id) ?? { line, label: statementHeading(line), values: new Map<string, number>() };
     row.values.set(q.periodEnd, Number(line.value));
     byId.set(line.id, row);
   }
   const labels = new Map<string, Row[]>();
   for (const row of byId.values()) {
-    const label = row.line.label.trim().toLowerCase().replace(/\s+/g, " ");
+    const label = row.label.toLowerCase();
     if (!label) continue;
     const key = row.line.group + ":" + label;
     const group = labels.get(key) ?? [];

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { comparableCashLines, currentQuarterCash, initialCapital, reportedCashColumns, quarterlyCapital } from "./quarterly-statements.ts";
 import { extractBalanceSheet, extractCashFlow, quarterCashFlow } from "../runtime/capital-structure.ts";
+import { balanceSheetFinancingFacts, operatingExpenseNetDebt } from "../runtime/lease-basis.ts";
 import { STATEMENTS_VERSION, type FinancialStatements } from "../runtime/financial-statements.ts";
 import { secArchiveDocumentUrl, secArchiveRoot } from "../../sec-archive/sec-sources.ts";
 import type { StoredAudit, DisclosureArchiveEnv } from "./disclosure-audit.ts";
@@ -219,4 +220,69 @@ test("display aligns identical headings across tags without merging simultaneous
   assert.deepEqual([...rows[0]!.values], [["2026-03-31", 15], ["2025-12-31", 9]]);
   assert.equal(capitalLineRows(periods, () => [printed, tagged]).length, 2);
   assert.equal(capitalLineRows(periods, q => q === periods[0] ? [tagged] : [{ ...printed, group: "other" }]).length, 2);
+});
+
+test("a profitable quarter inside a cumulative loss uses a neutral label and keeps the original", () => {
+  const current = { id: "NetIncomeLoss", label: "Net loss", group: "netIncome", concept: "us-gaap:NetIncomeLoss", value: "-20" };
+  const earlier = { ...current, id: "net-income-loss", label: "Net income (loss)", concept: "", value: "-65" };
+  const section = (line: typeof current) => ({ lines: [line], total: line.value });
+  const derive = (prior: typeof current) => comparableCashLines({ total: "45", lines: null }, section(current), section(prior));
+  const quarter = derive(earlier);
+  assert.equal(quarter.lines?.[0]?.value, "45");
+  assert.equal(quarter.lines?.[0]?.label, "Net loss");
+  assert.equal(derive({ ...earlier, label: "Net income attributable to owners" }).lines, null);
+  assert.equal(derive({ ...earlier, label: "Net income from continuing operations" }).lines, null);
+  const periods = ["2026-06-30", "2026-03-31"].map(periodEnd => ({
+    periodEnd, balanceSheet: null, cashFlow: null, yearToDate: null,
+  }));
+  const rows = capitalLineRows(periods, q => q === periods[0] ? quarter.lines : [earlier]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]!.label, "Net income (loss)");
+  assert.deepEqual([...rows[0]!.values.values()], [45, -65]);
+});
+
+test("comparative headings leave changing footnote amounts in the source and keep share classes separate", () => {
+  const periods = ["2026-06-30", "2026-03-31"].map(periodEnd => ({
+    periodEnd, balanceSheet: null, cashFlow: null, yearToDate: null,
+  }));
+  const line = (id: string, label: string) => ({ id, label, group: id.toLowerCase().includes("receivable") ? "receivables" : "paidIn", value: "12", concept: "" });
+  const a = line("CommonStock", "Class A common stock, par value $0.01");
+  const b = line("CommonStock~2", "Class B common stock, par value $0.01");
+  const first = line("Receivables", "Accounts receivable, net of allowance for credit losses of $20 and $23");
+  const prior = line("accounts-receivable", "Accounts receivable, net of allowance for credit losses of $13 and $22");
+  const rows = capitalLineRows(periods, q => q === periods[0] ? [a, b, first] : [a, b, prior]);
+  assert.deepEqual(rows.map(row => row.label), ["Class A common stock", "Class B common stock", "Accounts receivable, net"]);
+  assert.equal(rows[2]!.line.label, first.label);
+  assert.equal(rows[2]!.values.size, 2);
+});
+
+test("cash includes short term instruments, never equity, non-marketable or restricted balances", () => {
+  for (const [label, expected] of [
+    ["Cash and cash equivalents", "cash"], ["Unrestricted cash", "cash"], ["Short-term investments", "cash"],
+    ["Marketable debt securities", "cash"], ["Marketable securities", "cash"],
+    ["Marketable equity securities", "investments"], ["Non-marketable securities", "investments"],
+    ["Nonmarketable securities", "investments"], ["Non marketable investments", "investments"],
+    ["Marketable securities, non-current", "investments"], ["Long-term investments", "investments"],
+    ["MarketableSecuritiesNoncurrent", "investments"], ["RestrictedCashCurrent", "other"],
+    ["Restricted cash", "other"], ["Cash and restricted cash", "other"],
+    ["Finance lease right-of-use assets", "productive"], ["Operating lease right-of-use assets", "leaseAssets"],
+  ] as const) {
+    const doc = prospectus();
+    doc.tables[3]!.rows[1]!.cells[0]!.text = label;
+    const sheet = extractBalanceSheet(doc, source, [], column)!;
+    assert.equal(sheet.assets[0]!.group, expected, label);
+    assert.equal(sheet.totals.assets, "60000000");
+    if (expected !== "cash") assert.equal(operatingExpenseNetDebt(balanceSheetFinancingFacts(sheet)), null);
+  }
+});
+
+test("net debt only nets available funds once, leaving separate investments for independent valuation", () => {
+  const sheet = extractBalanceSheet(prospectus(), source, [], column)!;
+  sheet.assets = [
+    { ...sheet.assets[0]!, group: "cash", value: "10000000" },
+    { ...sheet.assets[0]!, label: "Non-marketable securities", group: "investments", value: "50000000" },
+  ];
+  const facts = balanceSheetFinancingFacts(sheet);
+  assert.equal(facts.find(f => f.id === "investments")?.value, 50000000);
+  assert.equal(operatingExpenseNetDebt(facts), 15000000);
 });

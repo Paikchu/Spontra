@@ -5,9 +5,10 @@ import type {
   AssetGroup, BalanceSheet, CapitalFiling, CapitalLine, CapitalQuarter, CapitalSchedule, CapitalSource, CashFlowSection, CashFlowStatement,
   EquityGroup, FinancingGroup, InvestingGroup, LiabilityGroup, OperatingGroup, RpoBucket, RpoDisclosure, ScheduleBucket, ScheduleKind, SupplementalGroup,
 } from "../capital-structure-contract.ts";
+import { NON_CASH_INVESTMENT, RESTRICTED_FUNDS } from "../capital-structure-contract.ts";
 import { daysBetween as days } from "../../../lib/dates.ts";
 
-export const CAPITAL_VERSION = "sec-capital-structure.v8";
+export const CAPITAL_VERSION = "sec-capital-structure.v9";
 
 type Fact = StatementCell["facts"][number];
 type Row = { label: string; concept: string; value: number | null; dimensional?: boolean };
@@ -150,12 +151,15 @@ function classify<G extends string>(row: Row, rules: Array<[G, RegExp]>, fallbac
 
 const ASSET_RULES: Array<[AssetGroup, RegExp]> = [
   ["leaseAssets", /OperatingLeaseRightOfUse|operating lease right[- ]of[- ]use/i],
-  ["investments", /Noncurrent.*(?:Securities|Investments)|(?:Securities|Investments).*Noncurrent|LongTermInvestments|EquityMethod|long-term investments|strategic investments/i],
-  ["cash", /\bcash\b|CashAndCashEquivalents|RestrictedCash|MarketableSecurities|ShortTermInvestments|AvailableForSaleSecurities|marketable securities|short-term investments/i],
+  // Test exclusions first. "NonMarketableSecurities" contains "MarketableSecurities".
+  ["other", RESTRICTED_FUNDS],
+  ["investments", NON_CASH_INVESTMENT],
+  ["investments", /Non[- ]?current.*(?:Securities|Investments)|(?:Securities|Investments).*Non[- ]?current|EquityMethod|strategic investments/i],
+  ["cash", /^(?:unrestricted )?cash\b|CashAndCashEquivalents|MarketableSecurities|ShortTermInvestments|AvailableForSaleSecurities|DebtSecuritiesCurrent|marketable (?:debt )?securities|short[- ]term investments/i],
   ["receivables", /Receivable|receivable/i],
   ["inventory", /Inventor/i],
   ["intangibles", /Goodwill|Intangible/i],
-  ["productive", /PropertyPlant|property|equipment|FinanceLeaseRightOfUse|AccumulatedDepreciation|LeasedAssets|DeferredCostsLeasing|lease vehicles/i],
+  ["productive", /PropertyPlant|property|equipment|FinanceLeaseRightOfUse|finance lease right[- ]of[- ]use|AccumulatedDepreciation|LeasedAssets|DeferredCostsLeasing|lease vehicles/i],
   ["investments", /Investment/i],
 ];
 const LIABILITY_RULES: Array<[LiabilityGroup, RegExp]> = [
@@ -174,11 +178,11 @@ const EQUITY_RULES: Array<[EquityGroup, RegExp]> = [
 ];
 const INVESTING_RULES: Array<[InvestingGroup, RegExp]> = [
   ["capex", /PaymentsToAcquire(?:PropertyPlantAndEquipment|ProductiveAssets|OtherPropertyPlantAndEquipment)|PaymentsForCapitalImprovements|capital expenditure|purchases? of property|purchases? of (?:property|equipment)|additions to property/i],
-  ["acquisitions", /AcquireBusinesses|business combination|acquisitions? of (?:businesses|subsidiaries|companies)|acquisitions?,? net of cash/i],
+  ["acquisitions", /AcquireBusiness|business combination|acquisitions? of (?:businesses|subsidiaries|companies)|acquisitions?,? net of cash/i],
   ["investments", /Securities|Investment|JointVenture|NotesReceivable|marketable|investments?|maturities|term deposits/i],
 ];
 const FINANCING_RULES: Array<[FinancingGroup, RegExp]> = [
-  ["leasePrincipal", /FinanceLeasePrincipal|CapitalLeaseObligations|finance lease/i],
+  ["leasePrincipal", /^(?!.*debt).*(?:FinanceLeasePrincipal|CapitalLeaseObligations|finance lease)/i],
   ["equityIssued", /ProceedsFromIssuance(?:Of)?(?:InitialPublicOffering|CapitalStock)|proceeds from (?:an? |the )?(?:IPO\b|employee equity (?:award|incentive) plans?\b|issuance of capital stock\b)/i],
   ["equityIssued", /sale of treasury (?:stock|shares)|proceeds from (?:the )?issuance of [^,;]*warrants|ProceedsFromIssuanceOf\w*(?:CommonStock|PrivatePlacement|InitialPublicOffering|PreferredStock|Warrants)|ProceedsFromStockOptionsExercised|ProceedsFromStockPlans|ProceedsFromIssuanceOfSharesUnder|EmployeeStockPurchase|issuances? of [^,;]*?(?:common|preferred|ordinary) (?:stock|shares)|initial public offering|private placement|exercises? of (?:stock |share )?options|at-the-market|employee stock purchase/i],
   ["debtRepaid", /^Repayments|RepaymentsOf|repayments? of|principal payments on|redemptions? of (?:notes|debt|convertible)|extinguishment/i],

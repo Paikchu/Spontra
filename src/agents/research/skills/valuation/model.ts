@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { NON_CASH_INVESTMENT, RESTRICTED_FUNDS } from "../../../../foundation/financials/capital-structure-contract.ts";
 import type { ValuationAnalysis } from "../../contract.ts";
 import { buildAnalysis, selectionSchema } from "./components.ts";
 import {
@@ -255,7 +256,9 @@ function validate(p: Proposal, b: ForecastBasis, docs: SourceDocument[]) {
         "不得以加权股数代替期末在外股数",
       );
     if (p.bridge?.cash.includes(q) || p.bridge?.nonOperatingAssets?.includes(q))
-      requireValid(!/(?:\brestricted (?:cash|funds)|受限资金|受限现金)/i.test(q.quote), "受限资金不得抵减净债务");
+      requireValid(!RESTRICTED_FUNDS.test(q.quote), "受限资金不得抵减净债务");
+    if (p.bridge?.cash.includes(q))
+      requireValid(!NON_CASH_INVESTMENT.test(q.quote), "权益、长期或非流通投资不能计入可用现金，请核对价值后单列非经营性资产");
     cite(q, q.amount);
     if (q.amount > 0) {
       const key = JSON.stringify([q.sourceId, normalize(q.quote), q.amount]);

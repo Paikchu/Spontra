@@ -20,7 +20,7 @@ import { storedCalculation } from './calculation.ts';
 import { daysBetween } from "../../../lib/dates.ts";
 
 export const REPORT_QUARTERS_VERSION = `report-quarters.v3:${SEC_FLOW_PARSER_VERSION}`;
-export const REPORT_SELECTION_VERSION = 'report-selection.v4';
+export const REPORT_SELECTION_VERSION = 'report-selection.v5';
 const quartersPrefix = (ticker: string) => `sec:report-quarters:v1:${ticker}:`;
 const snapshotKey = (ticker: string) => `sec:map-derived:v1:${ticker}`;
 
