@@ -20,6 +20,7 @@ export type NewsFinding = {
   ticker: string;
   title: string;
   summary: string;
+  preview?: { title: string; body: string };
   impact: string;
   publishedAt: string;
   sourceUrl: string;

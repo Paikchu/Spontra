@@ -121,7 +121,7 @@ final class MacroPushSettings {
         if denied { return "系统通知已关闭。允许通知后，请在这里重新开启。" }
         guard let subscription else { return "宏观指标出现重大变化或触发个人宏观红线时提醒。锁屏不显示持仓详情。" }
         switch subscription.configured {
-        case true: return "此设备已登记。点按通知查看详情，锁屏不显示持仓详情。"
+        case true: return "此设备已登记。通知中不会显示你的仓位、成本或账户信息。"
         case false: return "设备已登记，服务端推送尚未配置。仍可在首页查看简报。"
         case nil: return "正在更新此设备的通知设置…"
         }

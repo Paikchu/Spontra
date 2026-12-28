@@ -236,7 +236,7 @@ struct PushSettingsSection: View {
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
                 if store.agentHasPortfolioAccess {
-                    Text("持仓新闻有重要进展时提醒，待官方确认的报道会单独标明。开关只控制本机通知。")
+                    Text("新闻通知会显示股票代码、标题和简介。未经官方确认的报道会标明「待确认」。点按可定位到对话原文。")
                 }
                 Text(push.status)
             }

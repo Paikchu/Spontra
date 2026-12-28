@@ -141,6 +141,7 @@ import { UserAgentStore } from "./store.ts";
 import { ensureInvestmentTheses, handleThesisCommand, readInvestmentThesis } from "./investment-thesis.ts";
 import { companyPositions } from "./macro-company.ts";
 import { sendCompanionPush, sendMacroPush, sendPortfolioNewsPush, type CompanionPushCategory } from "./macro-push.ts";
+import { newsVerdict } from "./news-push.ts";
 import {
   classifyDeliveryTier,
   computeNextDigestUtc,
@@ -150,7 +151,6 @@ import {
   type DerivedReportingPolicy,
   type ProactiveDetector,
   type UserInvestmentProfile,
-  type UserProfileBundle,
 } from "../../../foundation/user-profile/index.ts";
 import type { ProactiveSignalCard } from "./contract.ts";
 import {
@@ -1887,6 +1887,7 @@ ${macroContextBlock}${proactiveBlock}
       if (delivery.accepted && delivery.briefingId && delivery.threadItemId) {
         const result = await sendPortfolioNewsPush(this.analysisEnv, {
           userId: caller.userId, briefingId: delivery.briefingId, threadItemId: delivery.threadItemId,
+          news: event,
         });
         console.log(JSON.stringify({ event: "portfolio-news-apple-push", ...result }));
       }
@@ -2378,8 +2379,7 @@ ${macroContextBlock}${proactiveBlock}
       : null);
     if (sources.includes(null)) return { accepted: false };
 
-    const reported = research.verdict === "reported" || !research.sources.some(s => s.kind !== "media");
-    const verdict = reported ? "媒体报道，尚待官方确认" : research.verdict === "confirmed" ? "已核实" : "已澄清";
+    const verdict = newsVerdict(research);
     const references = [...new Set(sources)];
     if (!research.sources.some(s => s.url === event.sourceUrl)) references.push(report);
     const headline = `${ticker} · ${verdict} · ${title}`;

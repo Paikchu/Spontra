@@ -255,9 +255,10 @@ test("news pushes exactly once after commit, and an APNs failure leaves a readab
   const results = await Promise.all([agent.ingestProactiveEvent(owner, event), agent.ingestProactiveEvent(owner, event)]);
   const saved = results.find(result => result.accepted)!;
   assert.equal(requests.length, 1);
-  const payload = await requests[0].json() as { kind: string; threadItemId: string; briefingId: string };
+  const payload = await requests[0].json() as { kind: string; threadItemId: string; briefingId: string; aps: { alert: unknown } };
   assert.equal(payload.kind, "portfolio_news");
-  assert.doesNotMatch(JSON.stringify(payload), /ALPHA|3\.15|多头|下调收入/);
+  assert.deepEqual(payload.aps.alert, { title: "ALPHA · 已核实｜下调收入指引", body: "公司下调全年收入预期。" });
+  assert.doesNotMatch(JSON.stringify(payload), /3\.15|多头|owner@example|持仓|权重|https?:/i);
   assert.equal(payload.threadItemId, saved.threadItemId);
   assert.equal(payload.briefingId, saved.briefingId);
   const state = await agent.readState(owner, { threadItemId: payload.threadItemId });

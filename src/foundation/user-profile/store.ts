@@ -347,7 +347,7 @@ export async function resolveWatchlistTicker(
   fetcher: typeof fetch = fetch,
 ): Promise<ResolvedSecurityWatchlistItem | null> {
   const fromDir = await resolveSecurityCandidate(db, input).catch(() => null);
-  let ticker = fromDir?.ticker ?? normalizeTicker(input.ticker ?? "");
+  const ticker = fromDir?.ticker ?? normalizeTicker(input.ticker ?? "");
   let displayName = fromDir?.name ?? "";
   let isEtf = fromDir?.isEtf ?? false;
   let resolvedBy: "directory" | "yahoo" | "raw" = fromDir ? "directory" : "raw";

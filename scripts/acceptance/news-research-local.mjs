@@ -127,6 +127,7 @@ const runtime = new Miniflare(
               verdict: "confirmed",
               title: "公司签订供应合同",
               summary: "公司签署了五年期零部件供应协议。",
+              preview: { title: "签下五年期供应合同", body: "协议涵盖工业零部件，收入将随交付确认。" },
               impact: "收入将随交付确认。",
               watchFor: "首批交付时间",
               sources: [{ id: issuer, quote: excerpt }],
@@ -308,7 +309,11 @@ try {
   assert.equal(pushes[0].kind, "portfolio_news");
   assert.equal(pushes[0].threadItemId, result.items[0].id);
   assert.equal(pushes[0].briefingId, result.briefings[0].briefingId);
-  assert.doesNotMatch(JSON.stringify(pushes), /8\.37|DEMO|synthetic@example|local-private-account|供应/);
+  assert.deepEqual(pushes[0].aps.alert, {
+    title: "DEMO · 已核实｜签下五年期供应合同",
+    body: "协议涵盖工业零部件，收入将随交付确认。",
+  });
+  assert.doesNotMatch(JSON.stringify(pushes), /8\.37|synthetic@example|local-private-account|持仓|多头|https?:/);
   assert.doesNotMatch(JSON.stringify(requests), /8\.37|synthetic@example|local-private-account|synthetic-secret/);
   console.log("Delivery: one UserAgent briefing and one simulated APNs push, no personal details on the lock screen.");
   const manual = await wait((await launch(news, "admin")).run.runId);

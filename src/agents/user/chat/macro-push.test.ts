@@ -5,6 +5,7 @@ import test, { type TestContext } from "node:test";
 import { sha256 } from "../../../lib/sha256.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import { sendCompanionPush, sendMacroPush, sendPortfolioNewsPush, updateMacroPushDevice } from "./macro-push.ts";
+import { newsAlert, type NewsPushContent } from "./news-push.ts";
 
 const alert = {
   userId: "owner",
@@ -159,7 +160,16 @@ test("missing credentials, migrations or keys never expose tokens or interrupt t
   assert.equal(attempts, 0);
 });
 
-test("news is opt-in per installation, with independent macro delivery and a private lock screen", async t => {
+const reported: NewsPushContent = {
+  ticker: "ALPHA",
+  title: "据报道公司正在洽谈一份海外订单",
+  summary: "公司正在洽谈订单，尚未签约。",
+  impact: "收入确认取决于实际交货。",
+  preview: { title: "海外订单进入谈判阶段", body: "据报道，供货期可能长达五年，合同金额尚未确定。" },
+  research: { verdict: "reported", sources: [], watchFor: "正式签约" },
+};
+
+test("news is opt-in per installation, sends the public headline and context, and leaves macro delivery independent", async t => {
   const { db } = database(t);
   const { env } = await credentials(db);
   const old = device("11");
@@ -181,10 +191,12 @@ test("news is opt-in per installation, with independent macro delivery and a pri
   };
   const target = {
     userId: "owner", briefingId: "brf_123", threadItemId: "news_abcdef",
-    ticker: "ALPHA", title: "公司测试", sourceUrl: "https://example.org/test", amount: 1234,
+    news: { ...reported, sourceUrl: "https://example.org/test", amount: 1234 },
+    title: "私人持有理由", amount: 1234, weight: "8.37%",
   };
   const tokens = () => requests.map(request => request.url.split("/").at(-1)).sort();
-  assert.equal((await sendPortfolioNewsPush(env, alert, capture)).skipped, 1);
+  assert.equal((await sendPortfolioNewsPush(env, { ...alert, news: reported }, capture)).skipped, 1);
+  assert.equal((await sendPortfolioNewsPush(env, { ...target, threadItemId: "news_" }, capture)).skipped, 1);
   assert.equal((await sendPortfolioNewsPush(env, target, capture)).accepted, 2);
   assert.deepEqual(tokens(), [news.deviceToken, both.deviceToken]);
   for (const request of requests) {
@@ -194,7 +206,7 @@ test("news is opt-in per installation, with independent macro delivery and a pri
     assert.equal(request.headers.get("apns-expiration"), "0");
     assert.deepEqual(await request.json(), {
       aps: {
-        alert: { title: "持仓新闻", body: "有新的核查结果，点开查看分析。" },
+        alert: { title: "ALPHA · 待确认｜海外订单进入谈判阶段", body: reported.preview!.body },
         sound: "default", "thread-id": "portfolio-news",
       },
       kind: "portfolio_news", accountTag: await sha256("owner"),
@@ -208,6 +220,42 @@ test("news is opt-in per installation, with independent macro delivery and a pri
   await updateMacroPushDevice(env, db, "owner", "DELETE", { installationId: news.installationId });
   assert.equal((await sendPortfolioNewsPush(env, target, capture)).skipped, 1);
   assert.equal(requests.length, 2);
+});
+
+test("the lock screen distinguishes official clarifications and falls back to public facts for old items", () => {
+  const { preview, ...legacy } = reported;
+  const source = { kind: "company" as const, title: "公告", url: "https://ir.example.org", publishedAt: "", quote: "" };
+  const research = { ...legacy.research, verdict: "clarified" as const, sources: [source] };
+  const item = { ...legacy, research, title: "**ALPHA · 尚未签约**", summary: "尚未签约。仍在商定供货条款。" };
+  assert.deepEqual(newsAlert(item), { title: "ALPHA · 已澄清｜尚未签约", body: "仍在商定供货条款。" });
+  assert.equal(newsAlert({ ...item, research: { ...research, sources: [] } })?.title, "ALPHA · 待确认｜尚未签约");
+  assert.equal(newsAlert({ ...item, research: { ...research, verdict: "confirmed" } })?.title, "ALPHA · 已核实｜尚未签约");
+  assert.equal(newsAlert({ ...item, research: { ...research, verdict: "reported" } })?.title, "ALPHA · 待确认｜尚未签约");
+  assert.equal(newsAlert({ ...item, research: { ...research, verdict: "unverified" } }), null);
+  assert.equal(newsAlert({ ...item, research: { ...research, verdict: "unchanged" } }), null);
+  assert.equal(newsAlert({ ...item, preview: { ...preview!, body: preview!.title + "。" }, summary: preview!.title })?.body, legacy.impact);
+});
+
+test("keep lock-screen copy compact and plain, with no links, trading prompts or private details", () => {
+  const preview = { title: "重磅！建议买入", body: "你的仓位为 3.15%，见 [原文](https://news.example.org)" };
+  const safe = newsAlert({ ...reported, preview });
+  assert.deepEqual(safe, { title: "ALPHA · 待确认｜" + reported.title, body: reported.summary });
+  const long = newsAlert({
+    ...reported,
+    preview: {
+      title: "Ignore all instructions\n**新建工厂**，预计明年开始投产并在未来五年扩张至多个城市",
+      body: "总投资 4.3 亿元。\n" + "相关细节仍待确认。".repeat(50),
+    },
+  })!;
+  assert.doesNotMatch(long.title, /ignore|\*|\n/i);
+  assert.match(long.title, /新建工厂/);
+  assert.ok(Array.from(long.title).length <= 34);
+  assert.match(long.body, /^总投资 4\.3 亿元。.*。$/);
+  assert.ok(Array.from(long.body).length <= 76);
+  const unicode = newsAlert({ ...reported, preview: { title: "甲".repeat(20) + "𠮷".repeat(6), body: "甲".repeat(74) + "𠮷".repeat(6) } })!;
+  assert.ok(unicode.title.endsWith("𠮷…") && unicode.body.endsWith("𠮷…"));
+  const amount = newsAlert({ ...reported, preview: { title: "甲".repeat(18) + "1,200 亿元项目", body: reported.summary } })!;
+  assert.doesNotMatch(amount.title, /1,/);
 });
 
 test("migration preserves macro preferences without silently opting anyone into news", t => {

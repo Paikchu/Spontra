@@ -119,6 +119,16 @@ test("news uses only public article fields and may finish without any evidence t
   assert.deepEqual(invented.research.sources, []);
 });
 
+test("notification copy is optional, public, and never required to settle an event", () => {
+  const preview = { title: "新工厂提前投产", body: "公司预计首批产品将在一月交付。" };
+  const finding = output({ preview: { ...preview, account: "private" } });
+  assert.deepEqual(finding.preview, preview);
+  assert.equal(output({ preview: { title: "incomplete" } }).preview, undefined);
+  assert.equal(output({ preview, verdict: "unchanged" }).preview, undefined);
+  assert.equal(output({ preview, verdict: "unverified" }).preview, undefined);
+  assert.equal(output({ preview, sources: [] }).research.verdict, "reported");
+});
+
 test("a redirect or provider without a known final URL cannot confirm a company announcement", () => {
   const context = { ...indexed, issuers: [{ host: "ir.example.org", path_prefix: "/press/", company_name: "Demo" }] };
   const official = "https://ir.example.org/press/item";

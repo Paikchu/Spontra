@@ -14,6 +14,7 @@ export const NEWS_TURNS = 4;
 export const NEWS_OUTPUT_TOKENS = 2400;
 export const NEWS_FORMAT = `直接在最终回复中返回一个 JSON 对象，不写文件，不生成长报告，不调用计划工具。
 {"verdict":"confirmed|clarified|reported|unverified|unchanged","title":"简明主题","summary":"新增事实或核查局限","impact":"对公司的具体影响","watchFor":"下一项可核对的指标","severity":"watch|high","sources":[{"id":"实际读过的来源 ID 或 URL","quote":"可选短引文"}]}
+仅 confirmed、clarified、reported 在同一对象中增加 "preview":{"title":"10至18字的具体新闻标题","body":"30至60字的单句简介"}。用公开事实写出变化及关键细节，保留不确定性。不要写股票代码、状态前缀、账户信息或交易提示。
 无实质变化可以只返回 {"verdict":"unchanged","summary":"简述理由"}。原文有缺口时明确说明，不向读者下达交易指令。所有事实和分析使用中文。`;
 
 const leadSchema = z.object({

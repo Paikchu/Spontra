@@ -65,7 +65,37 @@ enum HomeUnread {
     }
 }
 
-struct BriefingAnalysisRoute: Identifiable {
+struct ConversationJump: Equatable {
+    let itemId: String
+    let briefingId: String?
+    let notification: BriefingAnalysisRoute?
+
+    init(itemId: String, briefingId: String? = nil) {
+        self.itemId = itemId
+        self.briefingId = briefingId
+        self.notification = nil
+    }
+
+    init?(notification news: BriefingAnalysisRoute) {
+        guard news.topic == .portfolioNews, news.threadItemId.hasPrefix("news_") else { return nil }
+        self.itemId = news.threadItemId
+        self.briefingId = news.briefingId
+        self.notification = news
+    }
+
+    init?(latestUnread item: UserBriefingItemDTO) {
+        guard item.isUnread, item.dismissedAt == nil, let itemId = item.conversationItemId else { return nil }
+        self.init(itemId: itemId, briefingId: item.id)
+    }
+
+    func stillAvailable(in briefings: [UserBriefingItemDTO]) -> Bool {
+        // A notification can point outside the latest page, or to an already-read message.
+        guard notification == nil, let briefingId else { return true }
+        return briefings.contains { $0.id == briefingId && $0.isUnread && $0.dismissedAt == nil && $0.conversationItemId == itemId }
+    }
+}
+
+struct BriefingAnalysisRoute: Identifiable, Equatable {
     let id = UUID()
     let topic: PushTopic
     let threadItemId: String
@@ -128,7 +158,7 @@ extension SpontraStore {
         briefingWriter?.cancel()
         briefingWriter = nil
         briefingChanges = AgentBriefingChanges()
-        scrollToThreadItemId = nil
+        requestedConversationJump = nil
         briefingAnalysis = nil
         privateResearch = nil
         isHomeBriefingSheetPresented = false
@@ -529,18 +559,57 @@ extension SpontraStore {
         submitBriefingChange(dismiss ? .dismiss(item.id) : .read(item.id))
     }
 
+    func openNotification(_ push: MacroPushRoute) {
+        guard account.isSignedIn, account.macroPush.accepts(push, account: account) else { return }
+        guard let route = prepareBriefing(push.topic, threadItemId: push.threadItemId, briefingId: push.briefingId) else { return }
+        if let request = ConversationJump(notification: route) {
+            requestedConversationJump = request
+        } else {
+            briefingAnalysis = route
+        }
+    }
+
     func openBriefingAnalysis(_ topic: PushTopic, threadItemId: String, briefingId: String) {
+        if let route = prepareBriefing(topic, threadItemId: threadItemId, briefingId: briefingId) {
+            briefingAnalysis = route
+        }
+    }
+
+    private func prepareBriefing(_ topic: PushTopic, threadItemId: String, briefingId: String) -> BriefingAnalysisRoute? {
         guard account.isSignedIn, let owner = normalizedAccountOwner,
-              (topic == .portfolioNews) == threadItemId.hasPrefix("news_") else { return }
+              (topic == .portfolioNews) == threadItemId.hasPrefix("news_") else { return nil }
         isHomeBriefingSheetPresented = false
         companyLookupSheet = nil
         activeResearchPublicationId = nil
         privateResearch = nil
         isMenuOpen = false
-        scrollToThreadItemId = nil
         activeDestination = .home
-        briefingAnalysis = BriefingAnalysisRoute(topic: topic, threadItemId: threadItemId, briefingId: briefingId,
-                                                 generation: account.sessionGeneration, owner: owner)
+        requestedConversationJump = nil
+        briefingAnalysis = nil
+        return BriefingAnalysisRoute(topic: topic, threadItemId: threadItemId, briefingId: briefingId,
+                                     generation: account.sessionGeneration, owner: owner)
+    }
+
+    func isCurrentNewsAccount(_ route: BriefingAnalysisRoute) -> Bool {
+        route.topic == .portfolioNews && account.isSignedIn && route.generation == account.sessionGeneration
+            && route.owner == normalizedAccountOwner
+    }
+
+    // Even a cached item requires fresh portfolio authorization when opened from the lock screen.
+    func loadNewsNotification(_ route: BriefingAnalysisRoute) async -> Bool {
+        guard isCurrentNewsAccount(route),
+              let item = try? await account.fetchThreadItem(id: route.threadItemId),
+              !Task.isCancelled, isCurrentNewsAccount(route), route.matches(item) else { return false }
+        replaceOrAppendThreadItem(item)
+        persistAgentStateToDisk()
+        return true
+    }
+
+    func markNewsNotificationVisible(_ route: BriefingAnalysisRoute) {
+        guard isCurrentNewsAccount(route),
+              let item = agentItems.first(where: { $0.itemId == route.threadItemId }), route.matches(item),
+              route.canMarkRead(agentBriefings.first { $0.id == route.briefingId }) else { return }
+        submitBriefingChange(.read(route.briefingId))
     }
 
     func isCurrentAnalysis(_ route: BriefingAnalysisRoute) -> Bool {
@@ -673,7 +742,7 @@ extension SpontraStore {
         case .threadItem(let threadItemId):
             isHomeBriefingSheetPresented = false
             activeDestination = .home
-            scrollToThreadItemId = threadItemId
+            requestedConversationJump = ConversationJump(itemId: threadItemId)
         }
     }
 

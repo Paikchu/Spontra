@@ -1,6 +1,7 @@
 import type { MacroSignalCategory } from "../../../foundation/macro/index.ts";
 import { sha256 } from "../../../lib/sha256.ts";
 import type { AnalysisEnv, MacroPushEnv } from "../../../operations.ts";
+import { newsAlert, type NewsPushContent } from "./news-push.ts";
 
 type Environment = "sandbox" | "production";
 type Device = {
@@ -31,9 +32,10 @@ type MacroPushInput = PushTarget & {
 type CompanionPushInput = PushTarget & {
   category: CompanionPushCategory;
 };
+type NewsPushInput = PushTarget & { news: NewsPushContent };
 type PushInput =
   | (MacroPushInput & { kind: "macro_signal" })
-  | (PushTarget & { kind: "portfolio_news" })
+  | (NewsPushInput & { kind: "portfolio_news" })
   | (CompanionPushInput & { kind: "companion_alerts" });
 
 type PushResult = { accepted: number; failed: number; removed: number; skipped: number };
@@ -181,7 +183,7 @@ export function sendMacroPush(env: AnalysisEnv, input: MacroPushInput, fetcher: 
   return sendPush(env, { ...input, kind: "macro_signal" }, fetcher);
 }
 
-export function sendPortfolioNewsPush(env: AnalysisEnv, input: PushTarget, fetcher: typeof fetch = fetch) {
+export function sendPortfolioNewsPush(env: AnalysisEnv, input: NewsPushInput, fetcher: typeof fetch = fetch) {
   return sendPush(env, { ...input, kind: "portfolio_news" }, fetcher);
 }
 
@@ -204,7 +206,7 @@ async function sendPush(
     ? Object.hasOwn(titles, input.category)
     : companion
       ? Object.hasOwn(companionAlerts, input.category) && Boolean(input.threadItemId?.startsWith("cmp_")) && input.threadItemId !== "cmp_"
-      : Boolean(input.threadItemId?.startsWith("news_"));
+      : Boolean(input.threadItemId?.startsWith("news_")) && input.threadItemId !== "news_";
   if (!db || (!production && !sandbox) || !input.userId
     || !validKindInput
     || !/^[\w-]{4,64}$/.test(input.briefingId) || !/^[\w-]{4,96}$/.test(input.threadItemId)) {
@@ -214,10 +216,11 @@ async function sendPush(
     const alert = companion
       ? companionAlerts[input.category]
       : !macro
-        ? { title: "持仓新闻", body: "有新的核查结果，点开查看分析。" }
+        ? newsAlert(input.news)
         : input.ownerTest
           ? { title: "【测试】" + titles[input.category], body: input.verifyOpen ? "点开查看已生成的逐公司分析。" : "宏观通知测试已完成，点开查看分析。" }
           : { title: titles[input.category], body: "宏观提醒已更新，点开查看分析。" };
+    if (!alert) return { ...result, skipped: 1 };
     const threadId = companion ? "companion" : macro ? "macro" : "portfolio-news";
     const column = companion ? "companion_enabled" : macro ? "macro_enabled" : "portfolio_news_enabled";
     const payload = JSON.stringify({

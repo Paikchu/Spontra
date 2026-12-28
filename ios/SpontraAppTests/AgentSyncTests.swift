@@ -27,7 +27,7 @@ struct AgentSyncTests {
               readAt: readAt, dismissedAt: nil, createdAt: "")
     }
 
-    @Test func notificationAndBriefingOpenTheSameNewsAnalysis() throws {
+    @Test func notificationAndBriefingIdentifyTheSameNewsMessage() throws {
         let push = try #require(MacroPushRoute(["kind": "portfolio_news", "accountTag": "tag",
                                                 "threadItemId": "news_1", "briefingId": "brf_1"]))
         let route = BriefingAnalysisRoute(topic: push.topic, threadItemId: push.threadItemId,
@@ -49,6 +49,45 @@ struct AgentSyncTests {
         #expect(!route.isCurrent(activeID: route.id, sessionGeneration: 8, accountOwner: "one"))
         #expect(!route.isCurrent(activeID: UUID(), sessionGeneration: 7, accountOwner: "one"))
         #expect(!route.isCurrent(activeID: nil, sessionGeneration: 7, accountOwner: nil))
+    }
+
+    @Test func latestUnreadLocatesConversationEvenWhenTheBriefingHasAnAnalysis() throws {
+        let news = newsBriefing()
+        let latest = try #require(HomeUnread.latest(in: [news], items: []))
+        let jump = try #require(ConversationJump(latestUnread: latest))
+        #expect(jump.itemId == "news_1")
+        #expect(jump.briefingId == news.id)
+        #expect(jump.notification == nil)
+        #expect(jump.stillAvailable(in: [news]))
+        #expect(!jump.stillAvailable(in: [newsBriefing(id: "news_2")]))
+        #expect(!jump.stillAvailable(in: [newsBriefing(readAt: "done")]))
+        #expect(ConversationJump(latestUnread: newsBriefing(readAt: "done")) == nil)
+        for (kind, id) in [("macro_signal", "m1"), ("technical_signal", "cmp_abc123")] {
+            let item = UserBriefingItemDTO(briefingId: "brf", category: kind, severity: "watch",
+                title: "更新", summary: "", ticker: nil, target: .threadItem(threadItemId: id),
+                threadItemId: id, readAt: nil, dismissedAt: nil, createdAt: "")
+            #expect(item.analysisTopic != nil)
+            #expect(ConversationJump(latestUnread: item)?.itemId == id)
+        }
+    }
+
+    @Test func notificationJumpUsesTheExactMessageOutsideRecentUnreadWindow() throws {
+        let route = BriefingAnalysisRoute(topic: .portfolioNews, threadItemId: "news_1", briefingId: "brf_1",
+                                          generation: 7, owner: "one")
+        let request = try #require(ConversationJump(notification: route))
+        #expect(request.itemId == route.threadItemId)
+        #expect(request.briefingId == route.briefingId)
+        #expect(request.notification?.id == route.id)
+        #expect(request.stillAvailable(in: []))
+        #expect(request.stillAvailable(in: [newsBriefing(readAt: "done")]))
+        let items = HomeUnread.mergingItems([row(2, id: request.itemId)], local: [row(99), row(100)])
+        let timeline = HomeChatTimeline(items: items)
+        #expect(timeline.firstRowIDs[request.itemId] == "agent_news_1_0")
+        for topic in [PushTopic.companionAlerts, .macroSignal] {
+            let other = BriefingAnalysisRoute(topic: topic, threadItemId: "other", briefingId: "brf_1",
+                                              generation: 7, owner: "one")
+            #expect(ConversationJump(notification: other) == nil)
+        }
     }
 
     @Test func newsDetailRequiresAnExactCompletedMessageIncludingSources() {

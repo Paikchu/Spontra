@@ -152,7 +152,7 @@ final class SpontraStore {
     var streamingCards: [UserAgentCardDTO] = []
     var streamingClientMessageId: String?
     var agentError: String?
-    var scrollToThreadItemId: String?
+    var requestedConversationJump: ConversationJump?
     var briefingAnalysis: BriefingAnalysisRoute?
     var isHomeBriefingSheetPresented: Bool = false
     var activeResearchPublicationId: String?

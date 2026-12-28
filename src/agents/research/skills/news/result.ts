@@ -11,6 +11,7 @@ const draft = z.object({
   verdict: z.enum(["confirmed", "clarified", "reported", "unverified", "unchanged"]),
   title: z.string().optional(),
   summary: z.string().trim().min(1),
+  preview: z.object({ title: z.string(), body: z.string() }).optional().catch(undefined),
   impact: z.string().optional(),
   watchFor: z.string().optional(),
   severity: z.enum(["high", "watch"]).catch("watch"),
@@ -86,6 +87,9 @@ export function newsFinding(
   }
   const summary = clean(value.summary, 480);
   if (!summary) throw new Error("新闻调研未返回有效结论。");
+  const preview = value.preview && verdict !== "unchanged" && verdict !== "unverified"
+    ? { title: clean(value.preview.title, 80), body: clean(value.preview.body, 180) }
+    : undefined;
   return {
     eventKey: "portfolio-news:" + fingerprint,
     ticker: lead.ticker,
@@ -93,6 +97,7 @@ export function newsFinding(
     publishedAt: lead.publishedAt,
     title: clean(value.title, 112) || "新闻进展",
     summary,
+    ...(preview?.title && preview.body ? { preview } : {}),
     impact: clean(value.impact, 360),
     severity: value.severity,
     research: { verdict, sources, watchFor: clean(value.watchFor, 240) },

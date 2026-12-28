@@ -50,9 +50,8 @@ final class SpontraAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
             guard let route, store.account.isSignedIn else { return }
             let generation = store.account.sessionGeneration
             if store.account.profile == nil { await store.account.reload() }
-            guard generation == store.account.sessionGeneration,
-                  store.account.macroPush.accepts(route, account: store.account) else { return }
-            store.openBriefingAnalysis(route.topic, threadItemId: route.threadItemId, briefingId: route.briefingId)
+            guard generation == store.account.sessionGeneration else { return }
+            store.openNotification(route)
         }
     }
 }

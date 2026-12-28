@@ -10,18 +10,15 @@ struct HomeStageView<Header: View>: View {
     @State private var draft = HomeChatDraft()
     @Environment(\.scenePhase) private var scenePhase
     @State private var pendingSheetJump: UserBriefingItemDTO?
-    @State private var jump: MessageJump?
+    @State private var jump: ConversationJump?
     @State private var visibleJumpRow: String?
     @State private var unavailableBriefingId: String?
     @State private var dismissedOnboardingBanner = false
 
-    private struct MessageJump: Equatable {
-        let itemId: String
-        let briefingId: String?
-    }
+    @State private var verifiedNewsID: UUID?
 
     private struct JumpLocation: Equatable {
-        let request: MessageJump
+        let request: ConversationJump
         let rowId: String?
     }
 
@@ -179,17 +176,18 @@ struct HomeStageView<Header: View>: View {
     private func finishSheetDismissal() {
         unavailableBriefingId = nil
         defer { pendingSheetJump = nil }
-        guard let pendingSheetJump, store.account.isSignedIn, store.briefingAnalysis == nil else { return }
+        guard let pendingSheetJump, store.account.isSignedIn, store.briefingAnalysis == nil,
+              store.requestedConversationJump == nil, jump?.notification == nil else { return }
         if let topic = pendingSheetJump.analysisTopic, let id = pendingSheetJump.conversationItemId {
             store.openBriefingAnalysis(topic, threadItemId: id, briefingId: pendingSheetJump.id)
             return
         }
         guard let item = store.agentBriefings.first(where: { $0.id == pendingSheetJump.id }),
               let itemId = item.conversationItemId else { return }
-        beginJump(to: itemId, briefingId: item.id)
+        beginJump(ConversationJump(itemId: itemId, briefingId: item.id))
     }
 
-    private func unrelatedWelcome(_ request: MessageJump) -> Bool {
+    private func unrelatedWelcome(_ request: ConversationJump) -> Bool {
         guard let id = request.briefingId,
               let briefing = store.agentBriefings.first(where: { $0.id == id }) else { return false }
         return briefing.isUnrelatedWelcome(store.agentItems.first { $0.itemId == request.itemId })
@@ -200,12 +198,8 @@ struct HomeStageView<Header: View>: View {
         let count = store.unreadAgentBriefings.count { $0.conversationItemId != nil }
         if count > 0, let latest = HomeUnread.latest(in: store.agentBriefings, items: store.agentItems) {
             UnreadMessageButton(count: count, isLoading: isLoading, risk: latest.isRiskBriefing ? latest : nil) {
-                guard jump == nil, let itemId = latest.conversationItemId else { return }
-                if let topic = latest.analysisTopic {
-                    store.openBriefingAnalysis(topic, threadItemId: itemId, briefingId: latest.id)
-                    return
-                }
-                beginJump(to: itemId, briefingId: latest.id)
+                guard jump == nil, let request = ConversationJump(latestUnread: latest) else { return }
+                beginJump(request)
             }
             .disabled(jump != nil)
         } else {
@@ -213,11 +207,11 @@ struct HomeStageView<Header: View>: View {
         }
     }
 
-    private func beginJump(to itemId: String, briefingId: String? = nil) {
+    private func beginJump(_ request: ConversationJump) {
         isComposerFocused = false
         scrolling.pause()
         visibleJumpRow = nil
-        let request = MessageJump(itemId: itemId, briefingId: briefingId)
+        verifiedNewsID = nil
         jump = request
         if unrelatedWelcome(request) { showBriefingsIfUnavailable(request) }
     }
@@ -229,7 +223,7 @@ struct HomeStageView<Header: View>: View {
         scrolling.resumeIfNearEnd()
     }
 
-    private func showBriefingsIfUnavailable(_ request: MessageJump) {
+    private func showBriefingsIfUnavailable(_ request: ConversationJump) {
         guard jump == request, store.account.isSignedIn else { return }
         cancelJump()
         unavailableBriefingId = request.briefingId
@@ -237,10 +231,14 @@ struct HomeStageView<Header: View>: View {
         store.isHomeBriefingSheetPresented = true
     }
 
-    private func finishJump(_ request: MessageJump) {
+    private func finishJump(_ request: ConversationJump) {
         guard jump == request else { return }
         guard !unrelatedWelcome(request) else { return showBriefingsIfUnavailable(request) }
         cancelJump()
+        if let route = request.notification {
+            if verifiedNewsID == route.id { store.markNewsNotificationVisible(route) }
+            return
+        }
         guard let briefing = store.unreadAgentBriefings.first(where: {
             $0.conversationItemId == request.itemId && (request.briefingId == nil || $0.id == request.briefingId)
         }) else { return }
@@ -261,7 +259,10 @@ struct HomeStageView<Header: View>: View {
 
     private var chatStreamStage: some View {
         let timeline = buildChatRows()
-        let location = jump.map { JumpLocation(request: $0, rowId: timeline.firstRowIDs[$0.itemId]) }
+        let location = jump.map { request in
+            let ready = request.notification == nil || request.notification?.id == verifiedNewsID
+            return JumpLocation(request: request, rowId: ready ? timeline.firstRowIDs[request.itemId] : nil)
+        }
         let targetRow = location?.rowId
         let incoming = lastSequence.map { timeline.arrivals(after: $0) } ?? []
 
@@ -349,28 +350,34 @@ struct HomeStageView<Header: View>: View {
             .onChange(of: sendRevision) { _, _ in
                 scrolling.revealEnd(proxy, animation: reduceMotion ? nil : DesignTokens.Motion.chatInsert)
             }
-            .onChange(of: store.scrollToThreadItemId, initial: true) { _, itemId in
-                guard let itemId else { return }
-                store.scrollToThreadItemId = nil
-                beginJump(to: itemId)
+            .onChange(of: store.requestedConversationJump, initial: true) { _, request in
+                guard let request else { return }
+                pendingSheetJump = nil
+                store.requestedConversationJump = nil
+                beginJump(request)
             }
             .onChange(of: store.isHomeBriefingSheetPresented) { _, presented in
                 if presented { cancelJump() }
             }
             .onChange(of: store.agentBriefings) { _, briefings in
-                guard let jump, let id = jump.briefingId else { return }
-                if !briefings.contains(where: {
-                    $0.id == id && $0.isUnread && $0.dismissedAt == nil && $0.conversationItemId == jump.itemId
-                }) {
-                    cancelJump()
-                }
+                if let jump, !jump.stillAvailable(in: briefings) { cancelJump() }
             }
-            .task(id: location) {
-                guard let location else { return }
+            .task(id: scenePhase == .active ? location : nil) {
+                guard scenePhase == .active, let location else { return }
                 let request = location.request
                 guard let targetRow = location.rowId else {
                     // 同步替换缓存窗口时，原本存在的行也可能消失。
                     visibleJumpRow = nil
+                    if let route = request.notification {
+                        let loaded = await store.loadNewsNotification(route)
+                        guard !Task.isCancelled, jump == request else { return }
+                        guard store.isCurrentNewsAccount(route) else { return cancelJump() }
+                        guard loaded, store.agentTimeline.firstRowIDs[request.itemId] != nil else {
+                            return showBriefingsIfUnavailable(request)
+                        }
+                        verifiedNewsID = route.id
+                        return
+                    }
                     await store.inFlightAgentSyncTask?.value
                     guard !Task.isCancelled else { return }
                     await store.loadMissingConversationItem(request.itemId)
@@ -381,24 +388,29 @@ struct HomeStageView<Header: View>: View {
                     return
                 }
                 guard !unrelatedWelcome(request) else { return showBriefingsIfUnavailable(request) }
-                withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) {
+                let animate = !reduceMotion && request.notification == nil
+                withAnimation(animate ? .smooth(duration: 0.3) : nil) {
                     proxy.scrollTo(targetRow, anchor: .top)
                 }
-                // 历史补入列表头部后，LazyVStack 可能先按旧高度定位。首轮动画结束后只校正一次。
-                try? await Task.sleep(for: .milliseconds(400))
-                guard !Task.isCancelled, jump == request else { return }
-                if visibleJumpRow != targetRow, !scrolling.isDragging {
-                    proxy.scrollTo(targetRow, anchor: .top)
+                // Cold launch can replace several screens of estimated row heights as we scroll.
+                // Stop correcting as soon as the message is visible or the reader takes over.
+                for delay in [animate ? 380 : 100, 200, 360, 540] {
+                    try? await Task.sleep(for: .milliseconds(delay))
+                    guard !Task.isCancelled, jump == request else { return }
+                    if visibleJumpRow != targetRow, !scrolling.isDragging {
+                        proxy.scrollTo(targetRow, anchor: .top)
+                    }
                 }
                 // 滚动可能被布局变化打断，超时只展示简报，不确认已读。
-                try? await Task.sleep(for: .milliseconds(1600))
+                try? await Task.sleep(for: .milliseconds(600))
                 guard !Task.isCancelled, visibleJumpRow != targetRow else { return }
                 showBriefingsIfUnavailable(request)
             }
-            .task(id: visibleJumpRow) {
-                guard let jump, let targetRow, visibleJumpRow == targetRow else { return }
+            .task(id: scenePhase == .active && !store.isMenuOpen ? visibleJumpRow : nil) {
+                guard scenePhase == .active, !store.isMenuOpen, let jump, let targetRow, visibleJumpRow == targetRow else { return }
                 try? await Task.sleep(for: .milliseconds(500))
-                guard !Task.isCancelled, visibleJumpRow == targetRow else { return }
+                guard !Task.isCancelled, visibleJumpRow == targetRow, !store.isMenuOpen,
+                      store.briefingAnalysis == nil, !store.isHomeBriefingSheetPresented else { return }
                 finishJump(jump)
             }
         }
