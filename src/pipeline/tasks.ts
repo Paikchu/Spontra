@@ -5,7 +5,7 @@ import { ARCHIVE_PREFIX, disclosureAuditPrefix, PRUNE_GRACE_MS } from "../founda
 import { cacheKeyPrefixRange } from "../foundation/storage/sec-cache.ts";
 import { ARCHIVE_TASKS } from "../foundation/sec-archive/task.ts";
 import { MATERIAL_TASKS } from "../foundation/filing-material/task.ts";
-import { buildPeriodExtract, EXTRACT_VERSION, periodExtractKey, readPeriodExtract } from "../foundation/sec-filings/extract/period-extract.ts";
+import { buildPeriodExtract, EXTRACT_INPUT_VERSION, periodExtractKey, readPeriodExtract } from "../foundation/sec-filings/extract/period-extract.ts";
 import { D1SecRepository } from "../foundation/sec-filings/sec/d1.ts";
 import { STORAGE_SWEEP_CURSOR_KEY, STORAGE_SWEEP_VERSION, sweepStorage } from "../lib/storage/sweep.ts";
 import type { AnalysisEnv } from "../operations.ts";
@@ -52,7 +52,7 @@ export const TASK_IMPLEMENTATIONS: Record<TaskName, TaskImplementation> = {
   ...PRESENTATION_TASKS,
 
   "extract": {
-    version: EXTRACT_VERSION,
+    version: EXTRACT_INPUT_VERSION,
     async run(env, ticker, { now }) {
       const extract = await buildPeriodExtract(env, ticker, now);
       if (!extract) return { status: "done", detail: { skipped: "no complete publication yet" } };

@@ -11,9 +11,18 @@ import { sha256 } from "../../../lib/sha256.ts";
 import { D1SecRepository } from "../sec/d1.ts";
 
 export const EXTRACT_VERSION = "period-extract.v1";
+export const EXTRACT_INPUT_VERSION = `${EXTRACT_VERSION}:${STATEMENT_ANALYSIS_VERSION}:full-data.v1`;
 export const periodExtractKey = (ticker: string) => `period-extract:v1:${ticker}`;
 
 export type PeriodExtract = { schemaVersion: "period-extract.v1"; ticker: string; periodEnd: string; generatedAt: string; data: FindingData; ledger: Ledger; fingerprint: string };
+
+export function extractFingerprint(ticker: string, periodEnd: string, data: FindingData, ledger: Ledger) {
+  // The ledger is a subset. Corrections to older lines or their sources must
+  // refresh the stored data even when the summary does not change.
+  return sha256(JSON.stringify({
+    version: EXTRACT_INPUT_VERSION, ticker, periodEnd, data: { ...data, history: data.history?.quarters ?? null }, ledger,
+  }));
+}
 
 export async function buildPeriodExtract(env: AnalysisEnv, ticker: string, now = new Date()): Promise<PeriodExtract | null> {
   const db = requireDb(env);
@@ -31,9 +40,7 @@ export async function buildPeriodExtract(env: AnalysisEnv, ticker: string, now =
   for (const q of quarters) for (const s of q.sources) if (isSecUrl(s.url) && !sources.has(s.id)) sources.set(s.id, { id: s.id, title: s.title, url: s.url, kind: "sec", publishedAt: s.publishedAt ?? null });
   if (release) sources.set(release.accession, { id: release.accession, title: release.form + " earnings release", url: release.url, kind: "sec", publishedAt: release.filedAt });
   const ledger = buildLedger(data, newest.periodEnd, [...sources.values()].slice(0, 40));
-  const fingerprint = await sha256(JSON.stringify({ version: EXTRACT_VERSION, checkup: STATEMENT_ANALYSIS_VERSION, ticker, periodEnd: newest.periodEnd,
-    quarters: quarters.map(q => q.periodEnd).sort(), capital: capital?.quarters.map(q => q.periodEnd).sort() ?? [], rpo: capital?.quarters.find(q => q.periodEnd === newest.periodEnd)?.rpo?.total ?? null,
-    release, fundamentals: fundamentals ? await sha256(JSON.stringify(fundamentals)) : null, ledger: await sha256(JSON.stringify(ledger)) }));
+  const fingerprint = await extractFingerprint(ticker, newest.periodEnd, data, ledger);
   return { schemaVersion: EXTRACT_VERSION, ticker, periodEnd: newest.periodEnd, generatedAt: now.toISOString(), data, ledger, fingerprint };
 }
 
