@@ -46,7 +46,7 @@ export const valuationGuide = `## 估值资料交接
 ### 一句可证伪的业务假设
 - 变量：从 ${variables.join("、")} 选一个原词
 - 传导：业务条件如何影响这个变量
-- 依据：[资料名](原始网址) 加具体支持事实
+- 依据：一条已披露的具体事实，紧跟【已读来源 ID】或 [资料名](原始网址)，本行必须单独标注
 - 反证：反向事实及来源，或明确尚缺哪项证据
 - 信心：只写高、中或低
 - 指标：可观察的指标和去哪里查
@@ -98,13 +98,12 @@ export async function extractValuationDrivers(
     }
   if (headings.length < 2 || headings.length > 4)
     return { ok: false, issue: "估值假设与验证信号章需按指定格式写 2–4 个三级标题，各列九个字段。" };
-  const drivers = [];
   const matchSources = createLinkedSourceMatcher(docs);
-  for (const heading of headings) {
+  const results = headings.map(heading => {
     const block = extractMarkdownSection(body, heading.index);
     const { values: f, issue } = fields(block?.content ?? "");
     const missing = labels.filter((k) => !f.has(k));
-    const problem = (detail: string): DriverResult => ({ ok: false, issue: `估值假设「${heading.title}」${detail}` });
+    const problem = (detail: string) => `估值假设「${heading.title}」${detail}`;
     if (issue) return problem(issue);
     if (missing.length) return problem("缺少字段：" + missing.join("、"));
     const evidence = f.get("依据")!;
@@ -131,8 +130,11 @@ export async function extractValuationDrivers(
     });
     if (!item.success)
       return problem("需一个合法变量、信心和不同的上调与下调条件。检查字段 " + item.error.issues[0]?.path.join("."));
-    drivers.push(item.data);
-  }
+    return item.data;
+  });
+  const issues = results.filter(item => typeof item === "string");
+  if (issues.length) return { ok: false, issue: issues.join("\n") };
+  const drivers = results.filter(item => typeof item !== "string");
   const parsed = valuationDriversSchema.safeParse({
     schemaVersion: "business-drivers.v1",
     ticker,

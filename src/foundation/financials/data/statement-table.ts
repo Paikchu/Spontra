@@ -26,7 +26,7 @@ const labels:Record<string,string>={
   'net income and comprehensive income':'NetIncomeLoss','net loss and comprehensive loss':'NetIncomeLoss',
 };
 const conceptOf=(label:string)=>{const key=label.toLowerCase();return labels[key]??labels[key.replace(/\s*\((?:loss|income|benefit(?:\s+from)?|expense|provision(?:\s+for)?|gain|profit)\)\s*/g,' ').replace(/\s+/g,' ').trim()];};
-const rowLabel=(row:Cell[])=>(row.find(c=>c.text)?.text??'').replace(/(?:\s*\((?:Notes?\s[^)]*|\d+|[a-z])\))+\s*$/i,'').replace(/\s*:$/,'').trim();
+const rowLabel=(row:Cell[])=>(row.find(c=>c.text)?.text??'').replace(/\.{3,}\s*$/,'').replace(/(?:\s*\((?:Notes?\s[^)]*|\d+|[a-z])\))+\s*$/i,'').replace(/\s*:$/,'').trim();
 const currencies:Array<[RegExp,string]>=[[/^new\s+taiwan\s+dollars?$/i,'TWD'],[/^(?:u\.?s\.?\s+)?dollars?$/i,'USD'],[/^hong\s+kong\s+dollars?$/i,'HKD'],[/^canadian\s+dollars?$/i,'CAD'],[/^australian\s+dollars?$/i,'AUD'],[/^singapore\s+dollars?$/i,'SGD'],[/^(?:japanese\s+)?yen$/i,'JPY'],[/^(?:korean\s+)?won$/i,'KRW'],[/^euros?$/i,'EUR'],[/^(?:renminbi|chinese\s+yuan|yuan)$/i,'CNY'],[/^(?:pounds?\s+sterling|british\s+pounds?)$/i,'GBP'],[/^swiss\s+francs?$/i,'CHF'],[/^(?:indian\s+)?rupees?$/i,'INR']];
 function statementUnit(preceding:string,table:string):{scale:number;currency:string}|null {
   const scaleOf=(word:string)=>word.toLowerCase()==='millions'?1e6:1e3;
@@ -38,6 +38,8 @@ function statementUnit(preceding:string,table:string):{scale:number;currency:str
 }
 type Cell={text:string;column:number;span:number};
 function rows(table:string):Cell[][] {
+  // Empty XHTML cells still occupy columns, including any colspan.
+  table = table.replace(/<(td|th)\b([^>]*?)\/>/gi, '<$1$2></$1>');
   return [...table.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)].map(row=>{
     let column=0;
     return [...row[1].matchAll(/<t[dh]\b([^>]*)>([\s\S]*?)<\/t[dh]>/gi)].map(cell=>{

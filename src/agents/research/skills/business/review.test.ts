@@ -3,7 +3,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { test } from "node:test";
 import { initializeRequestMeter, readMeterStatus } from "../../../../ai/pi/request-budget.ts";
 import { buildDefaultSkillConfig } from "../../store/skills.ts";
-import { citationIssue } from "./citations.ts";
+import { citationIssue, linkedSources } from "./citations.ts";
 import {
   challengeFeedback,
   reviewBusiness,
@@ -18,6 +18,17 @@ import {
 
 const docs = [{ id: "d1", url: "https://demo.test/price", title: "价格说明", text: "试行月费按月收取，可能调整。" }];
 const body = "# 测试\n\n这是永久月费。[说明](https://demo.test/price)";
+test("tracking parameters do not change a source, document selectors still do", () => {
+  const source = { ...docs[0]!, url: "https://demo.test/price?edition=2&utm_source=feed&utm_medium=email" };
+  assert.deepEqual(linkedSources("月费[价格](https://demo.test/price?edition=2#plans)", [source]),
+    [{ id: source.id, url: source.url }]);
+  assert.equal(linkedSources("月费[价格](https://demo.test/price?edition=1)", [source]), null);
+  assert.equal(linkedSources("月费[价格](https://demo.test/price)", [source]), null);
+  const bad = body + "[错误来源](https://demo.test/other)";
+  const message = citationIssue(bad, docs, []);
+  assert.match(message!, /错误来源/);
+  assert.doesNotMatch(message!, /demo\.test\/price/);
+});
 test("late figures and qualifications from a long cited document reach the independent reviewer", () => {
   const text = "Introduction. ".repeat(450) + "Usage grew by 146% in the pilot only. Not a forecast.";
   const draft = "# 业务\n\n试点用量增加 146%，保证持续增长。[数据](https://demo.test/price)";

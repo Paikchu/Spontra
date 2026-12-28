@@ -22,6 +22,15 @@ const doc = [
   "### 文档",
 ].join("\n\n");
 const source = { id: "w1", url: "https://example.test/prices", title: "价格", text: "月度明码定价" };
+test("one correction identifies every assumption that lacks its own source", async () => {
+  const bad = doc.replaceAll("[价目表](https://example.test/prices)", "参考前文");
+  const result = await extractValuationDrivers(bad, "TEST", "2026-01-01", [source]);
+  assert.equal(result.ok, false);
+  assert.match(result.issue, /续约仍能维持/);
+  assert.match(result.issue, /付款价格提升/);
+  const repaired = await extractValuationDrivers(bad.replaceAll("参考前文", "【w1】"), "TEST", "2026-01-01", [source]);
+  assert.ok(repaired.ok);
+});
 test("driver records use the exact final report, a verified source and the right section", async () => {
   const result = await extractValuationDrivers(doc.replaceAll("\n", "\r\n"), "TEST", "2026-01-01", [source]);
   assert.ok(result.ok);

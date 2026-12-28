@@ -9,7 +9,8 @@ import { isReleaseQuarter, readReleaseSnapshot, type ReleaseSnapshot } from '../
 import { assembleCapital } from './capital-history.ts';
 import { readStoredAudits, type DisclosureArchiveEnv, type StoredAudit } from './disclosure-audit.ts';
 import { extractDisclosedQuarters, readReportedFacts, SEC_FLOW_PARSER_VERSION, type DocumentSource } from './parser.ts';
-import { fiscalFourthQuarters, priorPresentationOnly, priorYearsUnchanged } from './period-review.ts';
+import { fiscalFourthQuarters, priorPresentationOnly, priorYearsUnchanged, reviewedCurrentPair } from './period-review.ts';
+import { readStatementTableFacts } from './statement-table.ts';
 import { readCompletePublicationForTicker } from './publication.ts';
 import { publicationOutboxStatements } from '../../publishing/publication/publish.ts';
 import { namesMembers, storedMemberLabels } from './member-labels.ts';
@@ -106,6 +107,46 @@ function priorAnnualReport(audits: StoredAudit[], annual: StoredAudit): StoredAu
     .sort((a, b) => b.source.filedAt.localeCompare(a.source.filedAt))[0] ?? null;
 }
 
+function initialProspectus(audits: StoredAudit[], report: StoredAudit): StoredAudit | null {
+  if (report.source.form !== '10-Q' || audits.some(a => /^10-K/.test(a.source.form))) return null;
+  return audits.find(a => a.source.form === '424B4' && issuerOf(a) === issuerOf(report)
+    && a.source.filedAt < report.source.filedAt && a.rawKey?.startsWith('financial-disclosures/')
+    && a.sourceBytes > 0 && a.sourceBytes <= SEC_DOCUMENT_MAX_BYTES) ?? null;
+}
+
+// The first 10-Q can supply a missing Q1, and a later 10-Q can supply the
+// comparative nine months needed to isolate Q4 from the final prospectus.
+export function initialQuarters(interim: Pick<ReadFiling, 'source' | 'html'>,
+  prospectus: Pick<ReadFiling, 'source' | 'html'>, periodEnd: string): BusinessFlowQuarter[] {
+  if (interim.source.cik !== prospectus.source.cik || interim.source.filedAt <= prospectus.source.filedAt
+    || !priorPresentationOnly(interim.html) || !priorPresentationOnly(prospectus.html)) return [];
+  const { facts, issues } = readReportedFacts(interim.html, interim.source);
+  if (issues.length) return [];
+  const pair = reviewedCurrentPair(facts, periodEnd, [{ source: interim.source, eligible: true }],
+    {}, null, {}, true);
+  if (pair.reviewed) return pair.quarters.filter(q => q.periodEnd < periodEnd && q.figures.revenue?.basis === 'derived');
+
+  const comparison = readStatementTableFacts(interim.html, interim.source);
+  const nine = comparison.filter(f => f.tag === 'table:Revenues' && daysBetween(f.start, f.end) >= 230
+    && daysBetween(f.start, f.end) <= 310 && f.end < periodEnd && !Object.keys(f.dimensions).length);
+  if (nine.length !== 1) return [];
+  const prior = nine[0]!;
+  const samePeriod = (f: typeof prior) => f.start === prior.start && f.end === prior.end && f.currency === prior.currency
+    && !Object.keys(f.dimensions).length;
+  const amounts = comparison.filter(samePeriod);
+  const tagged = facts.filter(samePeriod);
+  for (const concept of ['Revenues', 'OperatingIncomeLoss', 'NetIncomeLoss']) {
+    const line = amounts.find(f => f.tag === 'table:' + concept);
+    const matches = tagged.filter(f => f.tag === 'us-gaap:' + concept || (concept === 'Revenues'
+      && /^us-gaap:(?:RevenueFromContractWithCustomerExcludingAssessedTax|SalesRevenueNet)$/.test(f.tag)));
+    if (!line || !matches.length || matches.some(f => f.value !== line.value)) return [];
+  }
+  const annual = readStatementTableFacts(prospectus.html, prospectus.source);
+  return fiscalFourthQuarters(annual, amounts)
+    .filter(q => q.periodEnd <= prospectus.source.filedAt && checkCompleteQuarter(q).complete)
+    .map(q => ({ ...q, reportedAt: interim.source.filedAt }));
+}
+
 async function readFiling(env: DisclosureArchiveEnv, record: StoredAudit, industry: Industry): Promise<ReadFiling> {
   const raw = await env.SEC_FILINGS.get(record.rawKey);
   if (!raw) throw new Error(`Archived filing ${record.documentId} missing from R2`);
@@ -137,10 +178,12 @@ export function filingQuarters(filing: { html: string; source: DocumentSource },
 
 async function parseFiling(env: DisclosureArchiveEnv, record: StoredAudit, partner: StoredAudit | null, earlier: StoredAudit | null, contentSha256: string, industry: Industry): Promise<StoredQuarters> {
   const filing = await readFiling(env, record, industry);
-  const thirdQuarter = partner ? await readFiling(env, partner, industry) : null;
-  const priorAnnual = thirdQuarter && earlier && !(priorPresentationOnly(filing.html) && priorPresentationOnly(thirdQuarter.html)) ? await readFiling(env, earlier, industry) : null;
-  const quarters = filingQuarters(filing, thirdQuarter, priorAnnual);
-  const read = [filing.labels, thirdQuarter?.labels], labels: Labels = read.includes('missing') ? 'missing' : read.includes('named') ? 'named' : 'unneeded';
+  const companion = partner ? await readFiling(env, partner, industry) : null;
+  const priorAnnual = companion && earlier && !(priorPresentationOnly(filing.html) && priorPresentationOnly(companion.html)) ? await readFiling(env, earlier, industry) : null;
+  const quarters = partner?.source.form === '424B4' && companion
+    ? [...filingQuarters(filing, null), ...initialQuarters(filing, companion, record.source.reportDate)]
+    : filingQuarters(filing, companion, priorAnnual);
+  const read = [filing.labels, companion?.labels], labels: Labels = read.includes('missing') ? 'missing' : read.includes('named') ? 'named' : 'unneeded';
   return { documentId: record.documentId, contentSha256, version: REPORT_QUARTERS_VERSION, industry, labels, quarters };
 }
 
@@ -173,7 +216,8 @@ export async function deriveCompany(env: DisclosureArchiveEnv, ticker: string, b
   for (const record of reportCandidates(audits, flow)) {
     if (reports >= REPORT_FILINGS || (byPeriod.size >= REPORT_QUARTERS && ![...byPeriod.values()].some(q => !published.has(q.periodEnd) && wholeCompany(q)))) break;
     let entry = stored.get(record.documentId);
-    const partner = thirdQuarterReport(audits, record), earlier = partner ? priorAnnualReport(audits, record) : null;
+    const partner = thirdQuarterReport(audits, record) ?? initialProspectus(audits, record);
+    const earlier = partner ? priorAnnualReport(audits, record) : null;
     const contentSha256 = [record, partner, earlier].filter(r => !!r).map(r => r!.contentSha256).join('+');
     const named = async (accession: string) => !!await storedMemberLabels(env.DB, accession) && !!await storedCalculation(env.DB, accession);
     const relabel = entry?.labels === 'missing' && (await named(record.source.accessionNumber) || (!!partner && await named(partner.source.accessionNumber)));

@@ -5,7 +5,14 @@ import { passageAt, type EvidenceEntry, type SourceDocument } from "./evidence.t
 const inline = /\[([^\[\]\n]*)\]\((?:<([^<>\s]+)>|((?:[^()\s<>]|\([^()\s]*\))+))(?:\s+(?:"[^"]*"|'[^']*'))?\)/g;
 const naked = /<(https?:\/\/[^<>\s]+)>|(https?:\/\/[^\s<>"（），。；：、！？【】「」“”]+)/gi;
 const stripLinks = (text: string) => text.replace(inline, "").replace(naked, "");
-const bodyOf = (url: string) => url.split("#")[0]!;
+function bodyOf(url: string) {
+  const [body] = url.split("#");
+  if (!body?.includes("?")) return body ?? "";
+  const at = body.indexOf("?");
+  const query = body.slice(at + 1).split("&").filter(item =>
+    !/^(?:utm_(?:source|medium|campaign|content|term|id)|gclid|fbclid)=/i.test(item));
+  return body.slice(0, at) + (query.length ? "?" + query.join("&") : "");
+}
 
 /** Only actual document bodies or supplied excerpts can satisfy a citation. */
 export function createLinkedSourceMatcher(docs: SourceDocument[]) {
@@ -35,7 +42,7 @@ function matchLinkedSources(text: string, candidates: SourceDocument[]) {
     const all = candidates.filter((d) => d.url && bodyOf(d.url) === url);
     if (!all.length) return null;
     const named = all.filter((d) => tokens.has(d.id));
-    for (const d of named.length ? named : all) sources.set(d.id, { id: d.id, url });
+    for (const d of named.length ? named : all) sources.set(d.id, { id: d.id, url: d.url });
   }
   for (const d of candidates) if (tokens.has(d.id) && !sources.has(d.id)) sources.set(d.id, { id: d.id, url: d.url });
   for (const token of tokens)
@@ -213,12 +220,15 @@ export function reviewInput(body: string, docs: SourceDocument[], entries: Evide
 export function citationIssue(body: string, docs: SourceDocument[], entries: EvidenceEntry[]) {
   const { raw, missing, checks } = bindChecks(body, docs, entries);
   if (missing.length) {
+    const match = createLinkedSourceMatcher(docs);
+    const problems = missing.map(n => {
+      const line = raw[n - 1]!;
+      const unknown = [...line.matchAll(inline)].filter(m => !match(m[0])).map(m => m[0]);
+      return "第" + n + "个非空行 " + (unknown.length ? unknown.join(" ") : line).slice(0, 260);
+    });
     return (
-      "部分引用未能匹配已读材料。使用 [资料名](完整网址) 或真实材料 ID，删除无法验证的断言和失效链接。“同上”若有歧义，请补全引用。" +
-      missing
-        .slice(0, 8)
-        .map((n) => raw[n - 1]?.match(/\]\([^)]+\)/g)?.join(" ") || raw[n - 1]?.slice(0, 80))
-        .join("、")
+      "部分引用未能匹配已读材料。用 await collectEvidence() 核对目录，按实际来源改成【sourceId】或原始链接。删除无依据的断言和失效链接。“同上”若有歧义，请补全引用。\n" +
+      problems.join("\n").slice(0, 4000)
     );
   }
   if (!checks.some((c) => c.line > 0))

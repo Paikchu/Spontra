@@ -50,16 +50,22 @@ async function listDocuments(cik: string, reader: SecReader, now: Date): Promise
   if (!recent) throw new Error('Missing submissions');
   const sic = Number(data.sic), industry = sic >= 6300 && sic < 6500 ? 'insurance' : sic >= 6000 && sic < 6300 ? 'financial' : 'standard';
   const cutoff = now.getTime() - LOOKBACK_DAYS * 86400000, documents: HistoryDocument[] = [];
+  let prospectus: HistoryDocument | undefined;
   let counted = 0, reachedCutoff = false;
   const full = () => counted >= MAX_DOCUMENTS || documents.length >= MAX_LISTED;
   const scan = (block: SubmissionColumns) => {
     for (let i = 0; i < block.form.length && !full(); i++) {
       if (Date.parse(block.filingDate[i]) < cutoff) { reachedCutoff = true; return; }
       const form = block.form[i];
-      if (!/^(?:10-[QK]|20-F|6-K)(?:\/A)?$/.test(form) && !(form === '8-K' && block.items?.[i]?.includes('2.02'))) continue;
+      if (!/^(?:10-[QK]|20-F|6-K)(?:\/A)?$/.test(form) && form !== '424B4' && !(form === '8-K' && block.items?.[i]?.includes('2.02'))) continue;
       const accession = block.accessionNumber[i], primary = block.primaryDocument[i];
       if (!/^\d{10}-\d{2}-\d{6}$/.test(accession) || !/^[A-Za-z0-9_.-]+\.html?$/.test(primary)) continue;
-      documents.push({url: secArchiveDocumentUrl(secArchiveRoot(Number(cik), accession), primary), accession, filedAt: block.filingDate[i], periodEnd: block.reportDate[i], form});
+      const document = {url: secArchiveDocumentUrl(secArchiveRoot(Number(cik), accession), primary), accession, filedAt: block.filingDate[i], periodEnd: block.reportDate[i], form};
+      if (form === '424B4') {
+        prospectus ??= document;
+        continue;
+      }
+      documents.push(document);
       if (!/^6-K/.test(form)) counted++;
     }
   };
@@ -72,6 +78,9 @@ async function listDocuments(cik: string, reader: SecReader, now: Date): Promise
     if (!Array.isArray(block.form)) throw new Error('Missing submissions');
     scan(block);
   }
+  // A new issuer may have filed interim statements but no annual report yet.
+  if (prospectus && !documents.some(d => /^(?:10-K|20-F)/.test(d.form))
+    && documents.some(d => d.form === '10-Q' && d.filedAt > prospectus!.filedAt)) documents.push(prospectus);
   documents.sort((a, b) => Number(a.form === '8-K') - Number(b.form === '8-K'));
   return {documents, industry};
 }
@@ -144,6 +153,7 @@ async function readHistoryContents(contents: Awaited<ReturnType<typeof readFilin
     if (revenueStructure) structures[document.accession] = revenueStructure;
     const source: DocumentSource = {url: content.url, accession: document.accession, filedAt: document.filedAt, cik, industry, ...(content.memberLabels ? {memberLabels: content.memberLabels} : {}), ...(revenueStructure ? {revenueStructure} : {})};
     await reader.archive?.(source, content.html, {form: document.form, reportDate: document.periodEnd});
+    if (document.form === '424B4') continue;
     const reported = readReportedFacts(content.html, source);
     const parsed = extractRevenueHistory(content.html, source, document.form, verified, reported);
     quarters.push(...parsed.quarters);
