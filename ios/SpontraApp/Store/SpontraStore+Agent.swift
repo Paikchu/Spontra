@@ -374,7 +374,9 @@ extension SpontraStore {
     }
 
     @discardableResult
-    func sendAgentMessage(text: String, attachments: [UserChatAttachmentDTO] = []) -> Bool {
+    func sendAgentMessage(
+        text: String, attachments: [UserChatAttachmentDTO] = [], replyTo: UserChatReplyDTO? = nil
+    ) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachments.isEmpty else { return false }
         guard account.isSignedIn else {
@@ -388,7 +390,9 @@ extension SpontraStore {
 
         if let agentOutboxGeneration, agentOutboxGeneration != account.sessionGeneration { return false }
         agentOutboxGeneration = account.sessionGeneration
-        let message = AgentOutgoingMessage(text: trimmed, attachments: attachments, createdAt: FinanceFormat.isoNow())
+        let message = AgentOutgoingMessage(
+            text: trimmed, attachments: attachments, createdAt: FinanceFormat.isoNow(), replyTo: replyTo
+        )
         agentSendQueue.enqueue(message)
         persistAgentOutbox()
         startNextAgentMessage()
@@ -469,6 +473,9 @@ extension SpontraStore {
                 self.finishAgentMessage(attempt, generation: generation, failure: "连接已中断，请重试")
             } catch is URLError {
                 self.finishAgentMessage(attempt, generation: generation, failure: "网络连接失败，请重试")
+            } catch ProfileLoginError.invalidReply {
+                self.finishAgentMessage(attempt, generation: generation, failure: ProfileLoginError.invalidReply.localizedDescription,
+                                        invalidReply: true)
             } catch {
                 self.finishAgentMessage(attempt, generation: generation, failure: error.localizedDescription)
             }
@@ -481,14 +488,10 @@ extension SpontraStore {
     ) async throws -> AsyncThrowingStream<UserAgentSseEventDTO, Error> {
         #if DEBUG
         if SpontraAccount.isAgentPreview {
-            return AgentPreviewFixtures.stream(
-                clientMessageId: message.id, text: message.displayText, lastSeq: lastSeq, attachments: message.attachments
-            )
+            return AgentPreviewFixtures.stream(message, lastSeq: lastSeq)
         }
         #endif
-        return try await account.streamAgentMessage(
-            clientMessageId: message.id, text: message.text, attachments: message.attachments
-        )
+        return try await account.streamAgentMessage(message.request)
     }
 
     private func setStreamingBubble(_ bubble: UserAgentBubbleDTO, index: Int) {
@@ -501,12 +504,16 @@ extension SpontraStore {
     }
 
     // 旧任务晚到的回调（包括 catch）不得清除新任务句柄或重启队列。
-    private func finishAgentMessage(_ attempt: AgentOutbox.Attempt, generation: Int, failure: String? = nil) {
+    private func finishAgentMessage(
+        _ attempt: AgentOutbox.Attempt, generation: Int, failure: String? = nil, invalidReply: Bool = false
+    ) {
         guard account.sessionGeneration == generation, agentSendQueue.active?.token == attempt.token else { return }
         let message = attempt.message
         let answered = failure != nil && agentItems.contains { !$0.isUser && $0.clientMessageId == message.id }
         let pending = agentItems.contains { $0.itemId == message.pendingId }
-        agentSendQueue.finish(attempt.token, failure: answered ? nil : failure, needsReply: !pending)
+        agentSendQueue.finish(
+            attempt.token, failure: answered ? nil : failure, needsReply: !pending, invalidReply: pending && invalidReply
+        )
         if pending { agentItems.removeAll { $0.itemId == message.pendingId } }
         activeAgentStreamTask = nil
         resetAgentStreamingState()
@@ -768,6 +775,7 @@ extension SpontraStore {
             homeChatDraft.append(att)
         }
         if !trimmed.isEmpty {
+            homeChatDraft.replyTo = nil
             homeChatDraft.text = trimmed
         }
         shouldFocusHomeComposer = true

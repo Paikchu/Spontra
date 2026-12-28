@@ -266,11 +266,7 @@ final class SpontraAccount: PushAccount {
         }
     }
 
-    func streamAgentMessage(
-        clientMessageId: String,
-        text: String,
-        attachments: [UserChatAttachmentDTO]
-    ) async throws -> AsyncThrowingStream<UserAgentSseEventDTO, Error> {
+    func streamAgentMessage(_ message: UserChatMessageRequest) async throws -> AsyncThrowingStream<UserAgentSseEventDTO, Error> {
         let generation = sessionGeneration
         guard var current = session else { throw ProfileLoginError.expired }
         try Task.checkCancellation()
@@ -297,12 +293,7 @@ final class SpontraAccount: PushAccount {
                 @MainActor
                 func consume(_ activeSession: ProfileSession) async throws {
                     try self.checkSession(generation)
-                    let stream = client.streamAgentMessage(
-                        session: activeSession,
-                        clientMessageId: clientMessageId,
-                        text: text,
-                        attachments: attachments
-                    )
+                    let stream = client.streamAgentMessage(session: activeSession, message: message)
                     for try await event in stream {
                         try self.checkSession(generation)
                         yieldedAny = true

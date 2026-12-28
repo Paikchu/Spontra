@@ -15,6 +15,92 @@ struct AgentSendTests {
         return try #require(next)
     }
 
+    @Test func replyReferenceUsesOnlyCompletedBubbleTextAndMatchesServerPreview() {
+        func reference(_ paragraphs: [String], status: String = "completed", id: String = "news_1") -> UserChatReplyDTO? {
+            UserThreadItemDTO(
+                seq: 2, itemId: id, clientMessageId: nil, role: "assistant", status: status,
+                bubbles: paragraphs.enumerated().map { .init(bubbleId: String($0.offset), text: $0.element, emphasis: nil) },
+                cards: [], attachments: [], createdAt: "2026-12-26T12:00:00Z"
+            ).replyReference
+        }
+        let longText = String(repeating: "😀", count: 237)
+        #expect(reference([" 第一 ", " \n", "\t\(longText)尾"]) == UserChatReplyDTO(
+            itemId: "news_1", role: "assistant", text: "第一\n" + longText
+        ))
+        #expect(reference([]) == nil)
+        #expect(reference([" \t"]) == nil)
+        #expect(reference(["部分"], status: "streaming") == nil)
+        #expect(reference(["失败"], status: "failed") == nil)
+        #expect(reference(["待发送"], id: "pending_1") == nil)
+    }
+
+    @Test func quotedReplyKeepsItsPreviewAcrossQueueRestoreAndRetryButOnlySendsTheId() throws {
+        let quote = UserChatReplyDTO(itemId: "news_1", role: "assistant", text: "消息原文")
+        let reply = AgentOutgoingMessage(text: "为什么？", attachments: [attachment], createdAt: "now", replyTo: quote)
+        var queue = AgentOutbox()
+        queue.enqueue(reply)
+        #expect(queue.messages.first?.item.replyTo == quote)
+        let attempt = try start(&queue)
+        #expect(attempt.message.makeItem(seq: 1, status: "streaming").replyTo == quote)
+        queue.finish(attempt.token, failure: "网络错误")
+        let cache = try JSONEncoder().encode(queue.snapshot(owner: "me"))
+        var restored = AgentOutbox()
+        restored.restore(try JSONDecoder().decode(AgentOutbox.Snapshot.self, from: cache), owner: "me", items: [])
+        #expect(restored.messages.first?.item.replyTo == quote)
+        restored.retry(reply.id)
+        let retried = try start(&restored)
+        #expect(retried.message == reply)
+        let data = try JSONEncoder().encode(retried.message.request)
+        let payload = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(payload["clientMessageId"] as? String == reply.id)
+        #expect(payload["replyToItemId"] as? String == quote.itemId)
+        #expect(payload["text"] as? String == reply.text)
+        #expect(!String(decoding: data, as: UTF8.self).contains(quote.text))
+    }
+
+    @Test func quoteSurvivesAcknowledgementAndHistoryWithoutNestingReplies() throws {
+        let ack = #"""
+        {"type":"ack","userItem":{"seq":3,"itemId":"usr_2","role":"user","status":"completed",
+        "bubbles":[{"bubbleId":"b","text":"为什么？"}],"cards":[],"attachments":[],"createdAt":"now",
+        "replyTo":{"itemId":"news_1","role":"assistant","text":"消息原文"}}}
+        """#
+        guard case .ack(let item, _) = try UserAgentSseEventDTO.decode(from: Data(ack.utf8)) else {
+            Issue.record("未收到发送回执")
+            return
+        }
+        let history = try JSONDecoder().decode(UserThreadItemDTO.self, from: JSONEncoder().encode(item))
+        #expect(history.replyTo == UserChatReplyDTO(itemId: "news_1", role: "assistant", text: "消息原文"))
+        #expect(history.replyReference == UserChatReplyDTO(itemId: "usr_2", role: "user", text: "为什么？"))
+    }
+
+    @Test func onlyAnExplicitRetryOfAnInvalidQuoteRemovesTheReference() throws {
+        let body = Data(#"{"error":"引用的消息已失效。","code":"invalid_reply"}"#.utf8)
+        guard case .invalidReply = SpontraProfileClient.messageError(status: 400, data: body),
+              case .serverMessage = SpontraProfileClient.messageError(status: 500, data: body),
+              case .serverMessage = SpontraProfileClient.messageError(status: 400, data: Data(#"{"error":"参数错误"}"#.utf8))
+        else {
+            Issue.record("只应对明确失效的引用提供去掉引用重发")
+            return
+        }
+        let reply = AgentOutgoingMessage(
+            text: "再看看", attachments: [attachment], createdAt: "now",
+            replyTo: .init(itemId: "gone", role: "user", text: "原问题")
+        )
+        var queue = AgentOutbox()
+        queue.enqueue(reply)
+        let attempt = try start(&queue)
+        queue.finish(attempt.token, failure: "引用的消息已失效。", invalidReply: true)
+        #expect(queue.messages.first?.hasInvalidReply == true)
+        #expect(queue.messages.first?.replyTo == reply.replyTo)
+        #expect(queue.startNext() == nil)
+        queue.retry(reply.id)
+        let retry = try start(&queue)
+        #expect(retry.message.id == reply.id && retry.message.replyTo == nil)
+        #expect(retry.message.text == reply.text && retry.message.attachments == reply.attachments)
+        let data = try JSONEncoder().encode(retry.message.request)
+        #expect(!String(decoding: data, as: UTF8.self).contains("replyToItemId"))
+    }
+
     @Test func sendsInOrderAndLetsTheUserRemoveOnlyTheQueuedMessage() throws {
         var queue = AgentOutbox()
         let first = message("第一轮")
@@ -174,8 +260,8 @@ struct AgentSendTests {
         let draft = HomeChatDraft()
         draft.text = "第二轮\n保留换行"
         draft.attachments = [attachment]
-        let accepted = draft.submit { text, files in
-            queue.enqueue(.init(text: text, attachments: files, createdAt: active.message.createdAt))
+        let accepted = draft.submit { text, files, replyTo in
+            queue.enqueue(.init(text: text, attachments: files, createdAt: active.message.createdAt, replyTo: replyTo))
             return true
         }
         #expect(accepted && draft.text.isEmpty && draft.attachments.isEmpty)

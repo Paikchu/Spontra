@@ -254,8 +254,10 @@ struct HomeChatTimelineTests {
         let messages = timeline.rows.filter(\.isAgentMessage)
         #expect(messages.count == 2)
         let row = try #require(messages.first)
-        guard case let .agentMessage(_, paragraphs) = row else { return }
+        guard case let .agentMessage(_, paragraphs, reference) = row else { return }
         #expect(paragraphs == first.bubbles)
+        #expect(reference?.itemId == first.itemId)
+        #expect(reference?.text == "**标题**\n说明")
         #expect(timeline.firstRowIDs[first.id] == row.id)
         #expect(timeline.firstRowIDs[second.id] == messages.last?.id)
         #expect(timeline.firstRowIDs[first.id] != timeline.firstRowIDs[second.id])
@@ -269,6 +271,13 @@ struct HomeChatTimelineTests {
         #expect(streaming.rows.count == 1)
         #expect(row.isAgentMessage)
         #expect(row.id == saved.firstRowIDs["a"])
+        guard case let .agentMessage(_, _, liveReference) = row,
+              case let .agentMessage(_, _, savedReference) = saved.rows.last else {
+            Issue.record("应当显示流式和最终回复")
+            return
+        }
+        #expect(liveReference == nil)
+        #expect(savedReference?.itemId == "a")
     }
 
     @Test func syncBeforeStreamCompletionDoesNotDuplicateBubblesOrCards() {
@@ -299,20 +308,46 @@ struct HomeChatTimelineTests {
         #expect(history.arrivals(after: 12).isEmpty)
     }
 
-    @Test func draftClearsOnlyAfterTheQueueAcceptsIt() {
+    @Test func draftClearsOnlyAfterTheQueueAcceptsIt() throws {
         let draft = HomeChatDraft()
+        let original = try #require(reply("original", seq: 1, text: ["原文"]).replyReference)
+        draft.replyTo = original
         draft.text = "第一行\n第二行"
         draft.attachments = [.init(kind: "ticker", ticker: "EX", label: "示例")]
-        let rejected = draft.submit { _, _ in false }
+        let rejected = draft.submit { _, _, _ in false }
         #expect(!rejected)
+        #expect(draft.replyTo == original)
         #expect(draft.text == "第一行\n第二行" && draft.attachments.count == 1)
         draft.text = String(repeating: "字", count: 6001)
-        let invalid = draft.submit { _, _ in
+        let invalid = draft.submit { _, _, _ in
             Issue.record("不应提交超限草稿")
             return true
         }
         #expect(!invalid && draft.validationError != nil)
         #expect(draft.text.count == 6001 && draft.attachments.count == 1)
+        #expect(draft.replyTo == original)
+    }
+
+    @Test func quotingDoesNotSendAnEmptyQuestionOrReplaceTheDraft() throws {
+        let draft = HomeChatDraft()
+        let reference = try #require(reply("original", seq: 1, text: ["原文"]).replyReference)
+        draft.replyTo = reference
+        #expect(!draft.hasPayload)
+        let empty = draft.submit { _, _, _ in
+            Issue.record("单独的引用不能生成消息")
+            return true
+        }
+        #expect(!empty && draft.replyTo == reference)
+        draft.text = "  为什么？"
+        draft.replyTo = nil
+        #expect(draft.text == "  为什么？")
+        draft.replyTo = reference
+        let sent = draft.submit { question, _, quote in
+            #expect(question == "为什么？")
+            #expect(quote == reference)
+            return true
+        }
+        #expect(sent && draft.replyTo == nil && !draft.hasPayload)
     }
 
     @Test func whitespaceHasNoBubbleAndCardsStayIndependent() {

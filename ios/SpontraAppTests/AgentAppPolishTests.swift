@@ -55,12 +55,14 @@ struct AgentAppPolishTests {
 
     @Test func clearAgentStateResetsPersistentDraftAndFocusFlag() {
         let store = SpontraStore()
+        store.homeChatDraft.replyTo = .init(itemId: "old-message", role: "assistant", text: "原文")
         store.homeChatDraft.text = "未发送草稿"
         store.homeChatDraft.append(.init(kind: "ticker", ticker: "AAPL", label: "AAPL"))
         store.shouldFocusHomeComposer = true
 
         store.clearAgentState()
 
+        #expect(store.homeChatDraft.replyTo == nil)
         #expect(store.homeChatDraft.text.isEmpty)
         #expect(store.homeChatDraft.attachments.isEmpty)
         #expect(!store.shouldFocusHomeComposer)

@@ -8,6 +8,21 @@ struct UserChatAttachmentDTO: Codable, Equatable, Sendable, Identifiable {
     var id: String { "\(kind):\(ticker ?? ""):\(label)" }
 }
 
+struct UserChatReplyDTO: Codable, Equatable, Sendable {
+    let itemId: String
+    let role: String
+    let text: String
+
+    var requiresPortfolioAccess: Bool { itemId.hasPrefix("news_") }
+}
+
+struct UserChatMessageRequest: Encodable, Sendable {
+    let clientMessageId: String
+    let text: String
+    let attachments: [UserChatAttachmentDTO]
+    let replyToItemId: String?
+}
+
 struct UserAgentBubbleDTO: Codable, Equatable, Sendable, Identifiable {
     let bubbleId: String
     let text: String
@@ -725,9 +740,21 @@ struct UserThreadItemDTO: Codable, Equatable, Sendable, Identifiable {
     let cards: [UserAgentCardDTO]
     let attachments: [UserChatAttachmentDTO]
     let createdAt: String
+    var replyTo: UserChatReplyDTO? = nil
 
     var id: String { itemId }
     var isUser: Bool { role == "user" }
+
+    var replyReference: UserChatReplyDTO? {
+        guard status == "completed", role == "assistant" || isUser,
+              !itemId.isEmpty, !itemId.hasPrefix("pending_") else { return nil }
+        // 与服务端预览一致，按 Unicode 码点截取当前消息，不递归带上它的引用。
+        let text = bubbles.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
+        guard !text.isEmpty else { return nil }
+        return UserChatReplyDTO(itemId: itemId, role: role, text: String(text.unicodeScalars.prefix(240)))
+    }
 
     // 旧版单独发送的断连提醒用 b_ 气泡。用户问答和风控分析也能附带同类卡片，需保留。
     var isBrokerDisconnectionNotice: Bool {
@@ -894,17 +921,15 @@ enum AgentPreviewFixtures {
         "我的建议是：把 NVDA 单票上限设为 25%，减出来的资金可分配到现金或低相关资产。需要的话，我可以帮你发起一次调仓压测推演。"
     ]
 
-    static func stream(
-        clientMessageId: String, text: String, lastSeq: Int, attachments: [UserChatAttachmentDTO] = []
-    ) -> AsyncThrowingStream<UserAgentSseEventDTO, Error> {
+    static func stream(_ message: AgentOutgoingMessage, lastSeq: Int) -> AsyncThrowingStream<UserAgentSseEventDTO, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
-                let op = clientMessageId
+                let op = message.id
                 let userItem = UserThreadItemDTO(
                     seq: lastSeq + 1, itemId: "usr_\(op.suffix(8))", clientMessageId: op, role: "user",
                     status: "completed",
-                    bubbles: [UserAgentBubbleDTO(bubbleId: "ub_\(op.suffix(8))", text: text, emphasis: "normal")],
-                    cards: [], attachments: attachments, createdAt: iso(minutesAgo: 0)
+                    bubbles: [UserAgentBubbleDTO(bubbleId: "ub_\(op.suffix(8))", text: message.displayText, emphasis: "normal")],
+                    cards: [], attachments: message.attachments, createdAt: iso(minutesAgo: 0), replyTo: message.replyTo
                 )
                 try await Task.sleep(for: .milliseconds(350))
                 continuation.yield(.ack(userItem: userItem, operationId: op))

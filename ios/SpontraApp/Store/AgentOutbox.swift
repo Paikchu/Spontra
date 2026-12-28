@@ -10,8 +10,12 @@ struct AgentOutgoingMessage: Identifiable, Codable, Equatable, Sendable {
     let text: String
     let attachments: [UserChatAttachmentDTO]
     let createdAt: String
+    fileprivate(set) var replyTo: UserChatReplyDTO?
     fileprivate(set) var failure: String?
     fileprivate var needsReply = false
+    fileprivate var invalidReply: Bool?
+
+    var hasInvalidReply: Bool { invalidReply == true && replyTo != nil }
 
     static func validationError(text: String, attachments: [UserChatAttachmentDTO]) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -20,11 +24,17 @@ struct AgentOutgoingMessage: Identifiable, Codable, Equatable, Sendable {
         return nil
     }
 
-    init(text: String, attachments: [UserChatAttachmentDTO], createdAt: String) {
+    init(text: String, attachments: [UserChatAttachmentDTO], createdAt: String, replyTo: UserChatReplyDTO? = nil) {
         id = "ios_\(UUID().uuidString.lowercased())"
         self.text = text
         self.attachments = attachments
         self.createdAt = createdAt
+        self.replyTo = replyTo
+    }
+
+    // 本地预览用于排队与失败重试。发给服务端的只有来源 ID，原文由服务端读取。
+    var request: UserChatMessageRequest {
+        UserChatMessageRequest(clientMessageId: id, text: text, attachments: attachments, replyToItemId: replyTo?.itemId)
     }
 
     var displayText: String { text.isEmpty ? attachments.map(\.label).joined(separator: " · ") : text }
@@ -35,7 +45,7 @@ struct AgentOutgoingMessage: Identifiable, Codable, Equatable, Sendable {
         UserThreadItemDTO(
             seq: seq, itemId: pendingId, clientMessageId: id, role: "user", status: status,
             bubbles: [.init(bubbleId: "ub_\(id)", text: displayText, emphasis: "normal")],
-            cards: [], attachments: attachments, createdAt: createdAt
+            cards: [], attachments: attachments, createdAt: createdAt, replyTo: replyTo
         )
     }
 }
@@ -77,7 +87,10 @@ struct AgentOutbox {
     }
 
     @discardableResult
-    mutating func finish(_ token: UUID, failure: String? = nil, cancelled: Bool = false, needsReply: Bool = false) -> Bool {
+    mutating func finish(
+        _ token: UUID, failure: String? = nil, cancelled: Bool = false,
+        needsReply: Bool = false, invalidReply: Bool = false
+    ) -> Bool {
         guard let active, active.token == token else { return false }
         self.active = nil
         if cancelled {
@@ -88,6 +101,7 @@ struct AgentOutbox {
             var failed = active.message
             failed.failure = failure
             failed.needsReply = needsReply
+            if invalidReply { failed.invalidReply = true }
             messages.insert(failed, at: 0)
         }
         return true
@@ -107,6 +121,11 @@ struct AgentOutbox {
         guard id != stoppingMessageId,
               let index = messages.firstIndex(where: { $0.id == id && $0.failure != nil }) else { return }
         var message = messages.remove(at: index)
+        // 只有服务端明确拒绝该引用、用户点击「去掉引用重发」时才丢弃引用。
+        if message.hasInvalidReply {
+            message.replyTo = nil
+            message.invalidReply = nil
+        }
         // 断连或取消时服务端可能已收到消息。沿用原 ID 重试，每次尝试仍有独立 token。
         message.failure = nil
         enqueue(message)

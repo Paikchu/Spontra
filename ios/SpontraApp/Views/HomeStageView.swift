@@ -7,6 +7,7 @@ struct HomeStageView<Header: View>: View {
     @Environment(SpontraStore.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @State private var replySelection: ChatReplyActions.Selection?
     @Environment(\.scenePhase) private var scenePhase
     @State private var pendingSheetJump: UserBriefingItemDTO?
     @State private var jump: ConversationJump?
@@ -27,8 +28,18 @@ struct HomeStageView<Header: View>: View {
     @State private var lastSequence: Int?
 
     private func resumeConversation() {
+        replySelection = nil
         cancelJump()
         sendRevision += 1
+    }
+
+    private var replyActions: ChatReplyActions {
+        ChatReplyActions(selection: $replySelection) { reference in
+            DesignTokens.selectionTick()
+            replySelection = nil
+            store.homeChatDraft.replyTo = reference
+            isComposerFocused = true
+        }
     }
 
     var body: some View {
@@ -47,7 +58,14 @@ struct HomeStageView<Header: View>: View {
             if store.account.isSignedIn {
                 HomeMessageComposer(draft: store.homeChatDraft, isComposerFocused: $isComposerFocused, submit: submitDraft)
                     .id(store.account.sessionGeneration)
+                    .simultaneousGesture(TapGesture().onEnded { replySelection = nil })
             }
+        }
+        // 不与气泡的长按同时识别，否则松手时会立刻收起刚出现的按钮。
+        .onTapGesture { replySelection = nil }
+        .onChange(of: store.isMenuOpen) { _, _ in replySelection = nil }
+        .onChange(of: store.agentHasPortfolioAccess) { _, allowed in
+            if !allowed, store.homeChatDraft.replyTo?.requiresPortfolioAccess == true { store.homeChatDraft.replyTo = nil }
         }
         .sheet(isPresented: $bindableStore.isHomeBriefingSheetPresented, onDismiss: finishSheetDismissal) {
             HomeBriefingSheetView(unavailableBriefingId: unavailableBriefingId) { item in
@@ -93,6 +111,7 @@ struct HomeStageView<Header: View>: View {
             }
         }
         .onChange(of: store.account.sessionGeneration) { _, _ in
+            replySelection = nil
             store.homeChatDraft = HomeChatDraft()
             isComposerFocused = false
             cancelJump()
@@ -111,6 +130,7 @@ struct HomeStageView<Header: View>: View {
             }
         }
         .onDisappear {
+            replySelection = nil
             cancelJump()
             scrolling.cancel()
         }
@@ -287,6 +307,7 @@ struct HomeStageView<Header: View>: View {
     }
 
     private func beginJump(_ request: ConversationJump) {
+        replySelection = nil
         isComposerFocused = false
         scrolling.pause()
         visibleJumpRow = nil
@@ -439,7 +460,10 @@ struct HomeStageView<Header: View>: View {
                 await store.loadAgentState(incremental: true)
             }
             .onScrollPhaseChange { old, next, context in
-                if next == .interacting { cancelJump() }
+                if next == .interacting {
+                    replySelection = nil
+                    cancelJump()
+                }
                 scrolling.phaseChanged(from: old, to: next, geometry: context.geometry)
             }
             .onScrollGeometryChange(for: ChatViewport.self) { ChatViewport($0) } action: { _, new in
@@ -724,22 +748,27 @@ struct HomeStageView<Header: View>: View {
             if let id = item.clientMessageId, let outgoing = store.agentOutbox.first(where: { $0.id == id }) {
                 OutgoingMessageRow(message: outgoing, retry: resumeConversation)
             } else {
-                ChatUserMessageRow(item: item)
+                ChatUserMessageRow(item: item, replyActions: replyActions)
                     .modifier(ChatRowAppearModifier(shouldAnimate: item.status == "streaming"))
             }
         case .outgoing(let outgoing):
             OutgoingMessageRow(message: outgoing, retry: resumeConversation)
-        case .agentMessage(_, let paragraphs):
+        case .agentMessage(_, let paragraphs, let reference):
+            let canReply = reference?.requiresPortfolioAccess != true || store.agentHasPortfolioAccess
             ChatAgentMessageBubble(
-                paragraphs: paragraphs,
-                highlighted: highlighted,
+                paragraphs: paragraphs, highlighted: highlighted,
+                replyReference: canReply ? reference : nil, replyActions: replyActions,
                 onCopy: { text in
                     UIPasteboard.general.string = text
                     DesignTokens.notifySuccess()
                     store.showToast("已复制 Spontra 回复")
                 },
                 onFollowUp: {
-                    isComposerFocused = true
+                    if canReply, let reference {
+                        replyActions.quote(reference)
+                    } else {
+                        isComposerFocused = true
+                    }
                 }
             )
         case .agentCard(_, let card, let isLive):
@@ -760,7 +789,7 @@ struct HomeStageView<Header: View>: View {
     }
 
     private func submitDraft() {
-        if store.homeChatDraft.submit({ store.sendAgentMessage(text: $0, attachments: $1) }) {
+        if store.homeChatDraft.submit({ store.sendAgentMessage(text: $0, attachments: $1, replyTo: $2) }) {
             resumeConversation()
         }
     }
@@ -997,10 +1026,11 @@ private struct AgentConversationSkeleton: View {
 private struct ChatAgentMessageBubble: View {
     let paragraphs: [UserAgentBubbleDTO]
     var highlighted = false
+    var replyReference: UserChatReplyDTO?
+    var replyActions: ChatReplyActions?
     var onCopy: ((String) -> Void)? = nil
     var onFollowUp: (() -> Void)? = nil
 
-    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var fullPlainText: String {
@@ -1029,7 +1059,7 @@ private struct ChatAgentMessageBubble: View {
                     shape.strokeBorder(DesignTokens.Colors.hairline, lineWidth: 0.5)
                 }
         }
-        .contextMenu {
+        .modifier(ChatBubbleReply(reference: replyReference, actions: replyActions) {
             if let onCopy {
                 Button {
                     onCopy(fullPlainText)
@@ -1048,8 +1078,8 @@ private struct ChatAgentMessageBubble: View {
             ShareLink(item: fullPlainText) {
                 Label("分享内容", systemImage: "square.and.arrow.up")
             }
-        }
-        .padding(.trailing, typeSize.isAccessibilitySize ? 12 : 38)
+        })
+        .padding(.trailing, 38)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -1074,7 +1104,8 @@ private struct OutgoingMessageRow: View {
                         store.retryAgentMessage(message.id)
                         retry()
                     } label: {
-                        Text("重试").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                        Text(message.hasInvalidReply ? "去掉引用重发" : "重试")
+                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     }
                     .fixedSize()
                 }
@@ -1094,8 +1125,10 @@ private struct OutgoingMessageRow: View {
     }
 }
 
-private struct ChatUserMessageRow: View, Equatable {
+private struct ChatUserMessageRow: View {
+    @Environment(SpontraStore.self) private var store
     let item: UserThreadItemDTO
+    var replyActions: ChatReplyActions?
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 5) {
@@ -1131,24 +1164,33 @@ private struct ChatUserMessageRow: View, Equatable {
                             }
                         }
                         .layoutPriority(-1)
-                    Text(bubble.text)
-                        .font(DesignTokens.Typography.reportBody)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 15)
-                        .padding(.vertical, 10)
-                        .background(
-                            DesignTokens.Colors.techBlue,
-                            in: RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        )
-                        .textSelection(.enabled)
-                        .contextMenu {
-                            Button {
-                                UIPasteboard.general.string = bubble.text
-                                DesignTokens.notifySuccess()
-                            } label: {
-                                Label("复制消息", systemImage: "doc.on.doc")
-                            }
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let reply = item.replyTo, bubble.id == item.bubbles.first?.id,
+                           !reply.requiresPortfolioAccess || store.agentHasPortfolioAccess {
+                            ChatReplyPreview(reply: reply, sent: true)
+                                .equatable()
+                                .padding(8)
+                                .background(.black.opacity(0.13), in: RoundedRectangle(cornerRadius: 10))
                         }
+                        Text(bubble.text)
+                            .font(DesignTokens.Typography.reportBody)
+                            .foregroundStyle(.white)
+                            .textSelection(.enabled)
+                    }
+                    .padding(.horizontal, 15)
+                    .padding(.vertical, 10)
+                    .background(
+                        DesignTokens.Colors.techBlue,
+                        in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    )
+                    .modifier(ChatBubbleReply(reference: item.replyReference, actions: replyActions, bubbleId: bubble.id) {
+                        Button {
+                            UIPasteboard.general.string = bubble.text
+                            DesignTokens.notifySuccess()
+                        } label: {
+                            Label("复制消息", systemImage: "doc.on.doc")
+                        }
+                    })
                 }
             }
         }

@@ -24,6 +24,7 @@ enum ProfileLoginError: LocalizedError {
     case invitationRequired
     case expired
     case forbidden
+    case invalidReply
     case http(Int)
     case serverMessage(Int, String)
     case decodingFailed(context: String, detail: String)
@@ -37,6 +38,7 @@ enum ProfileLoginError: LocalizedError {
         case .invitationRequired: "此邮箱需要收到邀请才能登录。"
         case .expired: "登录已失效，请重新登录。"
         case .forbidden: "当前账号无权访问此持仓数据。"
+        case .invalidReply: "引用的消息已失效。"
         case .http(let code): "账号服务暂时无法完成请求（\(code)）。"
         case .serverMessage(let code, let detail): "\(detail)（\(code)）"
         case .decodingFailed(let context, let detail): "\(context)解析失败：\(detail)"
@@ -319,16 +321,8 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
 
     func streamAgentMessage(
         session: ProfileSession,
-        clientMessageId: String,
-        text: String,
-        attachments: [UserChatAttachmentDTO]
+        message: UserChatMessageRequest
     ) -> AsyncThrowingStream<UserAgentSseEventDTO, Error> {
-        struct Payload: Encodable {
-            let clientMessageId: String
-            let text: String
-            let attachments: [UserChatAttachmentDTO]
-        }
-
         let endpoint = URL(string: "\(Self.profilePath)/agent/messages", relativeTo: Self.origin)!.absoluteURL
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
@@ -337,9 +331,7 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         request.setValue(Self.agentCapabilities, forHTTPHeaderField: "X-Spontra-Agent-Capabilities")
         request.timeoutInterval = 180
-        request.httpBody = try? JSONEncoder().encode(
-            Payload(clientMessageId: clientMessageId, text: text, attachments: attachments)
-        )
+        request.httpBody = try? JSONEncoder().encode(message)
 
         let urlSession = self.http
         let finalRequest = request
@@ -359,10 +351,7 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
                             errBytes.append(byte)
                             if errBytes.count >= 4096 { break }
                         }
-                        if let detail = Self.extractServerError(from: errBytes) {
-                            throw ProfileLoginError.serverMessage(http.statusCode, detail)
-                        }
-                        throw ProfileLoginError.http(http.statusCode)
+                        throw Self.messageError(status: http.statusCode, data: errBytes)
                     }
 
                     let carriageReturn = UInt8(ascii: "\r")
@@ -548,6 +537,15 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
             throw ProfileLoginError.http(status)
         }
         return try Self.decodeJSON(T.self, from: data, context: decodeContext)
+    }
+
+    nonisolated static func messageError(status: Int, data: Data) -> ProfileLoginError {
+        struct ErrorCode: Decodable { let code: String }
+        if status == 400, (try? JSONDecoder().decode(ErrorCode.self, from: data).code) == "invalid_reply" {
+            return .invalidReply
+        }
+        if let detail = extractServerError(from: data) { return .serverMessage(status, detail) }
+        return .http(status)
     }
 
     nonisolated private static func extractServerError(from data: Data) -> String? {

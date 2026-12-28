@@ -20,7 +20,7 @@ struct HomeChatTimeline {
     enum Row: Identifiable {
         case timestamp(id: String, label: String)
         case user(id: String, item: UserThreadItemDTO)
-        case agentMessage(id: String, paragraphs: [UserAgentBubbleDTO])
+        case agentMessage(id: String, paragraphs: [UserAgentBubbleDTO], replyReference: UserChatReplyDTO? = nil)
         case agentCard(id: String, card: UserAgentCardDTO, isLive: Bool)
         case outgoing(AgentOutgoingMessage)
         case liveStatus(String)
@@ -32,7 +32,7 @@ struct HomeChatTimeline {
 
         var id: String {
             switch self {
-            case .timestamp(let id, _), .user(let id, _), .agentMessage(let id, _), .agentCard(let id, _, _):
+            case .timestamp(let id, _), .user(let id, _), .agentMessage(let id, _, _), .agentCard(let id, _, _):
                 id
             case .outgoing(let message):
                 "user_\(message.id)"
@@ -67,17 +67,16 @@ struct HomeChatTimeline {
         }
 
         // 一个服务端条目只生成一个文字气泡。流式和最终文本使用同一个行 ID。
-        func appendAgentContent(
-            key: String, itemId: String, bubbles: [UserAgentBubbleDTO], cards: [UserAgentCardDTO]
-        ) {
-            let paragraphs = bubbles.filter { $0.text.contains { !$0.isWhitespace } }
+        func appendAgentContent(key: String, item: UserThreadItemDTO) {
+            let itemId = item.itemId
+            let paragraphs = item.bubbles.filter { $0.text.contains { !$0.isWhitespace } }
             if !paragraphs.isEmpty {
                 rows.append(.agentMessage(
                     id: uniqueId("agent_\(key)_0", fallback: "agent_\(itemId)_0"),
-                    paragraphs: paragraphs
+                    paragraphs: paragraphs, replyReference: item.replyReference
                 ))
             }
-            for card in cards {
+            for card in item.cards {
                 rows.append(.agentCard(
                     id: uniqueId("card_\(card.id)", fallback: "card_\(itemId)_\(card.id)"),
                     card: card,
@@ -113,7 +112,7 @@ struct HomeChatTimeline {
                     item: item
                 ))
             } else {
-                appendAgentContent(key: key, itemId: item.itemId, bubbles: item.bubbles, cards: item.cards)
+                appendAgentContent(key: key, item: item)
                 if rows.count > firstContentIndex {
                     if let client = item.clientMessageId, !client.isEmpty {
                         finished.insert(client)
