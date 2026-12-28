@@ -33,6 +33,7 @@ export type EventDetail = {
   accession?: string;
   feature?: Layer;
   transcriptId?: string;
+  historical?: boolean;
   periodEnd?: string;
   fiscalYear?: number;
   fiscalQuarter?: number;
@@ -66,7 +67,7 @@ export const TASKS: Record<TaskName, TaskMeta> = {
   "archive": { emits: ["filing.material.requested"], debounceMs: 30 * SECOND, maxWaitMs: 5 * MINUTE, scope: "map" },
   "filing-material": { emits: ["filing.material.ready"], debounceMs: SECOND, maxWaitMs: MINUTE, scope: "publication" },
   "history": { emits: ["filing.archived", "archive.superseded"], debounceMs: MINUTE, maxWaitMs: 10 * MINUTE, scope: "map" },
-  "reproject": { emits: ["filing.archived", "archive.superseded"], debounceMs: 0, maxWaitMs: 0, scope: "global" },
+  "reproject": { emits: ["filing.archived", "archive.superseded"], debounceMs: 0, maxWaitMs: 0, scope: "map" },
   "maintenance": { emits: ["financials.published", "filing.archived", "archive.superseded"], debounceMs: 0, maxWaitMs: 0, scope: "global" },
   "transcript": { emits: ["transcript.stored"], debounceMs: MINUTE, maxWaitMs: 10 * MINUTE, scope: "global" },
   "map-derive": { emits: ["map.derived"], debounceMs: 30 * SECOND, maxWaitMs: 5 * MINUTE, scope: "map" },
@@ -114,7 +115,7 @@ export const SUBSCRIPTIONS: Partial<Record<EventType, readonly Subscription[]>> 
     { task: "storage-sweep" },
   ],
   "archive.superseded": [{ task: "archive-prune" }],
-  "transcript.stored": [{ task: "research-earnings" }],
+  "transcript.stored": [{ task: "research-earnings", when: e => !e.detail?.historical }],
   "map.derived": [{ task: "extract" }, {task:"research-valuation"}],
   "research.published": [{task:"research-valuation",when:e=>e.detail?.skillId==="business"||e.detail?.skillId==="earnings"}],
   "valuation.review_requested": [{task:"research-valuation"}],

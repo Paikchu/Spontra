@@ -9,6 +9,9 @@ import { D1SecRepository, isEarningsFiling, readEventsResponse, refreshCompanyEv
 import { secArchiveDocumentUrl, secArchiveRoot } from "../foundation/sec-archive/sec-sources.ts";
 import { D1CacheStore } from "../foundation/storage/sec-cache.ts";
 import { syncTranscript } from "../foundation/sec-filings/transcripts/library.ts";
+import { archiveFilingDisclosures, refreshStaleProjections } from "../foundation/financials/data/disclosure-audit.ts";
+import { extractFilingDisclosures, type FilingDisclosures } from "../foundation/financials/runtime/disclosure-extraction.ts";
+import { SUBSCRIPTIONS } from "./registry.ts";
 import { discoveryStateKey, runSecDiscovery, type DiscoveryState } from "./discovery.ts";
 
 function migratedDatabase(sql: DatabaseSync): D1Database {
@@ -158,6 +161,63 @@ test("earnings pins the actual accession, skips non-results events and requests 
   assert.deepEqual(await earningsTarget(DB, ticker, quarterly), first);
   sql.exec("UPDATE company_transcripts SET content='corrected edition' WHERE id='call'");
   assert.notEqual((await earningsTarget(DB, ticker, quarterly))?.fingerprint, first?.fingerprint);
+});
+
+test("archived exhibits use only the registered primary document's resources and retain both source locations", async t => {
+  const sql = new DatabaseSync(":memory:");
+  t.after(() => sql.close());
+  const DB = migratedDatabase(sql);
+  const objects = new Map<string, string>();
+  const SEC_FILINGS = {
+    get: async (key: string) => objects.has(key) ? { text: async () => objects.get(key)! } : null,
+    put: async (key: string, value: string) => objects.set(key, value),
+  };
+  const env = { DB, SEC_FILINGS };
+  const ticker = "TEST", cik = "0000000011", accession = "0000000011-26-000048";
+  const root = secArchiveRoot(11, accession);
+  const url = secArchiveDocumentUrl(root, "results.htm"), parent = secArchiveDocumentUrl(root, "main.htm");
+  const filedAt = "2026-11-04", period = { form: "8-K", reportDate: "2026-09-30" };
+  await new D1SecRepository(DB).upsertFilingIndex({
+    ticker, ...period, filingDate: filedAt, accessionNumber: accession, items: "2.02", cik, cikNumber: 11,
+    description: "Results", primaryDocument: "main.htm", companyName: ticker,
+    documentUrl: parent, indexUrl: secArchiveDocumentUrl(root, "index.htm"),
+  });
+  const start = '<html xmlns:xbrli="http://www.xbrl.org/2003/instance" xmlns:iso4217="http://www.xbrl.org/2003/iso4217" ' +
+    'xmlns:ix="http://www.xbrl.org/2013/inlineXBRL" xmlns:us-gaap="http://fasb.org/us-gaap/2026">';
+  const main = start + '<xbrli:context id="end"><xbrli:entity><xbrli:identifier scheme="CIK">11</xbrli:identifier>' +
+    '</xbrli:entity><xbrli:period><xbrli:instant>2026-09-30</xbrli:instant></xbrli:period></xbrli:context>' +
+    '<xbrli:unit id="usd"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit></html>';
+  const filing = start + '<ix:nonFraction name="us-gaap:Assets" contextRef="end" unitRef="usd" scale="6">175</ix:nonFraction></html>';
+  const doc = { accession, url, filedAt, cik, industry: "standard" as const };
+  const source = { ticker, accessionNumber: accession, documentUrl: url, ...period, filedAt };
+  const primary = extractFilingDisclosures(main, { ...source, documentUrl: parent });
+  assert.equal(extractFilingDisclosures(filing, source).coverage.unsupportedNumeric, 1);
+  assert.equal(extractFilingDisclosures(filing, { ...source, accessionNumber: "different" }, undefined, primary).coverage.unsupportedNumeric, 1);
+  const duplicate = { ...primary, contexts: [...primary.contexts, ...primary.contexts] };
+  assert.equal(extractFilingDisclosures(filing, source, undefined, duplicate).coverage.unsupportedNumeric, 1);
+  await archiveFilingDisclosures(env, ticker, { ...doc, url: parent }, main, period);
+  const audit = await archiveFilingDisclosures(env, ticker, doc, filing, period);
+  assert.equal(audit.coverage.unsupportedNumeric, 0);
+  const result = [...objects].filter(([key]) => key.endsWith("/inventory.json")).map(([,v]) => JSON.parse(v) as FilingDisclosures)
+    .find(d => d.source.documentUrl === url)!;
+  const fact = result.facts[0]!;
+  assert.equal(fact.numericValue, "175000000");
+  assert.equal(fact.context?.resourceDocumentUrl, parent);
+  assert.equal(fact.unit?.resourceDocumentUrl, parent);
+  assert.equal(fact.source.documentUrl, url);
+  assert.equal(filing.slice(fact.source.locator.start, fact.source.locator.end), fact.rawHtml);
+  sql.prepare(`UPDATE sec_cache SET payload=json_set(payload,'$.parserVersion','old','$.coverage.unsupportedNumeric',1)
+    WHERE json_extract(payload,'$.source.documentUrl')=?`).run(url);
+  assert.deepEqual(await refreshStaleProjections(env, "OTHER"), []);
+  assert.deepEqual(await refreshStaleProjections(env, ticker), [{ ticker, accession }]);
+  assert.deepEqual(await refreshStaleProjections(env, ticker), []);
+});
+
+test("a past transcript cannot trigger research for a different reporting period", () => {
+  const trigger = SUBSCRIPTIONS["transcript.stored"]!.find(s => s.task === "research-earnings")!;
+  for (const historical of [true, false, undefined]) {
+    assert.equal(trigger.when!({ type: "transcript.stored", ticker: "TEST", detail: { historical } }), !historical);
+  }
 });
 
 test("transcript repair distinguishes legacy news recaps, respects paused tickers and the provider budget", async t => {

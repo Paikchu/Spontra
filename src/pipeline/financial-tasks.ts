@@ -7,6 +7,7 @@ import { READ_NOTE_VERSION, type NoteModel } from "../foundation/financials/data
 import { SecModelOutputError } from "../ai/model-stream.ts";
 import { callWorkerSecModel } from "../operations.ts";
 import { CAPITAL_VERSION } from "../foundation/financials/runtime/capital-structure.ts";
+import { DISCLOSURE_EXTRACTION_VERSION } from "../foundation/financials/runtime/disclosure-extraction.ts";
 import { FinancialMaintenanceStore } from "../api/admin/financial-maintenance-store.ts";
 import { runFinancialMaintenanceTick } from "../api/admin/financial-maintenance-runner.ts";
 import { collectComplete, collectNewFilings } from "../foundation/financials/data/collect.ts";
@@ -126,10 +127,10 @@ export const FINANCIAL_TASKS = {
   },
 
   reproject: {
-    version: CAPITAL_VERSION,
-    async run(env, _ticker, { causeId }): Promise<TaskOutcome> {
-      const done = await refreshStaleProjections({ DB: env.DB!, SEC_FILINGS: env.SEC_FILINGS }, 3, causeId);
-      return done.length === 3 ? { status: "later", afterMs: SECOND, detail: { reprojected: done.length } } : { status: "done", detail: { reprojected: done.length } };
+    version: CAPITAL_VERSION + ":" + DISCLOSURE_EXTRACTION_VERSION,
+    async run(env, ticker, { causeId }): Promise<TaskOutcome> {
+      const done = await refreshStaleProjections({ DB: env.DB!, SEC_FILINGS: env.SEC_FILINGS }, ticker, 1, causeId);
+      return done.length ? { status: "later", afterMs: SECOND, detail: { reprojected: done.length } } : { status: "done", detail: { reprojected: 0 } };
     },
   },
 

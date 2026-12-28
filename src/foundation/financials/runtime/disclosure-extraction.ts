@@ -1,6 +1,6 @@
-import { SEC_INLINE_TRANSFORM_NAMESPACE } from "../../sec-archive/sec-sources.ts";
+import { edgarArchiveCik, SEC_INLINE_TRANSFORM_NAMESPACE } from "../../sec-archive/sec-sources.ts";
 
-export const DISCLOSURE_EXTRACTION_VERSION = "sec-inline-xbrl.v3" as const;
+export const DISCLOSURE_EXTRACTION_VERSION = "sec-inline-xbrl.v4" as const;
 
 export interface DisclosureSource {
   ticker: string;
@@ -28,6 +28,7 @@ export interface DisclosureDimension {
 }
 export interface DisclosureContext {
   id: string | null;
+  resourceDocumentUrl?: string;
   entity: { identifier: string; scheme: string | null } | null;
   period: { kind: "instant" | "duration" | "forever" | "unknown"; start: string | null; end: string | null };
   dimensions: DisclosureDimension[];
@@ -37,6 +38,7 @@ export interface DisclosureContext {
 }
 export interface DisclosureUnit {
   id: string | null;
+  resourceDocumentUrl?: string;
   numerator: DisclosureQName[];
   denominator: DisclosureQName[];
   rawHtml: string;
@@ -390,10 +392,31 @@ function indexById<T extends { id: string | null }>(items: T[]): Map<string, T[]
   return map;
 }
 
-export function extractFilingDisclosures(html: string, source: DisclosureSource, parsed = parseMarkup(html)): FilingDisclosures {
+export type DisclosureResources = Pick<FilingDisclosures, "source" | "contexts" | "units">;
+
+export function extractFilingDisclosures(html: string, source: DisclosureSource, parsed = parseMarkup(html), primary?: DisclosureResources): FilingDisclosures {
   const { nodes, root, issues: documentIssues } = parsed;
   const contexts = nodes.filter((node) => isInstance(node, "context")).map((node) => readContext(node, html));
   const units = nodes.filter((node) => isInstance(node, "unit")).map((node) => readUnit(node, html));
+  // A document set can keep all resources in the primary filing. Do not
+  // splice markup: fact offsets belong to the exhibit, resource offsets to the primary.
+  if (primary && !contexts.length && !units.length) {
+    const other = primary.source, cik = edgarArchiveCik(source.documentUrl);
+    const folder = source.documentUrl.slice(0, source.documentUrl.lastIndexOf("/") + 1);
+    if (cik && other.ticker === source.ticker && other.accessionNumber === source.accessionNumber
+      && other.filedAt === source.filedAt && other.documentUrl !== source.documentUrl
+      && folder.endsWith("/" + source.accessionNumber.replaceAll("-", "") + "/") && other.documentUrl.startsWith(folder)) {
+      const contextRefs = new Set(nodes.map(n => n.attributes.contextref));
+      const unitRefs = new Set(nodes.map(n => n.attributes.unitref));
+      for (const context of primary.contexts) {
+        if (context.id && contextRefs.has(context.id) && Number(context.entity?.identifier) === cik)
+          contexts.push({ ...context, resourceDocumentUrl: other.documentUrl });
+      }
+      for (const unit of primary.units) {
+        if (unit.id && unitRefs.has(unit.id)) units.push({ ...unit, resourceDocumentUrl: other.documentUrl });
+      }
+    }
+  }
   const contextMap = indexById(contexts);
   const unitMap = indexById(units);
   const continuationNodes = nodes.filter((node) => isInline(node) && node.local === "continuation");

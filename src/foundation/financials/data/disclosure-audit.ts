@@ -1,7 +1,7 @@
 import { SEC_DOCUMENT_MAX_BYTES } from "../runtime/limits.ts";
 import { edgarArchiveCik } from "../../sec-archive/sec-sources.ts";
 import {extractFinancialStatements, STATEMENTS_VERSION, type FinancialStatements} from "../runtime/financial-statements.ts";
-import { DISCLOSURE_EXTRACTION_VERSION, extractFilingDisclosures, parseMarkup, type FilingDisclosures } from "../runtime/disclosure-extraction.ts";
+import { DISCLOSURE_EXTRACTION_VERSION, extractFilingDisclosures, parseMarkup, type DisclosureResources, type FilingDisclosures } from "../runtime/disclosure-extraction.ts";
 import type { DisclosureAuditSummary } from "../disclosure-audit-contract.ts";
 import type { CapitalFiling } from "../capital-structure-contract.ts";
 import { CAPITAL_VERSION, extractCapitalFiling } from "../runtime/capital-structure.ts";
@@ -23,6 +23,19 @@ export const disclosureAuditPrefix = (ticker: string) => `sec:disclosure-audit:v
 export const ARCHIVE_PREFIX = "financial-disclosures/";
 const summary = (value: StoredAudit): DisclosureAuditSummary => omit(value, "rawKey", "inventoryKey", "statementsKey", "capital");
 
+async function primaryResources(env: DisclosureArchiveEnv, ticker: string, source: DocumentSource) {
+  const row = await env.DB.prepare("SELECT document_url FROM sec_filings WHERE ticker=? AND accession_number=?")
+    .bind(ticker, source.accession).first<{ document_url: string }>();
+  if (!row || row.document_url === source.url) return;
+  const key = disclosureAuditPrefix(ticker) + await sha256(row.document_url);
+  const primary = (await new D1CacheStore(env.DB).getCache<StoredAudit>(key))?.payload;
+  if (!primary?.inventoryKey || primary.source.accessionNumber !== source.accession || primary.source.documentUrl !== row.document_url) return;
+  const stored = await env.SEC_FILINGS.get(primary.inventoryKey);
+  if (!stored) return;
+  const resources = JSON.parse(await stored.text()) as DisclosureResources;
+  if (resources.source.documentUrl === row.document_url) return resources;
+}
+
 export async function archiveFilingDisclosures(env: DisclosureArchiveEnv, ticker: string, source: DocumentSource, served: string,
   metadata: { form?: string; reportDate?: string } = {}, causeId: string | null = null, options: {announce?: boolean} = {}): Promise<DisclosureAuditSummary> {
   if (!TICKER_PATTERN.test(ticker) || !/^\d{10}-\d{2}-\d{6}$/.test(source.accession)) throw new Error("INVALID_DISCLOSURE_SOURCE");
@@ -37,8 +50,10 @@ export async function archiveFilingDisclosures(env: DisclosureArchiveEnv, ticker
   if (existing?.payload.contentSha256 === contentSha256 && existing.payload.parserVersion === DISCLOSURE_EXTRACTION_VERSION && existing.payload.statements?.version === STATEMENTS_VERSION
     && existing.payload.capital?.version === CAPITAL_VERSION) return summary(existing.payload);
   const parsed = parseMarkup(html);
+  const shared = parsed.nodes.some(n => n.attributes.contextref) && !parsed.nodes.some(n => n.local === "context" || n.local === "unit")
+    ? await primaryResources(env, ticker, source) : undefined;
   const inventory = extractFilingDisclosures(html, { ticker, accessionNumber: source.accession, documentUrl: source.url,
-    form: metadata.form ?? "SEC", reportDate: metadata.reportDate ?? "", filedAt: source.filedAt }, parsed);
+    form: metadata.form ?? "SEC", reportDate: metadata.reportDate ?? "", filedAt: source.filedAt }, parsed, shared);
   const base = `financial-disclosures/${DISCLOSURE_EXTRACTION_VERSION}/${ticker}/${source.accession}/${documentId}/${contentSha256}`;
   const rawKey = base + "/source.html", inventoryKey = base + "/inventory.json";
   await env.SEC_FILINGS.put(rawKey, html, { httpMetadata: { contentType: "text/html; charset=utf-8" } });
@@ -67,25 +82,31 @@ export async function archiveFilingDisclosures(env: DisclosureArchiveEnv, ticker
   return summary(record);
 }
 
-export async function refreshStaleProjections(env: DisclosureArchiveEnv, limit = 3, causeId: string | null = null): Promise<Array<{ ticker: string; accession: string }>> {
-  const rows = await env.DB.prepare(`SELECT json_remove(payload, '$.coverage') AS payload FROM sec_cache
-    WHERE cache_key >= 'sec:disclosure-audit:v1:' AND cache_key < 'sec:disclosure-audit:v1;'
-      AND ifnull(json_extract(payload, '$.capital.version'), '') <> ?
+export async function refreshStaleProjections(env: DisclosureArchiveEnv, ticker: string, limit = 1, causeId: string | null = null): Promise<Array<{ ticker: string; accession: string }>> {
+  const [start, end] = cacheKeyPrefixRange(disclosureAuditPrefix(ticker));
+  const rows = await env.DB.prepare(`SELECT json_remove(payload, '$.coverage') AS payload,
+      json_extract(payload, '$.coverage.unsupportedNumeric') AS unsupported FROM sec_cache
+    WHERE cache_key >= ? AND cache_key < ?
+      AND (ifnull(json_extract(payload, '$.capital.version'), '') <> ?
+        OR (json_extract(payload, '$.coverage.unsupportedNumeric') > 0 AND json_extract(payload, '$.parserVersion') <> ?))
       AND json_extract(payload, '$.rawKey') LIKE 'financial-disclosures/%'
-    ORDER BY json_extract(payload, '$.source.filedAt') DESC`).bind(CAPITAL_VERSION).all<{ payload: string }>();
+    ORDER BY json_extract(payload, '$.source.filedAt') DESC`).bind(start, end, CAPITAL_VERSION, DISCLOSURE_EXTRACTION_VERSION)
+    .all<{ payload: string; unsupported: number | null }>();
   const stale: StoredAudit[] = [];
   for (const row of rows.results) {
     try {
       const record = JSON.parse(row.payload) as StoredAudit;
       const periodic = /^(?:10-[QK]|20-F|40-F|6-K)(?:\/A)?$/.test(record.source.form);
-      if (periodic && record.capital?.version !== CAPITAL_VERSION && record.rawKey?.startsWith("financial-disclosures/")) stale.push(record);
+      const oldCapital = periodic && record.capital?.version !== CAPITAL_VERSION;
+      const oldFacts = (row.unsupported ?? 0) > 0 && record.parserVersion !== DISCLOSURE_EXTRACTION_VERSION;
+      if ((oldCapital || oldFacts) && record.ticker === ticker && record.rawKey?.startsWith("financial-disclosures/")) stale.push(record);
     } catch {
       continue;
     }
   }
-  stale.sort((a, b) => b.source.filedAt.localeCompare(a.source.filedAt));
   const done: Array<{ ticker: string; accession: string }> = [];
-  for (const record of stale.slice(0, limit)) {
+  for (const record of stale) {
+    if (done.length >= limit) break;
     const raw = await env.SEC_FILINGS.get(record.rawKey);
     if (!raw) continue;
     const s = record.source, cik = s.documentUrl.match(/\/Archives\/edgar\/data\/(\d+)\//)?.[1]?.padStart(10, "0") ?? "";

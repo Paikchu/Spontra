@@ -333,6 +333,8 @@ export async function syncTranscript(
       return await finish(row.attempts >= 2 ? 'unavailable' : 'retry', lastCode ?? 'PROVIDER_NO_TRANSCRIPT', tomorrow.toISOString());
     }
 
+    const newer = await env.DB.prepare("SELECT 1 AS found FROM company_transcripts WHERE ticker=? AND period_end>? LIMIT 1")
+      .bind(row.ticker, row.periodEnd).first();
     await env.DB.batch([
       env.DB.prepare(`UPDATE company_transcripts SET status='ready',title=?,source_url=?,content=?,characters=?,error_code=NULL,fetched_at=?,updated_at=?,lease_until=NULL WHERE id=? AND lease_until=?`)
         .bind(material.title, material.url, material.text, material.text.length, stamp, stamp, row.id, lease),
@@ -340,7 +342,7 @@ export async function syncTranscript(
         type: 'transcript.stored',
         ticker: row.ticker,
         causeId,
-        detail: { transcriptId: row.id, periodEnd: row.periodEnd, fiscalYear: label.fiscalYear, fiscalQuarter: label.quarter, provider: provider ?? 'unknown' },
+        detail: { transcriptId: row.id, periodEnd: row.periodEnd, historical: !!newer, fiscalYear: label.fiscalYear, fiscalQuarter: label.quarter, provider: provider ?? 'unknown' },
       }, stamp, { sql: "EXISTS(SELECT 1 FROM company_transcripts WHERE id=? AND status='ready' AND fetched_at=?)", binds: [row.id, stamp] }),
     ]);
     await flushOutbox(env).catch(() => 0);
