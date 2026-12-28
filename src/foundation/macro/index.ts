@@ -64,8 +64,6 @@ export {
 export {
   buildAndFreezeMacroLedger,
   hydrateMacroValuationPack,
-  readFrozenMacroLedger,
-  readLatestMacroValuationPack,
   type MacroBucketLike,
   type MacroSnapshotEnv,
 } from "./snapshot.ts";
