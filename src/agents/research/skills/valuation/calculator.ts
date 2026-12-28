@@ -54,6 +54,7 @@ const operating = z
     dilutedShares: positive,
     debt: z.number().nonnegative().optional(),
     cash: z.number().nonnegative().optional(),
+    nonOperatingAssets: z.number().nonnegative().optional(),
     otherClaims: z.number().nonnegative().optional(),
     pe: positive.optional(),
     evRevenue: positive.optional(),
@@ -210,7 +211,9 @@ function evaluate(m: ModelCase, method: Method, years: Projection[]): Value {
     equity = first.earnings * m.pe;
   } else {
     if (m.debt == null || m.cash == null || m.otherClaims == null) throw new Error("缺少企业价值所需的完整资本结构");
-    netClaims = m.debt + m.otherClaims - m.cash;
+    // Investments outside operating cash flow accrue to equity, but cannot
+    // fund near-term expansion without a sale or financing transaction.
+    netClaims = m.debt + m.otherClaims - m.cash - (m.nonOperatingAssets ?? 0);
     let balance = m.cash;
     fundingShortfall = 0;
     for (const year of years) {
@@ -325,7 +328,7 @@ const groups: [string, string[]][] = [
   ["折现率", ["discount"]],
   ["长期增长与资本回报", ["perpetualGrowth", "terminalReturn"]],
   ["可比倍数", ["pe", "pb", "evRevenue", "evEbitda"]],
-  ["净债务及其他权益", ["debt", "cash", "otherClaims"]],
+  ["净债务、非经营资产及其他权益", ["debt", "cash", "nonOperatingAssets", "otherClaims"]],
   ["股数与稀释", ["shares", "dilutedShares", "shareGrowth"]],
 ];
 

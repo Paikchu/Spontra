@@ -61,6 +61,7 @@ function basisDetails(input: ModelCase, value: Value) {
           num(input.debt!) +
           "，加可扣现金 " +
           num(input.cash!) +
+          (input.nonOperatingAssets ? "，加非经营投资 " + num(input.nonOperatingAssets) + "（未计入可用现金）" : "") +
           "，减其他权益 " +
           num(input.otherClaims!) +
           "，得到普通股权益价值 " +

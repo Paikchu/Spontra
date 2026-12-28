@@ -31,7 +31,10 @@ const quantity = citation.extend({
 type Quantity = z.infer<typeof quantity>;
 const sum = (items: Quantity[]) => items.reduce((s, x) => s + x.amount * x.scale, 0);
 const quantities = z.array(quantity).min(1).max(10);
-const bridge = z.object({ debt: quantities, cash: quantities, otherClaims: z.array(quantity).max(10) }).strict();
+const bridge = z.object({
+  debt: quantities, cash: quantities, otherClaims: z.array(quantity).max(10),
+  nonOperatingAssets: z.array(quantity).max(10).optional(),
+}).strict();
 const sample = citation.extend({
   name: z.string().trim().min(1).max(80),
   date,
@@ -228,6 +231,7 @@ function validate(p: Proposal, b: ForecastBasis, docs: SourceDocument[]) {
     p.book,
     ...(p.bridge?.debt ?? []),
     ...(p.bridge?.cash ?? []),
+    ...(p.bridge?.nonOperatingAssets ?? []),
     ...(p.bridge?.otherClaims ?? []),
     ...(p.segments ?? []).map((x) => x.revenue),
   ];
@@ -250,7 +254,7 @@ function validate(p: Proposal, b: ForecastBasis, docs: SourceDocument[]) {
         !/(?:weighted[ -]*average|diluted weighted|加权平均|加权稀释|稀释加权)/i.test(q.quote),
         "不得以加权股数代替期末在外股数",
       );
-    if (p.bridge?.cash.includes(q))
+    if (p.bridge?.cash.includes(q) || p.bridge?.nonOperatingAssets?.includes(q))
       requireValid(!/(?:\brestricted (?:cash|funds)|受限资金|受限现金)/i.test(q.quote), "受限资金不得抵减净债务");
     cite(q, q.amount);
     if (q.amount > 0) {
@@ -378,7 +382,10 @@ function createInput(p: Proposal, b: ForecastBasis, key: CaseName): ModelCase {
     revenue: b.revenue,
     dilutedShares: sum([p.dilutedShares!]),
     ...(p.bridge
-      ? { debt: sum(p.bridge.debt), cash: sum(p.bridge.cash), otherClaims: sum(p.bridge.otherClaims) }
+      ? {
+          debt: sum(p.bridge.debt), cash: sum(p.bridge.cash), otherClaims: sum(p.bridge.otherClaims),
+          ...(p.bridge.nonOperatingAssets?.length ? { nonOperatingAssets: sum(p.bridge.nonOperatingAssets) } : {}),
+        }
       : {}),
     segments,
   };

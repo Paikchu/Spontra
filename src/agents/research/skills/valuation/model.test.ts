@@ -136,6 +136,30 @@ test("fixed peer evidence defines empirical quartiles, independent check and ver
   await assert.rejects(compile(data));
 });
 
+test("verified investments add value without funding operating shortfalls or counting cash twice", async () => {
+  const data = inputs();
+  for (const key of ["bear","base","bull"] as const) {
+    const scenario = data.proposal[key];
+    if ("capex" in scenario) scenario.capex = [0.42, 0.1, 0.1, 0.1, 0.1];
+  }
+  const before = (await compile(data)).scenarios.base;
+  assert.ok(before.value.fundingShortfall! > 0);
+  const quote = "Equity investments at fair value | USD | 200";
+  data.documents.find(d => d.id === "capital")!.text += "\n" + quote;
+  data.proposal.bridge!.nonOperatingAssets = [{ sourceId: "capital", amount: 200, scale: 1, quote }];
+  const next = await prepareDraft(data.proposal, data.basis, data.documents, {
+    publicationId: "first", currency: "USD", version: 1, periodEnd: data.basis.periodEnd, method: "dcf", input: before.input,
+  });
+  const after = next.scenarios.base.value;
+  assert.equal(after.enterprise, before.value.enterprise);
+  assert.equal(after.fundingShortfall, before.value.fundingShortfall);
+  assert.equal(after.netClaims, before.value.netClaims - 200);
+  assert.ok(Math.abs(after.price - before.value.price - 2) < 1e-8);
+  assert.equal(next.attribution?.steps.length, 1);
+  data.proposal.bridge!.nonOperatingAssets = data.proposal.bridge!.cash;
+  await assert.rejects(compile(data), /重复计入/);
+});
+
 test("a cold wake can finish an interrupted review but cannot publish, retry a verdict or exceed the limit", async () => {
   const draft = await compile(inputs());
   const digest = await draftHash(draft);
