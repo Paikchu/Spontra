@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { currentQuarterCash, reportedCashColumns, quarterlyCapital } from "./quarterly-statements.ts";
-import { quarterCashFlow } from "../runtime/capital-structure.ts";
-import type { FinancialStatements } from "../runtime/financial-statements.ts";
+import { comparableCashLines, currentQuarterCash, initialCapital, reportedCashColumns, quarterlyCapital } from "./quarterly-statements.ts";
+import { extractBalanceSheet, extractCashFlow, quarterCashFlow } from "../runtime/capital-structure.ts";
+import { STATEMENTS_VERSION, type FinancialStatements } from "../runtime/financial-statements.ts";
+import { secArchiveDocumentUrl, secArchiveRoot } from "../../sec-archive/sec-sources.ts";
+import type { StoredAudit, DisclosureArchiveEnv } from "./disclosure-audit.ts";
+import type { PublicBusinessFlow } from "../business-flow-contract.ts";
 import type { CapitalSource, PublicCapitalStructure } from "../capital-structure-contract.ts";
 
 const end = "2026-09-30";
@@ -71,4 +74,82 @@ test("same printed layout with one extension tag recovers the quarter, never a c
   year.investing.lines = [{ ...spend, value:"-130", label:deal.label },custom];
   prior.investing.lines = [{ ...spend, label:deal.label },deal];
   assert.equal(section().lines, null);
+});
+
+function printedTable(section: string, caption: string, data: string[][]) {
+  return { section, precedingText: caption,
+    rows: data.map(row => ({ cells: row.map((text, column) => ({ text, column, colSpan: 1, facts: [] })) })) };
+}
+const column = { end: "2026-03-31", currency: "USD" };
+const prospectus = () => {
+  const header = [["", "Three Months Ended March 31,", "Three Months Ended March 31,"], ["", "2026", "2025"]];
+  return { status: "extracted", tables: [
+    printedTable("Annual", "Consolidated statements of cash flows (in millions)", [
+      ["", "Year Ended December 31, 2025"], ["Net income", "$100"],
+    ]),
+    printedTable("Interim", "Consolidated statements of cash flows (in millions)", [
+      ...header, ["Operations"], ["Net income .......", "$15", "$10"], ["Net cash from operating activities ...", "$15", "$10"],
+      ["Financing"], ["Proceeds from debt", "$6", "$8"], ["Net cash provided by financing activities", "$6", "$8"],
+    ]),
+    printedTable("Interim", "Table of Contents", [
+      ...header, ["Investing"], ["Purchases of equipment", "$(9)", "$(4)"], ["Net cash used in investing activities", "$(9)", "$(4)"],
+      ["Net change in cash", "$12", "$14"],
+    ]),
+    printedTable("Balance", "Consolidated balance sheets (in millions)", [
+      ["", "March 31, 2026"], ["Cash .......", "$60"], ["Total assets ......", "$60"],
+      ["Borrowings .......", "$25"], ["Total liabilities .....", "$25"],
+      ["Common stock", "$35"], ["Total liabilities and shareholders’ equity ........", "$60"],
+    ]),
+  ] } as unknown as FinancialStatements;
+};
+
+test("targeted statement columns require units, dates and reconciliation across page breaks and reordered sections", () => {
+  const statements = prospectus();
+  const cash = extractCashFlow(statements, source, [], 3, column)!;
+  assert.equal(cash.periodStart, "2026-01-01");
+  assert.equal(cash.netChange, "12000000");
+  assert.equal(cash.operating.lines?.[0]?.value, "15000000");
+  assert.equal(cash.financing.lines?.[0]?.value, "6000000");
+  assert.equal(cash.investing.lines?.[0]?.value, "-9000000");
+  const prior = { ...column, end: "2025-03-31" };
+  assert.equal(extractCashFlow(statements, source, [], 3, prior)?.netChange, "14000000");
+  assert.equal(extractBalanceSheet(statements, source, [], column)?.totals.assets, "60000000");
+  assert.equal(extractBalanceSheet(statements, source, [], prior), null);
+  assert.equal(extractCashFlow(statements, source, [], 3, { ...column, currency: "EUR" }), null);
+  statements.tables[2]!.rows[5]!.cells[1]!.text = "$8";
+  assert.equal(extractCashFlow(statements, source, [], 3, column), null);
+  statements.tables[1]!.precedingText = "Consolidated statements of cash flows";
+  assert.equal(extractCashFlow(statements, source, [], 3, prior), null);
+});
+
+test("a new issuer's first cash flow must reconcile to the corresponding income statement", async () => {
+  const ticker = "TEST", accessionNumber = "0000000011-26-000017", documentId = "a".repeat(64);
+  const documentUrl = secArchiveDocumentUrl(secArchiveRoot(11, accessionNumber), "listing.htm");
+  const src = { ticker, accessionNumber, documentUrl, form: "424B4", filedAt: "2026-04-16", reportDate: "" };
+  const audit = { ticker, source: src, documentId, statementsKey: "statements", statements: { version: STATEMENTS_VERSION } } as StoredAudit;
+  const env = {
+    DB: { prepare: () => ({ bind: () => ({ first: async () => ({ payload: JSON.stringify(audit) }) }) }) },
+    SEC_FILINGS: { get: async () => ({ text: async () => JSON.stringify({ ...prospectus(), source: src }) }) },
+  } as unknown as DisclosureArchiveEnv;
+  const flow = (net: string) => ({ ticker, quarters: [{
+    periodStart: "2026-01-01", periodEnd: column.end, currency: column.currency, scale: 1e6,
+    sources: [{ url: documentUrl }], figures: { net: { value: net } },
+  }] }) as PublicBusinessFlow;
+  const captured = await initialCapital(env, flow("15"), [audit], null);
+  assert.equal(captured?.quarters[0]?.cashFlow?.operating.total, "15000000");
+  assert.equal(captured?.quarters[0]?.cashFlow?.sources[0]?.accession, accessionNumber);
+  assert.equal((await initialCapital(env, flow("14"), [audit], null))?.quarters[0]?.cashFlow, null);
+  assert.equal(await initialCapital(env, flow("15"), [{ ...audit, ticker: "OTHER" }], null), null);
+});
+
+test("incomparable line items stay in an explicit residual and cannot be attributed to capex", () => {
+  const line = (id: string, value: string) => ({ id, value, label: id, concept: "us-gaap:" + id, group: "capex" as const });
+  const current = { total: "-43", lines: [line("same", "-36"), line("new", "-7")] };
+  const prior = { total: "-22", lines: [line("same", "-20"), line("old", "-2")] };
+  const result = { total: "-21", lines: null };
+  const rows = comparableCashLines(result, current, prior);
+  assert.deepEqual(rows.lines?.map(l => [l.group, l.value]), [["capex", "-16"], ["other", "-5"]]);
+  assert.match(rows.lines![1]!.label, /推导/);
+  assert.equal(comparableCashLines(result, { ...current, total: "-45" }, prior).lines, null);
+  assert.equal(comparableCashLines(result, current, { ...prior, lines: [line("old", "-22")] }).lines, null);
 });

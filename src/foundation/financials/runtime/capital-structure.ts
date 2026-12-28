@@ -7,7 +7,7 @@ import type {
 } from "../capital-structure-contract.ts";
 import { daysBetween as days } from "../../../lib/dates.ts";
 
-export const CAPITAL_VERSION = "sec-capital-structure.v6";
+export const CAPITAL_VERSION = "sec-capital-structure.v7";
 
 type Fact = StatementCell["facts"][number];
 type Row = { label: string; concept: string; value: number | null; dimensional?: boolean };
@@ -34,19 +34,28 @@ function statementKind(table: StatementTable): Kind | null {
   return kind(heading) ?? kind(table.precedingText.slice(-300));
 }
 
-function statementTables(statements: FinancialStatements, kind: Kind): StatementTable[] {
-  const start = statements.tables.findIndex(t => statementKind(t) === kind);
+type RequestedColumn = { end: string; currency: string };
+
+function statementTables(statements: FinancialStatements, kind: Kind, target?: RequestedColumn): StatementTable[] {
+  const start = statements.tables.findIndex(t => statementKind(t) === kind && (!target ||
+    t.rows.some(r => r.cells.some(c => c.facts.some(f => monetary(f) && f.period?.end === target.end))) ||
+    headerColumns(t).some(c => c.date === target.end)));
   if (start < 0) return [];
   const run = [statements.tables[start]];
   for (const table of statements.tables.slice(start + 1)) {
-    if (table.section !== run[0].section || statementKind(table) !== kind) break;
+    if (table.section !== run[0].section) break;
+    if (statementKind(table) !== kind) {
+      // A continuation page sometimes repeats only the column headers.
+      if (!target || statementKind(table) || !headerColumns(table).length ||
+        JSON.stringify(headerColumns(table)) !== JSON.stringify(headerColumns(run[0]))) break;
+    }
     run.push(table);
   }
   return run;
 }
 
 const labelCell = (row: StatementTable["rows"][number]) => row.cells.find(c => clean(c.text) && !decoration.test(clean(c.text)) && !/^\(?[\d,.\s]+\)?$/.test(clean(c.text)));
-const cleanLabel = (text: string) => clean(text).replace(/\*+$/, "").replace(/\s*\((?:\d{1,2}|[a-z])\)\s*$/i, "").replace(/[:：]\s*$/, "").trim();
+const cleanLabel = (text: string) => clean(text).replace(/\.{3,}$/, "").trim().replace(/\*+$/, "").replace(/\s*\((?:\d{1,2}|[a-z])\)\s*$/i, "").replace(/[:：]\s*$/, "").trim();
 
 function rows(tables: StatementTable[], period: (fact: Fact) => boolean): { rows: Row[]; currencies: Set<string> } {
   const result: Row[] = [], currencies = new Set<string>();
@@ -96,12 +105,16 @@ function headerColumns(table: StatementTable): Column[] {
   return columns;
 }
 
-function untaggedRows(tables: StatementTable[], pick: (columns: Column[]) => Column | undefined, issues: string[], name: string): { rows: Row[]; column: Column; currency: string } | null {
-  const unit = tables[0].precedingText.slice(-400).match(/in (thousands|millions|billions) of (U\.?S\.? dollars|US dollars|USD)/i)
-    ?? tables[0].precedingText.slice(-400).match(/(?:US\$|\$) in (thousands|millions|billions)/i);
+function untaggedRows(tables: StatementTable[], pick: (columns: Column[]) => Column | undefined, issues: string[], name: string,
+  target?: RequestedColumn): { rows: Row[]; column: Column; currency: string } | null {
+  const caption = tables[0].precedingText.slice(-400);
+  const dollarRows = target?.currency === "USD" && tables[0].rows.some(r => r.cells.some(c => /^\$[\s(\d]/.test(clean(c.text))));
+  const unit = caption.match(/in (thousands|millions|billions) of (U\.?S\.? dollars|US dollars|USD)/i)
+    ?? caption.match(/(?:US\$|\$) in (thousands|millions|billions)/i)
+    ?? (dollarRows ? caption.match(/\(in (thousands|millions|billions)(?:, except [^)]*)?\)/i) : null);
   if (!unit) { issues.push(`${name}_UNTAGGED_UNIT_NOT_STATED`); return null; }
   const scale = { thousands: 1e3, millions: 1e6, billions: 1e9 }[unit[1].toLowerCase() as "thousands"]!;
-  const column = pick(headerColumns(tables[0]));
+  const column = pick(headerColumns(tables[0]).filter(c => !target || c.date === target.end));
   if (!column) { issues.push(`${name}_UNTAGGED_PERIOD_NOT_STATED`); return null; }
   const result: Row[] = [];
   for (const table of tables) for (const [index, row] of table.rows.entries()) {
@@ -201,8 +214,8 @@ const equityStarts = (row: Row) => /^(?:TemporaryEquity|CommonStock|PreferredSto
 
 function shortLabel(label: string) {
   if (label.length <= 120) return label;
-  const head = label.split(/[:;,(]/)[0].trim();
-  return head.length >= 4 ? head : label.slice(0, 117) + "…";
+  const head = label.split(/[:;(]/)[0].trim();
+  return head.length >= 4 && head.length <= 120 ? head : label.slice(0, 117) + "…";
 }
 
 function ids<G extends string>(lines: Array<Line<G>>): CapitalLine<G>[] {
@@ -215,20 +228,21 @@ function ids<G extends string>(lines: Array<Line<G>>): CapitalLine<G>[] {
   });
 }
 
-export function extractBalanceSheet(statements: FinancialStatements, source: CapitalSource, issues: string[] = []): BalanceSheet | null {
-  const tables = statementTables(statements, "balance");
+export function extractBalanceSheet(statements: FinancialStatements, source: CapitalSource, issues: string[] = [], target?: RequestedColumn): BalanceSheet | null {
+  const tables = statementTables(statements, "balance", target);
   if (!tables.length) { issues.push("BALANCE_SHEET_NOT_LOCATED"); return null; }
   const instants = tables.flatMap(t => t.rows.flatMap(r => r.cells.flatMap(c => c.facts))).filter(f => monetary(f) && f.period?.kind === "instant" && f.period.end);
-  let asOf = instants.map(f => f.period!.end!).sort().at(-1);
+  let asOf = instants.map(f => f.period!.end!).filter(end => !target || end === target.end).sort().at(-1);
+  if (target && instants.length && !asOf) return null;
   let read: { rows: Row[]; currencies: Set<string> };
   if (asOf) read = rows(tables, f => f.period?.kind === "instant" && f.period.end === asOf);
   else {
-    const untagged = untaggedRows(tables, columns => columns.filter(c => c.months === null).sort((a, b) => b.date.localeCompare(a.date))[0], issues, "BALANCE_SHEET");
+    const untagged = untaggedRows(tables, columns => columns.filter(c => c.months === null).sort((a, b) => b.date.localeCompare(a.date))[0], issues, "BALANCE_SHEET", target);
     if (!untagged) return null;
     asOf = untagged.column.date;
     read = { rows: untagged.rows, currencies: new Set([untagged.currency]) };
   }
-  if (read.currencies.size !== 1) { issues.push("BALANCE_SHEET_CURRENCY_MIXED"); return null; }
+  if (read.currencies.size !== 1 || (target && !read.currencies.has(target.currency))) { issues.push("BALANCE_SHEET_CURRENCY_MIXED"); return null; }
   const totals: Partial<Record<(typeof sideTotals)[string], number>> = {};
   const leaves = { asset: [] as Row[], liability: [] as Row[], equity: [] as Row[] };
   let side: "asset" | "liability" | "equity" | "done" = "asset";
@@ -275,13 +289,15 @@ export function extractBalanceSheet(statements: FinancialStatements, source: Cap
 }
 
 type CashSection = "operating" | "investing" | "financing";
-const SECTION_ORDER: Array<"pre" | CashSection> = ["pre", "operating", "investing", "financing"];
+const CASH_SECTIONS: CashSection[] = ["operating", "investing", "financing"];
 
-export function extractCashFlow(statements: FinancialStatements, source: CapitalSource, issues: string[] = [], months?: 3 | 6 | 9 | 12): CashFlowStatement | null {
-  const tables = statementTables(statements, "cashflow");
+export function extractCashFlow(statements: FinancialStatements, source: CapitalSource, issues: string[] = [], months?: 3 | 6 | 9 | 12,
+  target?: RequestedColumn): CashFlowStatement | null {
+  const tables = statementTables(statements, "cashflow", target);
   if (!tables.length) { issues.push("CASH_FLOW_NOT_LOCATED"); return null; }
   const durations = tables.flatMap(t => t.rows.flatMap(r => r.cells.flatMap(c => c.facts))).filter(f => monetary(f) && f.period?.kind === "duration" && f.period.start && f.period.end);
-  const end = durations.map(f => f.period!.end!).sort().at(-1);
+  const end = durations.map(f => f.period!.end!).filter(end => !target || end === target.end).sort().at(-1);
+  if (target && durations.length && !end) return null;
   const start = durations.filter(f => {
     const period = f.period!;
     if (period.end !== end) return false;
@@ -292,7 +308,7 @@ export function extractCashFlow(statements: FinancialStatements, source: Capital
   let read: { rows: Row[]; currencies: Set<string> }, periodStart = start, periodEnd = end;
   if (end && start) read = rows(tables, f => f.period?.kind === "duration" && f.period.start === start && f.period.end === end);
   else {
-    const untagged = untaggedRows(tables, columns => columns.filter(c => c.months !== null && (!months || c.months === months)).sort((a, b) => b.date.localeCompare(a.date) || b.months! - a.months!)[0], issues, "CASH_FLOW");
+    const untagged = untaggedRows(tables, columns => columns.filter(c => c.months !== null && (!months || c.months === months)).sort((a, b) => b.date.localeCompare(a.date) || b.months! - a.months!)[0], issues, "CASH_FLOW", target);
     if (!untagged) return null;
     const startDate = new Date(Date.parse(untagged.column.date) + 86400000);
     startDate.setUTCMonth(startDate.getUTCMonth() - untagged.column.months!);
@@ -300,19 +316,29 @@ export function extractCashFlow(statements: FinancialStatements, source: Capital
     periodStart = startDate.toISOString().slice(0, 10);
     read = { rows: untagged.rows, currencies: new Set([untagged.currency]) };
   }
-  if (read.currencies.size !== 1) { issues.push("CASH_FLOW_CURRENCY_MIXED"); return null; }
-  let section: (typeof SECTION_ORDER)[number] | "tail" | "supplemental" = "pre", workingCapital = false;
+  if (read.currencies.size !== 1 || (target && !read.currencies.has(target.currency))) { issues.push("CASH_FLOW_CURRENCY_MIXED"); return null; }
+  let section: "pre" | CashSection | "tail" | "supplemental" = "pre", workingCapital = false;
   const leaves: Record<CashSection, Row[]> = { operating: [], investing: [], financing: [] }, workingRows = new Set<Row>();
   const totals: Partial<Record<CashSection | "fx" | "net", number>> = {};
   const supplemental: Row[] = [];
   for (const row of read.rows) {
     const concept = local(row.concept), text = row.label;
-    const heading = row.value === null && (["operating", "investing", "financing"] as const).find(s => new RegExp(`${s} activities`, "i").test(text));
-    if (heading && section !== "tail" && section !== "supplemental" && SECTION_ORDER.indexOf(heading) > SECTION_ORDER.indexOf(section)) { section = heading; continue; }
+    // Some statements put financing before investing or use the short
+    // headings "Operations", "Financing", "Investing".
+    const heading = row.value === null && (/^operations$/i.test(text) ? "operating" :
+      CASH_SECTIONS.find(s => new RegExp(`^${s}$|\\b${s} activities\\b`, "i").test(text)));
+    if (heading && totals[heading] === undefined && section !== "tail" && section !== "supplemental") {
+      section = heading;
+      continue;
+    }
     if (row.value === null) { if (section === "operating" && /changes in (?:operating )?(?:assets and liabilities|working capital)|working capital/i.test(text)) workingCapital = true; continue; }
     const totalOf = concept.match(/^NetCashProvidedByUsedIn(Operating|Investing|Financing)Activities$/)?.[1]?.toLowerCase() as CashSection | undefined
       ?? (/^net cash\b/i.test(text) && !/continuing|discontinued/i.test(text) ? (["operating", "investing", "financing"] as const).find(s => text.toLowerCase().includes(s)) : undefined);
-    if (totalOf) { totals[totalOf] = row.value; if (totalOf === "financing") section = "tail"; continue; }
+    if (totalOf) {
+      totals[totalOf] = row.value;
+      section = CASH_SECTIONS.every(s => totals[s] !== undefined) ? "tail" : "pre";
+      continue;
+    }
     if ((/ContinuingOperations$/.test(concept) && /^NetCashProvidedByUsedIn/.test(concept)) || (/^net cash\b/i.test(text) && /\bcontinuing operations/i.test(text)) || !text) continue;
     if (section === "tail" || section === "supplemental") {
       if (/^EffectOfExchangeRateOn/.test(concept) || /effect of (?:foreign )?(?:currency )?exchange rate/i.test(text)) { totals.fx = row.value; continue; }

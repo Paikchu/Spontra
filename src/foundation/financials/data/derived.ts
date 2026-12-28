@@ -8,6 +8,7 @@ import { historyFromSnapshot, mergeHistory } from '../runtime/history.ts';
 import { cacheKeyPrefixRange, D1CacheStore } from '../../storage/sec-cache.ts';
 import { isReleaseQuarter, readReleaseSnapshot, type ReleaseSnapshot } from '../fundamentals/release.ts';
 import { assembleCapital } from './capital-history.ts';
+import { initialCapital, withCashDetails } from './quarterly-statements.ts';
 import { readStoredAudits, type DisclosureArchiveEnv, type StoredAudit } from './disclosure-audit.ts';
 import { extractDisclosedQuarters, readReportedFacts, SEC_FLOW_PARSER_VERSION, type DocumentSource } from './parser.ts';
 import { fiscalFourthQuarters, priorPresentationOnly, priorYearsUnchanged, reviewedCurrentPair } from './period-review.ts';
@@ -225,10 +226,10 @@ export async function deriveCompany(env: DisclosureArchiveEnv, ticker: string, b
   }
 
   const byPeriod = new Map(flow.quarters.map(q => [q.periodEnd, q])), published = new Set(byPeriod.keys());
-  let spent = 0, pending = 0, reports = 0;
+  let spent = 0, pending = 0, reportCount = 0;
   const used: string[] = [], oversized: string[] = [];
   for (const record of reportCandidates(audits, flow)) {
-    if (reports >= REPORT_FILINGS || (byPeriod.size >= REPORT_QUARTERS && ![...byPeriod.values()].some(q => !published.has(q.periodEnd) && wholeCompany(q)))) break;
+    if (reportCount >= REPORT_FILINGS || (byPeriod.size >= REPORT_QUARTERS && ![...byPeriod.values()].some(q => !published.has(q.periodEnd) && wholeCompany(q)))) break;
     let entry = stored.get(record.documentId);
     const partner = thirdQuarterReport(audits, record) ?? initialProspectus(audits, record);
     const earlier = partner ? priorAnnualReport(audits, record) : null;
@@ -245,7 +246,7 @@ export async function deriveCompany(env: DisclosureArchiveEnv, ticker: string, b
       entry = parsed;
     }
     used.push(`${record.documentId}:${contentSha256}:${entry.labels ?? ''}`);
-    if (entry.quarters.length) reports++;
+    if (entry.quarters.length) reportCount++;
     for (const q of entry.quarters) {
       if (q.periodEnd > latest.periodEnd || Date.parse(q.periodEnd) <= cutoff.getTime() || published.has(q.periodEnd)) continue;
       const taken = byPeriod.get(q.periodEnd);
@@ -266,10 +267,10 @@ export async function deriveCompany(env: DisclosureArchiveEnv, ticker: string, b
     ...(release ? [release] : [])]);
   const gap = { ...(unarchived.length ? { unarchived } : {}), ...(oversized.length ? { oversized } : {}) };
   if (previous?.payload.inputs === inputs) return { spent, built: false, pending, ...gap };
+  const reports = readReportHistory({ ...flow, quarters: [...byPeriod.values()] }, ticker) ?? flow;
   const snapshot: MapDerived = {
     ticker, flowKey: flowKey(flow), inputs, builtAt: new Date().toISOString(),
-    reports: readReportHistory({ ...flow, quarters: [...byPeriod.values()] }, ticker) ?? flow,
-    capital, ...(release ? { release } : {}),
+    reports, capital: withCashDetails(await initialCapital(env, reports, audits, capital)), ...(release ? { release } : {}),
     pendingFilings: pending,
   };
   await env.DB.batch([
