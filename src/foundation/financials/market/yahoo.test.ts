@@ -103,3 +103,38 @@ test("closed OHLC uses the precise trading bar, retaining quotes only for live o
   assert.deepEqual(await range(true, start + 360), [13.127, 10.012]);
   assert.deepEqual(await range(false, end), [13.127, 10.012]);
 });
+
+test("after the close a complete regular session can widen the latest range without changing the close or volume", async () => {
+  const meta = { symbol: "EXAMPLE", currency: "USD", priceHint: 2, regularMarketTime: end, regularMarketPrice: 12,
+    currentTradingPeriod: { regular: { start, end } } };
+  const hours = Array.from({ length: 7 }, (_, i) => start + 3600 * i);
+  const read = async (variant = "") => {
+    const fetcher: typeof fetch = async input => {
+      const url = new URL(String(input));
+      if (url.searchParams.get("interval") === "1d") return market(variant === "late" ? { ...meta, regularMarketTime: end + 1 } : meta);
+      assert.equal(url.searchParams.get("interval"), "60m");
+      assert.equal(url.searchParams.get("includePrePost"), "false");
+      if (variant === "offline") throw new Error("upstream busy");
+      const timestamp = [start - 3600, ...hours, end, end + 600];
+      if (variant === "gap") timestamp.splice(3, 1);
+      const high = timestamp.map(t => t < start || t >= end ? 500 : t === start + 3600 ? Math.fround(13.25) : 12.5);
+      const low = timestamp.map(t => t < start || t >= end ? 1 : t === start + 7200 ? Math.fround(9.98) : 10.5);
+      const quote = { high, low, close: timestamp.map(() => 12), open: timestamp.map(() => 11), volume: timestamp.map(() => 4) };
+      if (variant === "empty") quote.volume[2] = 0;
+      if (variant === "invalid") high[3] = 7;
+      if (variant === "narrow") { high.fill(12.5); low.fill(10.5); }
+      return Response.json({ chart: { result: [{
+        meta: { ...meta, ...(variant === "issuer" && { symbol: "OTHER" }), ...(variant === "currency" && { currency: "EUR" }),
+          ...(variant === "period" && { currentTradingPeriod: { regular: { start, end: end - 3600 } } }) },
+        timestamp, indicators: { quote: [quote] },
+      }] } });
+    };
+    return (await readYahooDailyBars("EXAMPLE", fetcher, at(end + 60)))?.bars.at(-1);
+  };
+  const bar = { time: "2025-02-05", open: 11, high: 13, low: 10, close: 12, volume: 88 };
+  assert.deepEqual(await read(), { ...bar, high: 13.25, low: 9.98 });
+  assert.deepEqual(await read("late"), { ...bar, high: 13.25, low: 9.98 });
+  for (const variant of ["issuer", "currency", "period", "empty", "gap", "invalid", "offline", "narrow"]) {
+    assert.deepEqual(await read(variant), bar, variant);
+  }
+});

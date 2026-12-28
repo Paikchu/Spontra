@@ -29,14 +29,18 @@ export function yahooChartUrl(symbol: string, params: Record<string, string>): U
   return url;
 }
 
-export async function readYahooChart(url: URL, fetcher: typeof fetch, now: Date): Promise<YahooChart | null> {
-  let body: unknown;
+async function chartResult(url: URL, fetcher: typeof fetch, timeout = 8000) {
   try {
-    const response = await fetcher(url.href, { headers: YAHOO_HEADERS, signal: AbortSignal.timeout(8000) });
+    const response = await fetcher(url.href, { headers: YAHOO_HEADERS, signal: AbortSignal.timeout(timeout) });
     if (!response.ok) return null;
-    body = await response.json();
+    const chart = record(record(await response.json()).chart);
+    return Array.isArray(chart.result) ? record(chart.result[0]) : null;
   } catch { return null; }
-  const result = record((record(record(body).chart).result as unknown[] | undefined)?.[0]);
+}
+
+export async function readYahooChart(url: URL, fetcher: typeof fetch, now: Date): Promise<YahooChart | null> {
+  const result = await chartResult(url, fetcher);
+  if (!result) return null;
   const meta = record(result.meta);
   const times = Array.isArray(result.timestamp) ? result.timestamp : [];
   const values = record((record(result.indicators).quote as unknown[] | undefined)?.[0]).close;
@@ -72,6 +76,34 @@ function shareVolume(value: unknown): number | null {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
+// The latest daily range can lag trades already printed during the regular
+// session. Accept only a full run of matching hourly bars, excluding the
+// closing marker and extended hours. A missing cross-check leaves the day intact.
+async function closedSessionRange(symbol: string, meta: Record<string, unknown>, fetcher: typeof fetch) {
+  const { start, end } = record(record(meta.currentTradingPeriod).regular);
+  if (!positive(start) || !positive(end) || end <= start || !text(meta.currency) ||
+      !positive(meta.regularMarketTime) || meta.regularMarketTime < end) return null;
+  const url = yahooChartUrl(symbol, { range: "1d", interval: "60m", includePrePost: "false" });
+  const hourly = await chartResult(url, fetcher, 1800);
+  if (!hourly || !Array.isArray(hourly.timestamp)) return null;
+  const info = record(hourly.meta), session = record(record(info.currentTradingPeriod).regular);
+  if (info.symbol !== symbol || info.currency !== meta.currency || session.start !== start || session.end !== end ||
+      info.regularMarketPrice !== meta.regularMarketPrice) return null;
+  const quote = record((record(hourly.indicators).quote as unknown[] | undefined)?.[0]);
+  const { open, high, low, close, volume } = quote;
+  if (!Array.isArray(open) || !Array.isArray(high) || !Array.isArray(low) || !Array.isArray(close) || !Array.isArray(volume)) return null;
+  let minimum = Infinity, maximum = -Infinity, expected = start;
+  for (const [i, time] of hourly.timestamp.entries()) {
+    if (!positive(time) || time < start || time >= end) continue;
+    if (time !== expected || !positive(volume[i]) || !positive(open[i]) || !positive(close[i]) ||
+        !positive(low[i]) || !positive(high[i]) || low[i] > Math.min(open[i], close[i]) || high[i] < Math.max(open[i], close[i])) return null;
+    minimum = Math.min(minimum, low[i]);
+    maximum = Math.max(maximum, high[i]);
+    expected += 3600;
+  }
+  return expected >= end ? { low: quotedPrice(minimum, meta.priceHint), high: quotedPrice(maximum, meta.priceHint) } : null;
+}
+
 // The extra year warms up the 200-session average before the visible 52-week chart.
 export async function readYahooDailyBars(
   ticker: string,
@@ -81,14 +113,8 @@ export async function readYahooDailyBars(
 ): Promise<LiveMarketDaily | null> {
   const symbol = yahooSymbol(ticker.trim().toUpperCase());
   const url = yahooChartUrl(symbol, { range, interval: "1d", includePrePost: "false" });
-  let body: unknown;
-  try {
-    const response = await fetcher(url.href, { headers: YAHOO_HEADERS, signal: AbortSignal.timeout(8000) });
-    if (!response.ok) return null;
-    body = await response.json();
-  } catch { return null; }
-
-  const result = record((record(record(body).chart).result as unknown[] | undefined)?.[0]);
+  const result = await chartResult(url, fetcher);
+  if (!result) return null;
   const meta = record(result.meta);
   const returnedSymbol = text(meta.symbol);
   if (returnedSymbol && yahooSymbol(returnedSymbol.toUpperCase()) !== symbol) return null;
@@ -146,8 +172,9 @@ export async function readYahooDailyBars(
     const live = partial(liveDate);
     const high = (live || !positive(highs[liveIndex])) && positive(meta.regularMarketDayHigh) ? meta.regularMarketDayHigh : regPrice;
     const low = (live || !positive(lows[liveIndex])) && positive(meta.regularMarketDayLow) ? meta.regularMarketDayLow : regPrice;
-    const dayHigh = Math.max(existing?.high ?? regPrice, high, dayOpen, regPrice);
-    const dayLow = Math.min(existing?.low ?? regPrice, low, dayOpen, regPrice);
+    const session = existing && !live && liveDate === today ? await closedSessionRange(symbol, meta, fetcher) : null;
+    const dayHigh = Math.max(existing?.high ?? regPrice, session?.high ?? regPrice, high, dayOpen, regPrice);
+    const dayLow = Math.min(existing?.low ?? regPrice, session?.low ?? regPrice, low, dayOpen, regPrice);
     byDate.set(liveDate, {
       time: liveDate, open: dayOpen, high: dayHigh, low: dayLow, close: regPrice,
       volume: existing?.volume ?? shareVolume(meta.regularMarketVolume),
