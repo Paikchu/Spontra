@@ -3,19 +3,49 @@ import SwiftUI
 
 @MainActor
 enum HomeUnread {
-    static func latest(in briefings: [UserBriefingItemDTO], items: [UserThreadItemDTO]) -> UserBriefingItemDTO? {
-        var latest: UserBriefingItemDTO?
-        var latestKey: (Date, Int) = (.distantPast, -1)
+    // 只收起点击时已有的提醒。序号覆盖翻页补出的旧消息，ID 兼容没有序号的缓存。
+    struct Batch: Equatable {
+        var through = 0
+        var ids: Set<String> = []
+    }
+
+    struct Shortcut {
+        let first: UserBriefingItemDTO
+        let count: Int
+        let request: ConversationJump
+    }
+
+    static func shortcut(
+        in briefings: [UserBriefingItemDTO], items: [UserThreadItemDTO],
+        lastSeq: Int = 0, after dismissed: Batch = Batch()
+    ) -> Shortcut? {
+        var batch = Batch(through: max(lastSeq, dismissed.through))
+        var candidates: [(briefing: UserBriefingItemDTO, id: String, seq: Int?)] = []
         for briefing in briefings where briefing.isUnread && briefing.dismissedAt == nil {
-            guard let id = briefing.conversationItemId else { continue }
-            let date = FinanceFormat.parseISO(briefing.createdAt) ?? .distantPast
-            let seq = items.last(where: { $0.itemId == id })?.seq ?? 0
-            if (date, seq) > latestKey {
-                latest = briefing
-                latestKey = (date, seq)
-            }
+            guard let id = briefing.conversationItemId, briefing.threadItemUnavailable != true,
+                  !briefing.isBrokerDisconnectionNotice else { continue }
+            let item = briefing.threadSeq == nil || briefing.category == "portfolio_risk"
+                ? items.last { $0.itemId == id } : nil
+            guard !briefing.isUnrelatedWelcome(item), item?.isBrokerDisconnectionNotice != true else { continue }
+            let seq = briefing.threadSeq ?? item?.seq
+            batch.through = max(batch.through, seq ?? 0)
+            batch.ids.insert(briefing.id)
+            guard !dismissed.ids.contains(briefing.id), seq.map({ $0 > dismissed.through }) ?? true else { continue }
+            candidates.append((briefing, id, seq))
         }
-        return latest
+        // 对话按消息序号排列。旧版简报缺序号且正文尚未载入时，统一按时间比较。
+        let useDates = candidates.contains { $0.seq == nil }
+        let first = candidates.min { a, b in
+            if useDates {
+                let lhs = FinanceFormat.parseISO(a.briefing.createdAt) ?? .distantFuture
+                let rhs = FinanceFormat.parseISO(b.briefing.createdAt) ?? .distantFuture
+                if lhs != rhs { return lhs < rhs }
+            }
+            return (a.seq ?? 0, a.briefing.id) < (b.seq ?? 0, b.briefing.id)
+        }
+        guard let first else { return nil }
+        let request = ConversationJump(itemId: first.id, briefingId: first.briefing.id, unreadBatch: batch)
+        return Shortcut(first: first.briefing, count: candidates.count, request: request)
     }
 
     // 从最新窗口往前查找。旧服务端忽略 beforeSeq 时退回 afterSeq，并用严格递减的边界防止重复翻页。
@@ -69,11 +99,13 @@ struct ConversationJump: Equatable {
     let itemId: String
     let briefingId: String?
     let notification: BriefingAnalysisRoute?
+    let unreadBatch: HomeUnread.Batch?
 
-    init(itemId: String, briefingId: String? = nil) {
+    init(itemId: String, briefingId: String? = nil, unreadBatch: HomeUnread.Batch? = nil) {
         self.itemId = itemId
         self.briefingId = briefingId
         self.notification = nil
+        self.unreadBatch = unreadBatch
     }
 
     init?(notification news: BriefingAnalysisRoute) {
@@ -81,17 +113,16 @@ struct ConversationJump: Equatable {
         self.itemId = news.threadItemId
         self.briefingId = news.briefingId
         self.notification = news
-    }
-
-    init?(latestUnread item: UserBriefingItemDTO) {
-        guard item.isUnread, item.dismissedAt == nil, let itemId = item.conversationItemId else { return nil }
-        self.init(itemId: itemId, briefingId: item.id)
+        self.unreadBatch = nil
     }
 
     func stillAvailable(in briefings: [UserBriefingItemDTO]) -> Bool {
         // A notification can point outside the latest page, or to an already-read message.
         guard notification == nil, let briefingId else { return true }
-        return briefings.contains { $0.id == briefingId && $0.isUnread && $0.dismissedAt == nil && $0.conversationItemId == itemId }
+        return briefings.contains {
+            $0.id == briefingId && $0.isUnread && $0.dismissedAt == nil && $0.conversationItemId == itemId
+                && (unreadBatch == nil || $0.threadItemUnavailable != true)
+        }
     }
 }
 
@@ -155,6 +186,7 @@ extension SpontraStore {
         streamingClientMessageId = nil
         agentItems = []
         agentBriefings = []
+        dismissedUnreadBatch = HomeUnread.Batch()
         briefingWriter?.cancel()
         briefingWriter = nil
         briefingChanges = AgentBriefingChanges()

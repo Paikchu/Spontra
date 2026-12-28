@@ -142,6 +142,7 @@ final class SpontraStore {
         agentTimeline = HomeChatTimeline(items: agentItems)
     }
     var agentBriefings: [UserBriefingItemDTO] = []
+    var dismissedUnreadBatch = HomeUnread.Batch()
     var agentGuardrails: [UserRiskGuardrailDTO] = []
     var agentLastSeq: Int = 0
     var agentHasPortfolioAccess: Bool = false

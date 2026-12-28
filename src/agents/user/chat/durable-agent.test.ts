@@ -128,6 +128,54 @@ test("beforeSeq returns the previous window in ascending order, including the fi
   await assert.rejects(agent.readState(caller, { beforeSeq: 1.5 }), RangeError);
 });
 
+test("the first reachable unread follows conversation order beyond the recent briefing window", async (t) => {
+  const { agent, db } = await fixture(t);
+  const welcome = (await agent.readState(caller)).items[0]!;
+  const message = db.prepare(`INSERT INTO user_thread_items VALUES (?, ?, NULL, 'assistant', 'proactive_event',
+    'completed', ?, ?, '[]', '[]', '2026-12-26')`);
+  const briefing = db.prepare(`INSERT INTO user_briefings VALUES (?, ?, 'market', 'info', 'notice', '', NULL,
+    ?, ?, NULL, NULL, ?)`);
+  for (let n = 1; n <= 40; n++) {
+    const id = n === 1 ? welcome.itemId : "m" + n;
+    if (n > 1) message.run(n, id, '[{"text":"notice"}]', "[]");
+    // The second reachable message has an earlier briefing timestamp and a legacy target-only link.
+    const time = n === 9 ? 7 : n;
+    briefing.run("b" + n, n === 5 ? "broker-disabled:c" : "event" + n,
+      JSON.stringify({ kind: "thread_item", threadItemId: id }), n === 9 ? null : id, new Date(time * 1000).toISOString());
+  }
+  db.exec(`UPDATE user_thread_meta SET last_seq = 40;
+    UPDATE user_briefings SET read_at = 'read' WHERE briefing_id IN ('b2', 'b10');
+    UPDATE user_briefings SET dismissed_at = 'dismissed' WHERE briefing_id = 'b3';
+    DELETE FROM user_thread_items WHERE seq IN (4, 37);
+    UPDATE user_thread_items SET bubbles_json = '[{"text":"  \\n "}]' WHERE seq = 6;
+    UPDATE user_thread_items SET bubbles_json = '[]' WHERE seq = 9;
+    UPDATE user_thread_items SET cards_json = '[{"kind":"brokerage_status","status":"disconnected"}]' WHERE seq = 7;
+    UPDATE user_thread_items SET cards_json = '[{"kind":"report_link"}]' WHERE seq = 9`);
+
+  const state = await agent.readState(caller, { limit: 2 });
+  assert.deepEqual(state.items.map(item => item.seq), [39, 40]);
+  assert.equal(state.lastSeq, 40);
+  assert.equal(state.unreadBriefingsCount, 31);
+  const recent = Array.from({ length: 30 }, (_, index) => "b" + (40 - index));
+  assert.deepEqual(state.briefings.map(b => b.briefingId), [...recent, "b8"]);
+  assert.equal(state.briefings.at(-1)?.threadSeq, 8);
+  const expired = state.briefings.find(b => b.briefingId === "b37")!;
+  assert.equal(expired.threadItemUnavailable, true);
+  assert.equal(expired.threadSeq, undefined);
+  assert.deepEqual(expired.target, { kind: "thread_item", threadItemId: "m37" });
+
+  const next = await agent.updateBriefing("b8", { read: true });
+  assert.deepEqual(next.briefings.map(b => b.briefingId), [...recent, "b9"]);
+  assert.equal(next.briefings.at(-1)?.threadSeq, 9);
+  const inside = await agent.updateBriefing("b9", { read: true });
+  assert.deepEqual(inside.briefings.map(b => b.briefingId), recent);
+  assert.equal(inside.unreadBriefingsCount, 30);
+  assert.equal(inside.briefings.at(-1)?.threadSeq, 11);
+  const cleared = await agent.markAllBriefingsRead();
+  assert.equal(cleared.unreadBriefingsCount, 0);
+  assert.deepEqual(cleared.briefings.map(b => b.briefingId), recent);
+});
+
 test("the initial diagnosis links real risk content, never the greeting", async (t) => {
   const dashboard = { diagnosis: { diagnosisId: "d", riskRating: "high", headline: "集中度偏高", summary: "请检查单一持仓。" } };
   const { agent, db } = await fixture(t, dashboard);

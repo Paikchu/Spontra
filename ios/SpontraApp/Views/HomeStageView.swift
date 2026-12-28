@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 主页舞台：ChatGPT Dots 风格单用户唯一持久 Agent 对话流 + 最新未读消息入口 + 底部悬浮输入条。
+/// 主页对话流、首条未读消息入口和底部悬浮输入条。
 struct HomeStageView<Header: View>: View {
     let header: Header
 
@@ -171,7 +171,7 @@ struct HomeStageView<Header: View>: View {
         .homeTopBar { header }
     }
 
-    // MARK: - 跳到最新未读消息
+    // MARK: - 跳到首条未读消息
 
     private func finishSheetDismissal() {
         unavailableBriefingId = nil
@@ -195,11 +195,14 @@ struct HomeStageView<Header: View>: View {
 
     @ViewBuilder
     private func unreadShortcut(isLoading: Bool) -> some View {
-        let count = store.unreadAgentBriefings.count { $0.conversationItemId != nil }
-        if count > 0, let latest = HomeUnread.latest(in: store.agentBriefings, items: store.agentItems) {
-            UnreadMessageButton(count: count, isLoading: isLoading, risk: latest.isRiskBriefing ? latest : nil) {
-                guard jump == nil, let request = ConversationJump(latestUnread: latest) else { return }
-                beginJump(request)
+        if let shortcut = HomeUnread.shortcut(
+            in: store.agentBriefings, items: store.agentItems,
+            lastSeq: store.agentLastSeq, after: store.dismissedUnreadBatch
+        ) {
+            UnreadMessageButton(count: shortcut.count, isLoading: isLoading,
+                                risk: shortcut.first.isRiskBriefing ? shortcut.first : nil) {
+                guard jump == nil, shortcut.request.stillAvailable(in: store.agentBriefings) else { return }
+                beginJump(shortcut.request)
             }
             .disabled(jump != nil)
         } else {
@@ -407,7 +410,12 @@ struct HomeStageView<Header: View>: View {
                 showBriefingsIfUnavailable(request)
             }
             .task(id: scenePhase == .active && !store.isMenuOpen ? visibleJumpRow : nil) {
-                guard scenePhase == .active, !store.isMenuOpen, let jump, let targetRow, visibleJumpRow == targetRow else { return }
+                guard scenePhase == .active, !store.isMenuOpen, let jump, let targetRow, visibleJumpRow == targetRow,
+                      store.briefingAnalysis == nil, !store.isHomeBriefingSheetPresented else { return }
+                // 到达时立即收起本批提示。已读回执仍需正文持续可见，且只确认这一条。
+                if let batch = jump.unreadBatch, !unrelatedWelcome(jump) {
+                    store.dismissedUnreadBatch = batch
+                }
                 try? await Task.sleep(for: .milliseconds(500))
                 guard !Task.isCancelled, visibleJumpRow == targetRow, !store.isMenuOpen,
                       store.briefingAnalysis == nil, !store.isHomeBriefingSheetPresented else { return }
@@ -602,7 +610,7 @@ private struct UnreadMessageButton: View {
                 }
                 .frame(width: 17, height: 17)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(risk?.title ?? "跳到最新未读消息")
+                    Text(risk?.title ?? "跳到未读消息")
                         .font(DesignTokens.Typography.bodyCompactEmphasis)
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
                         .lineLimit(1)
@@ -624,7 +632,7 @@ private struct UnreadMessageButton: View {
             .contentShape(RoundedRectangle(cornerRadius: 18))
         }
         .buttonStyle(LiquidGlassPressStyle())
-        .accessibilityLabel("跳到最新未读消息")
+        .accessibilityLabel("跳到第一条未读消息")
         .accessibilityValue(["\(count) 条未读", risk?.title, risk?.summary].compactMap { $0 }.joined(separator: "，"))
         .scaleEffect(appeared || reduceMotion ? 1 : 0.72)
         .offset(y: appeared || reduceMotion ? 0 : 10)

@@ -40,6 +40,7 @@ struct HomeMessageComposer: View {
     @FocusState.Binding var isComposerFocused: Bool
     let submit: () -> Void
     @State private var fieldHeight: CGFloat?
+    private static let controlSize: CGFloat = 44
     private static let resizeAnimation = Animation.smooth(duration: 0.20)
 
     var body: some View {
@@ -132,7 +133,7 @@ struct HomeMessageComposer: View {
                     Image(systemName: "plus")
                         .font(.system(size: 19, weight: .medium))
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        .frame(width: 44, height: 44)
+                        .frame(width: Self.controlSize, height: Self.controlSize)
                         .contentShape(Circle())
                 }
                 .accessibilityLabel("附加金融上下文")
@@ -159,7 +160,10 @@ struct HomeMessageComposer: View {
                 }
                 .frame(height: fieldHeight, alignment: .bottom)
                 .clipped()
-                .padding(.vertical, 7)
+                // 字形的视觉中心略高于行框中心，保留原有的 14 点总内边距。
+                .padding(.top, 8)
+                .padding(.bottom, 6)
+                .frame(minHeight: Self.controlSize, alignment: .center)
 
                 composerActions
             }
@@ -209,7 +213,7 @@ struct HomeMessageComposer: View {
                     .foregroundStyle(.white)
                     .frame(width: 34, height: 34)
                     .background(DesignTokens.Colors.financialDown, in: Circle())
-                    .frame(width: 44, height: 44)
+                    .frame(width: Self.controlSize, height: Self.controlSize)
                     .contentShape(Circle())
             }
             .buttonStyle(LiquidGlassPressStyle())
@@ -223,7 +227,7 @@ struct HomeMessageComposer: View {
                     .foregroundStyle(.white)
                     .frame(width: 34, height: 34)
                     .background(DesignTokens.Colors.techBlue, in: Circle())
-                    .frame(width: 44, height: 44)
+                    .frame(width: Self.controlSize, height: Self.controlSize)
                     .contentShape(Circle())
             }
             .buttonStyle(LiquidGlassPressStyle())

@@ -206,6 +206,24 @@ const VISIBLE_THREAD = `SELECT * FROM user_thread_items WHERE NOT (
   )
 )`;
 
+// Keep the briefing and its detail target even if its conversation row has expired.
+// Older records may carry the message ID only in the thread_item target.
+const BRIEFING_ROWS = `SELECT b.*, i.seq AS thread_seq FROM user_briefings b
+  LEFT JOIN (${VISIBLE_THREAD}) i ON i.item_id = COALESCE(NULLIF(trim(b.thread_item_id), ''),
+    CASE WHEN json_valid(b.target_json) AND json_extract(b.target_json, '$.kind') = 'thread_item'
+      THEN NULLIF(trim(json_extract(b.target_json, '$.threadItemId')), '') END)
+    AND i.seq > 0 AND i.role = 'assistant' AND i.status = 'completed'
+    AND NOT (i.seq = 1 AND b.event_key GLOB 'initial-diagnosis:*')
+    AND (
+      CASE WHEN json_valid(i.cards_json) THEN json_array_length(i.cards_json) > 0 END
+      OR EXISTS (
+        SELECT 1 FROM json_each(CASE WHEN json_valid(i.bubbles_json) THEN i.bubbles_json END) p
+        WHERE p.type = 'object' AND trim(json_extract(p.value, '$.text'), char(9, 10, 13, 32)) <> ''
+          AND COALESCE(json_extract(p.value, '$.bubbleId'), '') NOT IN ('welcome_1', 'welcome_2')
+      )
+    )
+  WHERE b.dismissed_at IS NULL AND NOT ${DISCONNECT_BRIEFING}`;
+
 const GUARDRAIL_COOLDOWN_MS = 6 * 60 * 60_000;
 const PROACTIVE_REPORT_COOLDOWN_MS = 12 * 60 * 60_000;
 const MACRO_SIGNAL_PERSIST_COOLDOWN_MS = 72 * 60 * 60_000;
@@ -624,8 +642,9 @@ export class UserAgent extends Agent<Env> {
   private rowToBriefing(row: BriefingRow): UserBriefingItem {
     // Older initial risk notices pointed at the generic first greeting. Never treat
     // seeing that message as reading a risk notice, even on a legacy client.
-    const missingRiskMessage = (row.thread_seq === 1 || row.thread_seq == null)
-      && row.event_key.startsWith("initial-diagnosis:");
+    const missingRiskMessage = row.thread_seq == null && row.event_key.startsWith("initial-diagnosis:");
+    const target = parseJsonSafe<UserBriefingTarget>(row.target_json, { kind: "portfolio" });
+    const linked = !!row.thread_item_id || target?.kind === "thread_item";
     return {
       briefingId: row.briefing_id,
       eventKey: row.event_key,
@@ -634,8 +653,9 @@ export class UserAgent extends Agent<Env> {
       title: row.title,
       summary: row.summary,
       ticker: row.ticker ?? null,
-      target: missingRiskMessage ? { kind: "portfolio" } : parseJsonSafe<UserBriefingTarget>(row.target_json, { kind: "portfolio" }),
+      target: missingRiskMessage ? { kind: "portfolio" } : target,
       threadItemId: missingRiskMessage ? null : row.thread_item_id ?? null,
+      ...(row.thread_seq != null ? { threadSeq: row.thread_seq } : linked ? { threadItemUnavailable: true } : {}),
       readAt: row.read_at ?? null,
       dismissedAt: row.dismissed_at ?? null,
       createdAt: row.created_at,
@@ -693,15 +713,17 @@ export class UserAgent extends Agent<Env> {
   }
 
   private listBriefings(limit = 30): UserBriefingItem[] {
-    return this.db()
-      .exec<BriefingRow>(
-        `SELECT b.*, i.seq AS thread_seq FROM user_briefings b
-         LEFT JOIN user_thread_items i ON i.item_id = b.thread_item_id
-         WHERE b.dismissed_at IS NULL AND NOT ${DISCONNECT_BRIEFING} ORDER BY b.created_at DESC LIMIT ?`,
-        limit,
-      )
-      .toArray()
-      .map((row) => this.rowToBriefing(row));
+    const db = this.db();
+    const recent = db.exec<BriefingRow>(`${BRIEFING_ROWS} ORDER BY b.created_at DESC LIMIT ?`, limit + 1).toArray();
+    if (recent.length > limit) {
+      recent.pop();
+      // Keep the recent window intact. Conversation order can differ from briefing timestamps.
+      const first = db.exec<BriefingRow>(
+        `${BRIEFING_ROWS} AND b.read_at IS NULL AND i.seq IS NOT NULL ORDER BY i.seq, b.briefing_id LIMIT 1`,
+      ).toArray()[0];
+      if (first && !recent.some(row => row.briefing_id === first.briefing_id)) recent.push(first);
+    }
+    return recent.map((row) => this.rowToBriefing(row));
   }
 
   private listGuardrails(): UserRiskGuardrail[] {

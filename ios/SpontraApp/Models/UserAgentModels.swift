@@ -129,6 +129,8 @@ struct UserBriefingItemDTO: Codable, Equatable, Sendable, Identifiable {
     let ticker: String?
     let target: UserBriefingTargetDTO
     let threadItemId: String?
+    var threadSeq: Int? = nil
+    var threadItemUnavailable: Bool? = nil
     var readAt: String?
     let dismissedAt: String?
     let createdAt: String

@@ -51,23 +51,22 @@ struct AgentSyncTests {
         #expect(!route.isCurrent(activeID: nil, sessionGeneration: 7, accountOwner: nil))
     }
 
-    @Test func latestUnreadLocatesConversationEvenWhenTheBriefingHasAnAnalysis() throws {
+    @Test func firstUnreadLocatesConversationEvenWhenTheBriefingHasAnAnalysis() throws {
         let news = newsBriefing()
-        let latest = try #require(HomeUnread.latest(in: [news], items: []))
-        let jump = try #require(ConversationJump(latestUnread: latest))
+        let jump = try #require(HomeUnread.shortcut(in: [news], items: [])?.request)
         #expect(jump.itemId == "news_1")
         #expect(jump.briefingId == news.id)
         #expect(jump.notification == nil)
         #expect(jump.stillAvailable(in: [news]))
         #expect(!jump.stillAvailable(in: [newsBriefing(id: "news_2")]))
         #expect(!jump.stillAvailable(in: [newsBriefing(readAt: "done")]))
-        #expect(ConversationJump(latestUnread: newsBriefing(readAt: "done")) == nil)
+        #expect(HomeUnread.shortcut(in: [newsBriefing(readAt: "done")], items: []) == nil)
         for (kind, id) in [("macro_signal", "m1"), ("technical_signal", "cmp_abc123")] {
             let item = UserBriefingItemDTO(briefingId: "brf", category: kind, severity: "watch",
                 title: "更新", summary: "", ticker: nil, target: .threadItem(threadItemId: id),
                 threadItemId: id, readAt: nil, dismissedAt: nil, createdAt: "")
             #expect(item.analysisTopic != nil)
-            #expect(ConversationJump(latestUnread: item)?.itemId == id)
+            #expect(HomeUnread.shortcut(in: [item], items: [])?.request.itemId == id)
         }
     }
 

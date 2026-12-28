@@ -132,6 +132,8 @@ export type UserBriefingItem = {
   ticker: string | null;
   target: UserBriefingTarget;
   threadItemId: string | null;
+  threadSeq?: number;
+  threadItemUnavailable?: true;
   readAt: string | null;
   dismissedAt: string | null;
   createdAt: string;

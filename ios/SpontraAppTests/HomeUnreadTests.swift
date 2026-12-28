@@ -96,31 +96,78 @@ struct HomeUnreadTests {
     @Test func skipsReadDismissedAndUnlinkedBriefings() {
         let excluded = [briefing("read", read: true), briefing("hidden", dismissed: true), briefing(" ")]
         let unread = briefing("older", at: "2026-12-25T12:00:00Z")
-        #expect(HomeUnread.latest(in: [], items: []) == nil)
-        #expect(HomeUnread.latest(in: excluded, items: []) == nil)
-        #expect(HomeUnread.latest(in: excluded + [unread], items: []) == unread)
+        #expect(HomeUnread.shortcut(in: [], items: []) == nil)
+        #expect(HomeUnread.shortcut(in: excluded, items: []) == nil)
+        #expect(HomeUnread.shortcut(in: excluded + [unread], items: [])?.first == unread)
     }
 
-    @Test func newestMayStillNeedLoading() {
-        let older = briefing("loaded", at: "2026-12-26T20:00:00+08:00")
-        let newest = briefing("missing", at: "2026-12-26T12:00:00.001Z")
-        let candidates = [older, newest, briefing("bad", at: "invalid")]
-        #expect(HomeUnread.latest(in: candidates, items: [message("loaded", seq: 90)]) == newest)
+    @Test func earliestMayStillNeedLoadingOnLegacyServers() {
+        let earlier = briefing("missing", at: "2026-12-26T20:00:00+08:00")
+        let later = briefing("loaded", at: "2026-12-26T12:00:00.001Z")
+        let candidates = [later, earlier, briefing("bad", at: "invalid")]
+        #expect(HomeUnread.shortcut(in: candidates, items: [message("loaded", seq: 90)])?.first == earlier)
     }
 
-    @Test func sameInstantUsesLargestSequenceInEitherOrder() {
+    @Test func sameInstantUsesSmallestSequenceInEitherOrder() {
         let later = briefing("a", at: "2026-12-26T12:00:00.000Z")
         let earlier = briefing("b")
         let items = [message("a", seq: 19), message("b", seq: 18)]
-        #expect(HomeUnread.latest(in: [earlier, later], items: items) == later)
-        #expect(HomeUnread.latest(in: [later, earlier], items: items) == later)
+        #expect(HomeUnread.shortcut(in: [earlier, later], items: items)?.first == earlier)
+        #expect(HomeUnread.shortcut(in: [later, earlier], items: items)?.first == earlier)
+    }
+
+    @Test func serverSequenceFindsFirstMessageWithoutItsBodyAndSkipsUnavailableLinks() throws {
+        var deleted = briefing("gone")
+        deleted.threadItemUnavailable = true
+        var first = briefing("old", at: "2026-12-26T12:01:00Z")
+        first.threadSeq = 4
+        var second = briefing("new")
+        second.threadSeq = 8
+        let shortcut = try #require(HomeUnread.shortcut(in: [second, deleted, first], items: []))
+        #expect(shortcut.count == 2)
+        #expect(shortcut.first == first)
+        #expect(shortcut.request.itemId == "old")
+        first.threadItemUnavailable = true
+        #expect(!shortcut.request.stillAvailable(in: [first, second]))
+    }
+
+    @Test func closingTheShortcutDoesNotReadOtherMessagesOrReopenForAnOlderPage() throws {
+        var first = briefing("first")
+        first.threadSeq = 3
+        var other = briefing("other")
+        other.threadSeq = 22
+        let initial = [other, first]
+        let shortcut = try #require(HomeUnread.shortcut(in: initial, items: [], lastSeq: 70))
+        let batch = try #require(shortcut.request.unreadBatch)
+        let read = AgentBriefingChanges.Action.read(first.id).applying(to: initial, at: "seen")
+        #expect(read.filter(\.isUnread) == [other])
+        #expect(HomeUnread.shortcut(in: read, items: [], after: batch) == nil)
+        #expect(HomeUnread.shortcut(in: initial, items: [], after: batch) == nil)
+        var nextOld = briefing("backfill")
+        nextOld.threadSeq = 23
+        #expect(HomeUnread.shortcut(in: [nextOld, other], items: [], after: batch) == nil)
+        #expect(ConversationJump(itemId: "other", briefingId: other.id).unreadBatch == nil)
+
+        // A simultaneous new arrival must not be swallowed by the pending jump.
+        var incoming = briefing("incoming")
+        incoming.threadSeq = 71
+        let newBatch = try #require(HomeUnread.shortcut(in: [incoming, other, first], items: [], after: batch))
+        #expect(newBatch.first == incoming && newBatch.count == 1)
+    }
+
+    @Test func legacyNotificationsUseIdentityEvenWhenTheUnreadCountDoesNotChange() throws {
+        let initial = [briefing("first"), briefing("second")]
+        let batch = try #require(HomeUnread.shortcut(in: initial, items: [])?.request.unreadBatch)
+        #expect(HomeUnread.shortcut(in: initial.reversed(), items: [], after: batch) == nil)
+        let changed = [briefing("second"), briefing("third")]
+        #expect(HomeUnread.shortcut(in: changed, items: [], after: batch)?.first == briefing("third"))
     }
 
     @Test func invalidDatesRemainReachableAfterValidOnes() {
         let invalid = briefing("invalid", at: "not-a-date")
         let valid = briefing("valid")
-        #expect(HomeUnread.latest(in: [invalid, valid], items: []) == valid)
-        #expect(HomeUnread.latest(in: [invalid], items: []) == invalid)
+        #expect(HomeUnread.shortcut(in: [invalid, valid], items: [])?.first == valid)
+        #expect(HomeUnread.shortcut(in: [invalid], items: [])?.first == invalid)
     }
 
     @Test func historyUsesEarlierPagesOnlyUntilTheRequestedItemIsFound() async throws {
