@@ -17,7 +17,7 @@ const blockId = (source: MaterialSource, kind: string, start: number) => `b${con
 const filenamePart = (value: string) => value.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").replace(/\s+/g, "_").replace(/^\.+|\.+$/g, "");
 const csvCell = (value: string) => /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 
-export function csvFromTable(table: FilingTable): string {
+function csvFromTable(table: FilingTable): string {
   const rows = [[table.rowHeader ?? "Item", ...table.columns], ...table.rows.map(row => [[...row.path, row.label].filter(Boolean).join(" > "), ...row.cells.map(cell => cell.text)])];
   return rows.map(row => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
 }
