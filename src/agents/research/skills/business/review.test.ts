@@ -181,7 +181,9 @@ test("revisions require a fresh review, missing checks and interrupted reviews f
   assert.equal(nextReviewRound(review, hash), null);
   assert.equal(nextReviewRound(review, await reviewHash(edited, docs, [])), 2);
   assert.equal(nextReviewRound({ ...review, round: 5 }, await reviewHash(edited, docs, [])), null);
-  assert.equal(nextReviewRound(started, hash), null);
+  assert.equal(nextReviewRound(started, hash), 2);
+  assert.equal(nextReviewRound({ ...started, round: 5 }, hash), null);
+  assert.equal(nextReviewRound({ ...review, status: "budget" }, hash), null);
   for (const status of ["unavailable", "budget"] as const)
     assert.ok(await pendingReviewIssue({ ...review, status }, body, materials));
   const corrected = body.replace("永久", "试行");

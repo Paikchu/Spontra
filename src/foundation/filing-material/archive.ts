@@ -147,8 +147,21 @@ export async function loadMaterialManifest(env: AnalysisEnv, filing: MaterialFil
     const header = decodeEntities(decode(bytes));
     const names = [...header.matchAll(/<FILENAME>([^\r\n<]+)/gi)].map(m => m[1]!.trim());
     const count = Number(/<PUBLIC-DOCUMENT-COUNT>\s*(\d+)/i.exec(header)?.[1]);
-    if (!header.includes("<ACCESSION-NUMBER>" + filing.accession) || names.length !== count
-      || !names.includes(filing.primaryDocument) || names.some(name => !indexFiles.some(f => f.filename === name)))
+    const indexed = new Set(indexFiles.map(f => f.filename));
+    const metadata = new Set([submissionName, filename, ...["-index.html", "-index.htm", "-index.json", ".zip"].map(s => filing.accession + s)]);
+    const files = new Set(directory.directory.item.map(f => f.name).filter(name => !metadata.has(name)));
+    // Older EDGAR counts can include the archive package. Only trust a divergent
+    // count if every closed header record reconciles to the full directory.
+    const completeDirectory = count === names.length + 1
+      && directory.directory.item.some(f => f.name === filing.accession + ".zip")
+      && /<\/SEC-DOCUMENT>/i.test(header)
+      && header.match(/<DOCUMENT>/gi)?.length === names.length
+      && header.match(/<\/DOCUMENT>/gi)?.length === names.length
+      && files.size === names.length && names.every(name => files.has(name));
+    if (/<ACCESSION-NUMBER>\s*([^\s<]+)/i.exec(header)?.[1] !== filing.accession
+      || new Set(names).size !== names.length || (names.length !== count && !completeDirectory)
+      || !names.includes(filing.primaryDocument)
+      || names.some(name => !indexed.has(name) && !(files.has(name) && isSecDerivedNoise(name, "SEC-DIRECTORY", filing.primaryDocument))))
       throw new Error("SUBMISSION_INDEX_INCOMPLETE");
   }
   const submission = await putSource(env, filing, { filename, type: "SUBMISSION", url: root + filename, start: null, end: null, container: null }, bytes, "text/plain");
@@ -169,7 +182,7 @@ export async function loadMaterialManifest(env: AnalysisEnv, filing: MaterialFil
   };
   for (const { name: filename } of directory.directory.item) {
     if (filename === submissionName) { addExcluded(filename, byFile ? "indexed-as-individual-files" : "archived-as-complete-submission"); continue; }
-    if (filename === `${filing.accession}-index.htm` || filename === `${filing.accession}-index.html`) {
+    if (filename === `${filing.accession}-index.htm` || filename === `${filing.accession}-index.html` || filename === `${filing.accession}-index.json`) {
       addExcluded(filename, "sec-generated-filing-index"); continue;
     }
     if (filename === `${filing.accession}-index-headers.htm` || filename === `${filing.accession}-index-headers.html`) {

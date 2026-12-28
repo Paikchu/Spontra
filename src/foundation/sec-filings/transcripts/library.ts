@@ -10,7 +10,7 @@ import { outboxStatement, flushOutbox } from '../../../pipeline/outbox.ts';
 import { scheduledAnalysisPauses } from '../../../pipeline/scheduled-analysis.ts';
 import { researchSearchConfigured } from '../../../ai/web-search/research-search.ts';
 import { AlphaVantageTranscriptProvider, TranscriptAccessError, TranscriptQuotaError, type TranscriptDocument } from './alpha-vantage.ts';
-import { WebTranscriptProvider } from './web-transcript.ts';
+import { isTranscriptExcerpt, WebTranscriptProvider } from './web-transcript.ts';
 
 const columns = `id,ticker,period_end periodEnd,accession,filing_url filingUrl,filed_at filedAt,
  fiscal_year fiscalYear,fiscal_quarter fiscalQuarter,status,title,source_url sourceUrl,characters,
@@ -192,12 +192,17 @@ export async function syncTranscript(
   // recovery, but take the mislabeled rows out of the ready set before retrying.
   const pauses = await scheduledAnalysisPauses(env.DB);
   const active = scopeTickers.filter(ticker => !pauses.pausedAt(ticker));
-  if (active.length) await env.DB.prepare(`UPDATE company_transcripts
-    SET status='queued', attempts=0, next_attempt_at=?, updated_at=?, error_code='TRANSCRIPT_SUMMARY'
-    WHERE ticker IN (SELECT value FROM json_each(?)) AND status='ready'
-      AND lower(source_url) LIKE '%earnings-call-highlights%'
-      AND lower(substr(content,1,500)) LIKE '%earnings call highlights%'`)
-    .bind(stamp, stamp, JSON.stringify(active)).run();
+  if (active.length) {
+    const candidates = await env.DB.prepare(`SELECT id,updated_at,substr(content,1,10000) sample FROM company_transcripts
+      WHERE ticker IN (SELECT value FROM json_each(?)) AND status='ready'
+        AND source_url NOT LIKE 'https://www.alphavantage.co/%'
+        AND (length(content)<10000 OR lower(substr(content,1,4000)) LIKE '%earnings call highlights%')`)
+      .bind(JSON.stringify(active)).all<{ id: string; updated_at: string; sample: string }>();
+    const stale = candidates.results.filter(r => isTranscriptExcerpt(r.sample));
+    if (stale.length) await env.DB.batch(stale.map(r => env.DB!.prepare(`UPDATE company_transcripts
+      SET status='queued', attempts=0, next_attempt_at=?, updated_at=?, error_code='TRANSCRIPT_SUMMARY'
+      WHERE id=? AND status='ready' AND updated_at=?`).bind(stamp, stamp, r.id, r.updated_at)));
+  }
   if (targetTicker && targetPeriod) {
     const filingRow = await env.DB.prepare(`SELECT accession_number accession, form, document_url filingUrl, filing_date filedAt
       FROM sec_filings WHERE ticker = ? AND substr(report_date, 1, 10) = ?

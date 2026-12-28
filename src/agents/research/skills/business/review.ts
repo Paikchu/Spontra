@@ -354,7 +354,7 @@ export async function pendingReviewIssue(
 export function nextReviewRound(prior: StoredReview | undefined, hash: string): number | null {
   if (!prior) return 1;
   const next = (prior.round ?? 1) + 1;
-  if (prior.status === "started" || prior.status === "budget" || next > MAX_REVIEW_ROUNDS) return null;
+  if (prior.status === "budget" || next > MAX_REVIEW_ROUNDS) return null;
   if (prior.draftHash === hash && prior.status === "reviewed") return null;
   return next;
 }

@@ -120,7 +120,7 @@ export class ResearchAgent extends Agent<Env> {
   private finishing = false;
   private committing = false;
   private lastModelError: string | null = null;
-  private pendingValuationReview?: Promise<string | null>;
+  private pendingReview?: Promise<string | null>;
   private cachedPrepared: PreparedSkillContext | null = null;
   private cachedHostModules: ResearchHostModules | null = null;
   private cachedReading: ReadingPass | undefined;
@@ -533,10 +533,7 @@ export class ResearchAgent extends Agent<Env> {
               return { kind: "continue" as const, continue: "请继续阅读下一部分必读原文并记录简洁中文笔记。" };
             }
             if (skill.skillId === "valuation") {
-              // Replayed yields in a live object join the outstanding review.
-              this.pendingValuationReview ??= this.challengeValuation(row, skill)
-                .finally(() => { this.pendingValuationReview = undefined; });
-              const feedback = await this.pendingValuationReview;
+              const feedback = await this.joinReview(() => this.challengeValuation(row, skill));
               const remaining = readMeterStatus(this.db(), row.run_id, skill.maxTokens);
               return feedback && !this.readState()?.stopped && remaining.spent < skill.maxTokens
                 ? { kind: "continue" as const, continue: feedback }
@@ -593,7 +590,7 @@ export class ResearchAgent extends Agent<Env> {
                       .join("\n"),
                   };
                 }
-                const feedback = await this.challengeDraft(row, skill, draft, materials);
+                const feedback = await this.joinReview(() => this.challengeDraft(row, skill, draft, materials));
                 const budget = readMeterStatus(this.db(), row.run_id, skill.maxTokens);
                 if (
                   this.readState()?.stopped === 1 ||
@@ -613,6 +610,12 @@ export class ResearchAgent extends Agent<Env> {
         }),
       ],
     });
+  }
+
+  // A replay in the same instance can wait on the original request. On a
+  // cold wake, only a stored verdict for the exact draft can count as approval.
+  private joinReview(review: () => Promise<string | null>) {
+    return this.pendingReview ??= review().finally(() => { this.pendingReview = undefined; });
   }
 
   private async hasDraftReport(path = REPORT_PATH): Promise<boolean> {

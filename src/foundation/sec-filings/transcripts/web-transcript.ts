@@ -112,12 +112,18 @@ export function cleanWebTranscriptText(rawText: string): string {
   return text.replace(/\n{3,}/g, "\n\n").trim();
 }
 
+export function isTranscriptExcerpt(text: string) {
+  if (RECAP.test(text.slice(0, 4000))) return true;
+  // A paywalled preview can include the operator and the entire introduction.
+  // For short calls, require evidence that the transcript reached the end.
+  return text.length < 10_000 && !/(?:concludes?|concluding|end of)[^\n.]{0,60}(?:call|conference|presentation|session)|(?:may|can) now disconnect|thank you for (?:attending|participating|joining us today)/i.test(text.slice(-1800));
+}
+
 export function validateWebTranscript(rawText: string, req: WebTranscriptRequest): string | null {
   const text = cleanWebTranscriptText(rawText);
-  if (text.length < 2500) return null;
+  if (text.length < 2500 || isTranscriptExcerpt(text)) return null;
 
   const head = text.slice(0, 4000);
-  if (RECAP.test(head.slice(0, 500))) return null;
   const paywallHits = (head.match(/verify you are human|captcha|access denied|subscribe to (?:unlock|read|continue)|create a free account|sign in to (?:read|continue)|enable javascript/gi) ?? []).length;
   if (paywallHits >= 2 && text.length < 10_000) return null;
 

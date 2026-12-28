@@ -80,6 +80,25 @@ test("an oversized submission uses the SEC inventory without downloading embedde
   assert.deepEqual(requests, [accession + "-index.htm", "index.json", header, "offer.htm"]);
   count++;
   await assert.rejects(loadMaterialManifest(makeEnv(), filing, { fetcher, delayMs: 0 }), /SUBMISSION_INDEX_INCOMPLETE/);
+
+  // Some SEC indexes omit the generated viewer pages and count an extra zip
+  // in the public document tally. The header and directory still agree by name.
+  let viewer = "R1.htm";
+  const legacy: typeof fetch = async url => {
+    const name = String(url).slice(root.length);
+    if (name === "index.json") return Response.json({ directory: {
+      item: [...names, header, accession + ".zip", accession + "-index.json", viewer].map(name => ({ name })),
+    } });
+    if (name === header) return new Response("<ACCESSION-NUMBER>" + accession + "\n<PUBLIC-DOCUMENT-COUNT>4\n"
+      + ["offer.htm", "exhibit.jpg", "R1.htm"].map(f => "<DOCUMENT>\n<FILENAME>" + f + "\n</DOCUMENT>").join("\n")
+      + "\n</SEC-DOCUMENT>");
+    return fetcher(url);
+  };
+  const checked = await loadMaterialManifest(makeEnv(), filing, { fetcher: legacy, delayMs: 0 });
+  assert.deepEqual(checked.entries.map(e => e.filename), ["offer.htm"]);
+  assert.ok(checked.inventory.excluded.some(e => e.filename === "R1.htm"));
+  viewer = "undisclosed-contract.htm";
+  await assert.rejects(loadMaterialManifest(makeEnv(), filing, { fetcher: legacy, delayMs: 0 }), /SUBMISSION_INDEX_INCOMPLETE/);
 });
 
 test("classifyFilingEntry & isSecDerivedNoise separate 10-Q/8-K hot files, lazy attachments, and SEC noise", () => {

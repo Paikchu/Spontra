@@ -15,8 +15,11 @@ test("transcripts can use speaker turns or a formal conference call opening", ()
   const dialogue = ("**Lee Smith:** Good morning everyone. Our CFO will discuss operating costs.\n" +
     "**Pat Smith:** Thank you. We have a new question for the CEO.\n").repeat(45);
   const title = "# DEMO Q3 2026 Earnings Call Transcript\n";
-  assert.ok(validateWebTranscript(title + dialogue, req));
-  assert.ok(validateWebTranscript(title + "Operator\nThank you for standing by. Welcome to the earnings call.\n" + article, req));
+  const ending = "\nOperator: This concludes the call. You may now disconnect.";
+  assert.equal(validateWebTranscript(title + dialogue, req), null);
+  assert.equal(validateWebTranscript("Navigation ".repeat(110) + "Earnings call highlights\n" + dialogue + ending, req), null);
+  assert.ok(validateWebTranscript(title + dialogue + ending, req));
+  assert.ok(validateWebTranscript(title + "Operator\nThank you for standing by. Welcome to the earnings call.\n" + article + ending, req));
   assert.equal(validateWebTranscript(title.replace("2026", "2024") + dialogue, req), null);
   assert.equal(validateWebTranscript(title.replace("Q3", "Q1") + dialogue, req), null);
   assert.equal(validateWebTranscript(title.replace("DEMO", "OTHER") + dialogue, req), null);
