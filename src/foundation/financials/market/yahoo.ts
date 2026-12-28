@@ -15,6 +15,14 @@ const record = (v: unknown): Record<string, unknown> => v && typeof v === "objec
 const positive = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
 const text = (v: unknown): string | null => typeof v === "string" ? v : null;
 
+// Daily bars can encode a quoted decimal as a single-precision float. Only
+// remove the representation error when the rounded value round-trips exactly.
+function quotedPrice(value: number, hint: unknown): number {
+  if (typeof hint !== "number" || !Number.isInteger(hint) || hint < 0 || hint > 12) return value;
+  const decimal = Number(value.toFixed(hint));
+  return Math.fround(decimal) === value ? decimal : value;
+}
+
 export function yahooChartUrl(symbol: string, params: Record<string, string>): URL {
   const url = new URL(`${YAHOO_CHART_ENDPOINT}/${encodeURIComponent(symbol)}`);
   for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
@@ -41,7 +49,7 @@ export async function readYahooChart(url: URL, fetcher: typeof fetch, now: Date)
   const currentDailySessionClosed = url.searchParams.get("interval") === "1d" && positive(regularEnd)
     && regularEnd * 1000 <= now.getTime() && formatter.format(new Date(regularEnd * 1000)) === today;
   const seen = new Set<string>();
-  const points = times.flatMap((t, i) => positive(t) && t * 1000 <= now.getTime() && positive(values[i]) ? [{ date: formatter.format(new Date(t * 1000)), close: values[i] as number }] : [])
+  const points = times.flatMap((t, i) => positive(t) && t * 1000 <= now.getTime() && positive(values[i]) ? [{ date: formatter.format(new Date(t * 1000)), close: quotedPrice(values[i] as number, meta.priceHint) }] : [])
     .filter(p => { if (p.date > today || (p.date === today && !currentDailySessionClosed) || seen.has(p.date)) return false; seen.add(p.date); return true; }).sort((a, b) => a.date.localeCompare(b.date));
   return { symbol: text(meta.symbol), currency: text(meta.currency), instrumentType: text(meta.instrumentType), timeZone, points, url: url.href,
     ...(currentDailySessionClosed && points.at(-1)?.date===today ? {closedAt:new Date(regularEnd*1000).toISOString()} : {}),
@@ -103,11 +111,11 @@ export async function readYahooDailyBars(
   const byDate = new Map<string, DailyPriceBar>();
   for (let i = 0; i < times.length; i++) {
     const t = times[i];
-    const c = closes[i];
-    if (!positive(t) || t * 1000 > now.getTime() || !positive(c)) continue;
-    const o = positive(opens[i]) ? opens[i] : c;
-    const h = positive(highs[i]) ? highs[i] : Math.max(o, c);
-    const l = positive(lows[i]) ? lows[i] : Math.min(o, c);
+    if (!positive(t) || t * 1000 > now.getTime() || !positive(closes[i])) continue;
+    const c = quotedPrice(closes[i], meta.priceHint);
+    const o = positive(opens[i]) ? quotedPrice(opens[i], meta.priceHint) : c;
+    const h = positive(highs[i]) ? quotedPrice(highs[i], meta.priceHint) : Math.max(o, c);
+    const l = positive(lows[i]) ? quotedPrice(lows[i], meta.priceHint) : Math.min(o, c);
     const date = formatter.format(new Date(t * 1000));
     byDate.set(date, {
       time: date,
@@ -119,7 +127,7 @@ export async function readYahooDailyBars(
     });
   }
 
-  const regPrice = positive(meta.regularMarketPrice) ? meta.regularMarketPrice : null;
+  const regPrice = positive(meta.regularMarketPrice) ? quotedPrice(meta.regularMarketPrice, meta.priceHint) : null;
   const regTime = positive(meta.regularMarketTime) ? meta.regularMarketTime : null;
   if (regPrice != null && regTime != null && regTime * 1000 <= now.getTime()) {
     const liveDate = formatter.format(new Date(regTime * 1000));

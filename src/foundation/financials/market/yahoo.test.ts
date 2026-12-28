@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readYahooDailyBars } from "./yahoo.ts";
+import { readYahooChart, readYahooDailyBars, yahooChartUrl } from "./yahoo.ts";
 
 const stamp = (date: string) => Date.parse(date) / 1000;
 const start = stamp("2025-02-05T14:30:00Z");
@@ -20,6 +20,23 @@ function market(meta: Record<string, unknown> = {}, volume: unknown[] = [42, 88,
     }] },
   });
 }
+
+test("the quoted decimal survives the chart and market-cap calculation without rounding real sub-cent trades", async () => {
+  const fetcher = (priceHint: unknown): typeof fetch => async () => {
+    const body = await market({ priceHint, regularMarketTime: null }).json() as {
+      chart: { result: [{ indicators: { quote: [{close: number[]}] } }] }
+    };
+    body.chart.result[0].indicators.quote[0].close = [0.01234, Math.fround(123.45)];
+    return Response.json(body);
+  };
+  const url = yahooChartUrl("EXAMPLE", { interval: "1d" });
+  const series = await readYahooChart(url, fetcher(2), at(end + 90));
+  const daily = await readYahooDailyBars("EXAMPLE", fetcher(2), at(end + 90));
+  assert.deepEqual(series!.points.map(p => p.close), [0.01234, 123.45]);
+  assert.deepEqual(daily!.bars.map(p => p.close), [0.01234, 123.45]);
+  assert.equal(series!.points.at(-1)!.close * 10_000, 1_234_500);
+  assert.equal((await readYahooChart(url, fetcher(undefined), at(end + 90)))!.points.at(-1)!.close, Math.fround(123.45));
+});
 
 test("daily chart retains the six-month default and supports a two-year warm-up without losing the last volume", async () => {
   const ranges: string[] = [];
