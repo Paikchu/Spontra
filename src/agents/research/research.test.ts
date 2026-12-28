@@ -13,6 +13,7 @@ import { validatePlanPatch } from "./planner.ts";
 import {
   extractMarkdownMeta,
   extractMarkdownSection,
+  readerSourceIssue,
   validateMarkdownReport,
 } from "./reports/validate.ts";
 import {
@@ -287,6 +288,12 @@ describe("research markdown validation & metadata extraction", () => {
     assert.equal(sec.title, "2.1 AI 竞争压力");
     assert.equal(sec.level, 3);
     assert.match(sec.content, /生成式 AI/);
+  });
+
+  it("asks for public sources instead of internal file or tool references", () => {
+    for (const name of ["/workspace/in/filing/fulltext.txt", "financials-history.csv", "codemode:utils", "market.json", "transcript.md"])
+      assert.match(readerSourceIssue("数据来源 " + name)!, /公开链接/);
+    assert.equal(readerSourceIssue("据[季度财务表](https://example.org/financials.csv)计算，尚未核实管理层指引。"), null);
   });
 
   it("rejects empty, too-short, missing H1, dangerous HTML/JS URIs, and unbalanced code fences", () => {

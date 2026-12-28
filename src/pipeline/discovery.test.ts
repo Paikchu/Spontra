@@ -8,6 +8,7 @@ import { readFilingMaterialState } from "../foundation/filing-material/store.ts"
 import { D1SecRepository, isEarningsFiling, readEventsResponse, refreshCompanyEvents } from "../foundation/sec-filings/index.ts";
 import { secArchiveDocumentUrl, secArchiveRoot } from "../foundation/sec-archive/sec-sources.ts";
 import { D1CacheStore } from "../foundation/storage/sec-cache.ts";
+import { syncTranscript } from "../foundation/sec-filings/transcripts/library.ts";
 import { discoveryStateKey, runSecDiscovery, type DiscoveryState } from "./discovery.ts";
 
 function migratedDatabase(sql: DatabaseSync): D1Database {
@@ -148,6 +149,40 @@ test("earnings pins the actual accession, skips non-results events and requests 
   await add(24, "8-K/A", "2026-12-01", "8.01, 2.02,9.01");
   assert.equal((await repo.latestEarningsReport(ticker))?.accessionNumber, "0000000011-26-000024");
   assert.deepEqual(await earningsTarget(DB, ticker, quarterly), original);
+  sql.prepare(`INSERT INTO company_transcripts (id,ticker,period_end,accession,form,filing_url,filed_at,raw_key,
+    status,content,next_attempt_at,updated_at) VALUES ('call',?,'2026-09-30',?,'10-Q','url','2026-10-22','key',
+    'ready','first edition','2026-10-22','2026-10-22')`).run(ticker, quarterly);
+  const first = await earningsTarget(DB, ticker, quarterly);
+  assert.notEqual(first?.fingerprint, original.fingerprint);
+  sql.exec("UPDATE company_transcripts SET updated_at='2026-11-01' WHERE id='call'");
+  assert.deepEqual(await earningsTarget(DB, ticker, quarterly), first);
+  sql.exec("UPDATE company_transcripts SET content='corrected edition' WHERE id='call'");
+  assert.notEqual((await earningsTarget(DB, ticker, quarterly))?.fingerprint, first?.fingerprint);
+});
+
+test("transcript repair distinguishes legacy news recaps, respects paused tickers and the provider budget", async t => {
+  const sql = new DatabaseSync(":memory:");
+  t.after(() => sql.close());
+  const DB = migratedDatabase(sql);
+  const at = "2026-11-05T00:00:00Z";
+  const env = { DB, TRANSCRIPTS_ENABLED: "true", ALPHA_VANTAGE_API_KEY: "test" };
+  sql.exec("INSERT OR REPLACE INTO feature_budget(day, feature, units) VALUES('2026-11-05','transcript',25)");
+  sql.prepare("INSERT OR REPLACE INTO scheduled_analysis_setting(id,enabled,updated_at) VALUES ('global',0,?)").run(at);
+  sql.prepare("INSERT INTO scheduled_analysis_company(ticker,enabled,updated_at) VALUES ('TEST',1,?)").run(at);
+  const add = sql.prepare(`INSERT INTO company_transcripts (id,ticker,period_end,accession,form,filing_url,filed_at,raw_key,
+    status,content,source_url,next_attempt_at,updated_at) VALUES (?,?,?,'a','10-Q','url','2026-10-22','key',
+    'ready',?,'https://example.org/earnings-call-highlights',?,?)`);
+  add.run("recap","TEST","2026-09-30","Q3 Earnings Call Highlights",at,at);
+  add.run("transcript","TEST","2026-06-30","Full transcript",at,at);
+  add.run("paused","OTHER","2026-09-30","Q3 Earnings Call Highlights",at,at);
+  for (const ticker of ["TEST","OTHER"]) {
+    const result = await syncTranscript(env as never, new Date(at), async () => assert.fail("no quota"), null, { ticker });
+    assert.equal(result.status, "daily_budget");
+  }
+  const status = (id: string) => sql.prepare("SELECT status FROM company_transcripts WHERE id=?").get(id)?.status;
+  assert.equal(status("recap"), "queued");
+  assert.equal(status("transcript"), "ready");
+  assert.equal(status("paused"), "ready");
 });
 
 test("waiting for the filing archive does not use up the history reader's failure attempts", async t => {

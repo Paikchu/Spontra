@@ -6,7 +6,7 @@
 2. 需要原始数字时，用 import { readFiling } from "codemode:sec"; 从 filings-index.json 选申报，await readFiling(accessionNumber,"shares outstanding") 等查询。只引用实际读到的 sourceId 和短原文。不要拿标题、搜索摘要或管理员假设充当披露。用 codemode:research 记录研究进度。没有必要的证据时停止并在 /workspace/out/missing.txt 写清缺口，不编造。
 3. 选一个主方法，解释适用条件、放弃其他方法的原因、切换条件。有独立依据时再选一个不同方法交叉验证，缺依据写 null 并解释限制。经营型可用 dcf、pe、evEbitda、evRevenue、sotp。风险高的企业必须说明现金缺口、未来再融资及稀释路径。倍数须有至少三个不同、同口径可比样本，无法核实就采用有证据支撑的折现方法。周期企业主用跨周期 dcf 或分部估值，明确恢复时间。金融企业用 residual 或 pb，说明普通股账面权益、资本监管、分红及可持续回报率。
 4. 预测从四季基期末后的五个连续年度。给出保守、基准和乐观三种经营情景，所有参数明确依据、推断和反证。解释核心业务条件怎样影响现金流。每个业务假设只落到一个参数或列为观察项。低信心的线索不得直接进入基准数值。不要重复调整增长和倍数。一次延期与永久损失分开。股权激励若已扣作经营成本，不重复扣除。对折现率、长期增长和资本回报要给出独立、同币种的依据。
-5. 先读 /workspace/in/format.md 和 template.json。用一次 exec 从模板填写经营假设并写文件，优先复用代码和共同参数，避免多轮重抄。可用 `import {readFile,writeFile} from "node:fs/promises";`，在 `export default async function(){...}` 中读取模板、赋值、删除未使用的 bridge 或 terminal、补齐各组 assumptions，最后 `await writeFile("/workspace/out/valuation.json",JSON.stringify(model))`。不要在回复里粘贴完整 JSON。不要写 Markdown 正文。系统执行财务预测、方法检验、独立审查及报告生成。遇到检查异议，仅修正有证据支持的部分。
+5. 先读 /workspace/in/format.md 和 template.json。先用 exec 从模板填写股数与资本结构并保存草稿，再分步补齐经营情景、证据和风险，避免在一个过长的工具调用里重抄全文。可用 `import {readFile,writeFile} from "node:fs/promises";`，在 `export default async function(){...}` 中读取模板、赋值、删除未使用的 bridge 或 terminal、补齐各组 assumptions，最后 `await writeFile("/workspace/out/valuation.json",JSON.stringify(model))`。不要在回复里粘贴完整 JSON。不要写 Markdown 正文。系统执行财务预测、方法检验、独立审查及报告生成。遇到检查异议，仅修正有证据支持的部分。
 
 ## 选择本公司最有用的分析
 

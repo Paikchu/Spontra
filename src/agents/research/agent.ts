@@ -50,6 +50,7 @@ import type {
   ResearchSourceRead,
 } from "./contract.ts";
 import { generateInitialPlan, validatePlanPatch } from "./planner.ts";
+import { readerSourceIssue } from "./reports/validate.ts";
 import { extractValuationDrivers, valuationGuide } from "./skills/business/valuation.ts";
 import { citationIssue } from "./skills/business/citations.ts";
 import { challengeFeedback, reviewHash, pendingReviewIssue, reviewBusiness, nextReviewRound, MAX_REVIEW_ROUNDS, type StoredReview } from "./skills/business/review.ts";
@@ -310,7 +311,10 @@ export class ResearchAgent extends Agent<Env> {
     }, () => {
       // Pi can mount its providers before startRun writes the skill snapshot.
       const current = this.readState();
-      return current && JSON.parse(current.spec_json).skillId === "news" ? NEWS_OUTPUT_TOKENS : 16384;
+      const skill = current && JSON.parse(current.spec_json).skillId;
+      if (skill === "news") return NEWS_OUTPUT_TOKENS;
+      // The provider counts reasoning and the complete JSON tool call together.
+      return skill === "valuation" ? 32_768 : 16_384;
     });
   }
 
@@ -822,6 +826,7 @@ export class ResearchAgent extends Agent<Env> {
   private reportIssue(row: StateRow, markdown: string, canResearch = false): string | null {
     const skill = JSON.parse(row.skill_json) as ResearchSkillConfig;
     return (
+      readerSourceIssue(markdown) ??
       getResearchSkill(skill.skillId).reportIssue?.(
         markdown,
         skill,

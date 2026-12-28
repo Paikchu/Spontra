@@ -21,14 +21,15 @@ export async function earningsTarget(db: D1Database, ticker: string, accession?:
     });
   if (material.status !== "ready") return { filing, status: material.status, fingerprint: null };
   const transcript = await db.prepare(
-    `SELECT id FROM company_transcripts
+    `SELECT id, content FROM company_transcripts
      WHERE ticker = ? AND status = 'ready' AND content IS NOT NULL
        AND (accession = ? OR (period_end = ? AND period_end <> ''))
      ORDER BY CASE WHEN accession = ? THEN 0 ELSE 1 END, updated_at DESC LIMIT 1`,
-  ).bind(ticker, filing.accessionNumber, filing.reportDate || null, filing.accessionNumber).first<{ id: string }>();
+  ).bind(ticker, filing.accessionNumber, filing.reportDate || null, filing.accessionNumber).first<{ id: string; content: string }>();
   const fingerprint = await sha256(JSON.stringify({
     skill: "earnings", ticker, accession: filing.accessionNumber,
     materialVersion: material.ref.version, transcriptId: transcript?.id ?? null,
+    ...(transcript ? { transcriptHash: await sha256(transcript.content) } : {}),
   }));
   return { filing, status: material.status, fingerprint };
 }

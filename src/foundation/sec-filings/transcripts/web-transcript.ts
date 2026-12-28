@@ -16,6 +16,7 @@ export type WebTranscriptRequest = {
 const DAY_MS = 86_400_000;
 const MAX_TRANSCRIPT_CHARS = 180_000;
 const ORDINALS = ["first", "second", "third", "fourth"] as const;
+const RECAP = /\b(?:earnings|conference)[-_\s]+call[-_\s]+(?:highlights?|summary|recap)\b/i;
 const MARKER_PATTERNS: RegExp[] = [
   /\boperator\b/i,
   /question[-\s]and[-\s]answer|\bq\s*&\s*a\s*(?:session|portion)?\b/i,
@@ -48,6 +49,7 @@ function scoreHit(hit: SearchHit, req: WebTranscriptRequest): number {
   const qTag = `q${req.quarter}`;
   const yr = String(req.fiscalYear);
   let score = hit.score ?? 0;
+  if (/\btranscript\b/i.test(hit.title)) score += 4;
   if (/\btranscript\b|prepared[-_\s]?remarks|earnings[-_\s]?call/.test(hay)) score += 3;
   if (/q4cdn|investor\.|fool\.com|insidermonkey|roic\.ai|alphaspread|quartr|mlq\.ai|gurufocus|investing\.com|seekingalpha|marketscreener/.test(hay)) score += 2;
   if (hay.includes(req.ticker.toLowerCase())) score += 1.5;
@@ -115,6 +117,7 @@ export function validateWebTranscript(rawText: string, req: WebTranscriptRequest
   if (text.length < 2500) return null;
 
   const head = text.slice(0, 4000);
+  if (RECAP.test(head.slice(0, 500))) return null;
   const paywallHits = (head.match(/verify you are human|captcha|access denied|subscribe to (?:unlock|read|continue)|create a free account|sign in to (?:read|continue)|enable javascript/gi) ?? []).length;
   if (paywallHits >= 2 && text.length < 10_000) return null;
 
@@ -137,7 +140,11 @@ export function validateWebTranscript(rawText: string, req: WebTranscriptRequest
   if (text.length < 5000 && !(markerHits >= 3 && /prepared\s+remarks|presentation/i.test(text))) {
     return null;
   }
-  if (markerHits < 2 && speakerTurns < 6) return null;
+  // An article can name the CEO and CFO, quote guidance and summarise Q&A.
+  // Require actual dialogue or a transcript with a recognisable call opening.
+  const callOpening = /\boperator\b[\s\S]{0,300}\b(?:welcome|good morning|good afternoon|stand(?:ing)? by|thank you)\b|\bwelcome (?:to|everyone)[\s\S]{0,160}\b(?:earnings|conference) call\b/i.test(text);
+  const labelled = /\b(?:transcript|prepared remarks|presentation)\b/i.test(text);
+  if (speakerTurns < 6 && !(labelled && callOpening && markerHits >= 2)) return null;
   if (paywallHits >= 1 && speakerTurns < 6 && markerHits < 3) return null;
 
   return text.slice(0, MAX_TRANSCRIPT_CHARS);
@@ -173,7 +180,7 @@ export class WebTranscriptProvider {
           ...(startDate <= endDate ? { startDate, endDate } : {}),
         }, cachePolicy);
         for (const hit of res.data.results) {
-          if (isExcludedUrl(hit.url)) continue;
+          if (isExcludedUrl(hit.url) || RECAP.test(hit.title) || RECAP.test(hit.url)) continue;
           if (!candidates.has(hit.url)) candidates.set(hit.url, hit);
         }
       } catch {
