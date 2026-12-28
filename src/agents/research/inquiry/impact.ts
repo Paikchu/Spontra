@@ -11,7 +11,7 @@ export const impactSchema = z.object({
   refs: z.array(z.number().int().positive()).min(1).max(6),
   inputs: z.array(z.object({
     key: z.string().regex(/^[a-z]$/), label: label(65), unit: label(30),
-    base: z.number().finite(), stress: z.number().finite(), baseRef: reference, stressRef: reference,
+    base: z.number(), stress: z.number(), baseRef: reference, stressRef: reference,
     basis: label(170),
   })).min(1).max(7),
 });

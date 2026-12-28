@@ -178,8 +178,8 @@ export function annotateEvent(event: Omit<CompanyEvent, "title" | "importance"> 
 
 const text = (max: number) => z.string().max(max);
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
-const https = z.string().url().max(500).refine(u => u.startsWith("https://"), "https only");
-const finite = z.number().finite();
+const https = z.url().max(500).refine(u => u.startsWith("https://"), "https only");
+const finite = z.number();
 
 const insiderLine = z.object({
   date, code: z.enum(["S", "P", "M", "F", "A", "G", "D", "C", "J", "X", "W", "I", "Z", "L", "U", "O", "E", "H", "K"]),

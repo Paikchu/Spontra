@@ -84,7 +84,7 @@ const followupSchema = z.object({
 const sourceSchema = z.object({
   title: z.string().min(1).max(200),
   sourceType: z.enum(["sec_filing", "financials", "transcript", "web", "operator"]),
-  url: z.string().url().startsWith("https://").optional(),
+  url: z.url().startsWith("https://").optional(),
 });
 
 type ResearchHostContext = {

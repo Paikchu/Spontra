@@ -9,7 +9,7 @@ const variables = ["销量", "定价", "留存", "利润率", "再投资", "超�
 const confidence = ["高", "中", "低"] as const;
 const field = z.string().trim().min(2).max(1000);
 const sourceList = z
-  .array(z.object({ id: z.string().min(1), url: z.string().url().startsWith("https://").optional() }))
+  .array(z.object({ id: z.string().min(1), url: z.url().startsWith("https://").optional() }))
   .max(12);
 const driverSchema = z
   .object({
