@@ -160,7 +160,11 @@ test("a redirect or provider without a known final URL cannot confirm a company 
 test("automatic news commits once, isolates manual context and restores its pinned input", async (t) => {
   const { sql, db } = fixture(t);
   await createResearchRunRow(db, spec, 0);
-  const result = output();
+  const story = { subject: "工厂扩建", milestone: "投产日调整为一月" };
+  const result = output({ story });
+  assert.deepEqual(result.story, story);
+  assert.equal(output({ story: { subject: "缺少进展" } }).story, undefined);
+  assert.equal(output({ story, verdict: "unchanged" }).story, undefined);
   await saveNewsFinding(db, spec, result, 10);
   await saveNewsFinding(db, spec, output({ summary: "no replacement" }), 20);
   assert.deepEqual(await getNewsRunResult(db, spec.runId), { status: "completed", result });
@@ -188,6 +192,7 @@ test("automatic news commits once, isolates manual context and restores its pinn
   };
   const input = { ...spec, journal, researchDate: new Date(Date.now() + 1000).toISOString() };
   const workspace = await newsSkill.prepareWorkspace({ DB: db } as AnalysisEnv, input);
+  assert.deepEqual(JSON.parse(workspace.contextSummary).recent[0].story, story);
   assert.deepEqual(
     JSON.parse(workspace.contextSummary).recent.map((r: { summary: string }) => r.summary),
     [result.summary],

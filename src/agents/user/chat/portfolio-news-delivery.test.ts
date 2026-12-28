@@ -233,8 +233,9 @@ test("news cannot inject links into Markdown or instructions into agent and guar
   }
 });
 
-test("news pushes exactly once after commit, and an APNs failure leaves a readable briefing", async t => {
-  const { agent, db, env, shared } = await fixture(t);
+async function pushFixture(t: TestContext, failPush = false) {
+  const fixtureState = await fixture(t);
+  const { env, shared } = fixtureState;
   const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
   const key = Buffer.from(await crypto.subtle.exportKey("pkcs8", pair.privateKey)).toString("base64");
   const requests: Request[] = [];
@@ -242,8 +243,13 @@ test("news pushes exactly once after commit, and an APNs failure leaves a readab
   shared.exec("INSERT INTO macro_push_devices VALUES ('local','abab','production','owner','one',1,0,1)");
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     requests.push(new Request(url, init));
-    return Response.json({ reason: "ServiceUnavailable" }, { status: 503 });
+    return failPush ? Response.json({ reason: "ServiceUnavailable" }, { status: 503 }) : new Response(null);
   });
+  return { ...fixtureState, requests };
+}
+
+test("news pushes exactly once after commit, and an APNs failure leaves a readable briefing", async t => {
+  const { agent, db, requests } = await pushFixture(t, true);
   const quiet = { ...event, research: { ...event.research, verdict: "unverified" as const } };
   assert.equal((await agent.ingestProactiveEvent(owner, quiet)).accepted, false);
   assert.equal((await agent.ingestProactiveEvent({ ...owner, hasPortfolioAccess: false }, event)).accepted, false);
@@ -257,7 +263,7 @@ test("news pushes exactly once after commit, and an APNs failure leaves a readab
   assert.equal(requests.length, 1);
   const payload = await requests[0].json() as { kind: string; threadItemId: string; briefingId: string; aps: { alert: unknown } };
   assert.equal(payload.kind, "portfolio_news");
-  assert.deepEqual(payload.aps.alert, { title: "ALPHA · 已核实｜下调收入指引", body: "公司下调全年收入预期。" });
+  assert.deepEqual(payload.aps.alert, { title: "ALPHA｜下调收入指引", body: "公司下调全年收入预期。" });
   assert.doesNotMatch(JSON.stringify(payload), /3\.15|多头|owner@example|持仓|权重|https?:/i);
   assert.equal(payload.threadItemId, saved.threadItemId);
   assert.equal(payload.briefingId, saved.briefingId);
@@ -266,6 +272,95 @@ test("news pushes exactly once after commit, and an APNs failure leaves a readab
   assert.equal(state.items[0].itemId, saved.threadItemId);
   assert.equal(state.briefings[0].briefingId, saved.briefingId);
   assert.equal(requests.length, 1);
+});
+
+test("concurrent outlets share one news delivery, retries keep their own receipts and a new milestone can notify", async t => {
+  const { agent, env, requests } = await pushFixture(t);
+  const deal = {
+    ...event, title: "北海风电项目供货合同进入谈判", summary: "双方已就北海风电项目的叶片供应展开磋商。",
+    sourceUrl: "https://news.example.org/wind-turbines", publishedAt: new Date().toISOString(),
+    story: { subject: "北海风电项目叶片供应合同", milestone: "开始谈判" },
+    research: { verdict: "reported" as const, sources: [], watchFor: "合同能否正式签署" },
+    impact: "成交后将增加在手订单。",
+  };
+  const alternate = {
+    ...deal, eventKey: "portfolio-news:" + "b".repeat(64), sourceUrl: "https://press.example.org/orders",
+    title: "制造商洽谈海上风场订单", summary: "据报道，开发商与供应商就采购涡轮叶片展开接触。",
+  };
+  const articles = [deal, alternate];
+  const results = await Promise.all(articles.map(article => agent.ingestProactiveEvent(owner, article)));
+  assert.equal(results.filter(result => result.accepted).length, 1);
+  const winner = results.findIndex(result => result.accepted);
+  const first = results[winner];
+  assert.ok(first.briefingId && first.threadItemId);
+  assert.deepEqual(results[1 - winner], { accepted: false });
+  const state = await agent.readState(owner);
+  assert.equal(state.items.length, 1);
+  assert.equal(state.briefings.length, 1);
+  assert.equal(state.briefings[0].eventKey, articles[winner].eventKey);
+  assert.equal(requests.length, 1);
+  assert.equal((await requests[0].json() as { threadItemId: string }).threadItemId, first.threadItemId);
+
+  await agent.updateBriefing(first.briefingId, { dismiss: true });
+  assert.deepEqual(await agent.ingestProactiveEvent(owner, articles[winner]), { ...first, accepted: false });
+  const send = await portfolioNewsRecipient(env, async () => agent);
+  assert.ok(send);
+  assert.equal(await send(articles[1 - winner]), "skipped");
+  assert.equal(await send(articles[winner]), "delivered");
+  assert.equal(requests.length, 1);
+
+  const signed = {
+    ...deal, eventKey: "portfolio-news:" + "c".repeat(64), sourceUrl: "https://news.example.org/contract",
+    title: "北海风电项目供货合同正式签署", summary: "双方已签署北海风电项目的叶片供应合同。",
+    story: { ...deal.story, milestone: "正式签署" },
+  };
+  const update = await agent.ingestProactiveEvent(owner, signed);
+  assert.ok(update.accepted && update.threadItemId);
+  assert.notEqual(update.threadItemId, first.threadItemId);
+  assert.equal((await agent.readState(owner)).items.length, 2);
+  assert.equal(requests.length, 2);
+  assert.equal((await requests[1].json() as { threadItemId: string }).threadItemId, update.threadItemId);
+});
+
+test("a rolled back news transaction does not reserve the story against another outlet", async t => {
+  const { agent, db, requests } = await pushFixture(t);
+  const original = { ...event, story: { subject: "全年营收展望", milestone: "下调指引" } };
+  db.exec("CREATE TRIGGER fail_news AFTER INSERT ON user_thread_items BEGIN SELECT RAISE(ABORT, 'interrupted'); END");
+  await assert.rejects(agent.ingestProactiveEvent(owner, original), /interrupted/);
+  assert.equal(requests.length, 0);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM user_briefings").get()?.n, 0);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM user_thread_items").get()?.n, 0);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM user_news_stories").get()?.n, 0);
+  db.exec("DROP TRIGGER fail_news");
+  const recovery = {
+    ...original, eventKey: "portfolio-news:" + "b".repeat(64), sourceUrl: "https://other.example.org/outlook",
+    title: "公司调低全年销售目标", summary: "公司预计本财年销售额将低于此前预估。",
+  };
+  assert.ok((await agent.ingestProactiveEvent(owner, recovery)).accepted);
+  assert.deepEqual(await agent.ingestProactiveEvent(owner, original), { accepted: false });
+  assert.equal(requests.length, 1);
+  assert.equal((await agent.readState(owner)).lastSeq, 1);
+});
+
+test("story matching is scoped to a ticker and expires 24 hours after delivery, not after the latest duplicate", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const { agent, shared, snapshot } = await fixture(t);
+  snapshot([position, { ...position, ticker: "BETA" }]);
+  const report = (key: string, ticker = "ALPHA") => ({
+    ...event, ticker, eventKey: "portfolio-news:" + key.repeat(64), sourceUrl: `https://news.example.org/${key}`,
+    publishedAt: new Date().toISOString(), story: { subject: "全年营收展望", milestone: "下调指引" },
+  });
+  const advance = (ms: number) => {
+    t.mock.timers.tick(ms);
+    shared.prepare("UPDATE portfolio_cache SET synced_at = ?").run(new Date().toISOString());
+  };
+  assert.ok((await agent.ingestProactiveEvent(owner, report("a"))).accepted);
+  assert.ok((await agent.ingestProactiveEvent(owner, report("b", "BETA"))).accepted);
+  advance(86_400_000 - 1);
+  assert.deepEqual(await agent.ingestProactiveEvent(owner, report("c")), { accepted: false });
+  advance(2);
+  assert.ok((await agent.ingestProactiveEvent(owner, report("d"))).accepted);
+  assert.equal((await agent.readState(owner)).items.length, 3);
 });
 
 test("the recipient rechecks active ownership and holdings after research, regardless of the watchlist", async t => {
@@ -404,7 +499,12 @@ test("private context uses only this symbol's active limit and the owner's pre-r
   assert.doesNotMatch(items[0].bubbles[1].text, /60%|30%|另一个股票/);
   assert.doesNotMatch(briefings[0].summary, /8%|续约率/);
   save.run("ALPHA", "事后补记", "2025-12-13T00:00:00Z");
-  const second = await agent.ingestProactiveEvent(owner, { ...event, eventKey: "portfolio-news:" + "b".repeat(64) });
+  const second = await agent.ingestProactiveEvent(owner, {
+    ...event, eventKey: "portfolio-news:" + "b".repeat(64), sourceUrl: "https://news.example.org/plant",
+    title: "新工厂投产", summary: "公司新建的第二座工厂已投产。", impact: "新增产能将逐步释放。",
+    research: { verdict: "reported", watchFor: "新工厂利用率", sources: [] },
+  });
+  assert.ok(second.accepted && second.threadItemId);
   const updated = await agent.readState(owner, { threadItemId: second.threadItemId });
   assert.doesNotMatch(updated.items[0].bubbles[1].text, /事后补记|持有理由/);
 });

@@ -206,7 +206,7 @@ test("news is opt-in per installation, sends the public headline and context, an
     assert.equal(request.headers.get("apns-expiration"), "0");
     assert.deepEqual(await request.json(), {
       aps: {
-        alert: { title: "ALPHA · 待确认｜海外订单进入谈判阶段", body: reported.preview!.body },
+        alert: { title: "ALPHA｜海外订单进入谈判阶段", body: reported.preview!.body },
         sound: "default", "thread-id": "portfolio-news",
       },
       kind: "portfolio_news", accountTag: await sha256("owner"),
@@ -222,24 +222,53 @@ test("news is opt-in per installation, sends the public headline and context, an
   assert.equal(requests.length, 2);
 });
 
-test("the lock screen distinguishes official clarifications and falls back to public facts for old items", () => {
+test("the lock screen omits every verification label and falls back to public facts for old items", () => {
   const { preview, ...legacy } = reported;
   const source = { kind: "company" as const, title: "公告", url: "https://ir.example.org", publishedAt: "", quote: "" };
   const research = { ...legacy.research, verdict: "clarified" as const, sources: [source] };
   const item = { ...legacy, research, title: "**ALPHA · 尚未签约**", summary: "尚未签约。仍在商定供货条款。" };
-  assert.deepEqual(newsAlert(item), { title: "ALPHA · 已澄清｜尚未签约", body: "仍在商定供货条款。" });
-  assert.equal(newsAlert({ ...item, research: { ...research, sources: [] } })?.title, "ALPHA · 待确认｜尚未签约");
-  assert.equal(newsAlert({ ...item, research: { ...research, verdict: "confirmed" } })?.title, "ALPHA · 已核实｜尚未签约");
-  assert.equal(newsAlert({ ...item, research: { ...research, verdict: "reported" } })?.title, "ALPHA · 待确认｜尚未签约");
+  assert.deepEqual(newsAlert(item), { title: "ALPHA｜尚未签约", body: "仍在商定供货条款。" });
+  assert.equal(newsAlert({ ...item, research: { ...research, sources: [] } })?.title, "ALPHA｜尚未签约");
+  assert.equal(newsAlert({ ...item, research: { ...research, verdict: "confirmed" } })?.title, "ALPHA｜尚未签约");
+  assert.equal(newsAlert({ ...item, research: { ...research, verdict: "reported" } })?.title, "ALPHA｜尚未签约");
   assert.equal(newsAlert({ ...item, research: { ...research, verdict: "unverified" } }), null);
   assert.equal(newsAlert({ ...item, research: { ...research, verdict: "unchanged" } }), null);
   assert.equal(newsAlert({ ...item, preview: { ...preview!, body: preview!.title + "。" }, summary: preview!.title })?.body, legacy.impact);
 });
 
+test("strip review notes from stored previews and preserve attribution and conditional facts", () => {
+  const preview = {
+    title: "ALPHA · 待确认｜出口管制法案拟修订",
+    body: "据报道，新规拟限制芯片出口，生效日期与执行细则待确认。",
+  };
+  assert.deepEqual(newsAlert({ ...reported, preview }), {
+    title: "ALPHA｜出口管制法案拟修订",
+    body: "据报道，新规拟限制芯片出口。",
+  });
+  const news = { ...reported, preview: {
+    title: "【已核实】公司拟修改训练计划",
+    body: "公司负责人称训练效率提高，未给基准或对照，公司未披露。",
+  } };
+  assert.equal(newsAlert(news)?.title, "ALPHA｜公司拟修改训练计划");
+  assert.equal(newsAlert(news)?.body, "公司负责人称训练效率提高，未给基准或对照。");
+  assert.equal(news.preview.body, "公司负责人称训练效率提高，未给基准或对照，公司未披露。");
+  const old = { ...reported, preview: undefined, title: "媒体报道，尚待官方确认｜新订单进入谈判阶段",
+    summary: "据报道，合同尚未签署。此事未获官方确认。" };
+  assert.deepEqual(newsAlert(old), { title: "ALPHA｜新订单进入谈判阶段", body: "据报道，合同尚未签署。" });
+  const empty = { ...old, title: "新订单进入谈判阶段", summary: "尚未核实", impact: "待确认",
+    research: { ...old.research, watchFor: "未获官方确认" } };
+  assert.equal(newsAlert(empty)?.title, "ALPHA｜新订单进入谈判阶段");
+  assert.doesNotMatch(newsAlert(empty)!.body, /核实|确认|澄清/);
+  assert.equal(newsAlert({ ...empty, title: "已核实" }), null);
+  assert.equal(newsAlert({ ...old, summary: "据报道，交付尚未完成，公司尚未确认收入。" })?.body,
+    "据报道，交付尚未完成，公司尚未确认收入。");
+  assert.equal(newsAlert({ ...old, summary: "据报道，消息仍待确认。" })?.body, old.impact);
+});
+
 test("keep lock-screen copy compact and plain, with no links, trading prompts or private details", () => {
   const preview = { title: "重磅！建议买入", body: "你的仓位为 3.15%，见 [原文](https://news.example.org)" };
   const safe = newsAlert({ ...reported, preview });
-  assert.deepEqual(safe, { title: "ALPHA · 待确认｜" + reported.title, body: reported.summary });
+  assert.deepEqual(safe, { title: "ALPHA｜" + reported.title, body: reported.summary });
   const long = newsAlert({
     ...reported,
     preview: {
@@ -250,7 +279,7 @@ test("keep lock-screen copy compact and plain, with no links, trading prompts or
   assert.doesNotMatch(long.title, /ignore|\*|\n/i);
   assert.match(long.title, /新建工厂/);
   assert.ok(Array.from(long.title).length <= 34);
-  assert.match(long.body, /^总投资 4\.3 亿元。.*。$/);
+  assert.equal(long.body, "总投资 4.3 亿元。");
   assert.ok(Array.from(long.body).length <= 76);
   const unicode = newsAlert({ ...reported, preview: { title: "甲".repeat(20) + "𠮷".repeat(6), body: "甲".repeat(74) + "𠮷".repeat(6) } })!;
   assert.ok(unicode.title.endsWith("𠮷…") && unicode.body.endsWith("𠮷…"));

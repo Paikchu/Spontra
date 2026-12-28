@@ -142,6 +142,7 @@ import { ensureInvestmentTheses, handleThesisCommand, readInvestmentThesis } fro
 import { companyPositions } from "./macro-company.ts";
 import { sendCompanionPush, sendMacroPush, sendPortfolioNewsPush, type CompanionPushCategory } from "./macro-push.ts";
 import { newsVerdict } from "./news-push.ts";
+import { alreadyBriefed } from "./news-duplicates.ts";
 import {
   classifyDeliveryTier,
   computeNextDigestUtc,
@@ -397,6 +398,10 @@ export class UserAgent extends Agent<Env> {
         created_at TEXT NOT NULL
       )`);
       sql.exec("CREATE INDEX IF NOT EXISTS user_briefings_created_idx ON user_briefings(created_at DESC)");
+      sql.exec(`CREATE TABLE IF NOT EXISTS user_news_stories (
+        event_key TEXT PRIMARY KEY REFERENCES user_briefings(event_key) ON DELETE CASCADE,
+        headline TEXT NOT NULL, correction INTEGER NOT NULL, subject TEXT, milestone TEXT
+      )`);
       sql.exec(`CREATE TABLE IF NOT EXISTS user_risk_guardrails (
         rule_id TEXT PRIMARY KEY,
         kind TEXT NOT NULL,
@@ -2390,14 +2395,20 @@ ${macroContextBlock}${proactiveBlock}
       const meta = this.readMeta();
       if (meta && meta.user_sub !== caller.userId) return { accepted: false };
       if (!meta) this.syncMeta(caller);
+      // A lost receipt for the same article needs the original IDs. Another outlet
+      // repeating the same development should not create a second receipt or push.
+      const prior = this.db().exec<BriefingRow>("SELECT * FROM user_briefings WHERE event_key = ?", eventKey).toArray()[0];
+      if (prior) return { accepted: false, briefingId: prior.briefing_id, threadItemId: prior.thread_item_id ?? undefined };
+      if (alreadyBriefed(this.db(), event, createdAt)) return { accepted: false };
       const briefing = this.insertBriefingIfNew({
         eventKey, category: "market", severity: "watch", title: headline, summary, ticker,
         target: { kind: "thread_item", threadItemId }, threadItemId, createdAt,
       });
-      if (!briefing) {
-        const prior = this.db().exec<BriefingRow>("SELECT * FROM user_briefings WHERE event_key = ?", eventKey).one();
-        return { accepted: false, briefingId: prior.briefing_id, threadItemId: prior.thread_item_id ?? undefined };
-      }
+      if (!briefing) return { accepted: false };
+      this.db().exec(
+        "INSERT INTO user_news_stories(event_key, headline, correction, subject, milestone) VALUES (?, ?, ?, ?, ?)",
+        eventKey, title, Number(research.verdict === "clarified"), event.story?.subject ?? null, event.story?.milestone ?? null,
+      );
       const symbol = normalizeTicker(ticker) || ticker;
       const thesis = readInvestmentThesis(this.db(), symbol, new Date(event.publishedAt).toISOString());
       const thesisText = thesis && newsText(thesis.text, 600);

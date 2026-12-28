@@ -4,7 +4,7 @@ import { stripInstructions } from "../../../../ai/web-search/read-page.ts";
 import { D1SecRepository } from "../../../../foundation/sec-filings/index.ts";
 import type { AnalysisEnv } from "../../../../operations.ts";
 import type { ResearchReferenceInput } from "../../contract.ts";
-import type { NewsLead } from "../../news-contract.ts";
+import type { NewsFinding, NewsLead } from "../../news-contract.ts";
 import type { ResearchSkillDefinition } from "../../tools/host.ts";
 import { WEB_TOOLS } from "../../tools/policy.ts";
 import { companySecModule } from "../company-sec.ts";
@@ -14,7 +14,7 @@ export const NEWS_TURNS = 4;
 export const NEWS_OUTPUT_TOKENS = 2400;
 export const NEWS_FORMAT = `直接在最终回复中返回一个 JSON 对象，不写文件，不生成长报告，不调用计划工具。
 {"verdict":"confirmed|clarified|reported|unverified|unchanged","title":"简明主题","summary":"新增事实或核查局限","impact":"对公司的具体影响","watchFor":"下一项可核对的指标","severity":"watch|high","sources":[{"id":"实际读过的来源 ID 或 URL","quote":"可选短引文"}]}
-仅 confirmed、clarified、reported 在同一对象中增加 "preview":{"title":"10至18字的具体新闻标题","body":"30至60字的单句简介"}。用公开事实写出变化及关键细节，保留不确定性。不要写股票代码、状态前缀、账户信息或交易提示。
+先对照 recent，换来源复述同一进展直接返回 unchanged。仅 confirmed、clarified、reported 在同一对象中增加 "story":{"subject":"具体事项的稳定名称","milestone":"本次实质进展"} 和 "preview":{"title":"10至18字的具体新闻标题","body":"30至60字的单句简介"}。用公开事实写出变化及关键细节，保留必要的消息归属和条件。preview 中不写核实状态、查证过程、股票代码、账户信息或交易提示。
 无实质变化可以只返回 {"verdict":"unchanged","summary":"简述理由"}。原文有缺口时明确说明，不向读者下达交易指令。所有事实和分析使用中文。`;
 
 const leadSchema = z.object({
@@ -52,7 +52,7 @@ export type NewsContext = {
   issuers: Domain[];
   index: Array<{ accession: string; form: string; date: string }>;
   passages: Array<{ id: string; title: string; url: string; publishedAt: string; text: string }>;
-  prior: Array<{ title: string; summary: string; publishedAt: string }>;
+  prior: Array<Pick<NewsFinding, "title" | "summary" | "publishedAt" | "story">>;
 };
 
 async function capture(env: AnalysisEnv, lead: NewsLead, asOf: string, automatic: boolean): Promise<NewsContext> {
@@ -82,7 +82,7 @@ async function capture(env: AnalysisEnv, lead: NewsLead, asOf: string, automatic
             `SELECT n.result_json FROM research_runs r JOIN research_news_results n ON n.run_id=r.run_id
       WHERE r.ticker=? AND r.skill_id='news' AND r.trigger_mode='auto' AND r.status='completed' AND n.completed_at <= ?
       AND json_extract(n.result_json,'$.research.verdict') IN ('confirmed','clarified','reported')
-      ORDER BY n.completed_at DESC LIMIT 6`,
+      ORDER BY n.completed_at DESC LIMIT 12`,
           )
           .bind(ticker, asOf)
           .all<{ result_json: string }>()
@@ -101,8 +101,8 @@ async function capture(env: AnalysisEnv, lead: NewsLead, asOf: string, automatic
       .map((f) => ({ accession: f.accessionNumber, form: f.form, date: f.acceptedAt ?? f.filingDate })),
     passages: excerpts.slice(0, 2).map((p, i) => ({ ...p, id: "filing-" + (i + 1), text: p.text.slice(0, 1600) })),
     prior: prior.results.map((row) => {
-      const { title, summary, publishedAt } = JSON.parse(row.result_json);
-      return { title, summary, publishedAt };
+      const { title, summary, publishedAt, story } = JSON.parse(row.result_json) as NewsFinding;
+      return { title, summary: summary.slice(0, 160), publishedAt, story };
     }),
   };
 }

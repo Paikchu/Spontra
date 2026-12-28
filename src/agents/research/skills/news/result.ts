@@ -12,6 +12,10 @@ const draft = z.object({
   title: z.string().optional(),
   summary: z.string().trim().min(1),
   preview: z.object({ title: z.string(), body: z.string() }).optional().catch(undefined),
+  story: z.object({
+    subject: z.string().trim().min(2).max(96),
+    milestone: z.string().trim().min(2).max(96),
+  }).optional().catch(undefined),
   impact: z.string().optional(),
   watchFor: z.string().optional(),
   severity: z.enum(["high", "watch"]).catch("watch"),
@@ -87,7 +91,8 @@ export function newsFinding(
   }
   const summary = clean(value.summary, 480);
   if (!summary) throw new Error("新闻调研未返回有效结论。");
-  const preview = value.preview && verdict !== "unchanged" && verdict !== "unverified"
+  const relevant = verdict !== "unchanged" && verdict !== "unverified";
+  const preview = value.preview && relevant
     ? { title: clean(value.preview.title, 80), body: clean(value.preview.body, 180) }
     : undefined;
   return {
@@ -97,6 +102,7 @@ export function newsFinding(
     publishedAt: lead.publishedAt,
     title: clean(value.title, 112) || "新闻进展",
     summary,
+    ...(value.story && relevant ? { story: value.story } : {}),
     ...(preview?.title && preview.body ? { preview } : {}),
     impact: clean(value.impact, 360),
     severity: value.severity,

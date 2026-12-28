@@ -21,6 +21,7 @@ export type NewsFinding = {
   title: string;
   summary: string;
   preview?: { title: string; body: string };
+  story?: { subject: string; milestone: string };
   impact: string;
   publishedAt: string;
   sourceUrl: string;

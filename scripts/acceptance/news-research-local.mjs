@@ -310,7 +310,7 @@ try {
   assert.equal(pushes[0].threadItemId, result.items[0].id);
   assert.equal(pushes[0].briefingId, result.briefings[0].briefingId);
   assert.deepEqual(pushes[0].aps.alert, {
-    title: "DEMO · 已核实｜签下五年期供应合同",
+    title: "DEMO｜签下五年期供应合同",
     body: "协议涵盖工业零部件，收入将随交付确认。",
   });
   assert.doesNotMatch(JSON.stringify(pushes), /8\.37|synthetic@example|local-private-account|持仓|多头|https?:/);
