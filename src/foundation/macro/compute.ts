@@ -17,14 +17,10 @@ import {
 } from "./contract.ts";
 import { evaluateMacroSignalMonitors, toMacroSignalSummary } from "./monitors.ts";
 import type { ProviderPoint } from "./providers/types.ts";
+import { daysBetween, fiveDayDelta, lookbackDelta, round, rowVal } from "./series-math.ts";
 
 export function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
-}
-
-function round(value: number, decimals = 4): number {
-  const factor = 10 ** decimals;
-  return Math.round(value * factor) / factor;
 }
 
 export type ComputedSeriesMetrics = {
@@ -95,29 +91,12 @@ function latestOnOrBefore(sortedPoints: ProviderPoint[], date: string): number |
   return null;
 }
 
-function daysBetween(olderIso: string, newerIso: string): number {
-  return Math.round((Date.parse(`${newerIso}T00:00:00Z`) - Date.parse(`${olderIso}T00:00:00Z`)) / 86_400_000);
-}
-
 function carryForwardLookup(sortedPoints: ProviderPoint[], targetDate: string, maxStaleDays: number): number | null {
   for (let i = sortedPoints.length - 1; i >= 0; i -= 1) {
     const pt = sortedPoints[i]!;
     if (pt.date <= targetDate) {
       return daysBetween(pt.date, targetDate) <= maxStaleDays ? pt.value : null;
     }
-  }
-  return null;
-}
-
-function lookbackDeltaDays(points: ProviderPoint[] | undefined, targetDays: number, maxAgeDays: number): number | null {
-  if (!points || points.length < 2) return null;
-  const latest = points[points.length - 1]!;
-  for (let i = points.length - 2; i >= 0; i -= 1) {
-    const candidate = points[i]!;
-    const gap = daysBetween(candidate.date, latest.date);
-    if (gap < targetDays) continue;
-    if (gap <= maxAgeDays) return round(latest.value - candidate.value, 4);
-    return null;
   }
   return null;
 }
@@ -349,25 +328,6 @@ export function computeDeterministicErpPct(params: {
   return round(clamp(baseErpPct + creditComponent + volComponent + realRateComponent + curveInversionComponent, 3.6, 8.0), 3);
 }
 
-function rowVal(byId: Map<string, MacroSeriesRow>, seriesId: string): number | null {
-  const row = byId.get(seriesId);
-  return row && typeof row.latestValue === "number" && Number.isFinite(row.latestValue) ? row.latestValue : null;
-}
-
-function fiveDayDelta(points: ProviderPoint[] | undefined): number | null {
-  if (!points || points.length < 2) return null;
-  const latest = points[points.length - 1]!;
-  const targetMs = Date.parse(latest.date) - 5 * 86_400_000;
-  let ref = points[Math.max(0, points.length - 6)]!;
-  for (let i = points.length - 2; i >= 0; i -= 1) {
-    if (Date.parse(points[i]!.date) <= targetMs) {
-      ref = points[i]!;
-      break;
-    }
-  }
-  return round(latest.value - ref.value, 4);
-}
-
 export function evaluateMacroRegimeAndAnomalies(
   rows: MacroSeriesRow[],
   pointsBySeriesId: Map<string, ProviderPoint[]>,
@@ -416,9 +376,9 @@ export function evaluateMacroRegimeAndAnomalies(
   const effr = rowVal(byId, "macro_policy_effr") ?? 4.33;
 
   const netLiq = rowVal(byId, "macro_liq_net_liquidity");
-  const netLiqDelta4w = lookbackDeltaDays(pointsBySeriesId.get("macro_liq_net_liquidity"), 28, 45);
+  const netLiqDelta4w = lookbackDelta(pointsBySeriesId.get("macro_liq_net_liquidity"), 28, 45);
   const drainTotal = rowVal(byId, "macro_liq_tga_rrp_drain");
-  const drainDelta4w = lookbackDeltaDays(pointsBySeriesId.get("macro_liq_tga_rrp_drain"), 28, 45);
+  const drainDelta4w = lookbackDelta(pointsBySeriesId.get("macro_liq_tga_rrp_drain"), 28, 45);
   const sofrIorbSpread = rowVal(byId, "macro_liq_sofr_iorb_spread");
   const stableMcap = rowVal(byId, "macro_liq_stablecoin_mcap");
   const stableMint7d = rowVal(byId, "macro_liq_stablecoin_mint_7d");
