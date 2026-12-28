@@ -33,6 +33,7 @@ final class HomeChatScroll {
     private var phase: ScrollPhase = .idle
     @ObservationIgnored private var viewport: ChatViewport?
     private(set) var following = true
+    private(set) var showsJumpToBottom = false
 
     var resizeAnchor: UnitPoint? { following && !readingNewMessage ? .bottom : nil }
 
@@ -58,19 +59,23 @@ final class HomeChatScroll {
         if next == .interacting {
             pause()
         } else if next == .idle && (old == .interacting || old == .decelerating) {
-            following = ChatViewport(geometry).nearBottom
+            let current = ChatViewport(geometry)
+            following = current.nearBottom
+            updateJumpToBottomVisibility(for: current)
         }
     }
 
     func revealEnd(_ proxy: ScrollViewProxy, animation: Animation?) {
         cancel()
         following = true
+        showsJumpToBottom = false
         alignEnd(proxy, animation: animation)
     }
 
     func changed(_ new: ChatViewport, proxy: ScrollViewProxy, reduceMotion: Bool) {
         let old = viewport
         viewport = new
+        updateJumpToBottomVisibility(for: new)
         guard following, !isDragging, !readingNewMessage, new.needsAlignment(after: old) else { return }
         let resizing = old?.height != new.height
         let initial = old == nil || (old?.content ?? 0) < 45
@@ -115,6 +120,16 @@ final class HomeChatScroll {
             guard !Task.isCancelled else { return }
             readingNewMessage = false
             resumeIfNearEnd()
+            if let viewport {
+                updateJumpToBottomVisibility(for: viewport)
+            }
+        }
+    }
+
+    private func updateJumpToBottomVisibility(for current: ChatViewport) {
+        let shouldShow = !following && current.gap > 140
+        if showsJumpToBottom != shouldShow {
+            showsJumpToBottom = shouldShow
         }
     }
 }

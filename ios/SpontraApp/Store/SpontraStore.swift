@@ -90,6 +90,12 @@ final class SpontraStore {
     var colorSchemePreference: ColorSchemePreference = .system
     var sidebarCompanyOrder: [String] = []
 
+    let network = NetworkMonitor()
+    var homeChatDraft = HomeChatDraft()
+    var shouldFocusHomeComposer: Bool = false
+    var activeToast: FeedbackToast?
+    @ObservationIgnored var toastDismissTask: Task<Void, Never>?
+
     var companies: [HomeCompanyDTO] = []
     var selectedTicker: String = ""
     let account = SpontraAccount()
@@ -263,6 +269,34 @@ final class SpontraStore {
         if !initialTickers.isEmpty {
             TickerIconCache.shared.prefetch(tickers: initialTickers)
         }
+        network.start { [weak self] in
+            guard let self else { return }
+            Task { await self.handleSceneDidBecomeActive() }
+        }
+    }
+
+    func showToast(_ message: String, icon: String = "checkmark.circle.fill") {
+        toastDismissTask?.cancel()
+        let next = FeedbackToast(message: message, icon: icon)
+        withAnimation(DesignTokens.Motion.snappySpring) {
+            activeToast = next
+        }
+        toastDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2.1))
+            guard let self, !Task.isCancelled, self.activeToast?.id == next.id else { return }
+            withAnimation(.easeOut(duration: 0.22)) {
+                self.activeToast = nil
+            }
+        }
+    }
+
+    func clearPublicDiskCache() async {
+        await diskCache.clearAll()
+        filingDetailsByKey.removeAll()
+        macroSeriesByKey.removeAll()
+        lastRevisionCheckByTicker.removeAll()
+        showToast("已清理本地研究与行情缓存")
+        DesignTokens.notifySuccess()
     }
 
     var selectedCompany: HomeCompanyDTO? {

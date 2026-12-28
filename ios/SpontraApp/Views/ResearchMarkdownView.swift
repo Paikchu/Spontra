@@ -304,7 +304,35 @@ enum MarkdownBlockParser {
     }
 }
 
+@MainActor
+final class MarkdownBlockCache {
+    static let shared = MarkdownBlockCache()
+    private var entries: [String: [MarkdownBlock]] = [:]
+    private var order: [String] = []
+    private let maxEntries = 24
+
+    func blocks(for publication: ResearchPublicationDetailDTO) -> [MarkdownBlock] {
+        let key = "\(publication.publicationId):\(publication.contentSha256)"
+        if let hit = entries[key] {
+            return hit
+        }
+        let anchors = Dictionary(
+            publication.toc.map { ($0.title.trimmingCharacters(in: .whitespaces), $0.anchor) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let parsed = MarkdownBlockParser.parse(publication.bodyMarkdown, tocAnchors: anchors)
+        entries[key] = parsed
+        order.append(key)
+        if order.count > maxEntries {
+            let evicted = order.removeFirst()
+            entries.removeValue(forKey: evicted)
+        }
+        return parsed
+    }
+}
+
 struct ResearchMarkdownView: View {
+    @Environment(SpontraStore.self) private var store
     let publication: ResearchPublicationDetailDTO
     var onSelectVersion: ((Int) -> Void)? = nil
     var topPadding: CGFloat = 16
@@ -312,11 +340,7 @@ struct ResearchMarkdownView: View {
     @State private var copied = false
 
     private var blocks: [MarkdownBlock] {
-        let anchors = Dictionary(
-            publication.toc.map { ($0.title.trimmingCharacters(in: .whitespaces), $0.anchor) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        return MarkdownBlockParser.parse(publication.bodyMarkdown, tocAnchors: anchors)
+        MarkdownBlockCache.shared.blocks(for: publication)
     }
 
     var body: some View {
@@ -419,9 +443,30 @@ struct ResearchMarkdownView: View {
                     }
 
                     Button {
+                        let attachments: [UserChatAttachmentDTO] = publication.ticker.isEmpty
+                            ? []
+                            : [.init(kind: "ticker", ticker: publication.ticker, label: publication.ticker)]
+                        store.askAgent(
+                            prompt: "请结合《\(publication.title)》帮我提炼最重要的 3 个判断与核心风险点。",
+                            attachments: attachments
+                        )
+                    } label: {
+                        Label("问 Spontra", systemImage: "sparkles")
+                            .font(DesignTokens.Typography.pillLabelSelected)
+                            .foregroundStyle(DesignTokens.Colors.techBlue)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(DesignTokens.Colors.techBlue.opacity(0.12), in: Capsule())
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
                         UIPasteboard.general.string = publication.bodyMarkdown
                         copied = true
                         DesignTokens.notifySuccess()
+                        store.showToast("已复制研报全文")
                         Task {
                             try? await Task.sleep(for: .seconds(1.6))
                             copied = false

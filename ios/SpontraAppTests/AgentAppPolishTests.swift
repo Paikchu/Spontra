@@ -1,0 +1,169 @@
+import Foundation
+import SwiftUI
+import Testing
+import UIKit
+@testable import Spontra
+
+@MainActor
+struct AgentAppPolishTests {
+    @Test func draftCharacterCounterThresholdsAndAttachmentDeduplication() {
+        let draft = HomeChatDraft()
+        let nvda = UserChatAttachmentDTO(kind: "ticker", ticker: "NVDA", label: "NVDA")
+        let macro = UserChatAttachmentDTO(kind: "macro_monitor", ticker: nil, label: "当前宏观市场状态")
+
+        draft.append(nvda)
+        draft.append(nvda)
+        draft.append(macro)
+        #expect(draft.attachments.count == 2)
+        #expect(draft.hasPayload)
+
+        draft.text = String(repeating: "a", count: 4_499)
+        #expect(!draft.showsCharacterCounter)
+        #expect(!draft.isOverCharacterLimit)
+
+        draft.text = String(repeating: "a", count: 4_500)
+        #expect(draft.showsCharacterCounter)
+        #expect(!draft.isOverCharacterLimit)
+
+        draft.text = String(repeating: "a", count: 6_001)
+        #expect(draft.showsCharacterCounter)
+        #expect(draft.isOverCharacterLimit)
+    }
+
+    @Test func askAgentRoutesSignedOutUsersToProfileAndClearsModals() {
+        let store = SpontraStore()
+        store.activeDestination = .macro
+        store.isMenuOpen = true
+        store.activeResearchPublicationId = "pub_1"
+
+        store.askAgent(
+            prompt: "解读当前美债利差",
+            attachments: [.init(kind: "macro_monitor", ticker: nil, label: "当前宏观市场状态")]
+        )
+
+        #expect(store.activeDestination == .home)
+        #expect(!store.isMenuOpen)
+        #expect(store.activeResearchPublicationId == nil)
+        if !store.account.isSignedIn {
+            #expect(store.companyLookupSheet == .profile)
+        } else {
+            #expect(store.homeChatDraft.text == "解读当前美债利差")
+            #expect(store.homeChatDraft.attachments.count == 1)
+            #expect(store.shouldFocusHomeComposer)
+        }
+    }
+
+    @Test func clearAgentStateResetsPersistentDraftAndFocusFlag() {
+        let store = SpontraStore()
+        store.homeChatDraft.text = "未发送草稿"
+        store.homeChatDraft.append(.init(kind: "ticker", ticker: "AAPL", label: "AAPL"))
+        store.shouldFocusHomeComposer = true
+
+        store.clearAgentState()
+
+        #expect(store.homeChatDraft.text.isEmpty)
+        #expect(store.homeChatDraft.attachments.isEmpty)
+        #expect(!store.shouldFocusHomeComposer)
+    }
+
+    @Test func jumpToBottomButtonOnlyAppearsWhenScrolledFarAboveBottom() {
+        func geometry(gap: CGFloat) -> ScrollGeometry {
+            let height: CGFloat = 600
+            let content: CGFloat = 1400
+            let topInset: CGFloat = 100
+            let offset = (content - height) - topInset - gap
+            return ScrollGeometry(
+                contentOffset: CGPoint(x: 0, y: offset),
+                contentSize: CGSize(width: 400, height: content),
+                contentInsets: EdgeInsets(top: topInset, leading: 0, bottom: 0, trailing: 0),
+                containerSize: CGSize(width: 400, height: height)
+            )
+        }
+
+        let scroll = HomeChatScroll()
+        #expect(!scroll.showsJumpToBottom)
+
+        scroll.phaseChanged(from: .idle, to: .interacting, geometry: geometry(gap: 0))
+        scroll.phaseChanged(from: .interacting, to: .idle, geometry: geometry(gap: 100))
+        #expect(!scroll.showsJumpToBottom)
+
+        scroll.phaseChanged(from: .idle, to: .interacting, geometry: geometry(gap: 100))
+        scroll.phaseChanged(from: .interacting, to: .idle, geometry: geometry(gap: 260))
+        #expect(scroll.showsJumpToBottom)
+
+        scroll.phaseChanged(from: .idle, to: .interacting, geometry: geometry(gap: 260))
+        scroll.phaseChanged(from: .interacting, to: .idle, geometry: geometry(gap: 12))
+        #expect(!scroll.showsJumpToBottom)
+    }
+
+    @Test func markdownParserSanitizesLinksAndCacheReusesBlocks() {
+        let markdown = """
+        # 标题
+
+        ## 核心结论
+
+        参考 [官网](https://businessview.info) 与 [不安全链接](javascript:alert(1)) 以及 [明文](http://example.com)。
+
+        | 指标 | 数值 |
+        | --- | ---: |
+        | 营收 | $100B |
+        """
+        let pub = ResearchPublicationDetailDTO(
+            publicationId: "pub_test_cache",
+            subjectKey: "business:NVDA",
+            skillId: "business",
+            ticker: "NVDA",
+            accessionNumber: nil,
+            versionNumber: 1,
+            runId: "run_1",
+            title: "测试报告",
+            summary: "摘要",
+            toc: [.init(index: 1, level: 2, title: "核心结论", anchor: "sec-core")],
+            dataAsOf: "2026-12-27",
+            publishedAt: "2026-12-27",
+            isCurrent: true,
+            bodyMarkdown: markdown,
+            contentSha256: "sha_cache_1",
+            availableVersions: [],
+            aiDisclaimer: "AI 提示",
+            valuationView: nil
+        )
+
+        let first = MarkdownBlockCache.shared.blocks(for: pub)
+        let second = MarkdownBlockCache.shared.blocks(for: pub)
+        #expect(first.map(\.id) == second.map(\.id))
+        #expect(first.contains { if case .heading(let id, 2, "核心结论") = $0 { id == "sec-core" } else { false } })
+        #expect(first.contains { if case .table(_, let headers, _, let rows) = $0 { headers.count == 2 && rows.count == 1 } else { false } })
+
+        let sanitized = MarkdownBlockParser.safeInlineAttributed("见 [安全](https://sec.gov) 和 [拦截](http://sec.gov)")
+        let links = sanitized.runs.compactMap(\.link)
+        #expect(links.count == 1)
+        #expect(links.first?.scheme == "https")
+    }
+
+    @Test func portfolioScopeLabelsAreLocalizedInChinese() {
+        #expect(PortfolioStageView.scopeLabel("balances") == "余额")
+        #expect(PortfolioStageView.scopeLabel("positions") == "持仓")
+        #expect(PortfolioStageView.scopeLabel("orders") == "订单")
+        #expect(PortfolioStageView.scopeLabel("transactions") == "流水")
+        #expect(PortfolioStageView.scopeLabel("accounts") == "账户")
+        #expect(PortfolioStageView.scopeLabel("custom_scope") == "custom_scope")
+    }
+
+    @Test func adaptiveDesignTokensResolveDistinctLightAndDarkAppearances() {
+        let lightTraits = UITraitCollection(userInterfaceStyle: .light)
+        let darkTraits = UITraitCollection(userInterfaceStyle: .dark)
+
+        let lightScrim = UIColor(DesignTokens.Colors.sidebarReadingTint).resolvedColor(with: lightTraits)
+        let darkScrim = UIColor(DesignTokens.Colors.sidebarReadingTint).resolvedColor(with: darkTraits)
+        #expect(lightScrim != darkScrim)
+
+        var lightAlpha: CGFloat = 0
+        lightScrim.getRed(nil, green: nil, blue: nil, alpha: &lightAlpha)
+        #expect(lightAlpha >= 0.80)
+
+        let lightMaLong = UIColor(DesignTokens.Colors.chartMaLong).resolvedColor(with: lightTraits)
+        let darkMaLong = UIColor(DesignTokens.Colors.chartMaLong).resolvedColor(with: darkTraits)
+        #expect(lightMaLong != darkMaLong)
+    }
+}

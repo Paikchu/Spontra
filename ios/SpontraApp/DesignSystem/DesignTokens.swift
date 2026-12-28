@@ -104,8 +104,34 @@ enum DesignTokens {
         )
         static let ambientShadow = adaptive(light: 0x0B1F1A, dark: 0x000000, lightAlpha: 0.10, darkAlpha: 0.45)
 
-        static let menuBackdropMask = adaptive(light: 0xF3F5F2, dark: 0x000000, lightAlpha: 0.18, darkAlpha: 0.20)
-        static let sidebarReadingTint = adaptive(light: 0xF3F5F2, dark: 0x000000, lightAlpha: 0.42, darkAlpha: 0.42)
+        static let menuBackdropMask = adaptive(
+            light: 0xF3F5F2,
+            dark: 0x000000,
+            lightAlpha: 0.72,
+            darkAlpha: 0.78,
+            highContrastLightAlpha: 0.92,
+            highContrastDarkAlpha: 0.94
+        )
+        static let sidebarReadingTint = adaptive(
+            light: 0xF3F5F2,
+            dark: 0x050507,
+            lightAlpha: 0.86,
+            darkAlpha: 0.84,
+            highContrastLightAlpha: 0.96,
+            highContrastDarkAlpha: 0.96
+        )
+
+        static let chartMaShort = adaptive(light: 0x0071E3, dark: 0x0A84FF)
+        static let chartMaMid = adaptive(light: 0x91501B, dark: 0xE8B777)
+        static let chartMaLong = adaptive(light: 0x5856D6, dark: 0x8E8CFF)
+        static let weightRingTrack = adaptive(
+            light: 0x0B1F1A,
+            dark: 0xFFFFFF,
+            lightAlpha: 0.12,
+            darkAlpha: 0.16,
+            highContrastLightAlpha: 0.24,
+            highContrastDarkAlpha: 0.28
+        )
 
         static let agentBubbleFill = adaptive(
             light: 0xE7EDE8,
@@ -613,6 +639,77 @@ struct SheetCloseButton: View {
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("关闭")
+        }
+    }
+}
+
+struct FeedbackToast: Equatable, Identifiable {
+    let id = UUID()
+    let message: String
+    let icon: String
+}
+
+struct FeedbackToastBanner: View {
+    let toast: FeedbackToast
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: toast.icon)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(DesignTokens.Colors.financialUp)
+            Text(toast.message)
+                .font(DesignTokens.Typography.bodyCompactEmphasis)
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .lineLimit(2)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .liquidGlass(Capsule(), interactive: false)
+        .shadow(color: DesignTokens.Colors.ambientShadow, radius: 12, x: 0, y: 6)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isStaticText)
+    }
+}
+
+struct OfflineStatusBanner: View {
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "wifi.slash")
+                .font(DesignTokens.Typography.badge)
+                .foregroundStyle(DesignTokens.Colors.financialShift)
+            Text("当前处于离线状态 · 展示本地缓存")
+                .font(DesignTokens.Typography.metaEmphasis)
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 7)
+        .liquidGlass(Capsule(), tint: DesignTokens.Colors.financialShift.opacity(0.14), interactive: false)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("当前处于离线状态，展示本地缓存")
+    }
+}
+
+struct AttachmentBadgeIcon: View {
+    let attachment: UserChatAttachmentDTO
+    var size: CGFloat = 14
+
+    var body: some View {
+        if attachment.kind == "ticker", let ticker = attachment.ticker, !ticker.isEmpty {
+            CompanyLogoView(ticker: ticker, size: size + 2, cornerRadius: 4)
+        } else {
+            Image(systemName: symbolName)
+                .font(.system(size: max(10, size - 2), weight: .semibold))
+                .foregroundStyle(DesignTokens.Colors.techCyan)
+        }
+    }
+
+    private var symbolName: String {
+        switch attachment.kind {
+        case "macro_monitor": "waveform.path.ecg"
+        case "portfolio_snapshot": "briefcase.fill"
+        case "rebalance_request": "slider.horizontal.3"
+        case "guardrail_review": "shield.lefthalf.filled"
+        default: "paperclip"
         }
     }
 }

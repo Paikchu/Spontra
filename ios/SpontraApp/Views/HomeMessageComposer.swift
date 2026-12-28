@@ -10,6 +10,18 @@ final class HomeChatDraft {
         !attachments.isEmpty || text.contains { !$0.isWhitespace }
     }
 
+    var utf16Count: Int {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count
+    }
+
+    var showsCharacterCounter: Bool {
+        utf16Count >= 4_500
+    }
+
+    var isOverCharacterLimit: Bool {
+        utf16Count > AgentOutgoingMessage.maxTextUTF16
+    }
+
     func append(_ attachment: UserChatAttachmentDTO) {
         guard !attachments.contains(where: { $0.id == attachment.id }) else { return }
         guard attachments.count < AgentOutgoingMessage.maxAttachments else {
@@ -49,10 +61,12 @@ struct HomeMessageComposer: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(draft.attachments) { att in
-                            HStack(spacing: 5) {
+                            HStack(spacing: 6) {
+                                AttachmentBadgeIcon(attachment: att, size: 13)
                                 Text(att.label)
                                     .font(DesignTokens.Typography.pillLabelSelected)
                                     .foregroundStyle(DesignTokens.Colors.textPrimary)
+                                    .lineLimit(1)
                                 Button {
                                     DesignTokens.selectionTick()
                                     draft.attachments.removeAll { $0.id == att.id }
@@ -60,20 +74,33 @@ struct HomeMessageComposer: View {
                                     Image(systemName: "xmark.circle.fill")
                                         .font(DesignTokens.Typography.meta)
                                         .foregroundStyle(DesignTokens.Colors.textSecondary)
-                                        .frame(minWidth: 28, minHeight: 28)
-                                        .contentShape(Circle())
+                                        .frame(minWidth: 32, minHeight: 36)
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel("移除 \(att.label)")
                             }
                             .padding(.leading, 10)
                             .padding(.trailing, 4)
-                            .padding(.vertical, 2)
-                            .liquidGlass(Capsule(), tint: DesignTokens.Colors.techBlue.opacity(0.18))
+                            .frame(minHeight: 36)
+                            .liquidGlass(Capsule(), tint: DesignTokens.Colors.techBlue.opacity(0.16))
                         }
                     }
                     .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
                 }
+            }
+
+            if draft.showsCharacterCounter {
+                HStack {
+                    Spacer()
+                    Text("\(draft.utf16Count) / \(AgentOutgoingMessage.maxTextUTF16)")
+                        .font(DesignTokens.Typography.badgeNumeric)
+                        .foregroundStyle(draft.isOverCharacterLimit ? DesignTokens.Colors.financialDown : DesignTokens.Colors.textTertiary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 3)
+                        .background(DesignTokens.Colors.elevated, in: Capsule())
+                }
+                .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
             }
 
             HStack(alignment: .bottom, spacing: 8) {
@@ -219,24 +246,26 @@ struct HomeMessageComposer: View {
             .buttonStyle(LiquidGlassPressStyle())
             .accessibilityLabel("停止生成")
         }
-        // 保留按钮的位置，普通输入的第一个字不会突然把输入区挤窄。
+        // 保留按钮位置并在未输入时呈现克制的待机态，避免尾部出现视觉空洞。
         if hasPayload || !store.isAgentStreaming {
             Button(action: submit) {
                 Image(systemName: "arrow.up")
                     .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(hasPayload ? .white : DesignTokens.Colors.textTertiary)
                     .frame(width: 34, height: 34)
-                    .background(DesignTokens.Colors.techBlue, in: Circle())
+                    .background(
+                        hasPayload ? DesignTokens.Colors.techBlue : DesignTokens.Colors.elevated,
+                        in: Circle()
+                    )
                     .frame(width: Self.controlSize, height: Self.controlSize)
                     .contentShape(Circle())
             }
             .buttonStyle(LiquidGlassPressStyle())
-            .opacity(hasPayload ? 1 : 0)
-            .scaleEffect(reduceMotion ? 1 : (hasPayload ? 1 : 0.78))
+            .scaleEffect(reduceMotion ? 1 : (hasPayload ? 1 : 0.92))
             .animation(DesignTokens.Motion.resolved(DesignTokens.Motion.pressSpring, reduceMotion: reduceMotion), value: hasPayload)
-            .disabled(!hasPayload)
-            .accessibilityHidden(!hasPayload)
+            .disabled(!hasPayload || draft.isOverCharacterLimit)
             .accessibilityLabel(store.isAgentStreaming ? "加入发送队列" : "发送消息")
+            .accessibilityHint(hasPayload ? "发送给 Spontra" : "输入消息或附加金融上下文后即可发送")
         }
     }
 }

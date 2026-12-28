@@ -7,7 +7,6 @@ struct HomeStageView<Header: View>: View {
     @Environment(SpontraStore.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var draft = HomeChatDraft()
     @Environment(\.scenePhase) private var scenePhase
     @State private var pendingSheetJump: UserBriefingItemDTO?
     @State private var jump: ConversationJump?
@@ -46,7 +45,7 @@ struct HomeStageView<Header: View>: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if store.account.isSignedIn {
-                HomeMessageComposer(draft: draft, isComposerFocused: $isComposerFocused, submit: submitDraft)
+                HomeMessageComposer(draft: store.homeChatDraft, isComposerFocused: $isComposerFocused, submit: submitDraft)
                     .id(store.account.sessionGeneration)
             }
         }
@@ -94,7 +93,7 @@ struct HomeStageView<Header: View>: View {
             }
         }
         .onChange(of: store.account.sessionGeneration) { _, _ in
-            draft = HomeChatDraft()
+            store.homeChatDraft = HomeChatDraft()
             isComposerFocused = false
             cancelJump()
             scrolling.cancel()
@@ -102,6 +101,14 @@ struct HomeStageView<Header: View>: View {
             lastSequence = nil
             pendingSheetJump = nil
             unavailableBriefingId = nil
+        }
+        .onChange(of: store.shouldFocusHomeComposer, initial: true) { _, shouldFocus in
+            guard shouldFocus, store.account.isSignedIn else { return }
+            store.shouldFocusHomeComposer = false
+            Task {
+                await Task.yield()
+                isComposerFocused = true
+            }
         }
         .onDisappear {
             cancelJump()
@@ -128,47 +135,116 @@ struct HomeStageView<Header: View>: View {
                     )
                 )
 
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 14) {
                     HStack(spacing: 12) {
                         Image("SpontraAvatar")
                             .resizable()
                             .scaledToFill()
-                            .frame(width: 40, height: 40)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .frame(width: 42, height: 42)
+                            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .strokeBorder(DesignTokens.Colors.glassBorder, lineWidth: 0.75)
+                            }
 
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Spontra 专属金融 Agent")
                                 .font(DesignTokens.Typography.cardTitle)
                                 .foregroundStyle(DesignTokens.Colors.textPrimary)
-                            Text("使用受邀账号登录以启用持久线程、离线简报与只读持仓风控")
+                            Text("受邀账号登录后解锁持久对话、离线简报与只读持仓风控")
                                 .font(DesignTokens.Typography.bodyCompact)
                                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                         }
                     }
 
-                    Button {
-                        DesignTokens.lightImpact()
-                        store.companyLookupSheet = .profile
-                    } label: {
-                        Text("登录受邀账号")
-                            .font(DesignTokens.Typography.ctaLabel)
-                            .foregroundStyle(.white)
+                    VStack(alignment: .leading, spacing: 9) {
+                        capabilityRow(
+                            icon: "doc.text.magnifyingglass",
+                            tint: DesignTokens.Colors.techBlue,
+                            title: "SEC 财报与独立估值",
+                            subtitle: "逐份核对原始申报，拆解五年三情景估值与驱动指标"
+                        )
+                        capabilityRow(
+                            icon: "waveform.path.ecg",
+                            tint: DesignTokens.Colors.techCyan,
+                            title: "宏观雷达与利差预警",
+                            subtitle: "八大宏观支柱、美债曲线倒挂与美联储净流动性跟踪"
+                        )
+                        capabilityRow(
+                            icon: "shield.lefthalf.filled",
+                            tint: DesignTokens.Colors.financialUp,
+                            title: "只读持仓风控与压测",
+                            subtitle: "自动评估单票集中度、杠杆红线与组合回撤（不触碰下单）"
+                        )
+                    }
+                    .padding(12)
+                    .background(DesignTokens.Colors.elevated.opacity(0.6), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                    VStack(spacing: 8) {
+                        Button {
+                            DesignTokens.lightImpact()
+                            store.companyLookupSheet = .profile
+                        } label: {
+                            Text("登录受邀账号")
+                                .font(DesignTokens.Typography.ctaLabel)
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity)
+                                .frame(minHeight: 46)
+                                .background(DesignTokens.Colors.techBlue, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        }
+                        .buttonStyle(LiquidGlassPressStyle())
+
+                        Button {
+                            DesignTokens.selectionTick()
+                            store.selectDestination(.macro)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "globe.asia.australia")
+                                    .font(DesignTokens.Typography.bodyCompactEmphasis)
+                                Text("先浏览公开宏观与公司研究")
+                                    .font(DesignTokens.Typography.ctaLabel)
+                            }
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
                             .frame(maxWidth: .infinity)
                             .frame(minHeight: 44)
-                            .background(DesignTokens.Colors.techBlue, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        }
+                        .buttonStyle(LiquidGlassPressStyle())
                     }
-                    .buttonStyle(LiquidGlassPressStyle())
                 }
                 .padding(16)
                 .cardSurface(lineWidth: 0.75)
                 .padding(.top, 6)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: DesignTokens.Layout.readingWidth, alignment: .leading)
             .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
+            .frame(maxWidth: .infinity)
             .padding(.top, 16)
             .padding(.bottom, 40)
         }
         .homeTopBar { header }
+    }
+
+    private func capabilityRow(icon: String, tint: Color, title: String, subtitle: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: icon)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(tint)
+                .frame(width: 22, height: 22)
+                .padding(.top, 1)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(DesignTokens.Typography.bodyCompactEmphasis)
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                Text(subtitle)
+                    .font(DesignTokens.Typography.meta)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: - 跳到首条未读消息
@@ -273,7 +349,7 @@ struct HomeStageView<Header: View>: View {
             ScrollView(showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     if store.isLoadingAgentState && store.agentItems.isEmpty {
-                        StageLoadingRow("正在同步你的专属金融对话流…")
+                        AgentConversationSkeleton()
                     }
 
                     ForEach(timeline.rows) { row in
@@ -308,14 +384,39 @@ struct HomeStageView<Header: View>: View {
                         agentErrorBanner(error)
                     }
 
+                    if shouldShowStarterPrompts(for: timeline) {
+                        starterPromptsSection
+                    }
+
                     Color.clear
                         .frame(height: 24)
                         .id(HomeChatScroll.end)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: DesignTokens.Layout.readingWidth, alignment: .leading)
                 .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
+                .frame(maxWidth: .infinity)
                 .padding(.top, 8)
             }
+            .overlay(alignment: .bottomTrailing) {
+                if scrolling.showsJumpToBottom && !timeline.rows.isEmpty && !store.isMenuOpen {
+                    Button {
+                        DesignTokens.lightImpact()
+                        scrolling.revealEnd(proxy, animation: reduceMotion ? nil : DesignTokens.Motion.chatInsert)
+                    } label: {
+                        Image(systemName: "arrow.down")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                            .frame(width: 44, height: 44)
+                            .liquidGlass(Circle())
+                    }
+                    .buttonStyle(LiquidGlassPressStyle())
+                    .padding(.trailing, DesignTokens.Layout.horizontalPadding)
+                    .padding(.bottom, 12)
+                    .transition(.scale(scale: 0.85).combined(with: .opacity))
+                    .accessibilityLabel("回到底部最新消息")
+                }
+            }
+            .animation(DesignTokens.Motion.resolved(DesignTokens.Motion.snappySpring, reduceMotion: reduceMotion), value: scrolling.showsJumpToBottom)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(incoming.isEmpty ? scrolling.resizeAnchor : nil, for: .sizeChanges)
             // 流式文字换行仍由聊天滚动动画接管，避免每行都瞬间跳到底部。
@@ -453,6 +554,7 @@ struct HomeStageView<Header: View>: View {
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
                     .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("稍后再说")
         }
@@ -465,6 +567,114 @@ struct HomeStageView<Header: View>: View {
         }
         .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
         .padding(.top, 4)
+    }
+
+    private func shouldShowStarterPrompts(for timeline: HomeChatTimeline) -> Bool {
+        guard !store.isLoadingAgentState,
+              !store.isAgentStreaming,
+              store.agentOutbox.isEmpty else {
+            return false
+        }
+        return !timeline.rows.contains { row in
+            if case .user = row { return true }
+            return false
+        }
+    }
+
+    private struct StarterPromptItem: Identifiable {
+        let id: String
+        let icon: String
+        let tint: Color
+        let title: String
+        let prompt: String
+        let attachments: [UserChatAttachmentDTO]
+    }
+
+    private var starterPrompts: [StarterPromptItem] {
+        var items: [StarterPromptItem] = []
+        if store.agentHasPortfolioAccess {
+            items.append(.init(
+                id: "portfolio_risk",
+                icon: "shield.lefthalf.filled",
+                tint: DesignTokens.Colors.financialUp,
+                title: "复盘持仓集中度与回撤风险",
+                prompt: "帮我基于最新持仓快照复盘组合的集中度、杠杆和潜在回撤风险。",
+                attachments: [.init(kind: "portfolio_snapshot", ticker: nil, label: "当前持仓快照")]
+            ))
+        }
+        items.append(.init(
+            id: "macro_radar",
+            icon: "waveform.path.ecg",
+            tint: DesignTokens.Colors.techCyan,
+            title: "解读当前宏观与美债利差",
+            prompt: "当前美债收益率曲线、通胀和流动性有什么值得关注的变化？对科技成长股意味着什么？",
+            attachments: [.init(kind: "macro_monitor", ticker: nil, label: "当前宏观市场状态")]
+        ))
+        let topTicker = store.sidebarCompanies.first?.company.ticker ?? "NVDA"
+        items.append(.init(
+            id: "company_focus",
+            icon: "doc.text.magnifyingglass",
+            tint: DesignTokens.Colors.techBlue,
+            title: "梳理 \(topTicker) 最新财报与估值",
+            prompt: "帮我梳理 \(topTicker) 最新财报的核心变化、估值位置以及接下来要盯紧的关键指标。",
+            attachments: [.init(kind: "ticker", ticker: topTicker, label: topTicker)]
+        ))
+        if store.agentHasPortfolioAccess {
+            items.append(.init(
+                id: "guardrail_setup",
+                icon: "slider.horizontal.3",
+                tint: DesignTokens.Colors.financialShift,
+                title: "设定组合风控红线或调仓推演",
+                prompt: "帮我检查当前风控红线是否足够，如果我想把单一标的权重压到 25% 以下，给我一个只读调仓推演。",
+                attachments: [.init(kind: "rebalance_request", ticker: nil, label: "调仓压测推演")]
+            ))
+        }
+        return items
+    }
+
+    private var starterPromptsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("快捷提问")
+                .font(DesignTokens.Typography.sectionEyebrow)
+                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                .padding(.leading, 2)
+
+            VStack(spacing: 8) {
+                ForEach(starterPrompts) { item in
+                    Button {
+                        if store.sendAgentMessage(text: item.prompt, attachments: item.attachments) {
+                            resumeConversation()
+                        }
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: item.icon)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(item.tint)
+                                .frame(width: 24, height: 24)
+                                .accessibilityHidden(true)
+
+                            Text(item.title)
+                                .font(DesignTokens.Typography.rowTitle)
+                                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                                .multilineTextAlignment(.leading)
+
+                            Spacer(minLength: 4)
+
+                            Image(systemName: "arrow.up.right")
+                                .font(DesignTokens.Typography.badge)
+                                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                                .accessibilityHidden(true)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                        .frame(minHeight: 46)
+                        .cardSurface(radius: 16, lineWidth: 0.75)
+                    }
+                    .buttonStyle(LiquidGlassPressStyle())
+                }
+            }
+        }
+        .padding(.top, 8)
     }
 
     private func agentErrorBanner(_ error: String) -> some View {
@@ -483,10 +693,25 @@ struct HomeStageView<Header: View>: View {
             }
             .font(DesignTokens.Typography.metaEmphasis)
             .foregroundStyle(DesignTokens.Colors.techBlue)
-            .frame(minWidth: 44, minHeight: 36)
+            .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
+
+            Button {
+                DesignTokens.selectionTick()
+                store.agentError = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(DesignTokens.Typography.badge)
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                    .frame(width: 36, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("关闭错误提示")
         }
-        .padding(12)
+        .padding(.leading, 12)
+        .padding(.trailing, 6)
+        .padding(.vertical, 4)
         .cardSurface(stroke: DesignTokens.Colors.financialDown.opacity(0.32), radius: 14)
     }
 
@@ -505,7 +730,18 @@ struct HomeStageView<Header: View>: View {
         case .outgoing(let outgoing):
             OutgoingMessageRow(message: outgoing, retry: resumeConversation)
         case .agentMessage(_, let paragraphs):
-            ChatAgentMessageBubble(paragraphs: paragraphs, highlighted: highlighted)
+            ChatAgentMessageBubble(
+                paragraphs: paragraphs,
+                highlighted: highlighted,
+                onCopy: { text in
+                    UIPasteboard.general.string = text
+                    DesignTokens.notifySuccess()
+                    store.showToast("已复制 Spontra 回复")
+                },
+                onFollowUp: {
+                    isComposerFocused = true
+                }
+            )
         case .agentCard(_, let card, let isLive):
             HomeAgentCardView(card: card, onExpand: scrolling.pause) { followUp in
                 if store.sendAgentMessage(text: followUp) { resumeConversation() }
@@ -514,18 +750,8 @@ struct HomeStageView<Header: View>: View {
             .padding(.top, 2)
             .modifier(ChatRowAppearModifier(shouldAnimate: isLive))
         case .liveStatus(let text):
-            HStack(spacing: 8) {
-                ProgressView()
-                    .controlSize(.mini)
-                    .tint(DesignTokens.Colors.techCyan)
-                Text(text)
-                    .font(DesignTokens.Typography.pillLabel)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .contentTransition(.opacity)
-                    .animation(.easeInOut(duration: 0.2), value: text)
-            }
-            .frame(height: 22, alignment: .leading)
-            .modifier(ChatRowAppearModifier(shouldAnimate: true))
+            AgentActivityPill(text: text)
+                .modifier(ChatRowAppearModifier(shouldAnimate: true))
         }
     }
 
@@ -534,7 +760,7 @@ struct HomeStageView<Header: View>: View {
     }
 
     private func submitDraft() {
-        if draft.submit({ store.sendAgentMessage(text: $0, attachments: $1) }) {
+        if store.homeChatDraft.submit({ store.sendAgentMessage(text: $0, attachments: $1) }) {
             resumeConversation()
         }
     }
@@ -549,7 +775,7 @@ struct HomeStageView<Header: View>: View {
         }
         if let idx = args.firstIndex(of: "-agentAutoSend"), idx + 1 < args.count {
             try? await Task.sleep(for: .seconds(3))
-            draft.text = args[idx + 1]
+            store.homeChatDraft.text = args[idx + 1]
             try? await Task.sleep(for: .milliseconds(600))
             submitDraft()
         }
@@ -648,14 +874,138 @@ private struct UnreadMessageButton: View {
     }
 }
 
+// MARK: - Agent 实时思考与工具执行胶囊
+
+private struct AgentActivityPill: View {
+    let text: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pulsing = false
+
+    private var iconName: String {
+        if text.contains("持仓") || text.contains("组合") || text.contains("调仓") {
+            return "briefcase.fill"
+        }
+        if text.contains("财报") || text.contains("SEC") || text.contains("报告") || text.contains("研究") {
+            return "doc.text.magnifyingglass"
+        }
+        if text.contains("宏观") || text.contains("利差") || text.contains("利率") || text.contains("流动性") {
+            return "waveform.path.ecg"
+        }
+        if text.contains("红线") || text.contains("风控") {
+            return "shield.lefthalf.filled"
+        }
+        if text.contains("搜索") || text.contains("检索") || text.contains("查") {
+            return "magnifyingglass"
+        }
+        return "sparkles"
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ZStack {
+                Circle()
+                    .fill(DesignTokens.Colors.techCyan.opacity(0.16))
+                    .frame(width: 22, height: 22)
+                    .scaleEffect(!reduceMotion && pulsing ? 1.15 : 0.94)
+                Image(systemName: iconName)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(DesignTokens.Colors.techCyan)
+            }
+            .accessibilityHidden(true)
+
+            Text(text)
+                .font(DesignTokens.Typography.pillLabelSelected)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .contentTransition(.opacity)
+                .animation(.easeInOut(duration: 0.2), value: text)
+
+            ProgressView()
+                .controlSize(.mini)
+                .tint(DesignTokens.Colors.techCyan)
+        }
+        .padding(.leading, 8)
+        .padding(.trailing, 12)
+        .padding(.vertical, 7)
+        .background(DesignTokens.Colors.agentBubbleFill, in: Capsule())
+        .overlay {
+            Capsule()
+                .strokeBorder(DesignTokens.Colors.techCyan.opacity(0.24), lineWidth: 0.75)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Spontra 状态：\(text)")
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 1.15).repeatForever(autoreverses: true)) {
+                pulsing = true
+            }
+        }
+    }
+}
+
+private struct AgentConversationSkeleton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pulsing = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Spacer(minLength: 90)
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(DesignTokens.Colors.elevated)
+                    .frame(width: 180, height: 42)
+            }
+
+            VStack(alignment: .leading, spacing: 9) {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(DesignTokens.Colors.elevated)
+                    .frame(width: 220, height: 14)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(DesignTokens.Colors.elevated.opacity(0.8))
+                    .frame(maxWidth: .infinity, minHeight: 13, maxHeight: 13)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(DesignTokens.Colors.elevated.opacity(0.65))
+                    .frame(width: 170, height: 13)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(DesignTokens.Colors.agentBubbleFill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .padding(.trailing, 42)
+
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.mini).tint(DesignTokens.Colors.techCyan)
+                Text("正在同步你的专属金融对话流…")
+                    .font(DesignTokens.Typography.meta)
+                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+            }
+            .padding(.top, 2)
+        }
+        .opacity(reduceMotion ? 0.78 : (pulsing ? 0.52 : 0.94))
+        .padding(.top, 8)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("正在同步你的专属金融对话流")
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 1.05).repeatForever(autoreverses: true)) {
+                pulsing = true
+            }
+        }
+    }
+}
+
 // MARK: - Agent 消息气泡
 
 private struct ChatAgentMessageBubble: View {
     let paragraphs: [UserAgentBubbleDTO]
     var highlighted = false
+    var onCopy: ((String) -> Void)? = nil
+    var onFollowUp: (() -> Void)? = nil
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var fullPlainText: String {
+        paragraphs.map(\.text).joined(separator: "\n\n")
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -667,7 +1017,7 @@ private struct ChatAgentMessageBubble: View {
             }
         }
         .padding(.horizontal, 15)
-        .padding(.vertical, 11)
+        .padding(.vertical, 12)
         .background {
             let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
             shape.fill(DesignTokens.Colors.agentBubbleFill)
@@ -678,6 +1028,26 @@ private struct ChatAgentMessageBubble: View {
                 .overlay {
                     shape.strokeBorder(DesignTokens.Colors.hairline, lineWidth: 0.5)
                 }
+        }
+        .contextMenu {
+            if let onCopy {
+                Button {
+                    onCopy(fullPlainText)
+                } label: {
+                    Label("复制回复全文", systemImage: "doc.on.doc")
+                }
+            }
+            if let onFollowUp {
+                Button {
+                    DesignTokens.selectionTick()
+                    onFollowUp()
+                } label: {
+                    Label("继续追问", systemImage: "arrow.turn.up.left")
+                }
+            }
+            ShareLink(item: fullPlainText) {
+                Label("分享内容", systemImage: "square.and.arrow.up")
+            }
         }
         .padding(.trailing, typeSize.isAccessibilitySize ? 12 : 38)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -732,12 +1102,15 @@ private struct ChatUserMessageRow: View, Equatable {
             if !item.attachments.isEmpty {
                 HStack(spacing: 6) {
                     ForEach(item.attachments) { att in
-                        Text(att.label)
-                            .font(DesignTokens.Typography.badge)
-                            .foregroundStyle(DesignTokens.Colors.techCyan)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(DesignTokens.Colors.techCyan.opacity(0.14), in: Capsule())
+                        HStack(spacing: 4) {
+                            AttachmentBadgeIcon(attachment: att, size: 11)
+                            Text(att.label)
+                                .font(DesignTokens.Typography.badge)
+                                .foregroundStyle(DesignTokens.Colors.techCyan)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(DesignTokens.Colors.techCyan.opacity(0.14), in: Capsule())
                     }
                 }
             }
@@ -768,6 +1141,14 @@ private struct ChatUserMessageRow: View, Equatable {
                             in: RoundedRectangle(cornerRadius: 20, style: .continuous)
                         )
                         .textSelection(.enabled)
+                        .contextMenu {
+                            Button {
+                                UIPasteboard.general.string = bubble.text
+                                DesignTokens.notifySuccess()
+                            } label: {
+                                Label("复制消息", systemImage: "doc.on.doc")
+                            }
+                        }
                 }
             }
         }

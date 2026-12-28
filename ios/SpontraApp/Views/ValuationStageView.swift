@@ -66,6 +66,16 @@ struct ValuationStageView: View {
                             Button("阅读市场预期") { section = .expectations }
                                 .buttonStyle(.borderedProminent)
                         }
+                        Button {
+                            let name = store.selectedCompany?.displayName ?? ticker
+                            store.askAgent(
+                                prompt: "帮我从独立估值和市场隐含预期的角度，分析 \(ticker)（\(name)）当前股价隐含了怎样的经营增速与利润率假设。",
+                                attachments: [.init(kind: "ticker", ticker: ticker, label: ticker)],
+                                autoSend: true
+                            )
+                        } label: {
+                            Label("让 Spontra 解读估值", systemImage: "sparkles")
+                        }
                         Button("查看财报与动态") { store.companySubView = .stream }
                         Button("刷新") { Task { await load() } }
                     }
@@ -252,6 +262,33 @@ struct ValuationStageView: View {
             reportButton("估值报告与五年预测", report.publicationId)
             reportButton("业务研究", view.businessId)
             if let id = view.earningsId { reportButton("财报分析", id) }
+
+            Button {
+                let selectedScenario = view.ranges[selectedCase]
+                store.askAgent(
+                    prompt: "请结合 \(ticker) 的独立估值（\(selectedScenario.label)情景 \(ValuationDisplay.number(selectedScenario.price)) \(view.currency)）和关键验证指标，帮我分析当前性价比与核心分歧点。",
+                    attachments: [.init(kind: "ticker", ticker: ticker, label: ticker)]
+                )
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "sparkles")
+                        .font(DesignTokens.Typography.metaEmphasis)
+                        .foregroundStyle(DesignTokens.Colors.techBlue)
+                    Text("让 Spontra 讨论这份估值")
+                        .font(DesignTokens.Typography.ctaLabel)
+                        .foregroundStyle(DesignTokens.Colors.techBlue)
+                    Spacer()
+                    Image(systemName: "arrow.up.right")
+                        .font(DesignTokens.Typography.meta)
+                        .foregroundStyle(DesignTokens.Colors.techBlue)
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 46)
+                .background(DesignTokens.Colors.techBlue.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .buttonStyle(LiquidGlassPressStyle())
+            .padding(.top, 4)
+
             Text(report.aiDisclaimer)
                 .font(DesignTokens.Typography.meta)
                 .foregroundStyle(DesignTokens.Colors.textSecondary)

@@ -116,10 +116,13 @@ struct TechnicalPriceChart: View {
             AdaptiveRow(spacing: 10, horizontalAlignment: .center) {
                 Text(price(point.bar.close))
                     .heroMetricStyle()
+                    .contentTransition(.numericText(value: point.bar.close))
                     .lineLimit(1).minimumScaleFactor(0.7)
                 if let previous {
                     Text(TechnicalFormat.difference(point.bar.close, from: previous))
-                        .font(DesignTokens.Typography.heroDelta).foregroundStyle(TechnicalFormat.direction(point.bar.close - previous))
+                        .font(DesignTokens.Typography.heroDelta)
+                        .foregroundStyle(TechnicalFormat.direction(point.bar.close - previous))
+                        .contentTransition(.numericText(value: point.bar.close - previous))
                 }
                 Spacer(minLength: 0)
                 if inspecting {
@@ -185,9 +188,9 @@ struct TechnicalPriceChart: View {
 
     static func lineColor(_ days: Int) -> Color {
         switch days {
-        case 10, 50: C.financialShift
-        case 20: C.techBlue
-        default: Color.indigo
+        case 10, 50: C.chartMaMid
+        case 20: C.chartMaShort
+        default: C.chartMaLong
         }
     }
 }
@@ -246,20 +249,36 @@ private struct PricePlot: View {
                             .font(DesignTokens.Typography.microNumeric).foregroundColor(C.textSecondary)
                         context.draw(label, at: .init(x: size.width, y: y(value)), anchor: .trailing)
                     }
+                    let periodStart = series.first?.bar.close ?? 0
+                    let periodEnd = series.last?.bar.close ?? 0
+                    let traceColor = periodEnd >= periodStart ? C.financialUp : C.financialDown
+
+                    if periodStart > 0 && maxValue > minValue {
+                        var baseline = Path()
+                        let baseY = y(periodStart)
+                        baseline.move(to: .init(x: inset, y: baseY))
+                        baseline.addLine(to: .init(x: inset + width, y: baseY))
+                        context.stroke(
+                            baseline,
+                            with: .color(C.textSecondary.opacity(0.32)),
+                            style: StrokeStyle(lineWidth: 0.9, dash: [4, 4])
+                        )
+                    }
+
                     let trace = path { $0.bar.close }
                     var area = trace
                     area.addLine(to: .init(x: width + inset, y: height))
                     area.addLine(to: .init(x: inset, y: height))
                     area.closeSubpath()
                     context.fill(area, with: .linearGradient(
-                        Gradient(colors: [C.financialUp.opacity(0.16), C.financialUp.opacity(0)]),
+                        Gradient(colors: [traceColor.opacity(0.18), traceColor.opacity(0)]),
                         startPoint: .zero, endPoint: .init(x: 0, y: height)))
                     for days in plot {
                         let line = path { $0.averages[days] }
                         context.stroke(line, with: .color(TechnicalPriceChart.lineColor(days).opacity(0.84)),
                                        style: StrokeStyle(lineWidth: 1.35, lineCap: .round, lineJoin: .round))
                     }
-                    context.stroke(trace, with: .color(C.financialUp),
+                    context.stroke(trace, with: .color(traceColor),
                                    style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
                     if maxVolume > 0 {
                         let barWidth = max(0.65, min(8, step * 0.72))
@@ -277,13 +296,18 @@ private struct PricePlot: View {
                     let i = cursor.flatMap { series.indices.contains($0) ? $0 : nil } ?? series.endIndex - 1
                     if cursor != nil {
                         var guide = Path()
-                        guide.move(to: .init(x: x(i), y: 0))
+                        guide.move(to: .init(x: x(i), y: 14))
                         guide.addLine(to: .init(x: x(i), y: size.height))
-                        context.stroke(guide, with: .color(C.textSecondary), lineWidth: 1)
+                        context.stroke(guide, with: .color(C.textSecondary.opacity(0.8)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                        let dateTag = Text(FinanceFormat.dotDate(series[i].id))
+                            .font(DesignTokens.Typography.badgeNumeric)
+                            .foregroundColor(C.textPrimary)
+                        let clampedX = min(max(inset + 38, x(i)), inset + width - 38)
+                        context.draw(dateTag, at: .init(x: clampedX, y: 6), anchor: .center)
                     }
-                    let mark = CGRect(x: x(i) - 4, y: y(series[i].bar.close) - 4, width: 8, height: 8)
-                    context.fill(Path(ellipseIn: mark), with: .color(C.financialUp))
-                    context.stroke(Path(ellipseIn: mark), with: .color(C.canvas), lineWidth: 1.5)
+                    let mark = CGRect(x: x(i) - 4.5, y: y(series[i].bar.close) - 4.5, width: 9, height: 9)
+                    context.fill(Path(ellipseIn: mark), with: .color(traceColor))
+                    context.stroke(Path(ellipseIn: mark), with: .color(C.canvas), lineWidth: 1.75)
                 }
                 .contentShape(Rectangle())
                 .onTapGesture { location in select(location.x, step: step) }

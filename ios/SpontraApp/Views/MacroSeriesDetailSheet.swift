@@ -81,10 +81,18 @@ struct MacroSeriesDetailSheet: View {
                         .padding(14)
                         .cardSurface(fill: DesignTokens.Colors.card, radius: DesignTokens.Layout.subCardRadius)
 
-                        if let url = URL(string: detail.series.sourceUrl) {
-                            Link(destination: url) {
+                        VStack(spacing: 10) {
+                            Button {
+                                let latestText = MacroFormat.metric(detail.series.latestValue, unit: detail.series.unit)
+                                let rankText = detail.stats.pctRank3y.map { "，近 3 年 \(Int($0.rounded()))% 分位" } ?? ""
+                                dismiss()
+                                store.askAgent(
+                                    prompt: "请帮我解读宏观指标「\(detail.series.titleZh)」（最新 \(latestText)\(rankText)）当前释放的信号，以及对美股估值和资产配置的影响。",
+                                    attachments: [.init(kind: "macro_monitor", ticker: nil, label: "当前宏观市场状态")]
+                                )
+                            } label: {
                                 HStack {
-                                    Label("打开一手数据源", systemImage: "safari")
+                                    Label("让 Spontra 解读此指标", systemImage: "sparkles")
                                         .font(DesignTokens.Typography.ctaLabel)
                                     Spacer()
                                     Image(systemName: "arrow.up.right")
@@ -92,8 +100,25 @@ struct MacroSeriesDetailSheet: View {
                                 }
                                 .foregroundStyle(DesignTokens.Colors.techBlue)
                                 .padding(.horizontal, 14)
-                                .frame(minHeight: 44)
-                                .cardSurface(radius: DesignTokens.Layout.subCardRadius)
+                                .frame(minHeight: 48)
+                                .cardSurface(stroke: DesignTokens.Colors.techBlue.opacity(0.28), radius: DesignTokens.Layout.subCardRadius)
+                            }
+                            .buttonStyle(LiquidGlassPressStyle())
+
+                            if let url = URL(string: detail.series.sourceUrl) {
+                                Link(destination: url) {
+                                    HStack {
+                                        Label("打开一手数据源", systemImage: "safari")
+                                            .font(DesignTokens.Typography.ctaLabel)
+                                        Spacer()
+                                        Image(systemName: "arrow.up.right")
+                                            .font(DesignTokens.Typography.metaEmphasis)
+                                    }
+                                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                                    .padding(.horizontal, 14)
+                                    .frame(minHeight: 46)
+                                    .cardSurface(radius: DesignTokens.Layout.subCardRadius)
+                                }
                             }
                         }
                     } else if isLoading {

@@ -28,6 +28,16 @@ struct AccountProfileSheet: View {
     @State private var displayName = ""
     @State private var showsWatchlistEditor = false
     @State private var showsProfileEditor = false
+    @State private var showsSignOutConfirm = false
+    @State private var showsClearCacheConfirm = false
+    @State private var isClearingCache = false
+    @FocusState private var isNameFocused: Bool
+
+    private var appVersionLabel: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
+        return "v\(version) (\(build))"
+    }
 
     var body: some View {
         NavigationStack {
@@ -54,9 +64,14 @@ struct AccountProfileSheet: View {
                         .accessibilityIdentifier("account-error")
                 }
                 if store.account.isSignedIn {
-                    Button("退出登录", role: .destructive) { store.account.signOut() }
+                    Section {
+                        Button("退出登录", role: .destructive) {
+                            DesignTokens.notifyWarning()
+                            showsSignOutConfirm = true
+                        }
                         .disabled(store.account.isMutating)
                         .listRowBackground(DesignTokens.Colors.card)
+                    }
                 }
             }
             .scrollContentBackground(.hidden)
@@ -67,6 +82,34 @@ struct AccountProfileSheet: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     SheetCloseButton(fallbackTitle: "关闭") { dismiss() }
                 }
+            }
+            .confirmationDialog(
+                "确定退出当前账号？",
+                isPresented: $showsSignOutConfirm,
+                titleVisibility: .visible
+            ) {
+                Button("退出登录", role: .destructive) {
+                    store.account.signOut()
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("退出后将清除本机缓存的个人对话、离线简报与持仓快照，云端数据会保留。")
+            }
+            .confirmationDialog(
+                "清理本地研究与行情缓存？",
+                isPresented: $showsClearCacheConfirm,
+                titleVisibility: .visible
+            ) {
+                Button("确认清理", role: .destructive) {
+                    isClearingCache = true
+                    Task {
+                        defer { isClearingCache = false }
+                        await store.clearPublicDiskCache()
+                    }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("仅清理公开研报、宏观序列与行情缓存，不会影响登录状态或自选股。")
             }
             .task { await store.account.reload(userInitiated: store.account.profile == nil) }
             .refreshable { await store.account.reload(userInitiated: true) }
@@ -128,8 +171,13 @@ struct AccountProfileSheet: View {
 
                 TextField("显示名称", text: $displayName)
                     .textContentType(.nickname)
+                    .submitLabel(.done)
+                    .focused($isNameFocused)
+                    .onSubmit {
+                        saveDisplayNameIfValid(profile: profile)
+                    }
                 Button("保存显示名称") {
-                    Task { await store.account.setName(displayName) }
+                    saveDisplayNameIfValid(profile: profile)
                 }
                 .disabled(displayName.trimmingCharacters(in: .whitespacesAndNewlines) == profile.displayName
                           || displayName.count > 48 || store.account.isBusy)
@@ -196,9 +244,49 @@ struct AccountProfileSheet: View {
     }
 
     private var supportSection: some View {
-        Section("关于与支持") {
+        Section {
+            Button {
+                DesignTokens.selectionTick()
+                showsClearCacheConfirm = true
+            } label: {
+                HStack {
+                    Label("清理本地研究缓存", systemImage: "arrow.trianglehead.2.counterclockwise")
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    Spacer()
+                    if isClearingCache {
+                        ProgressView().controlSize(.small)
+                    }
+                }
+            }
+            .disabled(isClearingCache)
+
             Link(destination: URL(string: "https://businessview.info/spontra-ios/")!) {
                 Label("隐私政策与支持", systemImage: "info.circle")
+            }
+
+            LabeledContent {
+                Text(appVersionLabel)
+                    .font(DesignTokens.Typography.metaNumeric)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+            } label: {
+                Label("版本", systemImage: "app.badge.checkmark")
+            }
+        } header: {
+            Text("关于与支持")
+        } footer: {
+            Text("Spontra 仅使用只读券商权限进行仓位分析与模拟推演，不支持向任何券商发起真实下单。")
+        }
+    }
+
+    private func saveDisplayNameIfValid(profile: SpontraProfile) {
+        let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed != profile.displayName, displayName.count <= 48, !store.account.isBusy else { return }
+        isNameFocused = false
+        Task {
+            await store.account.setName(displayName)
+            if store.account.error == nil {
+                DesignTokens.notifySuccess()
+                store.showToast("已更新显示名称")
             }
         }
     }

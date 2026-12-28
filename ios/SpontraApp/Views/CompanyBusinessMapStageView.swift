@@ -36,10 +36,27 @@ struct CompanyBusinessMapStageView: View {
                 }
             } else {
                 ContentUnavailableView {
-                    Label("暂无公司业务分析报告", systemImage: "doc.text.magnifyingglass")
+                    Label("暂无 \(ticker) 业务分析报告", systemImage: "doc.text.magnifyingglass")
                 } description: {
-                    Text("开启该公司业务分析任务后，系统会自动生成并发布中文 Markdown 商业与护城河研究报告。")
+                    Text("该公司的深度商业与护城河研究尚未发布，你可以先浏览财报与管理层动态，或直接让 Spontra 为你梳理核心业务。")
                 } actions: {
+                    Button {
+                        let name = store.selectedCompany?.displayName ?? ticker
+                        store.askAgent(
+                            prompt: "帮我梳理 \(ticker)（\(name)）的核心商业模式、收入结构、竞争壁垒与主要风险。",
+                            attachments: [.init(kind: "ticker", ticker: ticker, label: ticker)],
+                            autoSend: true
+                        )
+                    } label: {
+                        Label("让 Spontra 梳理业务", systemImage: "sparkles")
+                    }
+                    .buttonStyle(.borderedProminent)
+
+                    Button("查看财报与动态") {
+                        DesignTokens.selectionTick()
+                        store.companySubView = .stream
+                    }
+
                     Button("刷新") { attempt += 1 }
                 }
             }

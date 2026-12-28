@@ -188,14 +188,19 @@ private struct RebalanceSimCardView: View {
                 let detail = simulation.appliedSummary.joined(separator: "、")
                 onPromptFollowUp("基于「\(detail)」的推演结果，帮我细化分批执行的价格区间与触发条件。")
             } label: {
-                Text("细化分批执行计划")
-                    .font(DesignTokens.Typography.ctaLabel)
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: 44)
-                    .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                HStack(spacing: 6) {
+                    Image(systemName: "sparkles")
+                        .font(DesignTokens.Typography.metaEmphasis)
+                        .foregroundStyle(DesignTokens.Colors.techCyan)
+                    Text("细化分批执行计划")
+                        .font(DesignTokens.Typography.ctaLabel)
+                }
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: 44)
+                .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(LiquidGlassPressStyle())
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -401,14 +406,19 @@ private struct ReportLinkCardView: View {
                 DesignTokens.selectionTick()
                 store.openBriefingTarget(card.target)
             } label: {
-                Text("查看完整分析报告")
-                    .font(DesignTokens.Typography.ctaLabel)
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: 44)
-                    .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                HStack(spacing: 6) {
+                    Text("查看完整分析报告")
+                        .font(DesignTokens.Typography.ctaLabel)
+                    Image(systemName: "arrow.right")
+                        .font(DesignTokens.Typography.metaEmphasis)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                }
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: 44)
+                .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(LiquidGlassPressStyle())
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -463,7 +473,7 @@ private struct BrokerageStatusCardView: View {
                     .frame(minHeight: 44)
                     .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(LiquidGlassPressStyle())
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -719,14 +729,19 @@ private struct MacroSignalCardView: View {
                 if isDetail { store.briefingAnalysis = nil }
                 store.openBriefingTarget(card.target)
             } label: {
-                Text("查看宏观数据")
-                    .font(DesignTokens.Typography.ctaLabel)
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: 44)
-                    .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                HStack(spacing: 6) {
+                    Text("查看宏观数据")
+                        .font(DesignTokens.Typography.ctaLabel)
+                    Image(systemName: "arrow.right")
+                        .font(DesignTokens.Typography.metaEmphasis)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                }
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: 44)
+                .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(LiquidGlassPressStyle())
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -172,6 +172,8 @@ struct BriefingAnalysisRoute: Identifiable, Equatable {
 extension SpontraStore {
     func clearAgentState() {
         resetAgentOutbox()
+        homeChatDraft = HomeChatDraft()
+        shouldFocusHomeComposer = false
         restoredAgentOutboxOwner = nil
         activeOperationId = nil
         agentSyncToken = nil
@@ -731,6 +733,44 @@ extension SpontraStore {
             agentError = error.localizedDescription
             return nil
         }
+    }
+
+    /// 从任意分析页面一键携带上下文跳转到首页对话。
+    /// 若用户未登录，打开登录面板并保留意图。
+    func askAgent(
+        prompt: String,
+        attachments: [UserChatAttachmentDTO] = [],
+        autoSend: Bool = false
+    ) {
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty || !attachments.isEmpty else { return }
+        DesignTokens.selectionTick()
+        isHomeBriefingSheetPresented = false
+        companyLookupSheet = nil
+        activeResearchPublicationId = nil
+        privateResearch = nil
+        briefingAnalysis = nil
+        requestedConversationJump = nil
+        withAnimation(DesignTokens.Motion.transitionSpring) {
+            isMenuOpen = false
+        }
+        guard account.isSignedIn else {
+            activeDestination = .home
+            companyLookupSheet = .profile
+            return
+        }
+        activeDestination = .home
+        if autoSend {
+            _ = sendAgentMessage(text: trimmed, attachments: attachments)
+            return
+        }
+        for att in attachments {
+            homeChatDraft.append(att)
+        }
+        if !trimmed.isEmpty {
+            homeChatDraft.text = trimmed
+        }
+        shouldFocusHomeComposer = true
     }
 
     func openBriefingTarget(_ target: UserBriefingTargetDTO) {

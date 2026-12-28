@@ -45,12 +45,18 @@ struct PortfolioOptionDetailsDTO: Codable, Equatable, Sendable {
     let optionType: String
     let strikePrice: Double?
     let expirationDate: String
+    var multiplier: Double? = nil
+    var notionalValue: Double? = nil
 }
 
 struct PortfolioResearchLinkDTO: Codable, Equatable, Sendable {
     let covered: Bool
     let pricePosition: String?
     let gapToBasePct: Double?
+    var valuationVerdict: String? = nil
+    var fairValueBase: Double? = nil
+    var latestFilingForm: String? = nil
+    var latestFilingDate: String? = nil
 }
 
 struct PortfolioPositionDTO: Codable, Equatable, Sendable, Identifiable {
@@ -71,6 +77,12 @@ struct PortfolioPositionDTO: Codable, Equatable, Sendable, Identifiable {
     let cashEquivalent: Bool
     let optionDetails: PortfolioOptionDetailsDTO?
     let researchLink: PortfolioResearchLinkDTO?
+    var price: Double? = nil
+    var costBasis: Double? = nil
+    var unrealizedPnlPct: Double? = nil
+    var dayPnl: Double? = nil
+    var dayChangePct: Double? = nil
+    var fxRateToBase: Double? = nil
     var id: String { positionId }
 }
 
@@ -83,6 +95,11 @@ struct PortfolioExposureDTO: Codable, Equatable, Sendable {
     let top1WeightPct: Double
     let top5WeightPct: Double
     let factorExposures: [String: Double]
+    var netExposure: Double? = nil
+    var longExposure: Double? = nil
+    var shortExposure: Double? = nil
+    var cashTotal: Double? = nil
+    var optionNotional: Double? = nil
 }
 
 struct PortfolioStressTestDTO: Codable, Equatable, Sendable, Identifiable {
@@ -97,6 +114,8 @@ struct PortfolioMarginDTO: Codable, Equatable, Sendable {
     let excessLiquidity: Double
     let leverageRatio: Double
     let status: String
+    var marginDebt: Double? = nil
+    var maintenanceRequirement: Double? = nil
 }
 
 struct PortfolioRiskSnapshotDTO: Codable, Equatable, Sendable {
@@ -116,6 +135,9 @@ struct PortfolioRecentOrderDTO: Codable, Equatable, Sendable, Identifiable {
     let totalQuantity: Double?
     let filledQuantity: Double?
     let timePlaced: String?
+    var executionPrice: Double? = nil
+    var limitPrice: Double? = nil
+    var currency: String? = nil
     var id: String { orderId }
 }
 
@@ -128,6 +150,8 @@ struct PortfolioTransactionDTO: Codable, Equatable, Sendable, Identifiable {
     let symbol: String?
     let amount: Double?
     let currency: String?
+    var units: Double? = nil
+    var price: Double? = nil
     var id: String { transactionId }
 }
 
@@ -202,6 +226,419 @@ struct PortfolioDiagnoseResponseDTO: Decodable, Equatable, Sendable {
     let diagnosisHistory: [PortfolioDiagnosisSummaryDTO]
     let retrievedAt: String
     let partialFailures: [PortfolioPartialFailureDTO]
+}
+
+// MARK: - Holdings Analytics & Presentation Helpers
+
+enum PortfolioHoldingsFilter: String, CaseIterable, Identifiable, Sendable {
+    case all = "全部"
+    case stock = "个股"
+    case etf = "ETF"
+    case option = "期权"
+    case grouped = "按标的"
+
+    var id: String { rawValue }
+}
+
+enum PortfolioHoldingsSort: String, CaseIterable, Identifiable, Sendable {
+    case weight = "按仓位"
+    case pnl = "按盈亏"
+    case dayChange = "按今日"
+    case symbol = "按代码"
+
+    var id: String { rawValue }
+}
+
+struct PortfolioAllocationBucket: Identifiable, Equatable, Sendable {
+    enum Kind: String, Sendable {
+        case stock
+        case etf
+        case option
+        case other
+        case cash
+    }
+
+    let kind: Kind
+    let label: String
+    let weightPct: Double
+    let baseAmount: Double
+
+    var id: String { kind.rawValue }
+}
+
+struct PortfolioUnderlyingGroup: Identifiable, Equatable, Sendable {
+    let ticker: String
+    let displayName: String?
+    let isETF: Bool
+    let isIndividualStock: Bool
+    let researchLink: PortfolioResearchLinkDTO?
+    let legs: [PortfolioPositionDTO]
+    let equityShares: Double
+    let optionLegsCount: Int
+    let netOptionContracts: Double
+    let totalOptionNotionalBase: Double?
+    let netBaseMarketValue: Double
+    let netWeightPct: Double
+    let totalBaseUnrealizedPnl: Double?
+    let totalBaseUnrealizedPnlPct: Double?
+    let totalBaseDayPnl: Double?
+    let weightedDayChangePct: Double?
+
+    var id: String { ticker }
+    var isShort: Bool { netWeightPct < -0.05 || netBaseMarketValue < -0.01 }
+}
+
+@MainActor
+enum PortfolioHoldingsMetrics {
+    static func isOption(_ pos: PortfolioPositionDTO) -> Bool {
+        pos.assetType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "option"
+            || pos.optionDetails != nil
+    }
+
+    static func isShort(_ pos: PortfolioPositionDTO) -> Bool {
+        pos.quantity < 0 || pos.estimatedBaseMarketValue < 0 || pos.weightPct < 0
+    }
+
+    static func fxRateToBase(for pos: PortfolioPositionDTO) -> Double {
+        if let rate = pos.fxRateToBase, rate.isFinite, rate > 0 {
+            return rate
+        }
+        if abs(pos.marketValue) > 0.01, pos.estimatedBaseMarketValue.isFinite {
+            let inferred = abs(pos.estimatedBaseMarketValue / pos.marketValue)
+            if inferred.isFinite, inferred > 0 {
+                return inferred
+            }
+        }
+        return 1.0
+    }
+
+    static func resolvedUnitPrice(for pos: PortfolioPositionDTO) -> Double? {
+        if let price = pos.price, price.isFinite, price > 0 {
+            return abs(price)
+        }
+        guard abs(pos.quantity) > 1e-9, pos.marketValue.isFinite else { return nil }
+        let multiplier = isOption(pos) ? (pos.optionDetails?.multiplier ?? 100) : 1
+        guard multiplier > 0 else { return nil }
+        let computed = abs(pos.marketValue) / (abs(pos.quantity) * multiplier)
+        return computed.isFinite && computed > 0 ? computed : nil
+    }
+
+    static func resolvedCostBasisUnit(for pos: PortfolioPositionDTO) -> Double? {
+        if let cost = pos.costBasis, cost.isFinite, abs(cost) > 0 {
+            return abs(cost)
+        }
+        guard let pnl = pos.unrealizedPnl, pnl.isFinite, abs(pos.quantity) > 1e-9 else { return nil }
+        let totalCost = pos.marketValue - pnl
+        let multiplier = isOption(pos) ? (pos.optionDetails?.multiplier ?? 100) : 1
+        guard multiplier > 0 else { return nil }
+        let unitCost = abs(totalCost) / (abs(pos.quantity) * multiplier)
+        return unitCost.isFinite && unitCost > 0 ? unitCost : nil
+    }
+
+    static func resolvedUnrealizedPnlPct(for pos: PortfolioPositionDTO) -> Double? {
+        if let pct = pos.unrealizedPnlPct, pct.isFinite {
+            return pct
+        }
+        guard let pnl = pos.unrealizedPnl, pnl.isFinite else { return nil }
+        let totalCost = pos.marketValue - pnl
+        guard abs(totalCost) > 0.01 else { return nil }
+        let pct = (pnl / abs(totalCost)) * 100
+        return pct.isFinite ? pct : nil
+    }
+
+    static func baseUnrealizedPnl(for pos: PortfolioPositionDTO) -> Double? {
+        guard let pnl = pos.unrealizedPnl, pnl.isFinite else { return nil }
+        return pnl * fxRateToBase(for: pos)
+    }
+
+    static func baseCostBasisTotal(for pos: PortfolioPositionDTO) -> Double? {
+        guard let pnl = pos.unrealizedPnl, pnl.isFinite else { return nil }
+        let nativeCost = abs(pos.marketValue - pnl)
+        guard nativeCost > 0.01 else { return nil }
+        return nativeCost * fxRateToBase(for: pos)
+    }
+
+    static func portfolioUnrealizedSummary(
+        positions: [PortfolioPositionDTO]
+    ) -> (basePnl: Double, pnlPct: Double?)? {
+        var totalPnl: Double = 0
+        var totalCost: Double = 0
+        var hasPnl = false
+        for pos in positions where !pos.cashEquivalent {
+            if let pnl = baseUnrealizedPnl(for: pos) {
+                totalPnl += pnl
+                hasPnl = true
+                if let cost = baseCostBasisTotal(for: pos) {
+                    totalCost += cost
+                }
+            }
+        }
+        guard hasPnl else { return nil }
+        let pct = totalCost > 0.01 ? (totalPnl / totalCost) * 100 : nil
+        return (totalPnl, pct)
+    }
+
+    static func resolvedPositionDayChange(
+        for pos: PortfolioPositionDTO,
+        marketDailyByTicker: [String: LiveMarketDailyDTO] = [:]
+    ) -> (nativePnl: Double?, basePnl: Double?, changePct: Double?) {
+        let rate = fxRateToBase(for: pos)
+        if pos.dayPnl != nil || pos.dayChangePct != nil {
+            let native = pos.dayPnl
+            let base = native.map { $0 * rate }
+            return (native, base, pos.dayChangePct)
+        }
+        guard !pos.cashEquivalent, !isOption(pos) else {
+            return (nil, nil, nil)
+        }
+        let ticker = SpontraStore.resolvedPositionTicker(pos)
+        guard let daily = marketDailyByTicker[ticker],
+              let live = daily.livePrice ?? daily.bars.last?.close,
+              let prev = daily.previousClose,
+              live.isFinite, prev.isFinite, live > 0, prev > 0 else {
+            return (nil, nil, nil)
+        }
+        let r = (live - prev) / prev
+        guard 1 + r > 0.01 else { return (nil, nil, nil) }
+        let nativePnl = pos.marketValue * (r / (1 + r))
+        let basePnl = pos.estimatedBaseMarketValue * (r / (1 + r))
+        return (nativePnl, basePnl, r * 100)
+    }
+
+    @MainActor
+    static func matchesFilter(
+        _ pos: PortfolioPositionDTO,
+        filter: PortfolioHoldingsFilter,
+        excludedStockTickers: Set<String>
+    ) -> Bool {
+        switch filter {
+        case .all, .grouped:
+            return true
+        case .stock:
+            return !isOption(pos)
+                && !pos.cashEquivalent
+                && SpontraStore.isIndividualStockPosition(pos, excludedTickers: excludedStockTickers)
+        case .etf:
+            return !isOption(pos) && SpontraStore.isETFPosition(pos)
+        case .option:
+            return isOption(pos)
+        }
+    }
+
+    @MainActor
+    static func sortedPositions(
+        _ positions: [PortfolioPositionDTO],
+        by sort: PortfolioHoldingsSort,
+        marketDailyByTicker: [String: LiveMarketDailyDTO] = [:]
+    ) -> [PortfolioPositionDTO] {
+        positions.sorted { lhs, rhs in
+            switch sort {
+            case .weight:
+                let lw = abs(lhs.estimatedBaseMarketValue)
+                let rw = abs(rhs.estimatedBaseMarketValue)
+                if abs(lw - rw) > 0.01 { return lw > rw }
+                return lhs.displaySymbol < rhs.displaySymbol
+            case .pnl:
+                let lp = baseUnrealizedPnl(for: lhs) ?? -.infinity
+                let rp = baseUnrealizedPnl(for: rhs) ?? -.infinity
+                if abs(lp - rp) > 0.01 { return lp > rp }
+                return abs(lhs.estimatedBaseMarketValue) > abs(rhs.estimatedBaseMarketValue)
+            case .dayChange:
+                let ld = resolvedPositionDayChange(for: lhs, marketDailyByTicker: marketDailyByTicker).basePnl ?? -.infinity
+                let rd = resolvedPositionDayChange(for: rhs, marketDailyByTicker: marketDailyByTicker).basePnl ?? -.infinity
+                if abs(ld - rd) > 0.01 { return ld > rd }
+                return abs(lhs.estimatedBaseMarketValue) > abs(rhs.estimatedBaseMarketValue)
+            case .symbol:
+                let lt = SpontraStore.resolvedPositionTicker(lhs)
+                let rt = SpontraStore.resolvedPositionTicker(rhs)
+                if lt != rt { return lt < rt }
+                return lhs.displaySymbol < rhs.displaySymbol
+            }
+        }
+    }
+
+    @MainActor
+    static func allocationBuckets(
+        snapshot: PortfolioRiskSnapshotDTO,
+        excludedStockTickers: Set<String>
+    ) -> [PortfolioAllocationBucket] {
+        let netEquity = max(snapshot.exposure.netEquity, 1)
+        var stockBase: Double = 0
+        var etfBase: Double = 0
+        var optionBase: Double = 0
+        var otherBase: Double = 0
+        var cashEqBase: Double = 0
+
+        for pos in snapshot.positions {
+            let magnitude = abs(pos.estimatedBaseMarketValue)
+            guard magnitude > 0.01 else { continue }
+            if pos.cashEquivalent {
+                cashEqBase += magnitude
+            } else if isOption(pos) {
+                optionBase += magnitude
+            } else if SpontraStore.isETFPosition(pos) {
+                etfBase += magnitude
+            } else if SpontraStore.isIndividualStockPosition(pos, excludedTickers: excludedStockTickers) {
+                stockBase += magnitude
+            } else {
+                otherBase += magnitude
+            }
+        }
+
+        let explicitCashPct = max(0, snapshot.exposure.cashWeightPct)
+        let explicitCashBase = snapshot.exposure.cashTotal
+            ?? ((explicitCashPct / 100.0) * netEquity + cashEqBase)
+
+        var buckets: [PortfolioAllocationBucket] = []
+        func appendBucket(_ kind: PortfolioAllocationBucket.Kind, _ label: String, _ base: Double, pctOverride: Double? = nil) {
+            let pct = pctOverride ?? ((base / netEquity) * 100.0)
+            guard pct >= 0.15 || base >= 50 else { return }
+            buckets.append(PortfolioAllocationBucket(kind: kind, label: label, weightPct: pct, baseAmount: base))
+        }
+
+        appendBucket(.stock, "个股", stockBase)
+        appendBucket(.etf, "ETF", etfBase)
+        appendBucket(.option, "期权", optionBase)
+        appendBucket(.other, "其他", otherBase)
+        appendBucket(
+            .cash,
+            "现金",
+            explicitCashBase,
+            pctOverride: snapshot.exposure.cashTotal == nil
+                ? explicitCashPct + (cashEqBase / netEquity) * 100.0
+                : nil
+        )
+        return buckets
+    }
+
+    @MainActor
+    static func groupedByUnderlying(
+        positions: [PortfolioPositionDTO],
+        sort: PortfolioHoldingsSort,
+        companiesByTicker: [String: HomeCompanyDTO] = [:],
+        excludedStockTickers: Set<String> = [],
+        marketDailyByTicker: [String: LiveMarketDailyDTO] = [:]
+    ) -> [PortfolioUnderlyingGroup] {
+        let grouped = Dictionary(grouping: positions) { pos in
+            SpontraStore.resolvedPositionTicker(pos)
+        }
+
+        let groups: [PortfolioUnderlyingGroup] = grouped.compactMap { ticker, legs in
+            guard !ticker.isEmpty else { return nil }
+            let sortedLegs = legs.sorted { abs($0.estimatedBaseMarketValue) > abs($1.estimatedBaseMarketValue) }
+            let isETF = sortedLegs.contains(where: SpontraStore.isETFPosition) || SpontraStore.isKnownETFTicker(ticker)
+            let isStock = !isETF && sortedLegs.contains {
+                SpontraStore.isIndividualStockPosition($0, excludedTickers: excludedStockTickers)
+            }
+
+            let companyName = companiesByTicker[ticker]?.displayName
+                ?? sortedLegs.first(where: { !isOption($0) })?.description?.trimmedNonEmpty
+                ?? sortedLegs.compactMap { $0.description?.trimmedNonEmpty }.first
+                ?? HomeCompanyDTO.fallbackDisplayName(for: ticker)
+
+            let researchLink = sortedLegs.compactMap(\.researchLink).first(where: \.covered)
+                ?? sortedLegs.compactMap(\.researchLink).first
+
+            var equityShares: Double = 0
+            var optionLegsCount = 0
+            var netOptionContracts: Double = 0
+            var optionNotionalSum: Double = 0
+            var hasOptionNotional = false
+            var netBaseValue: Double = 0
+            var netWeight: Double = 0
+            var pnlSum: Double = 0
+            var costSum: Double = 0
+            var hasPnl = false
+            var dayPnlSum: Double = 0
+            var dayPriorValueSum: Double = 0
+            var hasDay = false
+
+            for leg in sortedLegs {
+                if isOption(leg) {
+                    optionLegsCount += 1
+                    netOptionContracts += leg.quantity
+                    if let notional = leg.optionDetails?.notionalValue, notional.isFinite {
+                        optionNotionalSum += notional
+                        hasOptionNotional = true
+                    }
+                } else {
+                    equityShares += leg.quantity
+                }
+                netBaseValue += leg.estimatedBaseMarketValue
+                netWeight += SpontraStore.signedWeightPct(for: leg)
+
+                if let legPnl = baseUnrealizedPnl(for: leg) {
+                    pnlSum += legPnl
+                    hasPnl = true
+                    if let legCost = baseCostBasisTotal(for: leg) {
+                        costSum += legCost
+                    }
+                }
+
+                let day = resolvedPositionDayChange(for: leg, marketDailyByTicker: marketDailyByTicker)
+                if let baseDay = day.basePnl, baseDay.isFinite {
+                    dayPnlSum += baseDay
+                    dayPriorValueSum += max(0, abs(leg.estimatedBaseMarketValue) - baseDay)
+                    hasDay = true
+                }
+            }
+
+            let pnlPct = (hasPnl && costSum > 0.01) ? (pnlSum / costSum) * 100 : nil
+            let dayPct = (hasDay && dayPriorValueSum > 0.01) ? (dayPnlSum / dayPriorValueSum) * 100 : nil
+
+            return PortfolioUnderlyingGroup(
+                ticker: ticker,
+                displayName: companyName,
+                isETF: isETF,
+                isIndividualStock: isStock,
+                researchLink: researchLink,
+                legs: sortedLegs,
+                equityShares: equityShares,
+                optionLegsCount: optionLegsCount,
+                netOptionContracts: netOptionContracts,
+                totalOptionNotionalBase: hasOptionNotional ? optionNotionalSum : nil,
+                netBaseMarketValue: netBaseValue,
+                netWeightPct: netWeight,
+                totalBaseUnrealizedPnl: hasPnl ? pnlSum : nil,
+                totalBaseUnrealizedPnlPct: pnlPct,
+                totalBaseDayPnl: hasDay ? dayPnlSum : nil,
+                weightedDayChangePct: dayPct
+            )
+        }
+
+        return groups.sorted { lhs, rhs in
+            switch sort {
+            case .weight:
+                let lw = abs(lhs.netBaseMarketValue)
+                let rw = abs(rhs.netBaseMarketValue)
+                if abs(lw - rw) > 0.01 { return lw > rw }
+                return lhs.ticker < rhs.ticker
+            case .pnl:
+                let lp = lhs.totalBaseUnrealizedPnl ?? -.infinity
+                let rp = rhs.totalBaseUnrealizedPnl ?? -.infinity
+                if abs(lp - rp) > 0.01 { return lp > rp }
+                return abs(lhs.netBaseMarketValue) > abs(rhs.netBaseMarketValue)
+            case .dayChange:
+                let ld = lhs.totalBaseDayPnl ?? -.infinity
+                let rd = rhs.totalBaseDayPnl ?? -.infinity
+                if abs(ld - rd) > 0.01 { return ld > rd }
+                return abs(lhs.netBaseMarketValue) > abs(rhs.netBaseMarketValue)
+            case .symbol:
+                return lhs.ticker < rhs.ticker
+            }
+        }
+    }
+
+    static func optionContractLabel(_ opt: PortfolioOptionDetailsDTO) -> String {
+        let side = opt.optionType.lowercased() == "put" ? "Put" : "Call"
+        guard let strike = opt.strikePrice, strike.isFinite else {
+            return side
+        }
+        let strikeText = abs(strike.rounded() - strike) < 0.001
+            ? String(format: "%.0f", strike)
+            : String(format: "%.1f", strike)
+        return "$\(strikeText) \(side)"
+    }
 }
 
 #if DEBUG
@@ -310,7 +747,7 @@ enum PortfolioPreviewFixtures {
                     marginLoans: [PortfolioCurrencyAmountDTO(currency: "USD", amount: 12000)],
                     estimatedBaseNetValue: 184500,
                     allocationPct: 92.1,
-                    positionsCount: 3,
+                    positionsCount: 6,
                     balancesAsOf: "2026-12-08T16:10:00.000Z",
                     positionsAsOf: "2026-12-08T16:10:00.000Z",
                     isStale: false
@@ -356,7 +793,13 @@ enum PortfolioPreviewFixtures {
                             covered: true,
                             pricePosition: "within",
                             gapToBasePct: 8.4
-                        )
+                        ),
+                        price: 142.50,
+                        costBasis: 108.20,
+                        unrealizedPnlPct: 31.7,
+                        dayPnl: 1344,
+                        dayChangePct: 2.30,
+                        fxRateToBase: 1.0
                     ),
                     PortfolioPositionDTO(
                         positionId: "acct-margin-1:QQQ:1",
@@ -375,7 +818,13 @@ enum PortfolioPreviewFixtures {
                         sector: "Broad Tech ETF",
                         cashEquivalent: false,
                         optionDetails: nil,
-                        researchLink: nil
+                        researchLink: nil,
+                        price: 518.00,
+                        costBasis: 465.00,
+                        unrealizedPnlPct: 11.4,
+                        dayPnl: 695,
+                        dayChangePct: 0.97,
+                        fxRateToBase: 1.0
                     ),
                     PortfolioPositionDTO(
                         positionId: "acct-margin-1:DRAM:1",
@@ -394,7 +843,13 @@ enum PortfolioPreviewFixtures {
                         sector: "指数与 ETF",
                         cashEquivalent: false,
                         optionDetails: nil,
-                        researchLink: nil
+                        researchLink: nil,
+                        price: 49.23,
+                        costBasis: 41.85,
+                        unrealizedPnlPct: 17.6,
+                        dayPnl: 160,
+                        dayChangePct: 1.27,
+                        fxRateToBase: 1.0
                     ),
                     PortfolioPositionDTO(
                         positionId: "acct-margin-1:NVDA:2",
@@ -416,9 +871,15 @@ enum PortfolioPreviewFixtures {
                             underlyingTicker: "NVDA",
                             optionType: "call",
                             strikePrice: 150,
-                            expirationDate: "2027-01-15"
+                            expirationDate: "2027-01-15",
+                            multiplier: 100,
+                            notionalValue: 42750
                         ),
-                        researchLink: nil
+                        researchLink: nil,
+                        price: 14.20,
+                        costBasis: 11.50,
+                        unrealizedPnlPct: 23.5,
+                        fxRateToBase: 1.0
                     ),
                     PortfolioPositionDTO(
                         positionId: "acct-margin-1:ORCL:1",
@@ -440,9 +901,15 @@ enum PortfolioPreviewFixtures {
                             underlyingTicker: "ORCL",
                             optionType: "call",
                             strikePrice: 180,
-                            expirationDate: "2027-01-15"
+                            expirationDate: "2027-01-15",
+                            multiplier: 100,
+                            notionalValue: 86500
                         ),
-                        researchLink: nil
+                        researchLink: nil,
+                        price: 12.40,
+                        costBasis: 9.90,
+                        unrealizedPnlPct: 25.3,
+                        fxRateToBase: 1.0
                     ),
                     PortfolioPositionDTO(
                         positionId: "acct-margin-1:MSFT:1",
@@ -464,9 +931,15 @@ enum PortfolioPreviewFixtures {
                             underlyingTicker: "MSFT",
                             optionType: "call",
                             strikePrice: 460,
-                            expirationDate: "2027-01-15"
+                            expirationDate: "2027-01-15",
+                            multiplier: 100,
+                            notionalValue: -88400
                         ),
-                        researchLink: nil
+                        researchLink: nil,
+                        price: 16.00,
+                        costBasis: 19.20,
+                        unrealizedPnlPct: 16.7,
+                        fxRateToBase: 1.0
                     ),
                 ],
                 exposure: PortfolioExposureDTO(
@@ -477,12 +950,15 @@ enum PortfolioPreviewFixtures {
                     dayChangePct: 1.11,
                     top1WeightPct: 36.2,
                     top5WeightPct: 68.2,
-                    factorExposures: ["portfolio_beta": 1.38]
+                    factorExposures: ["portfolio_beta": 1.38],
+                    netExposure: 152430,
+                    cashTotal: 44340
                 ),
                 margin: PortfolioMarginDTO(
                     excessLiquidity: 155220,
                     leverageRatio: 0.90,
-                    status: "healthy"
+                    status: "healthy",
+                    marginDebt: 12000
                 ),
                 stressTests: [
                     PortfolioStressTestDTO(
@@ -515,7 +991,9 @@ enum PortfolioPreviewFixtures {
                     orderType: "LIMIT",
                     totalQuantity: 50,
                     filledQuantity: 50,
-                    timePlaced: "2026-12-08T15:10:00Z"
+                    timePlaced: "2026-12-08T15:10:00Z",
+                    executionPrice: 141.80,
+                    currency: "USD"
                 ),
             ],
             transactions: [
@@ -527,7 +1005,9 @@ enum PortfolioPreviewFixtures {
                     description: "Bought 50 NVDA @ 141.80",
                     symbol: "NVDA",
                     amount: -7091,
-                    currency: "USD"
+                    currency: "USD",
+                    units: 50,
+                    price: 141.80
                 ),
             ],
             diagnosis: diag,

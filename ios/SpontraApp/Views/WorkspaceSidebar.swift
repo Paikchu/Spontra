@@ -325,18 +325,28 @@ struct WorkspaceSidebar: View {
                 store.selectDestination(.portfolio)
             } label: {
                 VStack(alignment: .leading, spacing: 0) {
-                    if let syncFailureDateText = summary.syncFailureDateText {
-                        HStack(spacing: 4) {
-                            Image(systemName: "exclamationmark.circle.fill")
-                                .font(DesignTokens.Typography.badge)
-                            Text("同步失败 · \(syncFailureDateText)")
-                                .font(DesignTokens.Typography.badgeNumeric)
+                    HStack(spacing: 6) {
+                        Text("总净资产")
+                            .font(DesignTokens.Typography.sectionEyebrow)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        if let syncFailureDateText = summary.syncFailureDateText {
+                            HStack(spacing: 4) {
+                                Image(systemName: "exclamationmark.circle.fill")
+                                    .font(DesignTokens.Typography.badge)
+                                Text("同步失败 · \(syncFailureDateText)")
+                                    .font(DesignTokens.Typography.badgeNumeric)
+                            }
+                            .foregroundStyle(DesignTokens.Colors.financialShift)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
                         }
-                        .foregroundStyle(DesignTokens.Colors.financialShift)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.82)
-                        .padding(.bottom, 4)
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right")
+                            .font(DesignTokens.Typography.badge)
+                            .foregroundStyle(DesignTokens.Colors.textTertiary)
+                            .accessibilityHidden(true)
                     }
+                    .padding(.bottom, 4)
 
                     HStack(alignment: .firstTextBaseline, spacing: 2) {
                         Text(amountPrefix)
@@ -494,6 +504,25 @@ struct WorkspaceSidebar: View {
         )
         .accessibilityAction(named: item.isWatched ? "移出自选" : "加入自选") {
             store.toggleWatchlist(company.ticker)
+        }
+        .contextMenu {
+            Button {
+                store.askAgent(
+                    prompt: "帮我梳理 \(company.ticker)（\(company.displayName)）的最新财报重点、估值位置与风险。",
+                    attachments: [.init(kind: "ticker", ticker: company.ticker, label: company.ticker)]
+                )
+            } label: {
+                Label("让 Spontra 解读 \(company.ticker)", systemImage: "sparkles")
+            }
+
+            Button {
+                store.toggleWatchlist(company.ticker)
+            } label: {
+                Label(
+                    item.isWatched ? "移出自选" : "加入自选",
+                    systemImage: item.isWatched ? "star.slash" : "star"
+                )
+            }
         }
         .onDrag {
             DesignTokens.lightImpact()
@@ -716,7 +745,7 @@ struct PositionWeightIndicator: View {
 
             ZStack {
                 Circle()
-                    .stroke(DesignTokens.Colors.hairline, lineWidth: 3)
+                    .stroke(DesignTokens.Colors.weightRingTrack, lineWidth: 3)
                 Circle()
                     .trim(from: isShort ? 1 - arc : 0, to: isShort ? 1 : arc)
                     .stroke(tint, style: StrokeStyle(lineWidth: 3, lineCap: .round))
@@ -874,7 +903,7 @@ struct TickerWatchlistManagerSheet: View {
         NavigationStack {
             List {
                 if let error = store.account.error {
-                    Text(error).font(DesignTokens.Typography.bodyCompact).foregroundStyle(.red)
+                    Text(error).font(DesignTokens.Typography.bodyCompact).foregroundStyle(DesignTokens.Colors.financialDown)
                 }
                 if filteredCompanies.isEmpty && remoteOnlyHits.isEmpty && !isSearchingRemote {
                     ContentUnavailableView.search(text: query)

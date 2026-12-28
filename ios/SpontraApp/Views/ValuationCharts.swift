@@ -58,6 +58,7 @@ struct ValuationSpectrum: View {
                         Text(ValuationDisplay.signed(move))
                             .foregroundStyle(ValuationDisplay.tint(move))
                             .font(DesignTokens.Typography.metricValueLarge)
+                            .contentTransition(.numericText(value: move))
                         Text("\(choice.label)估值与股价之差")
                             .font(DesignTokens.Typography.meta).foregroundStyle(Palette.textSecondary)
                     }
@@ -389,9 +390,10 @@ struct ValuationChart: View {
                         HStack {
                             Button {
                                 picked = i
+                                DesignTokens.selectionTick()
                             } label: {
                                 LabeledContent(item.label, value: format(item.value))
-                                    .frame(minHeight: 38)
+                                    .frame(minHeight: 44)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)

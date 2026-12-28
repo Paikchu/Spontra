@@ -21,7 +21,13 @@ struct PrivateResearchView: View {
         NavigationStack {
             Group {
                 if isCurrent, let report {
-                    PrivateResearchReader(report: report)
+                    PrivateResearchReader(report: report) {
+                        dismiss()
+                        store.askAgent(
+                            prompt: "针对刚刚的深度研究《\(report.title)》，帮我进一步推演最关键的变量和验证节点。",
+                            attachments: []
+                        )
+                    }
                 } else if let error {
                     ContentUnavailableView {
                         Label("暂时无法打开报告", systemImage: "doc.text")
@@ -29,6 +35,7 @@ struct PrivateResearchView: View {
                         Text(error)
                     } actions: {
                         Button("重试") { retry += 1 }
+                            .buttonStyle(.borderedProminent)
                     }
                 } else {
                     StageLoadingRow("正在加载深度研究…", axis: .vertical, verticalPadding: 0)
@@ -38,8 +45,16 @@ struct PrivateResearchView: View {
             .navigationTitle("深度研究")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("关闭") { dismiss() }
+                if let report {
+                    ToolbarItem(placement: .topBarLeading) {
+                        ShareLink(item: Self.shareText(for: report), subject: Text(report.title)) {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+                        .accessibilityLabel("分享深度研究报告")
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    SheetCloseButton(fallbackTitle: "关闭") { dismiss() }
                 }
             }
         }
@@ -59,10 +74,26 @@ struct PrivateResearchView: View {
             }
         }
     }
+    private static func shareText(for report: PrivateResearchReport) -> String {
+        var lines: [String] = [report.title, "", report.summary]
+        for item in report.findings {
+            lines.append("")
+            lines.append("## \(item.heading)")
+            lines.append(item.analysis)
+        }
+        lines.append("")
+        lines.append("## 反面证据：\(report.counterpoint.heading)")
+        lines.append(report.counterpoint.analysis)
+        lines.append("")
+        lines.append("## 后续观察")
+        lines.append(report.watch)
+        return lines.joined(separator: "\n")
+    }
 }
 
 private struct PrivateResearchReader: View {
     let report: PrivateResearchReport
+    let onFollowUp: () -> Void
 
     var body: some View {
         ScrollView {
@@ -101,6 +132,23 @@ private struct PrivateResearchReader: View {
                 if !report.gaps.isEmpty {
                     paragraph("资料缺口", report.gaps.joined(separator: "\n"))
                 }
+                Button(action: onFollowUp) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "sparkles")
+                            .font(DesignTokens.Typography.metaEmphasis)
+                        Text("在对话中继续追问 Spontra")
+                            .font(DesignTokens.Typography.ctaLabel)
+                        Spacer()
+                        Image(systemName: "arrow.up.right")
+                            .font(DesignTokens.Typography.meta)
+                    }
+                    .foregroundStyle(DesignTokens.Colors.techBlue)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 48)
+                    .background(DesignTokens.Colors.techBlue.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(LiquidGlassPressStyle())
+
                 Text("AI 根据公开资料整理。请结合原文和自身风险承受能力作出判断。")
                     .font(DesignTokens.Typography.meta)
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
@@ -162,7 +210,7 @@ private struct PrivateResearchReader: View {
                                           ? "查看来源 · " + (original.host ?? "")
                                           : "查看 SEC 文件 · \(source.filingDate)", systemImage: "arrow.up.right.square")
                                         .font(DesignTokens.Typography.metaEmphasis)
-                                        .frame(minHeight: 40)
+                                        .frame(minHeight: 44)
                                 }
                             }
                         }
@@ -172,7 +220,7 @@ private struct PrivateResearchReader: View {
                 } label: {
                     Label("核对原文（\(sources.count)）", systemImage: "doc.text.magnifyingglass")
                         .font(DesignTokens.Typography.rowTitle)
-                        .frame(minHeight: 36)
+                        .frame(minHeight: 44)
                 }
                 .tint(DesignTokens.Colors.techBlue)
             }

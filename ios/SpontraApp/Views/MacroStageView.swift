@@ -199,6 +199,29 @@ struct MacroStageView: View {
                     }
                 }
             }
+
+            Button {
+                let regimeText = regimeLabel(snapshot.regime)
+                store.askAgent(
+                    prompt: "当前宏观处于「\(regimeText)」阶段，请帮我解读最新的美联储净流动性、利差与通胀信号对科技成长股和我的持仓意味着什么。",
+                    attachments: [.init(kind: "macro_monitor", ticker: nil, label: "当前宏观市场状态")]
+                )
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "sparkles")
+                        .font(DesignTokens.Typography.badge)
+                    Text("让 Spontra 解读当前宏观格局")
+                        .font(DesignTokens.Typography.ctaLabel)
+                    Spacer()
+                    Image(systemName: "arrow.up.right")
+                        .font(DesignTokens.Typography.badge)
+                }
+                .foregroundStyle(DesignTokens.Colors.techBlue)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .background(DesignTokens.Colors.techBlue.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .buttonStyle(LiquidGlassPressStyle())
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -242,6 +265,8 @@ struct MacroStageView: View {
                     }
                     .font(DesignTokens.Typography.metaEmphasis)
                     .foregroundStyle(DesignTokens.Colors.techBlue)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
             }
 
@@ -360,13 +385,24 @@ struct MacroStageView: View {
                                 Spacer(minLength: 2)
                                 if let d5 = sp.delta5dBps, d5.isFinite {
                                     VStack(alignment: .trailing, spacing: 1) {
-                                        Text("5D")
-                                            .font(DesignTokens.Typography.micro)
-                                            .foregroundStyle(DesignTokens.Colors.textTertiary)
+                                        HStack(spacing: 3) {
+                                            Text("5D")
+                                                .font(DesignTokens.Typography.micro)
+                                                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                                            Image(systemName: "chevron.right")
+                                                .font(.system(size: 8, weight: .bold))
+                                                .foregroundStyle(DesignTokens.Colors.textTertiary)
+                                                .accessibilityHidden(true)
+                                        }
                                         Text(MacroFormat.signedDelta(d5, unit: "bps"))
                                             .font(DesignTokens.Typography.microNumeric)
                                             .foregroundStyle(d5 >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
                                     }
+                                } else {
+                                    Image(systemName: "chevron.right")
+                                        .font(DesignTokens.Typography.micro)
+                                        .foregroundStyle(DesignTokens.Colors.textTertiary)
+                                        .accessibilityHidden(true)
                                 }
                             }
                             .padding(.horizontal, 11)
@@ -402,7 +438,7 @@ struct MacroStageView: View {
                     Text(isCurveDetailExpanded ? "收起曲线解读" : "查看曲线解读与组合建议")
                         .font(DesignTokens.Typography.metaEmphasis)
                         .foregroundStyle(DesignTokens.Colors.techBlue)
-                        .frame(minHeight: 36, alignment: .leading)
+                        .frame(minHeight: 44, alignment: .leading)
                 }
                 .tint(DesignTokens.Colors.techBlue)
             }
@@ -485,7 +521,7 @@ struct MacroStageView: View {
                                     inspectSeries = (id: sid, title: metric.labelZh)
                                 } label: {
                                     chip
-                                        .frame(minHeight: 36)
+                                        .frame(minHeight: 44)
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
@@ -522,6 +558,34 @@ struct MacroStageView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(DesignTokens.Colors.elevated.opacity(0.6), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
+
+                        Button {
+                            let attachments: [UserChatAttachmentDTO] = store.agentHasPortfolioAccess
+                                ? [
+                                    .init(kind: "macro_monitor", ticker: nil, label: "当前宏观市场状态"),
+                                    .init(kind: "portfolio_snapshot", ticker: nil, label: "当前持仓快照")
+                                ]
+                                : [.init(kind: "macro_monitor", ticker: nil, label: "当前宏观市场状态")]
+                            store.askAgent(
+                                prompt: "请帮我分析宏观信号「\(sig.titleZh)」对市场风格与我组合的具体传导路径和应对建议。",
+                                attachments: attachments
+                            )
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "sparkles")
+                                    .font(DesignTokens.Typography.badge)
+                                Text("让 Spontra 分析对我组合的影响")
+                                    .font(DesignTokens.Typography.metaEmphasis)
+                                Spacer()
+                                Image(systemName: "arrow.up.right")
+                                    .font(DesignTokens.Typography.badge)
+                            }
+                            .foregroundStyle(DesignTokens.Colors.techBlue)
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 44)
+                            .background(DesignTokens.Colors.techBlue.opacity(0.09), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        .buttonStyle(LiquidGlassPressStyle())
                     }
                 }
 
@@ -542,7 +606,7 @@ struct MacroStageView: View {
                             .font(DesignTokens.Typography.badge)
                     }
                     .foregroundStyle(DesignTokens.Colors.techBlue)
-                    .frame(minHeight: 36, alignment: .leading)
+                    .frame(minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -584,6 +648,8 @@ struct MacroStageView: View {
                     }
                     .font(DesignTokens.Typography.metaEmphasis)
                     .foregroundStyle(DesignTokens.Colors.techBlue)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
             }
 
@@ -607,10 +673,11 @@ struct MacroStageView: View {
                         Image(systemName: "xmark.circle.fill")
                             .font(DesignTokens.Typography.rowTitle)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
-                            .frame(width: 36, height: 36)
+                            .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .padding(.trailing, -8)
                     .accessibilityLabel("清空指标搜索")
                 }
             }

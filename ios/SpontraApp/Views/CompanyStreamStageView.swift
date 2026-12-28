@@ -78,11 +78,33 @@ struct CompanyStreamStageView: View {
                     }
                 }
                 if !store.currentStreamBlocks.isEmpty {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(store.currentStreamBlocks) { block in
-                            switch block {
-                            case .insiderDay(let day, let trades):
-                                if enabledCategories.contains(.management) {
+                    let visibleBlocks = store.currentStreamBlocks.filter { block in
+                        switch block {
+                        case .insiderDay: enabledCategories.contains(.management)
+                        case .standalone(let item): enabledCategories.contains(item.category)
+                        }
+                    }
+
+                    if visibleBlocks.isEmpty {
+                        ContentUnavailableView {
+                            Label("当前筛选下暂无动态", systemImage: "line.3.horizontal.decrease.circle")
+                        } description: {
+                            Text("可切换顶部分类标签，查看该公司的全部财报与管理层动态。")
+                        } actions: {
+                            Button("显示全部分类") {
+                                DesignTokens.selectionTick()
+                                withAnimation(DesignTokens.Motion.resolved(DesignTokens.Motion.snappySpring, reduceMotion: reduceMotion)) {
+                                    enabledCategories = Set(StreamFilterCategory.allCases)
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                        .padding(.top, 24)
+                    } else {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(visibleBlocks) { block in
+                                switch block {
+                                case .insiderDay(let day, let trades):
                                     DisclosureGroup {
                                         ForEach(trades) { trade in
                                             streamItemRow(trade)
@@ -93,10 +115,8 @@ struct CompanyStreamStageView: View {
                                             .font(DesignTokens.Typography.rowTitleStrong)
                                             .frame(minHeight: 44, alignment: .leading)
                                     }
-                                    Divider()
-                                }
-                            case .standalone(let item):
-                                if enabledCategories.contains(item.category) {
+                                    Divider().overlay(DesignTokens.Colors.hairline)
+                                case .standalone(let item):
                                     if item.kind == .earningsReport {
                                         earningsReportRow(item)
                                         Divider()
@@ -339,6 +359,22 @@ struct CompanyStreamStageView: View {
             .accessibilityElement(children: .combine)
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            Button {
+                selectItem(item)
+            } label: {
+                Label("打开财报分析", systemImage: "doc.text")
+            }
+            Button {
+                let ticker = store.selectedTicker
+                store.askAgent(
+                    prompt: "请结合 \(ticker) 的「\(item.title)」财报要点，帮我解读核心超预期与风险信号。",
+                    attachments: [.init(kind: "ticker", ticker: ticker, label: ticker)]
+                )
+            } label: {
+                Label("让 Spontra 解读这份财报", systemImage: "sparkles")
+            }
+        }
     }
 
     private func overallSignalBadge(_ signal: FilingOverallSignalDTO) -> some View {
@@ -396,18 +432,27 @@ struct CompanyStreamStageView: View {
         .frame(width: 18, height: 18)
     }
 
+    private func streamIconColor(for item: CompanyStreamItem) -> Color {
+        if item.kind == .insiderPurchase {
+            return DesignTokens.Colors.financialUp
+        }
+        if item.isNegativeSignal {
+            return DesignTokens.Colors.financialShift
+        }
+        if item.iconName == "person.badge.clock" {
+            return DesignTokens.Colors.techBlue
+        }
+        return DesignTokens.Colors.textPrimary
+    }
+
     private func streamItemRow(_ item: CompanyStreamItem) -> some View {
         Button {
             selectItem(item)
         } label: {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: item.iconName)
-                    .font(.system(size: 14, weight: .regular))
-                    .foregroundStyle(
-                        item.isNegativeSignal
-                            ? DesignTokens.Colors.textSecondary
-                            : DesignTokens.Colors.textPrimary
-                    )
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(streamIconColor(for: item))
                     .frame(width: 18, alignment: .center)
                     .padding(.top, 2)
 
@@ -436,6 +481,22 @@ struct CompanyStreamStageView: View {
             .accessibilityElement(children: .combine)
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            Button {
+                selectItem(item)
+            } label: {
+                Label("查看公告详情", systemImage: "doc.text")
+            }
+            Button {
+                let ticker = store.selectedTicker
+                store.askAgent(
+                    prompt: "请帮我评估 \(ticker) 这条动态的影响：\(item.title)（\(item.metaLine)）。",
+                    attachments: [.init(kind: "ticker", ticker: ticker, label: ticker)]
+                )
+            } label: {
+                Label("让 Spontra 解读此动态", systemImage: "sparkles")
+            }
+        }
     }
 
     private func toggleCategory(_ category: StreamFilterCategory) {
@@ -730,16 +791,29 @@ struct CompanyFeedFailure: View {
     let feed: CompanyFeed
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(DesignTokens.Typography.meta)
+                .foregroundStyle(DesignTokens.Colors.financialShift)
             Text(store.hasCachedData(feed)
                  ? "\(feed.rawValue)更新失败，正在显示上次数据。"
                  : "\(feed.rawValue)加载失败。")
-            Button("重试\(feed.rawValue)") {
+                .font(DesignTokens.Typography.bodyCompact)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button("重试") {
+                DesignTokens.selectionTick()
                 let ticker = store.selectedTicker
                 Task { await store.loadFeed(feed, ticker: ticker) }
             }
+            .font(DesignTokens.Typography.metaEmphasis)
+            .foregroundStyle(DesignTokens.Colors.techBlue)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
         }
-        .font(DesignTokens.Typography.bodyCompact)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+        .cardSurface(stroke: DesignTokens.Colors.financialShift.opacity(0.30), radius: 14)
     }
 }

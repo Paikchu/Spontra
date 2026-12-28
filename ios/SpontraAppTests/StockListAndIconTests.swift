@@ -183,4 +183,152 @@ struct StockListAndIconTests {
             #expect(asset?.isBundled == true, "Expected bundled logo for \(ticker)")
         }
     }
+
+    @Test func portfolioHoldingsMetricsComputesFallbackPricesPnlAndUnderlyingGroups() {
+        let dashboard = PortfolioPreviewFixtures.populated
+        guard let snapshot = dashboard.snapshot else {
+            Issue.record("Expected populated preview snapshot")
+            return
+        }
+
+        // Legacy position without explicit price/costBasis/unrealizedPnlPct falls back cleanly for both long and short legs
+        let legacyLong = position(id: "leg-long", ticker: "AAPL", quantity: 20, value: 4_400, weight: 10)
+        #expect(PortfolioHoldingsMetrics.resolvedUnitPrice(for: legacyLong) == 220)
+        #expect(PortfolioHoldingsMetrics.resolvedCostBasisUnit(for: legacyLong) == 215)
+        let longPct = PortfolioHoldingsMetrics.resolvedUnrealizedPnlPct(for: legacyLong) ?? 0
+        #expect(abs(longPct - (100.0 / 4_300.0 * 100.0)) < 0.01)
+
+        let legacyShortOpt = PortfolioPositionDTO(
+            positionId: "leg-short-opt",
+            accountId: "acct-1",
+            accountName: "IBKR",
+            ticker: "MSFT",
+            displaySymbol: "MSFT 270115C460",
+            description: nil,
+            assetType: "option",
+            quantity: -2,
+            marketValue: -3_200,
+            estimatedBaseMarketValue: -3_200,
+            unrealizedPnl: 640,
+            weightPct: -1.6,
+            currency: "USD",
+            sector: nil,
+            cashEquivalent: false,
+            optionDetails: PortfolioOptionDetailsDTO(
+                underlyingTicker: "MSFT",
+                optionType: "call",
+                strikePrice: 460,
+                expirationDate: "2027-01-15"
+            ),
+            researchLink: nil
+        )
+        #expect(PortfolioHoldingsMetrics.resolvedUnitPrice(for: legacyShortOpt) == 16)
+        #expect(PortfolioHoldingsMetrics.resolvedCostBasisUnit(for: legacyShortOpt) == 19.2)
+        let shortPct = PortfolioHoldingsMetrics.resolvedUnrealizedPnlPct(for: legacyShortOpt) ?? 0
+        #expect(abs(shortPct - (640.0 / 3_840.0 * 100.0)) < 0.01)
+
+        // Underlying aggregation merges NVDA equity + call option into a single combined group
+        let excluded = SpontraStore.nonIndividualStockTickers(in: snapshot.positions)
+        let groups = PortfolioHoldingsMetrics.groupedByUnderlying(
+            positions: snapshot.positions,
+            sort: .weight,
+            excludedStockTickers: excluded
+        )
+        #expect(groups.count == 5)
+        let nvdaGroup = groups.first { $0.ticker == "NVDA" }
+        #expect(nvdaGroup != nil)
+        #expect(nvdaGroup?.legs.count == 2)
+        #expect(nvdaGroup?.equityShares == 420)
+        #expect(nvdaGroup?.optionLegsCount == 1)
+        #expect(nvdaGroup?.netBaseMarketValue == 64_110)
+        #expect(abs((nvdaGroup?.netWeightPct ?? 0) - 32.0) < 0.01)
+        #expect(nvdaGroup?.totalBaseUnrealizedPnl == 15_216)
+        #expect(nvdaGroup?.totalOptionNotionalBase == 42_750)
+
+        // Asset allocation buckets split stock, ETF, option, and cash cleanly
+        let buckets = PortfolioHoldingsMetrics.allocationBuckets(
+            snapshot: snapshot,
+            excludedStockTickers: excluded
+        )
+        #expect(buckets.map(\.kind) == [.stock, .etf, .option, .cash])
+
+        // Total unrealized P&L summary sums across positions accurately
+        let unrealized = PortfolioHoldingsMetrics.portfolioUnrealizedSummary(positions: snapshot.positions)
+        #expect(unrealized?.basePnl == 26_446)
+        #expect((unrealized?.pnlPct ?? 0) > 15)
+    }
+
+    @Test func portfolioPositionDecodesExtendedBackendFieldsAndLegacyPayloads() throws {
+        let legacyJSON = """
+        {
+          "positionId": "p1",
+          "accountId": "a1",
+          "accountName": "Main",
+          "ticker": "NVDA",
+          "displaySymbol": "NVDA",
+          "description": "NVIDIA Corp",
+          "assetType": "equity",
+          "quantity": 10,
+          "marketValue": 1400,
+          "estimatedBaseMarketValue": 1400,
+          "unrealizedPnl": 400,
+          "weightPct": 25.0,
+          "currency": "USD",
+          "sector": "Semiconductors",
+          "cashEquivalent": false,
+          "optionDetails": null,
+          "researchLink": null
+        }
+        """
+        let legacyPos = try JSONDecoder().decode(PortfolioPositionDTO.self, from: Data(legacyJSON.utf8))
+        #expect(legacyPos.price == nil)
+        #expect(PortfolioHoldingsMetrics.resolvedUnitPrice(for: legacyPos) == 140)
+
+        let extendedJSON = """
+        {
+          "positionId": "p2",
+          "accountId": "a1",
+          "accountName": "Main",
+          "ticker": "NVDA",
+          "displaySymbol": "NVDA 270115C150",
+          "description": null,
+          "assetType": "option",
+          "quantity": 3,
+          "price": 14.2,
+          "costBasis": 11.5,
+          "marketValue": 4260,
+          "estimatedBaseMarketValue": 4260,
+          "unrealizedPnl": 810,
+          "unrealizedPnlPct": 23.48,
+          "dayPnl": 120,
+          "dayChangePct": 2.9,
+          "weightPct": 2.1,
+          "currency": "USD",
+          "fxRateToBase": 1.0,
+          "sector": "Semiconductors",
+          "cashEquivalent": false,
+          "optionDetails": {
+            "underlyingTicker": "NVDA",
+            "optionType": "call",
+            "strikePrice": 150,
+            "expirationDate": "2027-01-15",
+            "multiplier": 100,
+            "notionalValue": 42750
+          },
+          "researchLink": {
+            "covered": true,
+            "pricePosition": "within",
+            "gapToBasePct": 8.4,
+            "fairValueBase": 154.5
+          }
+        }
+        """
+        let extPos = try JSONDecoder().decode(PortfolioPositionDTO.self, from: Data(extendedJSON.utf8))
+        #expect(extPos.price == 14.2)
+        #expect(extPos.costBasis == 11.5)
+        #expect(extPos.unrealizedPnlPct == 23.48)
+        #expect(extPos.dayPnl == 120)
+        #expect(extPos.optionDetails?.notionalValue == 42_750)
+        #expect(extPos.researchLink?.fairValueBase == 154.5)
+    }
 }

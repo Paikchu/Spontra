@@ -46,7 +46,7 @@ struct HomeBriefingSheetView: View {
             VStack(spacing: 0) {
                 Picker("视图切换", selection: $segment) {
                     ForEach(HomeSheetSegment.allCases) { item in
-                        Text(item.rawValue).tag(item)
+                        Text(segmentTitle(for: item)).tag(item)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -187,7 +187,7 @@ struct HomeBriefingSheetView: View {
                         Button(role: .destructive) {
                             store.markBriefingRead(item, dismiss: true)
                         } label: {
-                            Label("隐藏", systemImage: "trash")
+                            Label("隐藏", systemImage: "eye.slash")
                         }
                     }
                 }
@@ -216,10 +216,29 @@ struct HomeBriefingSheetView: View {
 
             Section {
                 if store.agentGuardrails.isEmpty {
-                    Text("尚未设定风控红线。你可以点左上角「+」手动添加，或在主页对话里直接告诉 Spontra（例如「帮我把单票上限设为 25%，或利差跌破 0 bps 提醒我」）。")
-                        .font(DesignTokens.Typography.bodyCompact)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        .listRowBackground(DesignTokens.Colors.card)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("尚未设定风控红线。你可以点左上角「+」手动添加，或让 Spontra 按你的组合生成建议。")
+                            .font(DesignTokens.Typography.bodyCompact)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        Button {
+                            let attachment: UserChatAttachmentDTO = store.agentHasPortfolioAccess
+                                ? .init(kind: "guardrail_review", ticker: nil, label: "审查风控红线")
+                                : .init(kind: "macro_monitor", ticker: nil, label: "当前宏观市场状态")
+                            dismiss()
+                            store.askAgent(
+                                prompt: "帮我结合当前状态，建议几条最关键的风控红线阈值。",
+                                attachments: [attachment],
+                                autoSend: true
+                            )
+                        } label: {
+                            Label("让 Spontra 建议风控红线", systemImage: "sparkles")
+                                .font(DesignTokens.Typography.ctaLabel)
+                                .foregroundStyle(DesignTokens.Colors.techBlue)
+                                .frame(minHeight: 44, alignment: .leading)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .listRowBackground(DesignTokens.Colors.card)
                 } else {
                         ForEach(store.agentGuardrails) { rule in
                             HStack(spacing: 12) {
@@ -248,7 +267,7 @@ struct HomeBriefingSheetView: View {
 
                                 Spacer()
 
-                                Toggle("", isOn: Binding(
+                                Toggle(rule.label, isOn: Binding(
                                     get: { rule.enabled },
                                     set: { next in
                                         Task {
@@ -266,6 +285,7 @@ struct HomeBriefingSheetView: View {
                                     }
                                 ))
                                 .labelsHidden()
+                                .accessibilityLabel("启用\(rule.label)")
                             }
                             .listRowBackground(DesignTokens.Colors.card)
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
@@ -344,6 +364,17 @@ struct HomeBriefingSheetView: View {
                     isAddingRule = false
                 }
             }
+        }
+    }
+
+    private func segmentTitle(for item: HomeSheetSegment) -> String {
+        switch item {
+        case .briefings:
+            let unread = store.unreadAgentBriefings.count
+            return unread > 0 ? "\(item.rawValue) (\(unread))" : item.rawValue
+        case .guardrails:
+            let breached = store.breachedGuardrailsCount
+            return breached > 0 ? "\(item.rawValue) (\(breached))" : item.rawValue
         }
     }
 
