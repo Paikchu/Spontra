@@ -294,6 +294,16 @@ export async function publishMarkdownReport(
   };
 }
 
+export async function earningsPublicationAt(db: D1Database, ticker: string, cutoff: number) {
+  const row = await db.prepare(`
+    SELECT p.*, e.current_publication_id
+    FROM research_earnings_editions e JOIN research_publications p ON p.publication_id=e.publication_id
+    WHERE e.ticker=? AND julianday(e.published_at)<=julianday(?)
+    ORDER BY e.filing_rank LIMIT 1
+  `).bind(ticker.trim().toUpperCase(), new Date(cutoff).toISOString()).first<PublicationRow>();
+  return row ? rowToSummary(row) : undefined;
+}
+
 export async function listPublishedResearch(
   db: D1Database,
   filter: {

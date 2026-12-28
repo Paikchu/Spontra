@@ -14,7 +14,7 @@ import { inCurrencyUnits } from "../workspace-inputs.ts";
 import { archivedCapitalInputs } from "../valuation/shares.ts";
 import type { ResearchSkillId } from "../../contract.ts";
 import { extractMarkdownMeta, extractMarkdownSection } from "../../reports/validate.ts";
-import { listPublishedResearch, readPublishedResearch } from "../../store/publications.ts";
+import { earningsPublicationAt, listPublishedResearch, readPublishedResearch } from "../../store/publications.ts";
 
 export type FrozenSnapshot = {
   ticker: string;
@@ -205,6 +205,7 @@ export async function closingPrices(ticker: string, now: Date, fetcher: typeof f
 }
 
 export async function latestResearch(db: D1Database, ticker: string, skillId: ResearchSkillId, cutoff: number) {
+  if (skillId === "earnings") return earningsPublicationAt(db, ticker, cutoff);
   // Current pointers can already refer to a later revision. Select a published edition by cutoff.
   const rows = await listPublishedResearch(db, { ticker, skillId, includeVersions: true, limit: 20 });
   return rows.find(p => p.ticker === ticker && p.skillId === skillId

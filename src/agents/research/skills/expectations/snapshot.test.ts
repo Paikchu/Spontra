@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 import { parseCsv } from "../../../../foundation/filing-material/runtime.ts";
@@ -6,7 +7,8 @@ import type { BusinessFlowQuarter, FlowAmount, PublicBusinessFlow } from "../../
 import { secArchiveDocumentUrl, secArchiveRoot } from "../../../../foundation/sec-archive/sec-sources.ts";
 import { sha256 } from "../../../../lib/sha256.ts";
 import type { AnalysisEnv } from "../../../../operations.ts";
-import { captureSnapshot } from "./snapshot.ts";
+import { captureSnapshot, latestResearch } from "./snapshot.ts";
+import { sourceState } from "../valuation/view.ts";
 
 const ticker = "TEST.B";
 const now = new Date("2026-12-09T16:00:00Z");
@@ -42,11 +44,15 @@ function fixture(t: TestContext) {
     CREATE TABLE financial_complete_versions(cik TEXT, version_id TEXT, ticker TEXT, generation INTEGER, payload_json TEXT);
     CREATE TABLE sec_filings(filing_id TEXT, ticker TEXT, accession_number TEXT, cik TEXT, form TEXT, filing_date TEXT,
       accepted_at TEXT, items TEXT, report_date TEXT, document_url TEXT, index_url TEXT);
-    CREATE TABLE research_publications(publication_id TEXT, subject_key TEXT, skill_id TEXT, ticker TEXT, accession_number TEXT,
+    CREATE TABLE research_publications(publication_id TEXT PRIMARY KEY, subject_key TEXT, skill_id TEXT, ticker TEXT, accession_number TEXT,
       version_number INTEGER, run_id TEXT, title TEXT, summary TEXT, toc_json TEXT, body_r2_key TEXT, content_sha256 TEXT,
       data_as_of TEXT, published_at TEXT);
-    CREATE TABLE research_current_publications(subject_key TEXT, publication_id TEXT);
+    CREATE TABLE research_current_publications(subject_key TEXT PRIMARY KEY, publication_id TEXT);
+    CREATE TABLE research_runs(subject_key TEXT, skill_id TEXT, status TEXT, created_at TEXT, trigger_mode TEXT, source_fingerprint TEXT);
   `);
+  for (const migration of ["0098_research_valuation", "0102_earnings_filing_order"]) {
+    sql.exec(readFileSync(new URL(`../../../../../migrations/${migration}.sql`, import.meta.url), "utf8"));
+  }
   const bodies = new Map<string, string>();
   const env = {
     DB: {
@@ -355,4 +361,38 @@ test("an absent or mismatched capital source leaves the existing snapshot shape 
     }), now.toISOString());
     assert.deepEqual(await read(), original);
   }
+});
+
+test("late historical analyses and same-day releases do not replace the full earnings filing in a frozen snapshot", async t => {
+  const { env, sql, addReport } = fixture(t);
+  const filing = async (n: number, form: string, day: string, publicationDay: string) => {
+    const id = "pub" + n, key = accession(n);
+    sql.prepare("INSERT INTO sec_filings VALUES(?,?,?,?,?,?,?,'','',?,'')")
+      .run(key, ticker, key, cik, form, day, day + "T12:00:00Z", document(key));
+    await addReport(id, "earnings", publicationDay, "Report");
+    sql.prepare("UPDATE research_publications SET accession_number=?,subject_key=?,data_as_of=? WHERE publication_id=?")
+      .run(key, "earnings:" + ticker + ":" + key, day, id);
+  };
+  await filing(1, "10-Q", "2026-12-01", "2026-12-02");
+  await filing(2, "8-K", "2026-12-01", "2026-12-03");
+  for (let n = 3; n < 26; n++) await filing(n, "10-Q", "2023-01-01", "2026-12-06");
+  await filing(26, "10-K", "2026-12-08", "2026-12-10");
+  const latest = async (date: string) => (await latestResearch(env.DB!, ticker, "earnings", Date.parse(date)))?.publicationId;
+  assert.equal(await latest("2026-12-01"), undefined);
+  assert.equal(await latest("2026-12-09"), "pub1");
+  assert.equal(await latest("2026-12-11"), "pub26");
+
+  await addReport("confirmed", "business", "2026-12-01", "Business");
+  sql.exec("INSERT INTO research_current_publications SELECT subject_key, publication_id FROM research_publications WHERE publication_id <> 'pub26'");
+  const state = () => sourceState(env.DB!, ticker, "one", now);
+  assert.equal((await state()).earningsId, "pub1");
+  await addReport("price", "valuation", "2026-12-09", "Valuation");
+  const bindEarnings = (id: string) => sql.prepare(`INSERT INTO research_valuation_versions
+    (publication_id, run_id, ticker, business_id, earnings_id, financial_version, review_on, review_digest)
+    VALUES ('price', 'run', ?, 'confirmed', ?, 'one', '2027-01-01', 'approved')`).run(ticker, id);
+  assert.throws(() => bindEarnings("pub9"), /valuation inputs changed/);
+  assert.throws(() => bindEarnings("pub2"), /valuation inputs changed/);
+  bindEarnings("pub1");
+  sql.exec("INSERT INTO research_current_publications SELECT subject_key, publication_id FROM research_publications WHERE publication_id = 'pub26'");
+  assert.equal((await sourceState(env.DB!, ticker, "one", new Date("2026-12-11"))).earningsId, "pub26");
 });

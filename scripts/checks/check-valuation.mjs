@@ -254,6 +254,8 @@ try {
     .map((s) => s.trim())
     .filter(Boolean);
   await db.batch([...tables.map((sql) => db.prepare(sql)), db.prepare("CREATE TRIGGER" + trigger + "END;")]);
+  const [editions, remove, guard] = migration("0102_earnings_filing_order").split(/;\s*(?=DROP TRIGGER|CREATE TRIGGER)/);
+  await db.batch([db.prepare(editions), db.prepare(remove), db.prepare(guard)]);
   await db
     .prepare(
       "CREATE TABLE publication_revisions(ticker TEXT,resource TEXT,revision TEXT,PRIMARY KEY(ticker,resource))",

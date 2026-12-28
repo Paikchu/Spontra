@@ -34,8 +34,8 @@ export async function sourceState(
     ), task AS (SELECT status, created_at FROM research_runs WHERE subject_key='valuation:'||?1 ORDER BY created_at DESC LIMIT 1)
     SELECT NOT EXISTS(SELECT 1 FROM financial_complete_current WHERE version_id=?2) AS financialChanged,
       (SELECT publication_id FROM research_current_publications WHERE subject_key='business:'||?1) AS businessId,
-      (SELECT publication_id FROM research_current_publications WHERE skill_id='earnings' AND ticker=?1
-       ORDER BY published_at DESC,version_number DESC,publication_id DESC LIMIT 1) AS earningsId,
+      (SELECT publication_id FROM research_earnings_editions WHERE ticker=?1 AND publication_id=current_publication_id
+       ORDER BY filing_rank LIMIT 1) AS earningsId,
       (SELECT accession_number FROM latest) AS accession, (SELECT disclosed FROM latest) AS disclosedAt,
       (SELECT status FROM task) AS latestRun,(SELECT created_at FROM task) AS lastStart`,
     )
