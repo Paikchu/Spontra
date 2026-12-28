@@ -1,6 +1,7 @@
 import { securities } from "../../lib/catalog/issuer-directory.ts";
 import type { FinancialMaintenanceCompany, FinancialMaintenanceCompanyDetail, FinancialMaintenanceCompanyList, FinancialMaintenanceMetric, FinancialMaintenancePeriod } from "../../foundation/financials/maintenance-contract.ts";
-import { FLOW_METRICS, type BusinessFlowQuarter } from "../../foundation/financials/business-flow-contract.ts";
+import { FLOW_METRICS, type BusinessFlowQuarter, type FlowAmount } from "../../foundation/financials/business-flow-contract.ts";
+import { checkCompleteQuarter, requiredFlowMetrics } from "../../foundation/financials/runtime/completeness.ts";
 import { aiIsEnabled, normalizeTicker } from "../../foundation/financials/runtime/policy.ts";
 import { dataTickersFor, trackedTickersFor } from "../../core.ts";
 import type { AnalysisEnv } from "../../operations.ts";
@@ -81,18 +82,35 @@ async function financialCompanyRows(env: AnalysisEnv, selectedTicker?: string): 
       lastUpdatedAt: updates.at(-1) ?? null, tracked: tracked.includes(row.ticker), dataEnabled: row.settingEnabled === null ? dataEnabled.includes(row.ticker) : row.settingEnabled === 1 };
   });
 }
-function periodFromQuarter(q: BusinessFlowQuarter): FinancialMaintenancePeriod {
-  const metrics: FinancialMaintenanceMetric[] = FLOW_METRICS.map(id => {
-    const amount = q.figures[id], lineage = amount?.lineage?.[0], source = q.sources.find(s => amount?.sourceIds.includes(s.id));
-    return { id, label: labels[id] ?? id, value: amount?.value ?? null, unit: q.currency, scale: q.scale, basis: amount?.basis ?? "reported",
-      ...(lineage?.url || source?.url ? { sourceUrl: lineage?.url ?? source?.url, sourceAccession: lineage?.accession } : {}),
-      ...(amount?.formula ? { formula: amount.formula } : {}), ...(amount?.value == null ? { missingReason: "未披露或尚未完成提取" } : {}) };
-  });
-  for (const segment of q.segments) metrics.push({ id: `segment:${segment.id}`, label: segment.name, value: segment.revenue?.value ?? null,
-    unit: q.currency, scale: q.scale, basis: segment.revenue?.basis ?? "reported", sourceUrl: segment.revenue?.lineage?.[0]?.url ?? q.sources.find(s=>segment.sourceIds.includes(s.id))?.url,
-    sourceAccession: segment.revenue?.lineage?.[0]?.accession, formula: segment.revenue?.formula });
+export function periodFromQuarter(q: BusinessFlowQuarter): FinancialMaintenancePeriod {
+  const metrics: FinancialMaintenanceMetric[] = [];
+  const add = (id: string, label: string, amount?: FlowAmount | null) => {
+    const lineage = amount?.lineage?.[0], source = q.sources.find(s => amount?.sourceIds.includes(s.id));
+    metrics.push({ id, label, value: amount?.value ?? null, unit: q.currency, scale: q.scale, basis: amount?.basis ?? "reported",
+      sourceUrl: lineage?.url ?? source?.url, sourceAccession: lineage?.accession ?? source?.id, formula: amount?.formula,
+      ...(amount?.value == null ? { missingReason: "未披露或尚未完成提取" } : {}) });
+  };
+  // A combined expense disclosure must stay combined. Show its actual name and
+  // amount, and check the same statement identities used for publication.
+  const required = requiredFlowMetrics(q.incomeModel);
+  for (const id of FLOW_METRICS) {
+    if (id === "operatingExpenses") for (const part of q.expenseComponents ?? []) {
+      if (part.id === "reported-expense-total") continue;
+      if (part.group !== "direct" && part.group !== "other" && q.figures[part.group]?.value === part.amount.value) continue;
+      add("expense:" + part.id, part.name, part.amount);
+    }
+    if (id === "other" && (q.otherComponents?.length ?? 0) > 1)
+      for (const part of q.otherComponents!) add("other:" + part.id, part.name, part.amount);
+    if (id === "net") for (const part of q.afterTaxComponents ?? []) add("afterTax:" + part.id, part.name, part.amount);
+    if (required.includes(id) || q.figures[id]) {
+      const direct = id === "operatingExpenses" && q.incomeModel === "direct_operating";
+      add(id, direct ? "营业成本及费用合计" : labels[id] ?? id, q.figures[id]);
+    }
+  }
+  for (const segment of q.segments) add("segment:" + segment.id, segment.name, segment.revenue);
+  for (const part of q.revenueAdjustments ?? []) add("segment:adjustment:" + part.id, part.name, part.amount);
   return { periodEnd: q.periodEnd, ...(q.periodStart ? { periodStart: q.periodStart } : {}), fiscalLabel: q.label,
-    status: metrics.some(m => m.value === null) ? "partial" : "complete", metrics, issues: [] };
+    status: checkCompleteQuarter(q).complete && metrics.every(m => m.value !== null) ? "complete" : "partial", metrics, issues: [] };
 }
 export async function getFinancialCompany(env: AnalysisEnv, ticker: string): Promise<FinancialMaintenanceCompanyDetail> {
   const company = (await financialCompanyRows(env, ticker))[0]!, publication = await readCompanyStatements(env.DB!, ticker);

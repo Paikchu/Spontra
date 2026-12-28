@@ -18,6 +18,12 @@ export function checkCompleteQuarter(quarter:BusinessFlowQuarter):CompleteFlowCh
  const parsed=publicFlowSchema.safeParse({schemaVersion:'business-flow.v1',ticker:'REPORT',fetchedAt:null,quarters:[quarter]});
  return parsed.success?validateCompleteFlow(parsed.data,false):{complete:false,reasons:['INVALID_PAYLOAD']};
 }
+export function requiredFlowMetrics(model: BusinessFlowQuarter["incomeModel"]): FlowMetric[] {
+  if (model === "financial") return ["revenue", "operatingExpenses", "pretax", "tax", "net"];
+  if (model === "insurance") return ["revenue", "operatingExpenses", "other", "pretax", "tax", "net"];
+  if (model === "direct_operating") return ["revenue", "operatingExpenses", "operating", "other", "pretax", "tax", "net"];
+  return ["revenue", "cost", "gross", "operatingExpenses", "operating", "other", "pretax", "tax", "net"];
+}
 function validateCompleteFlow(flow:PublicBusinessFlow,requirePair=true):CompleteFlowCheck{
  const reasons=new Set<CompleteFlowReason>();
  if(flow.schemaVersion!=='business-flow.v1'||!flow.ticker||!Array.isArray(flow.quarters)){return {complete:false,reasons:['INVALID_PAYLOAD']};}
@@ -30,7 +36,7 @@ function validateCompleteFlow(flow:PublicBusinessFlow,requirePair=true):Complete
   if(q.periodType!=='3M'||!Number.isFinite(days)||days<70||days>110||!Number.isFinite(q.scale)||q.scale<=0)reasons.add('INVALID_PAYLOAD');
   if(!['standard','direct_operating','financial','insurance'].includes(q.incomeModel??'')){reasons.add('UNSUPPORTED_INDUSTRY');continue;}
   const financial=q.incomeModel==='financial'||q.incomeModel==='insurance';
-  const keys:FlowMetric[]=financial?(q.incomeModel==='insurance'?['revenue','operatingExpenses','other','pretax','tax','net']:['revenue','operatingExpenses','pretax','tax','net']):q.incomeModel==='standard'?['revenue','cost','gross','operatingExpenses','operating','other','pretax','tax','net']:['revenue','operatingExpenses','operating','other','pretax','tax','net'];
+  const keys = requiredFlowMetrics(q.incomeModel);
   const validAmount=(amount:FlowAmount|undefined|null)=>{
    if(number(amount)==null){reasons.add('MISSING_DISCLOSURE');return;}
    if(!amount!.sourceIds.length||!amount!.sourceIds.every(id=>q.sources.some(s=>s.id===id&&isSecUrl(s.url)))||!amount!.lineage?.length||!amount!.lineage.every(l=>isSecUrl(l.url)&&l.accession&&l.concept&&l.contextId&&amount!.sourceIds.includes(l.accession)&&((l.periodStart===q.periodStart&&l.periodEnd===q.periodEnd)||samePresentationBridge(amount!,q,l)||(amount!.basis==='derived'&&l.periodStart<q.periodStart!&&(l.periodEnd===q.periodEnd||Date.parse(l.periodEnd)+86400000===Date.parse(q.periodStart!))))))reasons.add('INVALID_SOURCE');
