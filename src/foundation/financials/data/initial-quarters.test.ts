@@ -75,3 +75,19 @@ test("initial half-year less the same filing's second quarter supplies Q1, witho
   assert.equal(q1.figures.revenue?.value, "100000000");
   assert.equal(q1.figures.net?.value, "15000000");
 });
+
+test("a comparative half-year yields its own Q1 only when its Q2 also reconciles", () => {
+  const make = (priorQuarter: boolean) => ({
+    source: source("2026-07-22", "0000000011-26-000002"),
+    html: title + '<table><tr><td/><th colspan="2">Three Months Ended June 30,</th><th colspan="2">Six Months Ended June 30,</th></tr>'
+      + '<tr><td/><th>2026</th><th>2025</th><th>2026</th><th>2025</th></tr>'
+      + rows.map(([label,,n]) => '<tr><td>' + label + '</td><td>' + n * 3 + '</td><td>' + (priorQuarter ? n : '')
+        + '</td><td>' + n * 5 + '</td><td>' + n * 2 + '</td></tr>').join("") + "</table>",
+  });
+  const quarters = (prior: boolean) => initialQuarters(make(prior), prospectus, "2026-06-30");
+  assert.deepEqual(quarters(true).map(q => [q.periodEnd, q.figures.revenue?.value, q.figures.net?.value]), [
+    ["2026-03-31", "200000000", "30000000"],
+    ["2025-03-31", "100000000", "15000000"],
+  ]);
+  assert.deepEqual(quarters(false).map(q => q.periodEnd), ["2026-03-31"]);
+});

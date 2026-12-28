@@ -19,7 +19,7 @@ import { storedCalculation } from './calculation.ts';
 import { daysBetween } from "../../../lib/dates.ts";
 
 export const REPORT_QUARTERS_VERSION = `report-quarters.v3:${SEC_FLOW_PARSER_VERSION}`;
-export const REPORT_SELECTION_VERSION = 'report-selection.v2';
+export const REPORT_SELECTION_VERSION = 'report-selection.v3';
 const quartersPrefix = (ticker: string) => `sec:report-quarters:v1:${ticker}:`;
 const snapshotKey = (ticker: string) => `sec:map-derived:v1:${ticker}`;
 
@@ -123,9 +123,19 @@ export function initialQuarters(interim: Pick<ReadFiling, 'source' | 'html'>,
     || !priorPresentationOnly(interim.html) || !priorPresentationOnly(prospectus.html)) return [];
   const { facts, issues } = readReportedFacts(interim.html, interim.source);
   if (issues.length) return [];
-  const pair = reviewedCurrentPair(facts, periodEnd, [{ source: interim.source, eligible: true }],
+  const review = (end: string) => reviewedCurrentPair(facts, end, [{ source: interim.source, eligible: true }],
     {}, null, {}, true);
-  if (pair.reviewed) return pair.quarters.filter(q => q.periodEnd < periodEnd && q.figures.revenue?.basis === 'derived');
+  const pair = review(periodEnd);
+  if (pair.reviewed) {
+    // The same interim statement can report comparable half-years side by
+    // side. Reconcile each half against its own Q2, including 52/53-week years.
+    const priorEnds = new Set(facts.filter(f => !Object.keys(f.dimensions).length
+      && daysBetween(f.end, periodEnd) >= 350 && daysBetween(f.end, periodEnd) <= 378
+      && daysBetween(f.start, f.end) >= 155 && daysBetween(f.start, f.end) <= 210).map(f => f.end));
+    const prior = priorEnds.size === 1 ? review([...priorEnds][0]!) : null;
+    return [...pair.quarters, ...(prior?.reviewed ? prior.quarters : [])]
+      .filter(q => q.periodEnd < periodEnd && q.figures.revenue?.basis === 'derived');
+  }
 
   const comparison = readStatementTableFacts(interim.html, interim.source);
   const nine = comparison.filter(f => f.tag === 'table:Revenues' && daysBetween(f.start, f.end) >= 230
@@ -177,6 +187,9 @@ export function filingQuarters(filing: { html: string; source: DocumentSource },
   return quarters.filter(q => checkCompleteQuarter(q).complete);
 }
 
+const quarterVersion = (partner: StoredAudit | null) => partner?.source.form === '424B4'
+  ? REPORT_QUARTERS_VERSION + ':' + REPORT_SELECTION_VERSION : REPORT_QUARTERS_VERSION;
+
 async function parseFiling(env: DisclosureArchiveEnv, record: StoredAudit, partner: StoredAudit | null, earlier: StoredAudit | null, contentSha256: string, industry: Industry): Promise<StoredQuarters> {
   const filing = await readFiling(env, record, industry);
   const companion = partner ? await readFiling(env, partner, industry) : null;
@@ -185,7 +198,7 @@ async function parseFiling(env: DisclosureArchiveEnv, record: StoredAudit, partn
     ? [...filingQuarters(filing, null), ...initialQuarters(filing, companion, record.source.reportDate)]
     : filingQuarters(filing, companion, priorAnnual);
   const read = [filing.labels, companion?.labels], labels: Labels = read.includes('missing') ? 'missing' : read.includes('named') ? 'named' : 'unneeded';
-  return { documentId: record.documentId, contentSha256, version: REPORT_QUARTERS_VERSION, industry, labels, quarters };
+  return { documentId: record.documentId, contentSha256, version: quarterVersion(partner), industry, labels, quarters };
 }
 
 export async function deriveCompany(env: DisclosureArchiveEnv, ticker: string, budget = PARSE_BUDGET_BYTES, causeId: string | null = null): Promise<{ spent: number; built: boolean; pending: number; unarchived?: string[]; oversized?: string[] }> {
@@ -222,7 +235,7 @@ export async function deriveCompany(env: DisclosureArchiveEnv, ticker: string, b
     const contentSha256 = [record, partner, earlier].filter(r => !!r).map(r => r!.contentSha256).join('+');
     const named = async (accession: string) => !!await storedMemberLabels(env.DB, accession) && !!await storedCalculation(env.DB, accession);
     const relabel = entry?.labels === 'missing' && (await named(record.source.accessionNumber) || (!!partner && await named(partner.source.accessionNumber)));
-    if (!entry || relabel || entry.contentSha256 !== contentSha256 || entry.version !== REPORT_QUARTERS_VERSION || entry.industry !== industry) {
+    if (!entry || relabel || entry.contentSha256 !== contentSha256 || entry.version !== quarterVersion(partner) || entry.industry !== industry) {
       const bytes = record.sourceBytes + (partner?.sourceBytes ?? 0) + (earlier?.sourceBytes ?? 0);
       if (bytes > budget) { oversized.push(record.documentId); continue; }
       if (spent + bytes > budget) { pending++; continue; }
