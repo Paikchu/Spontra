@@ -1,6 +1,76 @@
 import Foundation
 import SwiftUI
 
+struct SidebarPosition {
+    let weightPct: Double
+    let limitPct: Double?
+
+    var isOverLimit: Bool { limitPct.map { abs(weightPct) > $0 } ?? false }
+
+    static func percent(_ value: Double) -> String {
+        let magnitude = abs(value).formatted(.number.precision(.fractionLength(0...2)))
+        return (value < 0 ? "−" : "") + magnitude + "%"
+    }
+
+    var accessibilityDescription: String {
+        let direction = weightPct < 0 ? "空头仓位占比" : "仓位占比"
+        let current = "\(direction) \(Self.percent(weightPct))"
+        guard let limitPct else { return current }
+        return current + "，上限 \(Self.percent(limitPct))" + (isOverLimit ? "，已超限" : "")
+    }
+}
+
+struct SidebarPositions {
+    let byTicker: [String: SidebarPosition]
+    let scaleMax: Double
+
+    init(
+        weights: [String: Double],
+        underlyingExposures: [PortfolioUnderlyingExposureDTO]? = nil,
+        guardrails: [UserRiskGuardrailDTO]
+    ) {
+        let limits = guardrails.filter {
+            $0.enabled && $0.unit == "pct" && $0.threshold.isFinite && $0.threshold >= 0
+                && ($0.kind == "max_single_weight" || $0.kind == "max_underlying_weight")
+        }
+        var exposures: [String: PortfolioUnderlyingExposureDTO] = [:]
+        for exposure in underlyingExposures ?? [] where exposure.weightPct.isFinite {
+            exposures[exposure.ticker.uppercased()] = exposure
+        }
+
+        var positions: [String: SidebarPosition] = [:]
+        var maximum = 0.0
+        for (ticker, weight) in weights where weight.isFinite {
+            let signed = (weight * 100).rounded() / 100
+            let exposure = exposures[ticker]
+            let magnitude = abs(exposure?.weightPct ?? signed)
+            let aggregate = (exposure?.combinedValue ?? signed) < 0 ? -magnitude : magnitude
+            var position = SidebarPosition(weightPct: aggregate, limitPct: nil)
+            var headroom = Double.infinity
+            for rule in limits {
+                let target = rule.ticker?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() ?? ""
+                guard target.isEmpty || target == ticker else { continue }
+                // 与 evaluateRiskGuardrails 保持一致。指定单票按有符号的逐笔权重求和，
+                // 全局或底层上限按合并市值的绝对占比比较，二者舍入可能相差 0.01。
+                let longOnly = !target.isEmpty && rule.kind == "max_single_weight"
+                if longOnly && (signed < 0 || aggregate < 0) { continue }
+                let current = longOnly ? signed : aggregate
+                let remaining = rule.threshold - abs(current)
+                if remaining < headroom {
+                    position = SidebarPosition(weightPct: current, limitPct: rule.threshold)
+                    headroom = remaining
+                }
+            }
+            positions[ticker] = position
+            maximum = max(maximum, abs(position.weightPct), position.limitPct ?? 0)
+        }
+        byTicker = positions
+        // 长度用于横向比较，所有股票和上限共用相同的比例尺。
+        let step = maximum < 10 ? 1.0 : 5.0
+        scaleMax = max(1, ceil(maximum / step)) * step
+    }
+}
+
 extension SpontraStore {
     func clearPortfolioState() {
         inFlightPortfolioTask?.cancel()
@@ -22,6 +92,7 @@ extension SpontraStore {
     }
 
     func handleAccountSignInChanged(_ signedIn: Bool) {
+        sidebarListSelection = nil
         if !signedIn {
             clearPortfolioState()
             clearAgentState()

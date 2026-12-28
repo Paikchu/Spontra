@@ -27,6 +27,33 @@ struct SidebarCompanyItem: Identifiable, Hashable {
     var id: String { company.ticker }
 }
 
+enum SidebarCompanyList: String, CaseIterable {
+    case holdings = "持仓"
+    case watchlist = "自选"
+
+    static func preferred(for items: [SidebarCompanyItem]) -> Self {
+        items.contains(where: \.isHeld) ? .holdings : .watchlist
+    }
+
+    func rows(from items: [SidebarCompanyItem], positions: SidebarPositions) -> [SidebarCompanyItem] {
+        switch self {
+        case .holdings:
+            // 用刻度实际显示的合并仓位排序。空头保留负号，长度按绝对值比较。
+            func magnitude(_ item: SidebarCompanyItem) -> Double {
+                guard let position = positions.byTicker[item.id.uppercased()] else { return -1 }
+                return abs(position.weightPct)
+            }
+            return items.filter(\.isHeld).sorted {
+                let left = magnitude($0)
+                let right = magnitude($1)
+                return left == right ? $0.id < $1.id : left > right
+            }
+        case .watchlist:
+            return items.filter(\.isWatched)
+        }
+    }
+}
+
 enum ColorSchemePreference: String, CaseIterable, Identifiable {
     case system, light, dark
 
@@ -89,6 +116,7 @@ final class SpontraStore {
     var companyLookupSheet: CompanyLookupSheet?
     var colorSchemePreference: ColorSchemePreference = .system
     var sidebarCompanyOrder: [String] = []
+    var sidebarListSelection: SidebarCompanyList?
 
     let network = NetworkMonitor()
     var homeChatDraft = HomeChatDraft()
@@ -598,10 +626,12 @@ final class SpontraStore {
         return companies + extras
     }
 
-    func moveSidebarCompanies(from source: IndexSet, to destination: Int) {
-        var ordered = sidebarCompanies.map { $0.company.ticker.uppercased() }
-        guard !ordered.isEmpty else { return }
-        ordered.move(fromOffsets: source, toOffset: destination)
+    func moveWatchedCompany(_ ticker: String, onto target: String) {
+        var ordered = sidebarCompanies.filter(\.isWatched).map { $0.id.uppercased() }
+        guard ticker != target, let source = ordered.firstIndex(of: ticker),
+              let destination = ordered.firstIndex(of: target) else { return }
+        ordered.remove(at: source)
+        ordered.insert(ticker, at: destination)
         let visibleSet = Set(ordered)
         let trailingUnseen = sidebarCompanyOrder.filter { !visibleSet.contains($0) }
         sidebarCompanyOrder = ordered + trailingUnseen
@@ -689,6 +719,9 @@ final class SpontraStore {
         }
         if let idx = args.firstIndex(of: "-portfolioPreview"), idx + 1 < args.count {
             debugPortfolioDashboard = PortfolioPreviewFixtures.dashboard(named: args[idx + 1])
+            if SpontraAccount.isAgentPreview && args[idx + 1] == "limits" {
+                agentGuardrails = PortfolioPreviewFixtures.positionLimits
+            }
         }
     }
     #endif
@@ -696,15 +729,22 @@ final class SpontraStore {
     func toggleWatchlist(_ ticker: String) {
         let normalized = ticker.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         guard !normalized.isEmpty else { return }
-        if !isWatched(normalized) && isExcludedFromStockLists(normalized) {
+        let adding = !isWatched(normalized)
+        if adding && isExcludedFromStockLists(normalized) {
             return
         }
         guard account.isSignedIn else {
             companyLookupSheet = .profile
             return
         }
+        let revealWatchlist = adding && companyLookupSheet == .manage
+        let generation = account.sessionGeneration
         Task {
             await account.toggle(normalized)
+            guard generation == account.sessionGeneration else { return }
+            if revealWatchlist, account.error == nil, isWatched(normalized) {
+                sidebarListSelection = .watchlist
+            }
             if account.error != nil, companyLookupSheet == nil {
                 companyLookupSheet = .profile
             }

@@ -112,6 +112,104 @@ struct StockListAndIconTests {
         #expect(filteredWatchlist == ["NVDA", "AAPL"])
     }
 
+    private func weightRule(
+        _ limit: Double, ticker: String? = nil, kind: String = "max_single_weight", enabled: Bool = true
+    ) -> UserRiskGuardrailDTO {
+        UserRiskGuardrailDTO(
+            ruleId: "\(kind)-\(ticker ?? "all")-\(limit)", kind: kind, ticker: ticker,
+            label: "", threshold: limit, unit: "pct", enabled: enabled, lastState: "ok", lastObservedValue: nil
+        )
+    }
+
+    #if DEBUG
+    @Test func sidebarUsesCombinedHoldingsWithoutInventingLimitsOrWatchlistPositions() throws {
+        let store = SpontraStore()
+        store.debugPortfolioDashboard = PortfolioPreviewFixtures.populated
+        let positions = SidebarPositions(weights: store.portfolioWeightByTicker, guardrails: [
+            weightRule(10, ticker: "AAPL"), weightRule(5, enabled: false), weightRule(15, kind: "min_cash_pct")
+        ]).byTicker
+
+        let nvda = try #require(positions["NVDA"])
+        #expect(nvda.weightPct == 32) // 29.9% 正股 + 2.1% 期权
+        #expect(nvda.limitPct == nil)
+        #expect(!nvda.isOverLimit)
+        #expect(positions["MSFT"]?.weightPct == -1.6)
+        #expect(positions["AAPL"] == nil)
+        #expect(positions["QQQ"] == nil)
+    }
+    #endif
+
+    @Test func sidebarAppliesTheStrictestEnabledLimitAndOnlyMarksExcess() throws {
+        let positions = SidebarPositions(
+            weights: ["NVDA": 8.01, "ORCL": 10, "MSFT": 0.01, "AMD": 0],
+            guardrails: [
+                weightRule(10), weightRule(8, ticker: "NVDA"), weightRule(12, ticker: "ORCL"),
+                weightRule(0, ticker: "MSFT"), weightRule(0, ticker: "AMD")
+            ]
+        ).byTicker
+        let nvda = try #require(positions["NVDA"])
+        #expect(nvda.limitPct == 8)
+        #expect(nvda.isOverLimit)
+        #expect(nvda.accessibilityDescription.contains("超"))
+        #expect(positions["ORCL"]?.limitPct == 10)
+        #expect(positions["ORCL"]?.isOverLimit == false)
+        #expect(positions["MSFT"]?.isOverLimit == true)
+        #expect(positions["AMD"]?.isOverLimit == false)
+    }
+
+    @Test func sidebarComparesShortMagnitudeOnlyAgainstAbsoluteExposureLimits() throws {
+        let weights = ["MSFT": -4.0]
+        let single = weightRule(1, ticker: "MSFT")
+        let short = try #require(SidebarPositions(weights: weights, guardrails: [single]).byTicker["MSFT"])
+        #expect(short.limitPct == nil)
+        #expect(short.accessibilityDescription.contains("空头"))
+        let underlying = weightRule(3, ticker: "MSFT", kind: "max_underlying_weight")
+        for rule in [weightRule(3), underlying] {
+            let row = try #require(SidebarPositions(weights: weights, guardrails: [single, rule]).byTicker["MSFT"])
+            #expect(row.weightPct == -4)
+            #expect(row.limitPct == 3)
+            #expect(row.isOverLimit)
+        }
+    }
+
+    @Test func sidebarUsesTheSameRoundingBasisAsEachGuardrail() {
+        // 逐笔取整后相加与合并市值后再取整可能相差 0.01 个百分点。
+        func breached(_ rule: UserRiskGuardrailDTO) -> Bool? {
+            SidebarPositions(
+                weights: ["NVDA": 0.1 + 0.2],
+                underlyingExposures: [PortfolioUnderlyingExposureDTO(ticker: "NVDA", weightPct: 0.31)],
+                guardrails: [rule]
+            ).byTicker["NVDA"]?.isOverLimit
+        }
+        #expect(breached(weightRule(0.3, ticker: "NVDA")) == false)
+        #expect(breached(weightRule(0.3)) == true)
+        #expect(breached(weightRule(0.3, ticker: "NVDA", kind: "max_underlying_weight")) == true)
+    }
+
+    @Test func sidebarPreservesNetDirectionWhenRoundedLegsCancel() throws {
+        let positions = SidebarPositions(
+            weights: ["NVDA": 0, "MSFT": 0.3 - 0.2 - 0.1],
+            underlyingExposures: [.init(ticker: "NVDA", weightPct: 0.01, combinedValue: -3)],
+            guardrails: [weightRule(8, ticker: "MSFT")]
+        )
+        let short = try #require(positions.byTicker["NVDA"])
+        #expect(short.weightPct == -0.01)
+        #expect(short.limitPct == nil)
+        #expect(positions.byTicker["MSFT"]?.limitPct == 8)
+    }
+
+    @Test func sidebarScaleIncludesLimitsAndLeveragedPositions() {
+        let empty = SidebarPositions(weights: [:], guardrails: [])
+        #expect(empty.byTicker.isEmpty)
+        #expect(empty.scaleMax == 1)
+        #expect(SidebarPositions(weights: ["A": 3], guardrails: [weightRule(35)]).scaleMax == 35)
+        let sample = SidebarPositions(weights: ["NVDA": 32, "AAPL": 12], guardrails: [weightRule(25)])
+        #expect(sample.scaleMax == 35)
+        #expect(sample.byTicker["AAPL"]?.weightPct == 12)
+        let leveraged = SidebarPositions(weights: ["A": 120, "B": -135], guardrails: [weightRule(25)])
+        #expect(leveraged.scaleMax >= 135)
+    }
+
     @Test func iconNormalizationVariantsAndFallbackURLsCoverEdgeCases() {
         #expect(TickerIconCache.normalizedKey(" nvda ") == "NVDA")
         #expect(TickerIconCache.normalizedKey("aapl:us") == "AAPL")
@@ -330,5 +428,48 @@ struct StockListAndIconTests {
         #expect(extPos.dayPnl == 120)
         #expect(extPos.optionDetails?.notionalValue == 42_750)
         #expect(extPos.researchLink?.fairValueBase == 154.5)
+    }
+
+    private func sidebarItem(_ ticker: String, held: Bool = true, watched: Bool = false) -> SidebarCompanyItem {
+        SidebarCompanyItem(
+            company: .init(ticker: ticker, name: ticker, nameZh: nil, aliases: nil, latestPeriod: nil, revenue: nil),
+            isWatched: watched, isHeld: held
+        )
+    }
+
+    @Test func sidebarPrefersHoldingsAndFallsBackToWatchlistWhenEmpty() {
+        let empty = SidebarPositions(weights: [:], guardrails: [])
+        let watched = sidebarItem("AAPL", held: false, watched: true)
+        #expect(SidebarCompanyList.preferred(for: []) == .watchlist)
+        #expect(SidebarCompanyList.preferred(for: [watched]) == .watchlist)
+        #expect(SidebarCompanyList.preferred(for: [watched, sidebarItem("NVDA")]) == .holdings)
+        #expect(SidebarCompanyList.holdings.rows(from: [watched], positions: empty).isEmpty)
+        #expect(SidebarCompanyList.watchlist.rows(from: [], positions: empty).isEmpty)
+    }
+
+    @Test func sidebarSortsByDisplayedMagnitudeWithTickerTiesAndMissingWeightsLast() {
+        let items = ["AAPL", "ORCL", "NVDA", "AMD", "MSFT"].map { sidebarItem($0) }
+        let positions = SidebarPositions(
+            weights: ["ORCL": 0, "NVDA": -6, "AMD": 6, "MSFT": -6],
+            underlyingExposures: [.init(ticker: "MSFT", weightPct: 6.01)],
+            guardrails: []
+        )
+        let rows = SidebarCompanyList.holdings.rows(from: items, positions: positions)
+        #expect(rows.map(\.id) == ["MSFT", "AMD", "NVDA", "ORCL", "AAPL"])
+    }
+
+    @Test func sidebarReordersSharedHoldingsOnRefreshWithoutChangingWatchlistOrder() {
+        let nvda = sidebarItem("NVDA", watched: true)
+        let aapl = sidebarItem("AAPL", held: false, watched: true)
+        let orcl = sidebarItem("ORCL")
+        let msft = sidebarItem("MSFT", watched: true)
+        let items = [nvda, aapl, orcl, msft]
+        let before = SidebarPositions(weights: ["NVDA": 2, "ORCL": 4, "MSFT": 7], guardrails: [])
+        let after = SidebarPositions(weights: ["NVDA": 9, "ORCL": 4, "MSFT": 7], guardrails: [])
+        #expect(SidebarCompanyList.holdings.rows(from: items, positions: before) == [msft, orcl, nvda])
+        #expect(SidebarCompanyList.holdings.rows(from: items, positions: after) == [nvda, msft, orcl])
+        for snapshot in [before, after] {
+            #expect(SidebarCompanyList.watchlist.rows(from: items, positions: snapshot) == [nvda, aapl, msft])
+        }
     }
 }

@@ -86,6 +86,12 @@ struct PortfolioPositionDTO: Codable, Equatable, Sendable, Identifiable {
     var id: String { positionId }
 }
 
+struct PortfolioUnderlyingExposureDTO: Codable, Equatable, Sendable {
+    let ticker: String
+    let weightPct: Double
+    var combinedValue: Double?
+}
+
 struct PortfolioExposureDTO: Codable, Equatable, Sendable {
     let netEquity: Double
     let grossExposure: Double
@@ -100,6 +106,7 @@ struct PortfolioExposureDTO: Codable, Equatable, Sendable {
     var shortExposure: Double? = nil
     var cashTotal: Double? = nil
     var optionNotional: Double? = nil
+    var underlyingExposures: [PortfolioUnderlyingExposureDTO]? = nil
 }
 
 struct PortfolioStressTestDTO: Codable, Equatable, Sendable, Identifiable {
@@ -646,7 +653,7 @@ enum PortfolioPreviewFixtures {
     static func dashboard(named name: String) -> PortfolioDashboardDTO? {
         switch name {
         case "syncing": syncing
-        case "populated": populated
+        case "populated", "limits": populated
         case "disconnected": makePopulated(disabled: true)
         default: nil
         }
@@ -682,6 +689,17 @@ enum PortfolioPreviewFixtures {
     )
 
     static let populated = makePopulated(disabled: false)
+
+    static let positionLimits = [
+        UserRiskGuardrailDTO(
+            ruleId: "preview-single", kind: "max_single_weight", ticker: nil, label: "单票仓位上限",
+            threshold: 25, unit: "pct", enabled: true, lastState: "breached", lastObservedValue: 36.2
+        ),
+        UserRiskGuardrailDTO(
+            ruleId: "preview-orcl", kind: "max_underlying_weight", ticker: "ORCL", label: "ORCL 含期权上限",
+            threshold: 5, unit: "pct", enabled: true, lastState: "ok", lastObservedValue: 3.1
+        )
+    ]
 
     private static func makePopulated(disabled: Bool) -> PortfolioDashboardDTO {
         let diag = PortfolioAiDiagnosisDTO(

@@ -59,6 +59,8 @@ enum DesignTokens {
 
         static let techBlue = adaptive(light: 0x0071E3, dark: 0x0A84FF)
         static let techCyan = adaptive(light: 0x006F91, dark: 0x29C7FF)
+        static let holdings = adaptive(light: 0x007E78, dark: 0x5FD8C6)
+        static let watchlist = adaptive(light: 0xAC6900, dark: 0xFFCC59)
 
         static let financialUp = adaptive(light: 0x096B5F, dark: 0x79D9CD)
         static let financialDown = adaptive(light: 0xA33D34, dark: 0xF08E83)

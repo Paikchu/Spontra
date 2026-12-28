@@ -236,8 +236,14 @@ struct WorkspaceSidebar: View {
         let slotShift: CGFloat = hasHero ? 1.15 : 0
         let macroSlot: CGFloat = slotShift + 1.0
         let portfolioSlot: CGFloat = macroSlot + 1.0
-        let watchlistTitleSlot: CGFloat = (showsFallbackPortfolioRow ? portfolioSlot : macroSlot) + 1.1
-        let watchlistRowsSlot: CGFloat = watchlistTitleSlot + 1.0
+        let tabsSlot: CGFloat = (showsFallbackPortfolioRow ? portfolioSlot : macroSlot) + 1.1
+        let items = store.sidebarCompanies
+        let list = store.sidebarListSelection ?? SidebarCompanyList.preferred(for: items)
+        let positions = SidebarPositions(
+            weights: store.portfolioWeightByTicker,
+            underlyingExposures: store.displayPortfolioDashboard?.snapshot?.exposure.underlyingExposures,
+            guardrails: store.agentGuardrails
+        )
 
         return ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 0) {
@@ -284,12 +290,17 @@ struct WorkspaceSidebar: View {
 
                 }
 
-                watchlistTitle
-                    .padding(.top, isDocked ? 18 : 26)
-                    .padding(.bottom, isDocked ? 6 : 10)
-                    .modifier(sidebarRowScrollEffect(stretchSlot: watchlistTitleSlot))
+                SidebarCompanyTabs(selection: list, isDocked: isDocked) { newList in
+                    draggingTicker = nil
+                    store.sidebarListSelection = newList
+                }
+                .padding(.horizontal, contentLeadingInset)
+                .padding(.top, isDocked ? 12 : 18)
+                .padding(.bottom, isDocked ? 4 : 8)
+                .modifier(sidebarRowScrollEffect(stretchSlot: tabsSlot))
 
-                watchlistRows(baseStretchSlot: watchlistRowsSlot)
+                companyRows(list.rows(from: items, positions: positions), list: list,
+                            positions: positions, baseStretchSlot: tabsSlot + 1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -423,83 +434,87 @@ struct WorkspaceSidebar: View {
         )
     }
 
-    private var watchlistTitle: some View {
-        let items = store.sidebarCompanies
-        let hasWatched = items.contains(where: \.isWatched)
-        let hasHeldOnly = items.contains(where: { $0.isHeld && !$0.isWatched })
-        let title = if hasWatched && hasHeldOnly {
-            "自选与持仓"
-        } else if !hasWatched && hasHeldOnly {
-            "持仓个股"
-        } else {
-            "自选公司"
-        }
-
-        return Text(title)
-            .font(DesignTokens.Typography.sectionEyebrow)
-            .foregroundStyle(DesignTokens.Colors.textSecondary)
-            .textCase(nil)
-            .padding(.leading, contentLeadingInset)
-            .accessibilityAddTraits(.isHeader)
-    }
-
     @ViewBuilder
-    private func watchlistRows(baseStretchSlot: CGFloat) -> some View {
-        let items = store.sidebarCompanies
+    private func companyRows(
+        _ items: [SidebarCompanyItem], list: SidebarCompanyList, positions: SidebarPositions, baseStretchSlot: CGFloat
+    ) -> some View {
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 3) {
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                    companyRow(item, stretchSlot: baseStretchSlot + CGFloat(index))
+                    companyRow(item, list: list, positions: positions, stretchSlot: baseStretchSlot + CGFloat(index))
                 }
             }
-        } else if store.isBootstrapping || (store.account.isSignedIn && ((store.account.profile == nil && store.account.isBusy) || (store.isLoadingPortfolio && store.displayPortfolioDashboard == nil))) {
-            StageLoadingRow("加载公司…", verticalPadding: 4)
-                .padding(.leading, contentLeadingInset)
-                .modifier(sidebarRowScrollEffect(stretchSlot: baseStretchSlot))
         } else {
-            sidebarRow(isSelected: false, minHeight: 44, stretchSlot: baseStretchSlot) {
-                store.companyLookupSheet = .profile
-            } label: {
-                Text(store.account.isSignedIn ? "在个人资料中添加自选" : "登录后查看自选")
-                    .font(DesignTokens.Typography.bodyCompact)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-            }
+            emptyCompanyList(list)
+                .padding(.horizontal, contentLeadingInset)
+                .modifier(sidebarRowScrollEffect(stretchSlot: baseStretchSlot))
         }
     }
 
-    private func companyRow(_ item: SidebarCompanyItem, stretchSlot: CGFloat) -> some View {
+    @ViewBuilder
+    private func emptyCompanyList(_ list: SidebarCompanyList) -> some View {
+        let signedIn = store.account.isSignedIn
+        let dashboard = store.displayPortfolioDashboard
+        let loading = list == .holdings
+            ? store.isLoadingPortfolio && dashboard == nil
+            : store.account.isBusy && store.account.profile == nil
+        Group {
+            if store.isBootstrapping || loading {
+                StageLoadingRow("加载\(list.rawValue)…", verticalPadding: 4)
+            } else if !signedIn && !(list == .holdings && store.isPortfolioPreviewActive) {
+                Button("登录后查看\(list.rawValue)") { store.companyLookupSheet = .profile }
+            } else if list == .watchlist {
+                Button("添加自选股") { store.companyLookupSheet = .manage }
+            } else if store.portfolioError != nil || store.portfolioSyncFailed {
+                Button("持仓加载失败，查看详情") { store.selectDestination(.portfolio) }
+            } else if dashboard?.snapshot == nil {
+                Button("查看持仓同步状态") { store.selectDestination(.portfolio) }
+            } else {
+                Text("暂无个股持仓")
+            }
+        }
+        .buttonStyle(.plain)
+        .font(DesignTokens.Typography.bodyCompact)
+        .foregroundStyle(DesignTokens.Colors.textSecondary)
+        .frame(minHeight: 44)
+    }
+
+    @ViewBuilder
+    private func companyRow(
+        _ item: SidebarCompanyItem, list: SidebarCompanyList, positions: SidebarPositions, stretchSlot: CGFloat
+    ) -> some View {
         let company = item.company
         let isSelected = store.activeDestination == .company && company.ticker == store.selectedTicker
-        let weight = item.isHeld ? store.portfolioWeightByTicker[company.ticker.uppercased()] : nil
         let normalizedTicker = company.ticker.uppercased()
+        let position = list == .holdings ? positions.byTicker[normalizedTicker] : nil
 
-        return sidebarRow(isSelected: isSelected, minHeight: isDocked ? 46 : 52, stretchSlot: stretchSlot) {
+        let row = sidebarRow(isSelected: isSelected, minHeight: isDocked ? 46 : 52, stretchSlot: stretchSlot) {
             DesignTokens.selectionTick()
             store.selectCompany(company.ticker)
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: isDocked ? 7 : 10) {
                 CompanyLogoView(ticker: company.ticker, size: isDocked ? 22 : 25, cornerRadius: 7)
-
-                AdaptiveRow(spacing: 10, verticalSpacing: 2, horizontalAlignment: .center, forceVertical: isDocked) {
+                AdaptiveRow(spacing: 7, verticalSpacing: 2, horizontalAlignment: .center, forceVertical: isDocked) {
                     Text(company.ticker)
                         .scaledFont(size: 17, relativeTo: .callout, weight: .semibold, monospacedDigit: true)
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        .fixedSize(horizontal: true, vertical: false)
-
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .layoutPriority(1)
                     Text(company.displayName)
                         .font(isDocked ? DesignTokens.Typography.meta : DesignTokens.Typography.bodyCompact)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                         .lineLimit(2)
                 }
-
-                if item.isHeld, let weight {
-                    Spacer(minLength: 4)
-                    PositionWeightIndicator(weightPct: weight, isCompact: isDocked)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                if let position {
+                    SidebarPositionMeter(position: position, scaleMax: positions.scaleMax)
+                        .frame(minWidth: 0, maxWidth: .infinity)
                 }
             }
         }
         .accessibilityLabel(
-            weight.map { "\(company.ticker) \(company.displayName)，\(PositionWeightIndicator.accessibilityDescription($0))" }
+            position.map { "\(company.ticker) \(company.displayName)，\($0.accessibilityDescription)" }
                 ?? "\(company.ticker) \(company.displayName)"
         )
         .accessibilityAction(named: item.isWatched ? "移出自选" : "加入自选") {
@@ -524,36 +539,42 @@ struct WorkspaceSidebar: View {
                 )
             }
         }
-        .onDrag {
-            DesignTokens.lightImpact()
-            draggingTicker = normalizedTicker
-            return NSItemProvider(object: company.ticker as NSString)
-        } preview: {
-            HStack(spacing: 10) {
-                CompanyLogoView(ticker: company.ticker, size: isDocked ? 22 : 25, cornerRadius: 7)
-                Text(company.ticker)
-                    .scaledFont(size: 17, relativeTo: .callout, weight: .semibold, monospacedDigit: true)
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                Text(company.displayName)
-                    .font(isDocked ? DesignTokens.Typography.meta : DesignTokens.Typography.bodyCompact)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(
-                DesignTokens.Colors.elevated,
-                in: RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius, style: .continuous)
-            )
+
+        if list == .holdings {
+            row
+        } else {
+            row
+                .onDrag {
+                    DesignTokens.lightImpact()
+                    draggingTicker = normalizedTicker
+                    return NSItemProvider(object: company.ticker as NSString)
+                } preview: {
+                    HStack(spacing: 10) {
+                        CompanyLogoView(ticker: company.ticker, size: isDocked ? 22 : 25, cornerRadius: 7)
+                        Text(company.ticker)
+                            .scaledFont(size: 17, relativeTo: .callout, weight: .semibold, monospacedDigit: true)
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                        Text(company.displayName)
+                            .font(isDocked ? DesignTokens.Typography.meta : DesignTokens.Typography.bodyCompact)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(
+                        DesignTokens.Colors.elevated,
+                        in: RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius, style: .continuous)
+                    )
+                }
+                .onDrop(
+                    of: [.plainText],
+                    delegate: SidebarCompanyDropDelegate(
+                        targetTicker: normalizedTicker,
+                        draggingTicker: $draggingTicker,
+                        store: store
+                    )
+                )
         }
-        .onDrop(
-            of: [.plainText],
-            delegate: SidebarCompanyDropDelegate(
-                targetTicker: normalizedTicker,
-                draggingTicker: $draggingTicker,
-                store: store
-            )
-        )
     }
 
     private func brokerDisconnectionBadge(_ label: String) -> some View {
@@ -634,6 +655,70 @@ struct WorkspaceSidebar: View {
     }
 }
 
+private struct SidebarCompanyTabs: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.displayScale) private var displayScale
+    @Namespace private var indicator
+
+    let selection: SidebarCompanyList
+    let isDocked: Bool
+    let select: (SidebarCompanyList) -> Void
+
+    var body: some View {
+        HStack(spacing: isDocked ? 16 : 28) {
+            ForEach(SidebarCompanyList.allCases, id: \.self) { list in
+                let active = selection == list
+                let accent = list == .holdings ? DesignTokens.Colors.holdings : DesignTokens.Colors.watchlist
+                Button {
+                    guard !active else { return }
+                    DesignTokens.selectionTick()
+                    select(list)
+                } label: {
+                    HStack(spacing: isDocked ? 5 : 8) {
+                        if !typeSize.isAccessibilitySize && !(isDocked && typeSize >= .xLarge) {
+                            Image(systemName: list == .holdings ? "chart.pie" : "star")
+                                .symbolVariant(active ? .fill : .none)
+                                .scaledFont(size: isDocked ? 15 : 18, relativeTo: .headline, weight: .medium)
+                                .foregroundStyle(active ? accent : DesignTokens.Colors.textSecondary)
+                                .frame(width: isDocked ? 18 : 23)
+                        }
+                        Text(list.rawValue)
+                            .scaledFont(size: isDocked ? 16 : 19, relativeTo: .headline, weight: active ? .bold : .regular)
+                            .foregroundStyle(active ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
+                    .padding(.vertical, 8)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(list.rawValue)
+                .accessibilityAddTraits(active ? .isSelected : [])
+                .overlay(alignment: .bottom) {
+                    if active {
+                        Capsule()
+                            .fill(accent)
+                            .frame(height: 3)
+                            .matchedGeometryEffect(id: "selection", in: indicator)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(alignment: .bottom) {
+            Rectangle().fill(DesignTokens.Colors.highlightRailLine).frame(height: 1 / displayScale)
+        }
+        .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: selection)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("股票列表")
+        .accessibilityIdentifier("sidebar-stock-list")
+    }
+}
+
 private struct SidebarScrollEdgeEffectHiddenModifier: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
@@ -681,23 +766,106 @@ private struct SidebarCompanyDropDelegate: DropDelegate {
 
     func dropEntered(info: DropInfo) {
         guard let draggingTicker, draggingTicker != targetTicker else { return }
-        let items = store.sidebarCompanies
-        guard let fromIndex = items.firstIndex(where: { $0.company.ticker.uppercased() == draggingTicker }),
-              let toIndex = items.firstIndex(where: { $0.company.ticker.uppercased() == targetTicker }),
-              fromIndex != toIndex else {
-            return
-        }
         withAnimation(.snappy(duration: 0.25)) {
-            store.moveSidebarCompanies(
-                from: IndexSet(integer: fromIndex),
-                to: toIndex > fromIndex ? toIndex + 1 : toIndex
-            )
+            store.moveWatchedCompany(draggingTicker, onto: targetTicker)
         }
     }
 
     func performDrop(info: DropInfo) -> Bool {
         draggingTicker = nil
         return true
+    }
+}
+
+private struct SidebarPositionMeter: View {
+    @ScaledMetric(relativeTo: .subheadline) private var labelWidth: CGFloat = 48
+    let position: SidebarPosition
+    let scaleMax: Double
+
+    private var ink: Color {
+        position.weightPct < 0 ? DesignTokens.Colors.financialDown : DesignTokens.Colors.holdings
+    }
+
+    private var accent: Color {
+        position.isOverLimit ? DesignTokens.Colors.adaptive(light: 0xD26018, dark: 0xFFAC5D) : ink
+    }
+
+    private var readout: some View {
+        Text(SidebarPosition.percent(position.weightPct))
+            .font(.system(.subheadline, design: .rounded, weight: .semibold).monospacedDigit())
+            .foregroundStyle(position.isOverLimit
+                ? DesignTokens.Colors.adaptive(light: 0xAE480D, dark: 0xFFBA77)
+                : (position.weightPct < 0 ? ink : DesignTokens.Colors.textPrimary))
+            .lineLimit(1)
+            .minimumScaleFactor(0.55)
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 7) {
+                scale.frame(minWidth: 36, maxWidth: .infinity)
+                readout.frame(width: labelWidth, alignment: .trailing)
+            }
+            .padding(.vertical, 4)
+            .frame(minHeight: 28)
+            VStack(spacing: 3) {
+                readout
+                scale.frame(maxWidth: .infinity).frame(height: 10)
+            }
+            .padding(.vertical, 4)
+        }
+        .accessibilityHidden(true)
+    }
+
+    private var scale: some View {
+        Canvas { context, size in
+            let span = max(0, size.width - 2)
+            guard span > 0, scaleMax > 0 else { return }
+            let mid = size.height / 2
+            let height = min(11, size.height * 0.63)
+            let weight = span * (abs(position.weightPct) / scaleMax)
+            let limit = position.limitPct.map { span * ($0 / scaleMax) }
+            let end = max(weight, limit ?? 0)
+            let strideWidth = span / max(1, (span / 4.5).rounded())
+            func bar(_ x: CGFloat, _ w: CGFloat, _ h: CGFloat) -> Path {
+                Path(roundedRect: CGRect(x: x + 1, y: mid - h / 2, width: w, height: h),
+                     cornerRadius: min(3, w / 2, h / 2))
+            }
+
+            for x in stride(from: span, through: end + 3, by: -strideWidth) {
+                context.fill(bar(x - 0.9, 1.8, 3.5), with: .color(DesignTokens.Colors.textSecondary.opacity(0.20)))
+            }
+            if let limit, limit - weight >= 4 {
+                let gap = limit - weight
+                let count = max(1, Int((gap / strideWidth).rounded()))
+                for index in 0..<count {
+                    let x = weight + (CGFloat(index) + 0.5) * gap / CGFloat(count)
+                    context.fill(bar(x - 1, 2, height - 1), with: .color(ink.opacity(0.34)))
+                }
+            }
+            if weight > 0 {
+                let fill = bar(0, weight, height)
+                context.fill(fill, with: .color(ink))
+                if let limit, weight > limit {
+                    context.drawLayer { overflow in
+                        overflow.clip(to: fill)
+                        let rect = CGRect(x: limit + 1, y: 0, width: weight - limit, height: size.height)
+                        overflow.clip(to: Path(rect))
+                        overflow.fill(fill, with: .color(accent))
+                        for x in stride(from: limit - 4, to: weight, by: 4.5) {
+                            var slash = Path()
+                            slash.move(to: CGPoint(x: x, y: mid + height/2))
+                            slash.addLine(to: CGPoint(x: x + 4.5, y: mid - height/2))
+                            overflow.stroke(slash, with: .color(.white.opacity(0.55)), lineWidth: 1.3)
+                        }
+                    }
+                }
+            }
+            if let limit {
+                context.fill(bar(limit - 0.85, 1.7, min(height + 6, size.height)), with: .color(DesignTokens.Colors.textPrimary))
+            }
+        }
+        .frame(idealHeight: 18, maxHeight: 18)
     }
 }
 
