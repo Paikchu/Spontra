@@ -1,8 +1,7 @@
-import { readCompletePublicationForTicker } from "../foundation/financials/data/publication.ts";
-import { D1SecRepository } from "../foundation/sec-filings/index.ts";
 import { companyPolicyEnvironment, featureEnabled, featureTickersFor } from "../foundation/financials/data/company-policy.ts";
-import { sha256 } from "../lib/sha256.ts";
 import {
+  BUSINESS_VERSION,
+  businessInputs,
   earningsTarget,
   findActiveRunBySubject,
   hasCompletedRunForFingerprint,
@@ -10,8 +9,6 @@ import {
 } from "../agents/research/index.ts";
 import { valuationTask } from "./valuation.ts";
 import type { TaskImplementation, TaskOutcome } from "./tasks.ts";
-
-const BUSINESS_VERSION = "research-business.v4";
 
 export const RESEARCH_TASKS = {
   "research-valuation": valuationTask,
@@ -27,21 +24,9 @@ export const RESEARCH_TASKS = {
       if (await findActiveRunBySubject(db, subjectKey)) {
         return { status: "done", detail: { skipped: "already running" } };
       }
-      const pub = await readCompletePublicationForTicker(db, ticker).catch(() => null);
-      if (pub?.status !== "ready" || !pub.flow?.quarters?.length) {
-        return { status: "done", detail: { skipped: "waiting for financials publication" } };
-      }
-      const repo = new D1SecRepository(db);
-      const filings = await repo.listPublicFilings(ticker, null, 20).catch(() => ({ filings: [], nextCursor: null }));
-      const latestAnnual = filings.filings.find((f) => /^(?:10-K|20-F|40-F)(?:\/A)?$/.test(f.form))
-        ?? await repo.latestAnnualReport(ticker).catch(() => null);
-      const latestPeriod = pub.flow.quarters[0]?.periodEnd ?? "";
-      const fingerprint = await sha256(JSON.stringify({
-        skill: BUSINESS_VERSION,
-        ticker,
-        latestPeriod,
-        annualAccession: latestAnnual?.accessionNumber ?? null,
-      }));
+      const inputs = await businessInputs(db, ticker);
+      if (!inputs) return { status: "done", detail: { skipped: "waiting for financials publication" } };
+      const { latestPeriod, fingerprint } = inputs;
       if (await hasCompletedRunForFingerprint(db, subjectKey, fingerprint)) {
         return { status: "done", detail: { skipped: "up to date", latestPeriod } };
       }

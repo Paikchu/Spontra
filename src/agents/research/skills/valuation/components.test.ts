@@ -11,6 +11,10 @@ const pick = (id: string, driver = 1) => ({ id, driver, reason: "检验合同续
 const compile = (analysis: unknown, sample = sampleInputs()) =>
   prepareDraft({ ...sample.proposal, analysis }, sample.basis, sample.documents, null);
 
+test("a chart on a watch-only driver reports the bad binding and eligible choices", async () => {
+  await assert.rejects(compile([pick("margin", 2)]), /margin 的 driver=2，可用编号为 1。/);
+});
+
 test("the author ranks eligible components; prices and shock values are always calculated by the host", async () => {
   const d = await compile([pick("margin"), pick("cashFlow")]);
   assert.deepEqual(

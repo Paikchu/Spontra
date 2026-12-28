@@ -69,4 +69,5 @@ export type { NewsFinding, NewsEvidence, NewsLead } from "./news-contract.ts";
 export { newsArticleFingerprint, isFreshNews, isFreshPublication } from "./news-contract.ts";
 export { getNewsRunResult, readNewsResult } from "./store/news.ts";
 export { parseNewsLead } from "./skills/news/index.ts";
+export { businessInputs, BUSINESS_VERSION } from "./skills/business/index.ts";
 export { earningsTarget, EarningsInputError } from "./skills/earnings/target.ts";

@@ -168,7 +168,7 @@ export function bindEvidence(documents: SourceDocument[], asOf: string) {
     const doc = candidates[0];
     requireValid(
       doc && candidates.length === 1 && normalize(doc.text).includes(normalize(c.quote)),
-      "引文未在唯一的已读原文中定位：" + c.sourceId,
+      "引文未在唯一的已读原文中定位：" + c.sourceId + "「" + c.quote.slice(0, 95) + "」。请直接截取已读原句，不要重排表格、换单位或改写。",
     );
     requireValid(!doc.date || Date.parse(doc.date) <= Date.parse(asOf), "引用晚于研究时间或日期无效：" + doc.id);
     if (value !== undefined) {

@@ -131,7 +131,9 @@ export async function handleBusinessMapAdminRequest(request: Request, env: Analy
             AND sf.report_date=json_extract(v.payload_json,'$.quarters[0].periodEnd')
             AND json_extract(v.payload_json,'$.quarters[0].sources[0].title') LIKE 'Earnings release%'
           ORDER BY sf.filing_date DESC LIMIT 1) unverifiedForm,
-        (SELECT rr.status FROM research_runs rr WHERE rr.ticker=c.ticker AND rr.skill_id='earnings' AND rr.status='failed' ORDER BY rr.updated_at DESC LIMIT 1) failedEarningsRun,
+        (SELECT rr.status FROM research_runs rr WHERE rr.ticker=c.ticker AND rr.skill_id='earnings' AND rr.status IN ('completed','failed') ORDER BY rr.created_at DESC LIMIT 1) latestEarningsRun,
+        (SELECT rr.status FROM research_runs rr WHERE rr.ticker=c.ticker AND rr.skill_id='business' AND rr.status IN ('completed','failed') ORDER BY rr.created_at DESC LIMIT 1) latestBusinessRun,
+        (SELECT rr.status FROM research_runs rr WHERE rr.ticker=c.ticker AND rr.skill_id='valuation' AND rr.status IN ('completed','failed') ORDER BY rr.created_at DESC LIMIT 1) latestValuationRun,
         f.status profileStatus,f.accession profileAccession,f.attempts profileAttempts,f.issues_json profileIssues,f.updated_at profileUpdatedAt
       FROM companies c
       LEFT JOIN financial_maintenance_tasks m ON m.task_id=(SELECT task_id FROM financial_maintenance_tasks WHERE ticker=c.ticker ORDER BY created_at DESC,task_id DESC LIMIT 1)
@@ -145,7 +147,6 @@ export async function handleBusinessMapAdminRequest(request: Request, env: Analy
           companyTicker: string; collectionStatus: string | null; collectionReasons: string | null; collectionUpdatedAt: string | null; collectionCompleted: number | null; collectionTotal: number | null;
           historyCompleted: number | null; historyTotal: number | null; snapshot: string | null; discovery: string | null; discoveryAt: string | null;
           profileStatus: 'verified' | 'unresolved' | null; profileAccession: string | null; profileAttempts: number | null; profileIssues: string | null; profileUpdatedAt: string | null;
-          failedEarningsRun: string | null;
         }>();
       const byTicker = new Map(rows.results.map(row => [row.companyTicker, row]));
       const published = Object.fromEntries(await Promise.all(FEATURES.map(async feature => {

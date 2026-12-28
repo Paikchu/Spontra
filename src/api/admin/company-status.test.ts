@@ -12,11 +12,11 @@ const base = (): Parameters<typeof companyLayerStatuses>[0] => ({
   publication: { status: "ready", outdated: false, periods: ["2026-11-01", "2026-08-02"], reasons: [] },
   features: { filings: feature(), tree: feature(), valuation: { ...feature(), on: false, publishedAt: null } },
 });
-const health: CompanyHealth = { unverifiedForm: null, failedEarningsRun: null };
+const health: CompanyHealth = { unverifiedForm: null, latestEarningsRun: null };
 
 test("a prior publication cannot hide a failed earnings research run", () => {
   const c = base();
-  const failed: CompanyHealth = { ...health, failedEarningsRun: "failed" };
+  const failed: CompanyHealth = { ...health, latestEarningsRun: "failed" };
   const status = () => companyLayerStatuses(c, settings, failed).filings;
   assert.equal(status().code, "partial");
   assert.match(status().detail!, /此前发布/);
@@ -63,4 +63,17 @@ test("a scheduled retry identifies the failed branch and never overrides a new a
   assert.equal(companyLayerStatuses(c, settings, health).tree.code, "running");
   c.features.tree.run = null;
   assert.equal(companyLayerStatuses(c, settings, health).tree.code, "ready");
+});
+
+test("a completed retry clears past failures, and other skills keep their own latest outcome", () => {
+  const c = base();
+  c.features.valuation.on = true;
+  const enabled = { ...settings, generation: { ...settings.generation, valuation: true } };
+  const current = { ...health, latestEarningsRun: "completed", latestValuationRun: "failed", latestBusinessRun: "failed" };
+  const result = companyLayerStatuses(c, enabled, current);
+  assert.equal(result.filings.code, "ready");
+  assert.equal(result.valuation.code, "failed");
+  assert.equal(result.tree.code, "partial");
+  c.features.valuation.run = "running";
+  assert.equal(companyLayerStatuses(c, enabled, current).valuation.code, "running");
 });

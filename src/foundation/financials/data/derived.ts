@@ -4,6 +4,7 @@ import type { BusinessFlowQuarter, PublicBusinessFlow } from '../business-flow-c
 import type { PublicCapitalStructure } from '../capital-structure-contract.ts';
 import { checkCompleteQuarter } from '../runtime/completeness.ts';
 import { readReportHistory } from '../runtime/report-history.ts';
+import { historyFromSnapshot, mergeHistory } from '../runtime/history.ts';
 import { cacheKeyPrefixRange, D1CacheStore } from '../../storage/sec-cache.ts';
 import { isReleaseQuarter, readReleaseSnapshot, type ReleaseSnapshot } from '../fundamentals/release.ts';
 import { assembleCapital } from './capital-history.ts';
@@ -269,4 +270,19 @@ export async function deriveCompany(env: DisclosureArchiveEnv, ticker: string, b
 export async function readMapDerived(db: D1Database, flow: PublicBusinessFlow): Promise<MapDerived | null> {
   const record = await new D1CacheStore(db).getCache<MapDerived>(snapshotKey(flow.ticker));
   return record?.payload.flowKey === flowKey(flow) ? record.payload : null;
+}
+
+export async function readCompanyStatements(db: D1Database, ticker: string) {
+  const publication = await readCompletePublicationForTicker(db, ticker);
+  const { flow, history } = publication;
+  if (!flow) return publication;
+  const derived = await readMapDerived(db, flow);
+  if (!derived?.reports) return { ...publication, reports: flow };
+  const reports = readReportHistory(derived.reports, flow.ticker) ?? flow;
+  const known = new Set(history?.quarters.map(q => q.periodEnd));
+  const missing = reports.quarters.filter(q => !known.has(q.periodEnd)).map(historyFromSnapshot).filter(q => q !== null);
+  return {
+    ...publication, reports,
+    history: missing.length ? mergeHistory(flow.ticker, history?.quarters ?? [], missing, derived.builtAt) : history,
+  };
 }

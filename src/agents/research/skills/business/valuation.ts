@@ -110,6 +110,8 @@ export async function extractValuationDrivers(
     const sources = matchSources(evidence);
     const counterSources = matchSources(f.get("反证")!);
     if (!sources || !counterSources) return problem("依据或反证含有未定位的链接，请核对已读网址或删除不支持的引用。");
+    if (sources.length > 12 || counterSources.length > 12)
+      return problem("同一网址对应过多摘录，请在依据和反证行分别写出实际引用的来源 ID，保留链接但不要只写网址。");
     const strength = f.get("信心")?.match(/^[高中低]/)?.[0];
     if (!sources.length && !(strength === "低" && evidence.includes("待核实"))) {
       return problem("请在依据中引用已读资料原始链接或 ID。无可用依据则写待核实并降为低信心。");

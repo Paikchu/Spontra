@@ -1,7 +1,6 @@
 import { readFiscalFocus, stampFlow, stampHistory } from "../../../foundation/sec-filings/index.ts";
 import type { CompleteFlowPublication } from "../../../foundation/financials/complete-business-flow-contract.ts";
-import { readMapDerived } from "../../../foundation/financials/data/derived.ts";
-import { readCompletePublicationForTicker } from "../../../foundation/financials/data/publication.ts";
+import { readCompanyStatements } from "../../../foundation/financials/data/derived.ts";
 import { checkCompleteFlow, newestPair } from "../../../foundation/financials/runtime/completeness.ts";
 import { readHistory } from "../../../foundation/financials/runtime/history.ts";
 import { readReportHistory } from "../../../foundation/financials/runtime/report-history.ts";
@@ -56,11 +55,8 @@ export async function getPublicCompanyFlowAndBusiness(
       layers: layersResolved,
     };
   } else {
-    publication = await readCompletePublicationForTicker(database, rawTicker);
+    publication = await readCompanyStatements(database, ticker);
     publication.layers = layersResolved;
-    if (publication.flow) {
-      publication.reports = (await readMapDerived(database, publication.flow))?.reports ?? publication.flow;
-    }
     const focus = await readFiscalFocus(database, rawTicker);
     if (publication.flow) publication.flow = stampFlow(publication.flow, focus);
     if (publication.reports) publication.reports = stampFlow(publication.reports, focus);

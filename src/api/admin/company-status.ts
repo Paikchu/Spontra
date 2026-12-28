@@ -4,7 +4,9 @@ import type { Layer } from '../../foundation/policy/features-contract.ts';
 type CompanyState = Pick<BusinessMapCompany, 'latestPeriodEnd' | 'dataEnabled' | 'task' | 'collection' | 'publication' | 'features'>;
 type GenerationState = Pick<BusinessMapCompanies, 'automaticCollection' | 'generation'>;
 export type CompanyHealth = {
-  failedEarningsRun?: string | null;
+  latestEarningsRun?: string | null;
+  latestBusinessRun?: string | null;
+  latestValuationRun?: string | null;
   unverifiedForm: string | null;
 };
 
@@ -48,17 +50,19 @@ function featureStatus(feature: BusinessMapCompany['features'][keyof BusinessMap
 }
 
 export function companyLayerStatuses(company: CompanyState, settings: GenerationState, health?: CompanyHealth): Record<Layer, CompanyLayerStatus> {
-  let filings = featureStatus(company.features.filings, settings.generation.filings);
-  if (health?.failedEarningsRun && (filings.code === 'ready' || filings.code === 'pending')) {
-    const retained = company.features.filings.publishedAt ? "仍可查看此前发布的财报分析。" : "暂无可用分析。";
-    filings = status(company.features.filings.publishedAt ? "partial" : "failed", `最近一次财报研究失败。${retained}`);
+  function researchStatus(key: keyof CompanyState["features"], latest: string | null | undefined, name: string) {
+    const feature = company.features[key];
+    const current = featureStatus(feature, settings.generation[key]);
+    if (latest !== "failed" || (current.code !== "ready" && current.code !== "pending")) return current;
+    const retained = feature.publishedAt ? "仍可查看此前发布的" + name + "。" : "暂无可用分析。";
+    return status(feature.publishedAt ? "partial" : "failed", "最近一次" + name + "研究失败。" + retained);
   }
   return {
     map: mapStatus(company, settings.automaticCollection, health),
-    filings,
-    tree: featureStatus(company.features.tree, settings.generation.tree),
+    filings: researchStatus("filings", health?.latestEarningsRun, "财报"),
+    tree: researchStatus("tree", health?.latestBusinessRun, "公司业务"),
     valuation: !settings.generation.valuation
       ? status('paused', '公司估值自动复核已暂停')
-      : featureStatus(company.features.valuation, true),
+      : researchStatus("valuation", health?.latestValuationRun, "公司估值"),
   };
 }

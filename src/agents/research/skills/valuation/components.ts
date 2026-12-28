@@ -324,7 +324,10 @@ export function buildAnalysis(ctx: Context, documents: SourceDocument[], cite: C
   const result: ValuationAnalysis[] = [];
   for (const selection of ctx.proposal.analysis ?? []) {
     const binding = ctx.proposal.drivers.find((d) => d.id === selection.driver);
-    if (!binding || binding.field === "watch") throw new Error("分析组件须绑定已进入预测的业务假设");
+    if (!binding || binding.field === "watch") {
+      const available = ctx.proposal.drivers.filter(d => d.field !== "watch").map(d => d.id);
+      throw new Error(`分析组件须绑定已进入预测的业务假设。请核对 ${selection.id} 的 driver=${selection.driver}，可用编号为 ${available.join("、")}。若不适用请移除此图。`);
+    }
     const { id, driver, reason } = selection;
     if (selection.observations && !(id in observed)) throw new Error("模型计算类组件不接收外部数值");
     const chart = id in observed ? historical(selection, ctx, documents, cite) : projected(id, ctx);

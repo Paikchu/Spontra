@@ -3,12 +3,14 @@ import { test } from "node:test";
 import { parseCsv } from "../../../ai/computer/utils.ts";
 import type { BusinessFlowQuarter, FlowAmount, PublicBusinessFlow } from "../../../foundation/financials/business-flow-contract.ts";
 import type { CapitalLine, CapitalQuarter, CashFlowStatement } from "../../../foundation/financials/capital-structure-contract.ts";
-import type { MapDerived } from "../../../foundation/financials/data/derived.ts";
+import { readCompanyStatements, type MapDerived } from "../../../foundation/financials/data/derived.ts";
 import { checkCompleteFlow } from "../../../foundation/financials/runtime/completeness.ts";
 import { secArchiveDocumentUrl, secArchiveRoot } from "../../../foundation/sec-archive/sec-sources.ts";
 import { captureSnapshot } from "./expectations/snapshot.ts";
 import { RESEARCH_SKILLS } from "./registry.ts";
 import { buildResearchFinancials } from "./workspace-inputs.ts";
+import { businessInputs, BUSINESS_VERSION } from "./business/index.ts";
+import { sha256 } from "../../../lib/sha256.ts";
 
 const accession = "0000000011-26-000001";
 const url = secArchiveDocumentUrl(secArchiveRoot(11, accession), "test.htm");
@@ -71,6 +73,8 @@ function derivedWith(quarter: CapitalQuarter): MapDerived {
 
 test("report skills mount matching financials while short news tasks receive event context only", async () => {
   assert.deepEqual(checkCompleteFlow(flow), { complete: true, reasons: [] });
+  const derived = derivedWith(capital);
+  let annualAccession: string | undefined = undefined;
   const ref = { ticker: flow.ticker, accession, version: "test" };
   const filing = { ...ref, form: source.form, filedAt: source.filedAt, documentUrl: url, reportDate: periodEnd };
   const material = { ref, filing, documents: [], tables: [], facts: [], blocks: [{
@@ -85,14 +89,19 @@ test("report skills mount matching financials while short news tasks receive eve
             async first() {
               if (sql.includes("SELECT COALESCE(")) return { cik: "0000000011" };
               if (sql.includes("SELECT v.payload_json")) return { payload_json: JSON.stringify(flow) };
-              if (values[0] === "sec:map-derived:v1:TEST") return { payload: JSON.stringify(derivedWith(capital)) };
+              if (values[0] === "sec:map-derived:v1:TEST") return { payload: JSON.stringify(derived) };
               if (sql.includes("FROM sec_filings") && values[1] === accession)
                 return { ...filing, cik: "0000000011", filingDate: source.filedAt, accessionNumber: accession };
               if (values[0] === "filing-material:state:v1:TEST:" + accession)
                 return { payload: JSON.stringify({ status: "ready", ref, filing }) };
               return null;
             },
-            async all() { return { results: [] }; },
+            async all() {
+              if (sql.includes("FROM sec_filings") && annualAccession) return { results: [{
+                ...filing, form: "10-K", accessionNumber: annualAccession, filingDate: source.filedAt, cik: "0000000011",
+              }] };
+              return { results: [] };
+            },
           };
         },
       };
@@ -149,6 +158,19 @@ test("report skills mount matching financials while short news tasks receive eve
     assert.equal(previous?.capex, "");
     assert.ok(workspace.initialSources.some(source => source.sourceType === "financials"));
   }
+  const earlier = quarter("2026-01-01", "2026-03-31");
+  derived.reports = { ...flow, quarters: [current, prior, earlier] };
+  const detail = await readCompanyStatements(db, flow.ticker);
+  assert.deepEqual(detail.history?.quarters.map(q => q.periodEnd), [earlier.periodEnd, prior.periodEnd, current.periodEnd]);
+  assert.equal(detail.reports?.quarters.at(-1)?.figures.net?.value, "30");
+  derived.flowKey = "older financial version";
+  assert.equal((await readCompanyStatements(db, flow.ticker)).history?.quarters.length, 2);
+  const baseline = await businessInputs(db, flow.ticker);
+  assert.equal(baseline?.fingerprint, await sha256(JSON.stringify({
+    skill: BUSINESS_VERSION, ticker: flow.ticker, latestPeriod: periodEnd, annualAccession: null,
+  })));
+  annualAccession = "0000000011-26-000002";
+  assert.notEqual((await businessInputs(db, flow.ticker))?.fingerprint, baseline?.fingerprint);
 });
 
 test("do not mix cumulative, mismatched or undisclosed amounts into a quarter", () => {

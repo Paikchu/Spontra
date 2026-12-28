@@ -6,7 +6,8 @@ import { dataTickersFor, trackedTickersFor } from "../../core.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 
 import { cleanSecAccession } from "../../foundation/sec-filings/index.ts";
-import { financialPublicationMetadata, readCompletePublicationForTicker } from "../../foundation/financials/data/publication.ts";
+import { financialPublicationMetadata } from "../../foundation/financials/data/publication.ts";
+import { readCompanyStatements } from "../../foundation/financials/data/derived.ts";
 import { getFinancialStatements, listFilingDisclosureAudits } from "../../foundation/financials/data/disclosure-audit.ts";
 import { authenticateAdmin } from "./auth.ts";
 import { FinancialMaintenanceStore, taskView } from "./financial-maintenance-store.ts";
@@ -94,8 +95,11 @@ function periodFromQuarter(q: BusinessFlowQuarter): FinancialMaintenancePeriod {
     status: metrics.some(m => m.value === null) ? "partial" : "complete", metrics, issues: [] };
 }
 export async function getFinancialCompany(env: AnalysisEnv, ticker: string): Promise<FinancialMaintenanceCompanyDetail> {
-  const company = (await financialCompanyRows(env, ticker))[0]!, publication = await readCompletePublicationForTicker(env.DB!, ticker);
-  const periods = new Map<string, FinancialMaintenancePeriod>((publication.flow?.quarters ?? []).map(q => [q.periodEnd, periodFromQuarter(q)]));
+  const company = (await financialCompanyRows(env, ticker))[0]!, publication = await readCompanyStatements(env.DB!, ticker);
+  const periods = new Map<string, FinancialMaintenancePeriod>();
+  for (const q of [...publication.reports?.quarters ?? [], ...publication.flow?.quarters ?? []]) {
+    periods.set(q.periodEnd, periodFromQuarter(q));
+  }
   for (const q of publication.history?.quarters ?? []) {
     if (periods.has(q.periodEnd)) continue;
     periods.set(q.periodEnd, { periodEnd: q.periodEnd, periodStart: q.periodStart, status: "partial", issues: ["该期仅收入历史已提取，其他报表指标需查看原文与审计档案。"],

@@ -521,13 +521,16 @@ export class ResearchAgent extends Agent<Env> {
             const skill = parseJson<ResearchSkillConfig>(row.skill_json, {} as ResearchSkillConfig);
             if (skill.skillId === "news") return undefined;
             const meter = readMeterStatus(this.db(), row.run_id, skill.maxTokens);
-            if (meter.remainingCalls !== null && meter.remainingCalls <= 1) return undefined;
+            // A short independent review can still fit after a long author turn.
+            // Both the reviewer and any revision reserve their own actual requests.
+            if (skill.skillId !== "valuation" && meter.remainingCalls !== null && meter.remainingCalls <= 1) return undefined;
             if (this.cachedReading && this.cachedReading.completed < this.cachedReading.pages.length) {
               return { kind: "continue" as const, continue: "请继续阅读下一部分必读原文并记录简洁中文笔记。" };
             }
             if (skill.skillId === "valuation") {
               const feedback = await this.challengeValuation(row, skill);
-              return feedback && !this.readState()?.stopped
+              const remaining = readMeterStatus(this.db(), row.run_id, skill.maxTokens);
+              return feedback && !this.readState()?.stopped && remaining.spent < skill.maxTokens
                 ? { kind: "continue" as const, continue: feedback }
                 : undefined;
             }
@@ -665,6 +668,10 @@ export class ResearchAgent extends Agent<Env> {
       const repairs = (await this.ctx.storage.get<number>("valuation-repairs")) ?? 0;
       if (repairs >= 3) return null;
       await this.ctx.storage.put("valuation-repairs", repairs + 1);
+      if (this.analysisEnv.DB) await appendResearchStep(this.analysisEnv.DB, {
+        runId: row.run_id, phase: "write", stepType: "tool_activity",
+        summary: "估值输入校验，第 " + (repairs + 1) + " 次修订：" + String(error).slice(0, 280),
+      }).catch(() => undefined);
       return (
         "请用 edit 或 exec 局部修正 /workspace/out/valuation.json，保留已核实的字段。按 template.json 的字段分组补齐 assumptions，每组不超过五项。不得编造原文。" + String(error).slice(0, 600)
       );

@@ -7,6 +7,7 @@ import { aiToolEnvironment } from "../../ai/config.ts";
 import { readFiscalFocus } from "../../foundation/sec-filings/index.ts";
 import { issuerNewsSubject, isFreshPublication, newsArticleFingerprint, type NewsLead } from "./news-contract.ts";
 import { parseNewsLead } from "./skills/news/index.ts";
+import { businessInputs } from "./skills/business/index.ts";
 import { earningsTarget, EarningsInputError } from "./skills/earnings/target.ts";
 import { flushOutbox } from "../../pipeline/outbox.ts";
 import { findAutomaticNewsRun, getNewsRunResult, reusableNewsRun } from "./store/news.ts";
@@ -65,6 +66,12 @@ export async function launchResearchRun(
     }
     input = { ...input, accessionNumber: filing.accessionNumber, sourceFingerprint: fingerprint,
       form: filing.form, periodEnd: filing.reportDate };
+  }
+  if (input.skillId === "business" && input.triggerMode === "admin") {
+    // Manual reports use the same financial snapshot key as the automatic
+    // refresh. A later collection event should not pay for the same work twice.
+    const inputs = await businessInputs(env.DB, ticker).catch(() => null);
+    input = { ...input, sourceFingerprint: inputs?.fingerprint ?? null };
   }
   const news = input.skillId === "news" ? parseNewsLead(ticker, input.news, input.referenceInputs, input.triggerMode === "auto") : null;
   const sourceFingerprint = news ? await newsArticleFingerprint(news) : input.sourceFingerprint ?? null;
@@ -143,15 +150,13 @@ export async function launchResearchRun(
     const started = await stub.startRun(spec);
     if (!started.ok) throw new Error(news ? "新闻调研未能启动" : "研究任务未能启动");
   } catch (error) {
-    if (spec.skillId === "valuation" || spec.skillId === "earnings" || news) {
-      const current = await getResearchRun(env.DB, runId);
-      if (current?.status === "planning" && !current.plan) {
-        await syncResearchRunProjection(env.DB, runId, {
-          status: "failed",
-          errorMessage: String(error).slice(0, 500),
-          completedAt: new Date().toISOString(),
-        });
-      }
+    const current = await getResearchRun(env.DB, runId);
+    if (current?.status === "planning" && !current.plan) {
+      await syncResearchRunProjection(env.DB, runId, {
+        status: "failed",
+        errorMessage: String(error).slice(0, 500),
+        completedAt: new Date().toISOString(),
+      });
     }
     throw error;
   }

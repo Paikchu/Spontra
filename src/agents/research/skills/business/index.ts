@@ -7,6 +7,24 @@ import { companySecModule } from "../company-sec.ts";
 import { formatReferencesMarkdown, readResearchFinancials } from "../workspace-inputs.ts";
 import { BUSINESS_TOOLS } from "./evidence.ts";
 import { businessReportIssue } from "./report.ts";
+import { readCompletePublicationForTicker } from "../../../../foundation/financials/data/publication.ts";
+import { sha256 } from "../../../../lib/sha256.ts";
+
+export const BUSINESS_VERSION = "research-business.v4";
+
+export async function businessInputs(db: D1Database, ticker: string) {
+  const publication = await readCompletePublicationForTicker(db, ticker);
+  const latestPeriod = publication.flow?.quarters[0]?.periodEnd;
+  if (publication.status !== "ready" || !latestPeriod) return null;
+  const repo = new D1SecRepository(db);
+  const recent = await repo.listPublicFilings(ticker, null, 20);
+  const annual = recent.filings.find(f => /^(?:10-K|20-F|40-F)(?:\/A)?$/.test(f.form))
+    ?? await repo.latestAnnualReport(ticker);
+  const fingerprint = await sha256(JSON.stringify({
+    skill: BUSINESS_VERSION, ticker, latestPeriod, annualAccession: annual?.accessionNumber ?? null,
+  }));
+  return { latestPeriod, fingerprint };
+}
 
 async function recentCalls(db: D1Database, ticker: string, asOf: string) {
   const since = new Date(asOf);

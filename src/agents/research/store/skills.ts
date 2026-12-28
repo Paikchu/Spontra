@@ -52,7 +52,7 @@ export const SKILL_DEFAULTS: Record<ResearchSkillId, SkillDefaults> = {
     reasoningEffort: "high",
     webSearchEnabled: false,
     maxWallMs: 20 * 60_000,
-    maxTokens: 2_000_000,
+    maxTokens: 4_000_000,
     maxSearches: 8,
     maxFollowupRounds: 2,
     defaultObjective: "基于 {{companyName}}（{{ticker}}）已披露财务和经审查的业务假设，建立独立五年预测，对比保守、基准、乐观情景，列出估值依据、反证与复核条件。",
