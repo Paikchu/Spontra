@@ -66,6 +66,11 @@ export class PortfolioNewsAnalysis {
     const primary = finding.ticker;
     const canReuse = finding.impact.trim() && (!finding.participants?.length ||
       finding.participants.some(p => p.ticker === primary));
+    // Briefings written before per-company storage still have their original
+    // public impact in the research receipt. Do not analyze that issuer again.
+    if (canReuse && prior?.exact && prior.companies.some(c => c.ticker === primary) && !ready.has(primary)) {
+      ready.set(primary, { ticker: primary, relevant: true, impact: finding.impact, watchFor: finding.research.watchFor });
+    }
     // A single already-analyzed primary needs only local position/guardrail formatting.
     if (canReuse && tickers.length === 1 && tickers[0] === primary && !ready.has(primary)) return finding;
 

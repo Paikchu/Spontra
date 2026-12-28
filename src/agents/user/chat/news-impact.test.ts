@@ -114,3 +114,34 @@ test("a failed provider call leaves retry policy to the caller", async () => {
   }), /503/);
   assert.equal(attempts, 1);
 });
+
+test("a missing Muse route falls back once to the configured chat provider and checks access again", async () => {
+  const model = "meta/muse-ember-1.1:free";
+  const providers = [
+    { provider_id: "deepseek", base_url: "https://api.deepseek.com", default_analysis_model: "deepseek-flash",
+      api_key: "test-flash", supported_efforts: '["low","high","max"]', is_active: 0 },
+    { provider_id: "openrouter-muse", base_url: "https://openrouter.ai/api/v1", default_analysis_model: model,
+      api_key: "test-muse", supported_efforts: '["minimal","medium"]', is_active: 1 },
+  ];
+  const settings = [{ tool: "user-briefing", provider_id: "openrouter-muse", model, effort: "medium" }];
+  const prepare = (q: string) => ({
+    bind: () => prepare(q), run: async () => ({}),
+    all: async () => ({ results: q.includes("ai_providers") ? providers : settings }),
+  });
+  const configured = { DB: { prepare } } as unknown as AnalysisEnv;
+  const requests: string[] = [];
+  const fetcher: typeof fetch = async (url, init) => {
+    requests.push(new URL(String(url)).hostname);
+    if (requests.at(-1) === "openrouter.ai") return new Response("Not Found", {status:404});
+    assert.equal(JSON.parse(String(init?.body)).thinking.type, "disabled");
+    const content = JSON.stringify({ companies: [seller, buyer] });
+    const chunk = { choices: [{ delta: { content }, index: 0, finish_reason: "stop" }] };
+    return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+  };
+  assert.deepEqual(await analyzeNewsImpacts(configured, input, {fetcher}), [seller,buyer]);
+  assert.deepEqual(requests, ["openrouter.ai", "api.deepseek.com"]);
+  requests.length = 0;
+  await assert.rejects(analyzeNewsImpacts(configured, { ...input, stillAuthorized: async () => !requests.length }, {fetcher}),
+    /portfolio_access_changed/);
+  assert.deepEqual(requests, ["openrouter.ai"]);
+});

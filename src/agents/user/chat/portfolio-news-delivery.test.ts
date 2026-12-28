@@ -829,3 +829,13 @@ test("an issuer inferred from a different company's announcement is labeled as a
   assert.equal(result.newsItem?.ticker, "BETA");
   assert.equal(result.newsItem?.eventEvidence, true);
 });
+
+test("a receipt predating per-company storage reuses the original lead when a new holding matches", async t => {
+  const { db, send, requests, batches } = await batchedNews(t);
+  const first = await send(["ALPHA"]);
+  db.exec("DELETE FROM user_news_companies");
+  const expanded = await send(["ALPHA", "BETA"]);
+  assert.equal(expanded.threadItemId, first.threadItemId);
+  assert.deepEqual(batches, [["BETA"]]);
+  assert.equal(requests.length, 1);
+});
