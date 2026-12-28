@@ -528,8 +528,18 @@ export type UserAgentSseEvent =
       assistantItem?: UserThreadItem;
     };
 
+// Private routing information. Never include this in ResearchAgent's lead or shared finding.
+export type NewsBatch = { tickers: string[]; runId: string };
+export type BriefingDelivery = {
+  accepted: boolean;
+  briefingId?: string;
+  threadItemId?: string;
+  retryable?: boolean;
+  newsItem?: PortfolioNewsItem;
+};
+
 export type UserProactiveEventInput =
-  | ({ kind: "portfolio_news" } & PortfolioNewsItem)
+  | ({ kind: "portfolio_news"; newsBatch?: NewsBatch } & PortfolioNewsItem)
   | {
       kind: "portfolio_sync";
       eventKey: string;

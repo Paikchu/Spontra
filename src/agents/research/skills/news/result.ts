@@ -21,6 +21,11 @@ const draft = z.object({
   watchFor: z.string().optional(),
   severity: z.enum(["high", "watch"]).catch("watch"),
   sources: z.array(z.unknown()).catch([]),
+  participants: z.array(z.unknown()).catch([]),
+});
+const participant = z.object({
+  ticker: z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9.-]{0,15}$/),
+  role: z.string().trim().min(1),
 });
 const citation = z.union([
   z.string().transform((id) => ({ id, quote: "" })),
@@ -93,6 +98,15 @@ export function newsFinding(
   const summary = clean(value.summary, 480);
   if (!summary) throw new Error("新闻调研未返回有效结论。");
   const relevant = verdict !== "unchanged" && verdict !== "unverified";
+  const participants: NonNullable<NewsFinding["participants"]> = [];
+  if (relevant) {
+    for (const entry of value.participants.slice(0, 24)) {
+      const parsed = participant.safeParse(entry);
+      if (!parsed.success || participants.some(p => p.ticker === parsed.data.ticker)) continue;
+      const role = clean(parsed.data.role, 120);
+      if (role) participants.push({ ticker: parsed.data.ticker, role });
+    }
+  }
   const preview = value.preview && relevant
     ? { title: clean(value.preview.title, 80), body: clean(value.preview.body, 180) }
     : undefined;
@@ -103,6 +117,7 @@ export function newsFinding(
     publishedAt: lead.publishedAt,
     title: clean(value.title, 112) || "新闻进展",
     summary,
+    ...(participants.length ? { participants } : {}),
     ...(value.story && relevant ? { story: value.story } : {}),
     ...(preview?.title && preview.body ? { preview } : {}),
     impact: clean(value.impact, 360),

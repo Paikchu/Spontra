@@ -6,7 +6,8 @@ import type { AnalysisEnv } from "../../../operations.ts";
 import type { UserAgentRpcStub } from "../chat/binding.ts";
 import { PORTFOLIO_CACHE_SCHEMA_VERSION, type PortfolioNewsItem } from "./contract.ts";
 import { configurePortfolioNews, portfolioNewsStatus, runPortfolioNews, deliverNewsResearch } from "./news.ts";
-import type { NewsLead, NewsFinding } from "../../research/news-contract.ts";
+import { articleNewsSubject, issuerNewsSubject, type NewsLead, type NewsFinding } from "../../research/news-contract.ts";
+import type { NewsBatch } from "../chat/contract.ts";
 import { sha256 } from "../../../lib/sha256.ts";
 import { portfolioOwnerKey } from "./service.ts";
 import { HOUR } from "./news-store.ts";
@@ -59,15 +60,18 @@ async function fixture(t: TestContext) {
   const queries: string[] = [];
   const sent: string[] = [];
   const received: PortfolioNewsItem[] = [];
+  const batches: NewsBatch[] = [];
   const inputs: NewsLead[] = [];
   const jobs = new Map<string, NewsLead>();
   const mock: {
     feed(ticker: string): Response | Promise<Response>;
     deliver(ticker: string): boolean;
+    relevant(ticker: string): boolean;
     launch(lead: NewsLead): Promise<string>;
   } = {
     feed: ticker => feed(ticker === "ALPHA" ? article("story", "Product approved") : ""),
     deliver: (ticker: string) => !!ticker,
+    relevant: () => true,
     launch: async (lead: NewsLead) => {
       const id = "res_" + inputs.length;
       inputs.push(lead);
@@ -76,7 +80,7 @@ async function fixture(t: TestContext) {
       db.prepare(`INSERT INTO research_runs
         (run_id, skill_id, skill_version, trigger_mode, subject_key, ticker, source_fingerprint, objective, status, created_at, updated_at)
         VALUES (?, 'news', 1, 'auto', ?, ?, ?, 'test', 'running', ?, ?)`)
-        .run(id, "news:" + lead.ticker + ":" + hash, lead.ticker, hash, at(Date.now()), at(Date.now()));
+        .run(id, articleNewsSubject(hash), lead.ticker, hash, at(Date.now()), at(Date.now()));
       return id;
     },
   };
@@ -88,8 +92,8 @@ async function fixture(t: TestContext) {
       impact: "上市可能提前。", sourceUrl: lead.url, publishedAt: lead.publishedAt, severity: "watch",
       research: { verdict, watchFor: "关注下一次确认。", sources: [] },
     };
-    db.prepare("INSERT INTO research_news_results VALUES (?, ?, ?, ?)").run(id, "news:" + lead.ticker + ":" + hash,
-      JSON.stringify(finding), at(now));
+    db.prepare("INSERT INTO research_news_results SELECT run_id,subject_key,?,? FROM research_runs WHERE run_id=?")
+      .run(JSON.stringify(finding), at(now), id);
     db.prepare("UPDATE research_runs SET status='completed' WHERE run_id = ?").run(id);
   }
   const fetcher: typeof fetch = async (input, init) => {
@@ -104,10 +108,19 @@ async function fixture(t: TestContext) {
       assert.equal(caller.userId, "one");
       assert.equal(caller.hasPortfolioAccess, true);
       assert.ok(event.kind === "portfolio_news");
-      sent.push(event.ticker);
-      received.push(event);
-      if (!mock.deliver(event.ticker)) throw new Error("Transient failure");
-      return { accepted: true };
+      assert.ok(event.newsBatch);
+      assert.equal(event.related, undefined);
+      const { newsBatch, ...article } = event;
+      batches.push(newsBatch);
+      received.push(article);
+      const relevant = newsBatch.tickers.filter(mock.relevant);
+      if (!relevant.length) return { accepted: false, newsItem: {
+        ...article, research: { ...article.research, verdict: "unchanged" },
+      } };
+      const [primary, ...related] = relevant.map(ticker => ({ ...article, ticker, impact: "影响 " + ticker }));
+      sent.push(primary.ticker);
+      if (!mock.deliver(primary.ticker)) throw new Error("Transient failure");
+      return { accepted: true, newsItem: related.length ? { ...primary, related } : primary };
     },
   };
   const resolveAgent = async () => receiver as UserAgentRpcStub;
@@ -116,12 +129,12 @@ async function fixture(t: TestContext) {
   });
   const notify = (id: string, time = now) => deliverNewsResearch(env, id, { now: time, resolveAgent });
   const enable = (on = true) => configurePortfolioNews(env, on);
-  return { db, env, snapshot, mock, queries, sent, received, inputs, run, notify, complete, enable, fetcher, resolveAgent,
+  return { db, env, snapshot, mock, queries, sent, received, batches, inputs, run, notify, complete, enable, fetcher, resolveAgent,
     status: () => portfolioNewsStatus(env, now) };
 }
 
-test("identical headlines from different URLs share one article, with private matching and a separate public lead for each issuer", async t => {
-  const { db, mock, queries, sent, received, inputs, run, status, enable, notify, complete } = await fixture(t);
+test("identical headlines from different URLs share one public run and one private impact batch", async t => {
+  const { db, mock, queries, sent, received, batches, inputs, run, status, enable, notify, complete } = await fixture(t);
   assert.equal((await status()).state, "disabled");
   await run(now, true);
   assert.deepEqual(queries, []);
@@ -132,31 +145,32 @@ test("identical headlines from different URLs share one article, with private ma
   const results = await Promise.all([run(), run(now, true)]);
   assert.equal(results.filter(Boolean).length, 1);
   assert.deepEqual(queries, ["ALPHA", "BETA"]);
-  assert.deepEqual(inputs, ["BETA", "ALPHA"].map(ticker => ({
-    ticker, title: "Gizmo product approved", summary: "New product approval confirmed",
+  assert.deepEqual(inputs, [{
+    ticker: "BETA", title: "Gizmo product approved", summary: "New product approval confirmed",
     url: "https://news.example.org/ALPHA", publishedAt: at(now - 1000),
-  })));
+  }]);
   assert.deepEqual(sent, []);
   assert.equal((await status()).totalCount, 2);
   assert.match((await status()).message, /1 条新闻等待/);
   await complete("res_0");
-  await notify("res_0");
-  assert.deepEqual(sent, []);
-  await complete("res_1");
-  await Promise.all([notify("res_1"), notify("res_0")]);
+  await Promise.all([notify("res_0"), notify("res_0"), run(now + HOUR / 6)]);
   await notify("res_0");
   assert.deepEqual(sent, ["BETA"]);
-  assert.deepEqual(received[0].related?.map(r => r.ticker), ["ALPHA"]);
-  assert.equal(received[0].related?.[0].eventKey, received[0].eventKey);
-  assert.equal(received[0].related?.[0].sourceUrl, received[0].sourceUrl);
+  assert.deepEqual(batches, [{ runId: "res_0", tickers: ["BETA", "ALPHA"] }]);
+  assert.equal(received[0].related, undefined);
   assert.doesNotMatch(JSON.stringify(received), /985647|72941|Personal Broker|_checked/);
-  assert.equal((await status()).items[0].research.verdict, "reported");
+  const [saved] = (await status()).items;
+  assert.equal(saved.research.verdict, "reported");
+  assert.equal(saved.impact, "影响 BETA");
+  assert.deepEqual(saved.related?.map(r => r.ticker), ["ALPHA"]);
+  assert.equal(saved.related?.[0].eventKey, received[0].eventKey);
+  assert.equal(saved.related?.[0].sourceUrl, received[0].sourceUrl);
   assert.equal(db.prepare("SELECT count(*) AS n FROM portfolio_news_sources WHERE delivered_at IS NOT NULL").get()?.n, 1);
   await run(now + HOUR / 2);
   assert.equal(queries.length, 2);
   mock.feed = () => feed(article("other", "gizmo  product approved"));
   await run(now + HOUR);
-  assert.equal(inputs.length, 2);
+  assert.equal(inputs.length, 1);
   assert.equal(sent.length, 1);
   await enable(false);
   await run(now + 8 * 24 * HOUR);
@@ -236,8 +250,8 @@ test("pausing while reading invalidates the scan and prevents a launch", async t
   assert.deepEqual(sent, []);
 });
 
-test("a completion checks current subscription and holdings, then switches to a remaining relevant ticker", async t => {
-  const { snapshot, run, inputs, notify, sent, enable, complete, mock } = await fixture(t);
+test("a sold anchor is excluded from the private batch without launching a replacement research run", async t => {
+  const { snapshot, run, inputs, notify, sent, enable, complete, mock, batches, status } = await fixture(t);
   mock.feed = () => feed(article("story", "Product approved"));
   await enable();
   await run();
@@ -248,14 +262,22 @@ test("a completion checks current subscription and holdings, then switches to a 
   await enable();
   snapshot({ snapshot: { status: "ready", positions: [{ ...positions[4], accountId: "demo" }] } });
   await notify("res_0");
-  assert.equal(inputs.length, 2);
-  await run(now + HOUR / 6);
-  assert.equal(inputs[1].ticker, "BETA");
-  await complete("res_1");
+  assert.equal(inputs.length, 1);
+  assert.deepEqual(batches, [{ runId: "res_0", tickers: ["BETA"] }]);
+  assert.deepEqual(sent, ["BETA"]);
+  assert.equal((await status()).items[0].ticker, "BETA");
+});
+
+test("a complete sale makes the entire shared article quiet", async t => {
+  const { snapshot, run, notify, enable, complete, mock, received } = await fixture(t);
+  mock.feed = () => feed(article("story", "Product approved"));
+  await enable();
+  await run();
+  await complete("res_0");
   snapshot({ snapshot: { status: "ready", positions: [] } });
-  await notify("res_1");
+  await notify("res_0");
   await run(now + HOUR / 2);
-  assert.deepEqual(sent, []);
+  assert.deepEqual(received, []);
 });
 
 test("larger portfolios rotate instead of starving symbols after the per-run limit", async t => {
@@ -412,6 +434,9 @@ test("an administrator run or mismatched association cannot be delivered, even w
     "UPDATE research_runs SET trigger_mode = 'admin'",
     "UPDATE research_runs SET source_fingerprint = 'mismatch'",
     "UPDATE research_runs SET subject_key = 'manual:news:ALPHA:x'",
+    "UPDATE research_news_results SET result_json = json_set(result_json, '$.ticker', 'OTHER')",
+    "UPDATE research_news_results SET result_json = json_set(result_json, '$.newsBatch', json_object('tickers', json_array('BETA')))",
+    "UPDATE research_news_results SET result_json = json_set(result_json, '$.related', json_array(json_object('ticker','BETA')))",
     "UPDATE research_news_results SET subject_key = 'unrelated'",
     "UPDATE research_news_results SET result_json = json_set(result_json, '$.sourceUrl', 'https://news.example.org/unrelated')",
   ]) {
@@ -429,24 +454,21 @@ test("an administrator run or mismatched association cannot be delivered, even w
   }
 });
 
-test("an article explicitly naming another holding opens independent runs even from one feed", async t => {
-  const { db, mock, enable, run, inputs, complete, notify, received } = await fixture(t);
+test("an article explicitly naming another holding still launches only one public request", async t => {
+  const { db, mock, enable, run, inputs, complete, notify, batches } = await fixture(t);
   await enable();
   db.exec("INSERT INTO portfolio_news_domains VALUES ('BETA','Gizmo Inc|Gizmo','example.org','/')");
   mock.feed = ticker => feed(ticker === "ALPHA" ? article("one", "ALPHA and Gizmo agree to cooperate") : "");
-  assert.equal((await run())?.started, 2);
-  assert.deepEqual(inputs.map(lead => lead.ticker), ["ALPHA", "BETA"]);
-  await complete("res_1");
-  await notify("res_1");
-  assert.equal(received.length, 0);
+  assert.equal((await run())?.started, 1);
+  assert.deepEqual(inputs.map(lead => lead.ticker), ["ALPHA"]);
+  assert.doesNotMatch(JSON.stringify(inputs), /BETA|tickers|branches/);
   await complete("res_0");
-  await Promise.all([notify("res_0"), notify("res_1"), run(now + HOUR / 6)]);
-  assert.equal(received.length, 1);
-  assert.deepEqual(received[0].related?.map(r => r.ticker), ["BETA"]);
+  await Promise.all([notify("res_0"), notify("res_0"), run(now + HOUR / 6)]);
+  assert.deepEqual(batches, [{ runId: "res_0", tickers: ["ALPHA", "BETA"] }]);
 });
 
-test("a late matching feed reuses the canonical URL, checks only the new ticker and retains the original receipt", async t => {
-  const { db, mock, run, inputs, enable, complete, notify, received, status } = await fixture(t);
+test("a late matching feed reuses the original public result, including a syndicated URL, without another research run", async t => {
+  const { db, mock, run, inputs, enable, complete, notify, received, batches, status } = await fixture(t);
   await enable();
   await run();
   await complete("res_0");
@@ -454,100 +476,71 @@ test("a late matching feed reuses the canonical URL, checks only the new ticker 
   const receipt = () => db.prepare("SELECT delivered_at FROM portfolio_news_sources").get()!.delivered_at;
   assert.equal(receipt(), now);
   mock.feed = ticker => feed(ticker === "BETA" ? article("syndicated", "Product   approved") : "");
-  await run(now + HOUR / 2, true);
-  assert.equal(inputs.length, 2);
-  assert.equal(inputs[1].ticker, "BETA");
-  assert.equal(inputs[1].url, inputs[0].url);
-  assert.equal(receipt(), now);
-  await complete("res_1");
-  await notify("res_1", now + HOUR / 2);
-  assert.equal(received.length, 2);
+  const again = await run(now + HOUR / 2, true);
+  assert.equal(again?.started, 0);
+  assert.equal(inputs.length, 1);
+  assert.deepEqual(batches, [
+    { runId: "res_0", tickers: ["ALPHA"] },
+    { runId: "res_0", tickers: ["ALPHA", "BETA"] },
+  ]);
   assert.equal(received[1].eventKey, received[0].eventKey);
-  assert.deepEqual(received[1].related?.map(f => f.ticker), ["BETA"]);
+  assert.equal(received[1].sourceUrl, received[0].sourceUrl);
   assert.equal(receipt(), now);
   await run(now + HOUR, true);
-  assert.equal(inputs.length, 2);
+  assert.equal(inputs.length, 1);
   assert.equal(received.length, 2);
-  assert.equal((await status()).items.length, 1);
-  assert.doesNotMatch(JSON.stringify(await status()), /_checked|runId/);
+  const history = await status();
+  assert.equal(history.items.length, 1);
+  assert.deepEqual(history.items[0].related?.map(f => f.ticker), ["BETA"]);
+  assert.doesNotMatch(JSON.stringify(history), /_checked|runId/);
 });
 
-test("a pending article gains a second issuer even if the first one has no material news", async t => {
-  const { mock, enable, run, inputs, complete, notify, received, status } = await fixture(t);
+test("a pending article gains an issuer; the user agent may select only that issuer for the notification", async t => {
+  const { mock, enable, run, inputs, complete, notify, received, status, batches } = await fixture(t);
   await enable();
   await run();
   mock.feed = () => feed(article("story", "Newer headline"));
   await run(now, true);
-  assert.equal(inputs.length, 2);
-  await complete("res_0", "unchanged");
-  await complete("res_1", "reported");
-  await notify("res_1");
-  assert.deepEqual(received.map(r => r.ticker), ["BETA"]);
-  assert.equal(received[0].related, undefined);
+  mock.relevant = ticker => ticker === "BETA";
+  await complete("res_0");
+  await notify("res_0");
+  assert.equal(inputs.length, 1);
+  assert.deepEqual(batches, [{ runId: "res_0", tickers: ["ALPHA", "BETA"] }]);
+  assert.deepEqual(received.map(r => r.ticker), ["ALPHA"]);
   assert.equal((await status()).items[0].ticker, "BETA");
   await run(now, true);
-  assert.equal(inputs.length, 2);
-});
-
-test("a quiet late branch never re-sends the first stock or restarts a completed check", async t => {
-  const { mock, enable, run, inputs, complete, notify, sent } = await fixture(t);
-  await enable();
-  await run();
-  await complete("res_0");
-  await notify("res_0");
-  mock.feed = () => feed(article("story", "Product approved"));
-  await run(now, true);
-  await complete("res_1", "unverified");
-  await notify("res_1");
-  await run(now, true);
-  assert.deepEqual(sent, ["ALPHA"]);
-  assert.equal(inputs.length, 2);
-});
-
-test("a failed sibling uses its own retry budget without restarting a successful run", async t => {
-  const { mock, run, enable, complete, notify, inputs, received } = await fixture(t);
-  await enable();
-  mock.feed = () => feed(article("story", "Product approved"));
-  const start = mock.launch;
-  let failures = 0;
-  mock.launch = lead => {
-    if (lead.ticker === "BETA") { failures++; throw Error("unavailable"); }
-    return start(lead);
-  };
-  await run();
-  await complete("res_0");
-  await notify("res_0");
-  await run(now + HOUR / 6);
-  await run(now + HOUR / 2);
-  assert.equal(failures, 3);
   assert.equal(inputs.length, 1);
-  assert.deepEqual(received.map(item => item.ticker), ["ALPHA"]);
-  await run(now + HOUR);
-  assert.equal(failures, 3);
   assert.equal(received.length, 1);
 });
 
-test("a multi-ticker story exceeding the startup budget waits for every eligible issuer", async t => {
-  const { mock, run, enable, snapshot, complete, notify, inputs, received } = await fixture(t);
+test("a quiet article remains quiet when another feed picks it up", async t => {
+  const { mock, enable, run, inputs, complete, notify, received } = await fixture(t);
+  await enable();
+  await run();
+  await complete("res_0", "unchanged");
+  await notify("res_0");
+  mock.feed = () => feed(article("story", "Product approved"));
+  await run(now, true);
+  await run(now, true);
+  assert.deepEqual(received, []);
+  assert.equal(inputs.length, 1);
+});
+
+test("an eight-issuer article consumes a single launch slot, and one private request after completion", async t => {
+  const { mock, run, enable, snapshot, complete, notify, inputs, batches } = await fixture(t);
   const tickers = Array.from({ length: 8 }, (_, i) => "TICK" + i);
   snapshot({ snapshot: { status: "ready", positions: tickers.map(ticker => ({ accountId: "demo", ticker, quantity: 1, assetType: "equity" })) } });
   mock.feed = () => feed(article("story", "Joint venture approved"));
   await enable();
-  assert.equal((await run())?.started, 6);
-  for (let i = 0; i < 6; i++) await complete("res_" + i);
-  await notify("res_5");
-  assert.equal(received.length, 0);
-  assert.equal(inputs.length, 6);
-  assert.equal((await run(now + HOUR / 6))?.started, 2);
-  await complete("res_7");
-  await complete("res_6");
-  await Promise.all([notify("res_7"), notify("res_6")]);
-  assert.equal(received.length, 1);
-  assert.deepEqual([received[0].ticker, ...received[0].related!.map(f => f.ticker)], tickers);
+  assert.equal((await run())?.started, 1);
+  assert.equal(inputs.length, 1);
+  await complete("res_0");
+  await Promise.all([notify("res_0"), notify("res_0")]);
+  assert.deepEqual(batches, [{ runId: "res_0", tickers }]);
 });
 
 test("additional issuer matches respect names, case variants, explicit short codes and word boundaries", async t => {
-  const { mock, run, enable, snapshot, inputs } = await fixture(t);
+  const { mock, run, enable, snapshot, inputs, batches, complete, notify } = await fixture(t);
   const tickers = ["ALPHA", "AMD", "T", "NVDA", "SPCX", "V", "ON", "IT", "COST"];
   snapshot({ snapshot: { status: "ready", positions: tickers.map(ticker => ({ accountId: "demo", ticker, quantity: 1, assetType: "equity" })) } });
   mock.feed = ticker => feed(ticker === "ALPHA"
@@ -555,84 +548,85 @@ test("additional issuer matches respect names, case variants, explicit short cod
       article("ambiguous", "IT organizations focus ON cost and visa delays at NotNvidia") : "");
   await enable();
   await run();
-  assert.deepEqual(inputs.filter(i => i.url.endsWith("/distinct")).map(i => i.ticker).sort(), tickers.slice(0, 5).sort());
-  assert.deepEqual(inputs.filter(i => i.url.endsWith("/ambiguous")).map(i => i.ticker), ["ALPHA"]);
+  assert.equal(inputs.length, 2);
+  for (const id of ["res_0", "res_1"]) { await complete(id); await notify(id); }
+  const targets = (slug: string) => batches[inputs.findIndex(i => i.url.endsWith("/" + slug))].tickers;
+  assert.deepEqual(targets("distinct").sort(), tickers.slice(0, 5).sort());
+  assert.deepEqual(targets("ambiguous"), ["ALPHA"]);
 });
 
-test("a backing-off sibling can fill in the same event without delaying or re-launching completed work", async t => {
-  const { db, mock, run, enable, complete, notify, inputs, received } = await fixture(t);
-  await enable();
-  mock.feed = () => feed(article("joint", "Joint venture approved"));
-  const start = mock.launch;
-  let fail = true;
-  mock.launch = lead => {
-    if (lead.ticker === "BETA" && fail) { fail = false; throw Error("network outage"); }
-    return start(lead);
-  };
-  await run();
-  await complete("res_0");
-  await notify("res_0");
-  assert.deepEqual(received.map(item => item.ticker), ["ALPHA"]);
-  const receipt = () => db.prepare("SELECT delivered_at,candidate_json FROM portfolio_news_sources").get()!;
-  assert.equal(receipt().delivered_at, now);
-  assert.ok(receipt().candidate_json);
-  await run(now + HOUR / 6);
-  assert.deepEqual(inputs.map(i => i.ticker), ["ALPHA", "BETA"]);
-  await complete("res_1");
-  await notify("res_1", now + HOUR / 6);
-  assert.equal(received[1].eventKey, received[0].eventKey);
-  assert.deepEqual(received[1].related?.map(b => b.ticker), ["BETA"]);
-  assert.equal(receipt().delivered_at, now);
-  assert.equal(receipt().candidate_json, null);
-});
-
-test("partial research with a failed delivery never stores a successful receipt", async t => {
-  const { db, mock, run, enable, complete, notify, received } = await fixture(t);
+test("private delivery retries reuse the same paid article for all issuers and preserve receipt semantics", async t => {
+  const { db, mock, run, enable, complete, notify, received, inputs, batches } = await fixture(t);
   await enable();
   mock.feed = () => feed(article("joint", "Joint venture approved"));
   mock.deliver = () => false;
   await run();
   await complete("res_0");
-  db.exec("UPDATE research_runs SET status='failed' WHERE run_id='res_1'");
   await notify("res_0");
   const first = db.prepare("SELECT delivered_at, candidate_json FROM portfolio_news_sources").get()!;
   assert.equal(first.delivered_at, null);
-  assert.ok(!String(first.candidate_json).includes('"delivered":true'));
+  assert.ok(first.candidate_json);
   mock.deliver = () => true;
   await run(now + HOUR / 6);
-  await complete("res_2");
-  await notify("res_2", now + HOUR / 6);
   assert.equal(received.length, 2);
-  assert.deepEqual(received[1].related?.map(b => b.ticker), ["BETA"]);
+  assert.deepEqual(batches[1], batches[0]);
+  assert.equal(inputs.length, 1);
   assert.equal(db.prepare("SELECT delivered_at FROM portfolio_news_sources").get()!.delivered_at, now + HOUR / 6);
 });
 
-test("a shared research result cannot inject an unlinked secondary finding", async t => {
-  const { db, run, enable, complete, notify, sent } = await fixture(t);
+test("a pre-upgrade active task keeps its association and uses its result for all alternative tickers", async t => {
+  const { db, enable, run, inputs, complete, notify, batches } = await fixture(t);
   await enable();
   await run();
-  await complete("res_0");
-  db.exec("UPDATE research_news_results SET result_json=json_set(result_json,'$.related',json_array(json_object('ticker','BETA')))");
-  await notify("res_0");
-  assert.deepEqual(sent, []);
-  assert.equal(db.prepare("SELECT delivered_at FROM portfolio_news_sources").get()!.delivered_at, null);
-});
-
-test("a pre-upgrade active run keeps its association and researches its alternative rather than dropping it", async t => {
-  const { db, enable, run, inputs, complete, notify, received } = await fixture(t);
-  await enable();
-  await run();
+  const key = issuerNewsSubject("ALPHA", await sha256(inputs[0].url));
+  db.prepare("UPDATE research_runs SET subject_key=?").run(key);
   db.prepare("UPDATE portfolio_news_sources SET candidate_json=?")
     .run(JSON.stringify({ lead: inputs[0], alternatives: ["BETA", "BETA", "ALPHA"] }));
   await complete("res_0");
   await notify("res_0");
-  assert.equal(received.length, 0);
   await run(now + HOUR / 6);
-  assert.deepEqual(inputs.map(i => i.ticker), ["ALPHA","BETA"]);
-  await complete("res_1");
-  await notify("res_1", now + HOUR / 6);
-  assert.equal(received.length, 1);
-  assert.deepEqual(received[0].related?.map(x => x.ticker), ["BETA"]);
+  assert.equal(inputs.length, 1);
+  assert.deepEqual(batches, [{ runId: "res_0", tickers: ["ALPHA", "BETA"] }]);
+});
+
+test("already-paid legacy siblings are drained once without launching a third task or ignoring a material result", async t => {
+  const { db, enable, run, mock, inputs, complete, notify, batches } = await fixture(t);
+  await enable();
+  await run();
+  const lead = inputs[0];
+  const hash = await sha256(lead.url);
+  db.prepare("UPDATE research_runs SET subject_key=? WHERE run_id='res_0'").run(issuerNewsSubject("ALPHA", hash));
+  const second = await mock.launch({ ...lead, ticker: "BETA" });
+  db.prepare("UPDATE research_runs SET subject_key=? WHERE run_id=?").run(issuerNewsSubject("BETA", hash), second);
+  db.prepare("UPDATE portfolio_news_sources SET candidate_json=?").run(JSON.stringify({
+    lead, branches: [{ticker:"ALPHA", runId:"res_0"}, {ticker:"BETA", runId:second}],
+  }));
+  await complete("res_0", "unchanged");
+  await notify("res_0");
+  assert.equal(batches.length, 0);
+  await complete(second);
+  await Promise.all([notify(second), notify("res_0"), run(now + HOUR / 6)]);
+  assert.equal(inputs.length, 2);
+  assert.deepEqual(batches, [{ runId: second, tickers:["ALPHA","BETA"] }]);
+});
+
+test("pre-upgrade checked receipts only reopen when another held ticker joins the article", async t => {
+  const { db, mock, enable, run, inputs, batches, complete, notify, snapshot } = await fixture(t);
+  await enable();
+  await run();
+  await complete("res_0");
+  await notify("res_0");
+  db.exec(`UPDATE portfolio_news_sources SET alert_json=json_set(alert_json,'$._checked',
+    json_array(json_object('ticker','ALPHA','runId','res_0'),json_object('ticker','BETA','stopped','cancelled')))`);
+  mock.feed = () => feed(article("story", "Product approved"));
+  await run(now, true);
+  assert.equal(batches.length, 1);
+  snapshot({ snapshot: { status: "ready", positions: [...positions, { ticker: "THIRD", quantity:1, assetType:"equity" }]
+    .map(p => ({...p,accountId:"demo"})) } });
+  await run(now, true);
+  assert.equal(inputs.length, 1);
+  assert.equal(batches.length, 2);
+  assert.match(batches[1].tickers.join(","), /THIRD/);
 });
 
 test("the private news page combines different public sources covering the same joint milestone", async t => {
@@ -650,4 +644,62 @@ test("the private news page combines different public sources covering the same 
   const items = (await status()).items;
   assert.equal(items.length, 1);
   assert.deepEqual([items[0].ticker, items[0].related?.[0].ticker].sort(), ["ALPHA", "BETA"]);
+});
+
+test("full-text participants expand only the private held symbols, not the public request or a later rescan", async t => {
+  const { db, mock, enable, run, inputs, complete, notify, batches, status } = await fixture(t);
+  await enable();
+  await run();
+  await complete("res_0");
+  const participants = ["BETA", "BETA", "ALPHA", "NOTHELD", "USD", "OLD", "bad ticker"].map(ticker =>
+    ({ ticker, role: "public company role" }));
+  db.prepare("UPDATE research_news_results SET result_json=json_set(result_json,'$.participants',json(?))")
+    .run(JSON.stringify(participants));
+  await notify("res_0");
+  assert.deepEqual(batches, [{ runId: "res_0", tickers: ["ALPHA", "BETA"] }]);
+  const item = (await status()).items[0];
+  assert.deepEqual(item.related?.map(other => other.ticker), ["BETA"]);
+  mock.feed = () => feed(article("story", "Product approved"));
+  await run(now + HOUR / 6, true);
+  assert.equal(inputs.length, 1);
+  assert.doesNotMatch(JSON.stringify(inputs), /tickers|BETA|NOTHELD/);
+  assert.equal(batches.length, 1);
+});
+
+test("a cached article with a different public anchor is reused without adding that anchor to private holdings", async t => {
+  const { db, mock, env, enable, fetcher, resolveAgent, batches, complete, inputs, status } = await fixture(t);
+  await enable();
+  const id = await mock.launch({ ticker: "OTHER", title: "Product approved", summary: "",
+    url: "https://news.example.org/story", publishedAt: at(now - 1000) });
+  await complete(id);
+  await runPortfolioNews(env, { now, fetcher, resolveAgent });
+  assert.equal(inputs.length, 1);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM research_runs").get()?.n, 1);
+  assert.deepEqual(batches, [{ runId: id, tickers: ["ALPHA"] }]);
+  assert.equal((await status()).items[0].ticker, "ALPHA");
+});
+
+test("a sold RSS anchor does not hide a held counterparty discovered in the full article", async t => {
+  const { db, enable, run, snapshot, complete, notify, inputs, batches } = await fixture(t);
+  await enable();
+  await run();
+  await complete("res_0");
+  snapshot({ snapshot: { status: "ready", positions: [{ ...positions[4], accountId: "demo" }] } });
+  db.exec(`UPDATE research_news_results SET result_json=json_set(result_json,'$.participants',
+    json_array(json_object('ticker','BETA','role','customer')))`);
+  await notify("res_0");
+  assert.equal(inputs.length, 1);
+  assert.deepEqual(batches, [{ runId: "res_0", tickers: ["BETA"] }]);
+});
+
+test("a new feed timestamp cannot revive a cached day-old article", async t => {
+  const { db, enable, run, complete, notify, batches, status } = await fixture(t);
+  await enable();
+  await run();
+  await complete("res_0");
+  db.prepare("UPDATE research_news_results SET result_json=json_set(result_json,'$.publishedAt',?)")
+    .run(at(now - 25 * HOUR));
+  await notify("res_0");
+  assert.deepEqual(batches, []);
+  assert.equal((await status()).items.length, 0);
 });

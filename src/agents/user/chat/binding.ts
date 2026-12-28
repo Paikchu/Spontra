@@ -1,5 +1,6 @@
 import { sha256 } from "../../../lib/sha256.ts";
 import type {
+  BriefingDelivery,
   RebalanceActionInput,
   RebalanceSimulationResult,
   UserAgentStateOptions,
@@ -45,7 +46,7 @@ export type UserAgentRpcStub = {
   ingestProactiveEvent(
     caller: UserAgentCallerContext,
     event: UserProactiveEventInput,
-  ): Promise<{ accepted: boolean; briefingId?: string; threadItemId?: string; retryable?: boolean }>;
+  ): Promise<BriefingDelivery>;
   syncProfileSchedule(caller: UserAgentCallerContext): Promise<{ scheduledFor: string | null }>;
 };
 

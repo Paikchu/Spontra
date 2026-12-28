@@ -6,9 +6,9 @@ import type { AnalysisEnv } from "../../operations.ts";
 import { aiToolEnvironment } from "../../ai/config.ts";
 import { readFiscalFocus } from "../../foundation/sec-filings/index.ts";
 import { sha256 } from "../../lib/sha256.ts";
-import type { NewsLead } from "./news-contract.ts";
+import { issuerNewsSubject, type NewsLead } from "./news-contract.ts";
 import { parseNewsLead } from "./skills/news/index.ts";
-import { getNewsRunResult, reusableNewsRun } from "./store/news.ts";
+import { findAutomaticNewsRun, getNewsRunResult, reusableNewsRun } from "./store/news.ts";
 
 export type ResearchAgentRpcStub = {
   startRun(spec: ResearchRunLaunchSpec): Promise<{ ok: boolean; status: string }>;
@@ -56,10 +56,16 @@ export async function launchResearchRun(
   const sourceFingerprint = news ? await sha256(news.url) : input.sourceFingerprint ?? null;
   const key = skillDef.subjectKey({ ticker, accessionNumber: input.accessionNumber, sourceFingerprint });
   // An operator's prompt and typed excerpt must not seed the automatic delivery cache.
-  const subjectKey = news && input.triggerMode === "admin" ? `manual:${key}` : key;
+  const subjectKey = news && input.triggerMode === "admin"
+    ? `manual:${issuerNewsSubject(ticker, sourceFingerprint!)}` : key;
+  const automaticArticle = news && input.triggerMode === "auto" ? { ticker, sourceFingerprint: sourceFingerprint! } : null;
 
-  const active = await findActiveRunBySubject(env.DB, subjectKey);
-  if (news) {
+  const active = automaticArticle
+    ? await findAutomaticNewsRun(env.DB, automaticArticle)
+    : await findActiveRunBySubject(env.DB, subjectKey);
+  if (automaticArticle) {
+    if (active) return { run: active, reused: true };
+  } else if (news) {
     if (active && (await getNewsRunResult(env.DB, active.runId))?.status !== "failed") {
       return { run: active, reused: true };
     }
@@ -97,7 +103,7 @@ export async function launchResearchRun(
     sourceFingerprint,
     objective,
     referenceInputs: news ? [{ kind: "text", label: "news", content: JSON.stringify(news) }] : input.referenceInputs ?? [],
-    parentRunId: input.parentRunId ?? null,
+    parentRunId: automaticArticle ? null : input.parentRunId ?? null,
   };
 
   let run: ResearchRunRecord;
@@ -105,9 +111,11 @@ export async function launchResearchRun(
     run = await createResearchRunRow(env.DB, spec, skillConfig.maxFollowupRounds);
   } catch (error) {
     if ((news || input.skillId === "valuation") && String(error).includes("UNIQUE constraint failed")) {
-      const raced = await findActiveRunBySubject(env.DB, subjectKey);
+      const raced = automaticArticle
+        ? await findAutomaticNewsRun(env.DB, automaticArticle)
+        : await findActiveRunBySubject(env.DB, subjectKey);
       if (raced) return { run: raced, reused: true };
-      if (news) {
+      if (news && !automaticArticle) {
         const completed = await reusableNewsRun(env.DB, subjectKey);
         if (completed) return { run: completed, reused: true };
       }

@@ -2,7 +2,7 @@ import { stripInstructions } from "../../../ai/web-search/read-page.ts";
 import { publicUrl } from "../../../ai/web-search/validation.ts";
 import { normalizeTicker } from "../../../foundation/financials/runtime/policy.ts";
 import type { NewsFinding } from "../../research/news-contract.ts";
-import type { PortfolioNewsItem } from "../portfolio-risk/contract.ts";
+import type { PortfolioNewsImpact, PortfolioNewsItem } from "../portfolio-risk/contract.ts";
 import type { readNewsCoverage } from "../portfolio-risk/news-coverage.ts";
 import { isNewsUpdate, newsHoldingContext } from "../portfolio-risk/news-personalization.ts";
 import type { UserRiskGuardrail } from "./contract.ts";
@@ -43,6 +43,7 @@ function newsSourceLink(label: string, rawUrl: string, publishedAt?: string): st
 }
 
 export type NewsCompany = Pick<NewsFinding, "eventKey" | "ticker" | "title" | "summary" | "story" | "publishedAt" | "impact"> & {
+  eventEvidence?: true;
   verdict: string;
   correction: boolean;
   watchFor: string;
@@ -51,7 +52,7 @@ export type NewsCompany = Pick<NewsFinding, "eventKey" | "ticker" | "title" | "s
   legacyImpact?: string;
 };
 
-function company(item: NewsFinding): NewsCompany | null {
+export function newsCompany(item: PortfolioNewsImpact): NewsCompany | null {
   const { ticker, eventKey, research, publishedAt, story } = item;
   const title = newsText(item.title, 112);
   const summary = newsText(item.summary, 480);
@@ -68,7 +69,7 @@ function company(item: NewsFinding): NewsCompany | null {
     if (!sources.includes(link)) sources.push(link);
   }
   return {
-    ticker, eventKey, story, publishedAt, title, summary, sources,
+    ticker, eventKey, story, publishedAt, title, summary, sources, eventEvidence: item.eventEvidence,
     verdict: newsVerdict(research), correction: research.verdict === "clarified",
     impact: newsText(item.impact, 360) || "对公司经营的具体影响仍需观察。",
     watchFor: newsText(research.watchFor, 240) || "关注公司或监管机构的下一次披露。",
@@ -87,7 +88,7 @@ export function newsForHoldings(
   for (const item of [event, ...(Array.isArray(event.related) ? event.related : [])]) {
     if (!item || item.eventKey !== event.eventKey || item.sourceUrl !== event.sourceUrl ||
         !coverage.tickers.includes(item.ticker) || companies.some(c => c.ticker === item.ticker)) continue;
-    const part = company(item);
+    const part = newsCompany(item);
     if (!part) continue;
     companies.push(part);
     eligible.push(item);
@@ -173,7 +174,7 @@ export function findNewsBriefing(db: SqlStorage, incoming: NewsCompany[], create
 }
 
 function companyAnalysis(
-  db: SqlStorage, part: NewsCompany, coverage: NewsCoverage, guardrails: UserRiskGuardrail[], multiple: boolean,
+  db: SqlStorage, part: NewsCompany, coverage: NewsCoverage, guardrails: UserRiskGuardrail[], multiple: boolean, commonEvidence: boolean,
 ) {
   const symbol = normalizeTicker(part.ticker) || part.ticker;
   const thesis = readInvestmentThesis(db, symbol, new Date(part.publishedAt).toISOString());
@@ -185,11 +186,12 @@ function companyAnalysis(
     limit ? `你为该标的设置的单票仓位上限为 ${limit.threshold}%。` : "",
     reason ? `你在报道前记录的持有理由是「${inlineText(reason.length > 120 ? reason.slice(0, 120) + "…" : reason)}」。` : "",
   ].filter(Boolean).join("\n");
-  const heading = `**${part.ticker} · ${part.verdict}**`;
+  const heading = `**${part.ticker} · ${commonEvidence || part.eventEvidence ? "可能影响" : part.verdict}**`;
+  const evidence = part.eventEvidence && !commonEvidence ? `事件核查 · ${part.verdict}\n` : "";
   if (part.legacyImpact) return heading + "\n" + part.legacyImpact;
   const impact = inlineText(part.impact);
   const next = inlineText(part.watchFor);
-  if (multiple) return `${heading}\n${impact}\n${personal}\n**接下来关注**　${next}`;
+  if (multiple) return `${heading}\n${evidence}${impact}\n${personal}\n**接下来关注**　${next}`;
   return `**与你持仓的关系**\n${personal}\n\n**可能影响**\n${impact}\n\n**接下来关注**\n${next}`;
 }
 
@@ -201,8 +203,12 @@ export function renderNews(
   const multiple = companies.length > 1;
   const codes = companies.map(c => c.ticker);
   const prefix = codes.length > 3 ? main.ticker + "等" + codes.length + "只" : codes.join("、");
-  const headline = multiple ? `${prefix}｜${main.title}` : `${main.ticker} · ${main.verdict} · ${main.title}`;
-  const analyses = companies.map(c => companyAnalysis(db, c, coverage, guardrails, multiple));
+  const headline = multiple || main.eventEvidence ? `${prefix}｜${main.title}` : `${main.ticker} · ${main.verdict} · ${main.title}`;
+  const commonEvidence = (!multiple && !!main.eventEvidence) || (multiple && companies.every(c => c.eventKey === main.eventKey && c.verdict === main.verdict
+    && c.sources.join("\n") === main.sources.join("\n")));
+  const fact = [`**${inlineText(headline)}**`, commonEvidence ? `事件核查 · ${main.verdict}` : "", inlineText(main.summary)]
+    .filter(Boolean).join("\n");
+  const analyses = companies.map(c => companyAnalysis(db, c, coverage, guardrails, multiple, commonEvidence));
   const references = new Map<string, string[]>();
   for (const c of companies) {
     for (const source of [...c.sources, c.report].filter(Boolean)) {
@@ -217,7 +223,7 @@ export function renderNews(
     headline, summary: main.summary,
     attachments: codes.map(ticker => ({ kind: "ticker" as const, ticker, label: ticker })),
     bubbles: [
-      { bubbleId: threadId + "_fact", text: `**${inlineText(headline)}**\n${inlineText(main.summary)}` },
+      { bubbleId: threadId + "_fact", text: fact },
       { bubbleId: threadId + "_impact", text: analyses.join("\n\n") },
       { bubbleId: threadId + "_sources", text: links.join("\n\n") },
     ],

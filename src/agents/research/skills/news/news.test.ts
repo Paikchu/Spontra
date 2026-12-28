@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
 import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import test, { type TestContext } from "node:test";
+import { sha256 } from "../../../../lib/sha256.ts";
+import { launchResearchRun } from "../../binding.ts";
 import type { AnalysisEnv } from "../../../../operations.ts";
 import { emptyWorkspaceWebState } from "../../../../ai/computer/index.ts";
 import { readEventMessage } from "../../../../pipeline/messages.ts";
@@ -173,7 +176,7 @@ test("automatic news commits once, isolates manual context and restores its pinn
   const manual = {
     ...spec,
     runId: "res_news_DEMO_admin",
-    subjectKey: "manual:" + spec.subjectKey,
+    subjectKey: "manual:news:" + spec.ticker + ":" + fingerprint,
     triggerMode: "admin" as const,
   };
   await createResearchRunRow(db, manual, 0);
@@ -240,4 +243,100 @@ test("news events support international symbols but require a news run ID", () =
   assert.ok(readEventMessage(message));
   assert.equal(readEventMessage({ ...message, detail: { runId: "res_business_TEST_ab" } }), null);
   assert.equal(readEventMessage({ ...message, type: "research.published" }), null);
+});
+
+test("one public article is reserved across ticker feeds and completed results are reused", async (t) => {
+  const { sql, db } = fixture(t);
+  const starts: ResearchRunLaunchSpec[] = [];
+  const stub = "data:text/javascript," + encodeURIComponent("export const getAgentByName = async (ns, key) => ns.get(key)");
+  const hooks = registerHooks({
+    resolve(id, context, next) {
+      return id === "agents" ? { shortCircuit: true, url: stub } : next(id, context);
+    },
+  });
+  t.after(() => hooks.deregister());
+  const env = {
+    DB: db, AI_PROVIDERS: "[]",
+    RESEARCH_AGENTS: { get: () => ({
+      async startRun(input: ResearchRunLaunchSpec) {
+        starts.push(input);
+        return { ok: true, status: "planning" };
+      },
+    }) },
+  } as unknown as AnalysisEnv;
+  const launch = (ticker: string, triggerMode: "auto" | "admin" = "auto") =>
+    launchResearchRun(env, {
+      skillId: "news", news: { ...lead, ticker, url: lead.url + "#" + ticker }, ticker, triggerMode,
+    });
+  const [first, duplicate] = await Promise.all([launch("DEMO"), launch("XBUY")]);
+  assert.equal(first.run.runId, duplicate.run.runId);
+  assert.equal(starts.length, 1);
+  const started = starts[0];
+  const hash = await sha256(lead.url);
+  assert.equal(started.subjectKey, "news:article:" + hash);
+  assert.deepEqual(JSON.parse(started.referenceInputs[0].content), { ...lead, ticker: started.ticker });
+  const other = { ticker: "OTHER", sourceFingerprint: hash };
+  assert.equal((await getNewsRunResult(db, started.runId, other))?.status, "planning");
+  const finding = { ...output(), ticker: started.ticker, eventKey: "portfolio-news:" + hash };
+  await saveNewsFinding(db, started, finding, 10);
+  const third = await launch(other.ticker);
+  assert.equal(third.run.runId, first.run.runId);
+  assert.equal(third.run.status, "completed");
+  assert.deepEqual((await getNewsRunResult(db, started.runId, other))?.result, finding);
+  assert.equal(starts.length, 1);
+  const manual = await launch("DEMO", "admin");
+  assert.equal(starts.length, 2);
+  assert.equal(manual.run.subjectKey, "manual:news:DEMO:" + hash);
+  assert.notEqual(manual.run.runId, first.run.runId);
+  assert.equal(await getNewsRunResult(db, manual.run.runId, other), null);
+  assert.equal(sql.prepare("SELECT count(*) n FROM pipeline_outbox").get()?.n, 1);
+});
+
+test("automatic delivery binds the anchor and URL to the actual stored research, legacy jobs remain issuer-specific", async t => {
+  const { sql, db } = fixture(t);
+  const expected = { ticker: spec.ticker, sourceFingerprint: fingerprint };
+  const other = { ...expected, ticker: "OTHER" };
+  const legacy = { ...spec, runId: "res_news_DEMO_legacy", subjectKey: "news:DEMO:" + fingerprint };
+  await createResearchRunRow(db, legacy, 0);
+  assert.equal((await getNewsRunResult(db, legacy.runId, expected))?.status, "planning");
+  assert.equal(await getNewsRunResult(db, legacy.runId, other), null);
+  await saveNewsFinding(db, legacy, output(), 2);
+  assert.deepEqual((await getNewsRunResult(db, legacy.runId, expected))?.result, output());
+  assert.equal(await getNewsRunResult(db, legacy.runId, other), null);
+
+  await createResearchRunRow(db, spec, 0);
+  await saveNewsFinding(db, spec, output(), 3);
+  assert.equal(await getNewsRunResult(db, spec.runId, { ...other, sourceFingerprint: "f".repeat(64) }), null);
+  for (const [table, field] of [
+    ["research_runs", "trigger_mode='admin'"],
+    ["research_runs", "ticker='WRONG'"],
+    ["research_runs", "source_fingerprint='wrong'"],
+    ["research_runs", "subject_key='manual:news:DEMO:wrong'"],
+    ["research_news_results", "subject_key='mismatched'"],
+    ["research_news_results", "result_json=json_set(result_json,'$.ticker','WRONG')"],
+    ["research_news_results", "result_json=json_set(result_json,'$.eventKey','portfolio-news:wrong')"],
+  ]) {
+    sql.exec("SAVEPOINT unsafe");
+    sql.prepare(`UPDATE ${table} SET ${field} WHERE run_id=?`).run(spec.runId);
+    assert.equal(await getNewsRunResult(db, spec.runId, other), null, field);
+    sql.exec("ROLLBACK TO unsafe; RELEASE unsafe");
+  }
+});
+
+test("participant roles use public context, are compact and do not inherit account fields", async t => {
+  const { sql, db } = fixture(t);
+  sql.exec(`INSERT INTO portfolio_news_domains VALUES ('DEMO','Demo','ir.example.org','/releases/'),
+    ('BUY','Acquirer|Buyer','buyer.example.org','/press/'), ('OTHER','Unaffiliated','other.example.org','/')`);
+  const workspace = await newsSkill.prepareWorkspace({ DB: db } as AnalysisEnv, {
+    ...spec, referenceInputs: [{...ref, content: JSON.stringify({ ...lead, title: "Acquirer signs contract", owner: "private" })}],
+  });
+  assert.deepEqual(JSON.parse(workspace.contextSummary).officialSites.map((s: { ticker: string }) => s.ticker), ["DEMO", "BUY"]);
+  assert.doesNotMatch(workspace.contextSummary, /private|Unaffiliated|other\.example\.org/);
+  const participants = [
+    { ticker: "buy", role: "  采购方\n采购设备", personal: "private" },
+    { ticker: "BUY", role: "duplicate" }, { ticker: "", role: "none" }, { ticker: "DEMO", role: "" },
+  ];
+  assert.deepEqual(output({ participants }).participants, [{ ticker: "BUY", role: "采购方 采购设备" }]);
+  assert.equal(output({ participants, verdict: "unchanged" }).participants, undefined);
+  assert.equal(output({ participants: "malformed" }).participants, undefined);
 });

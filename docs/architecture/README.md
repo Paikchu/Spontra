@@ -59,7 +59,7 @@
 
 ### 报告何时可见
 
-[新闻调研](../../src/agents/research/skills/news/index.ts) 使用 `news:{ticker}:{urlHash}` 标识事件，手动任务另加 `manual:` 前缀。技能从模型最后一条回复取结构化结论，引用只绑定已读来源。[保存结果](../../src/agents/research/store/news.ts)时，在一次 D1 事务中写入 `research_news_results`、结束任务并为自动调研登记 `news.researched` 事件。事件只携带代码和研究任务 ID。个人数据留在用户侧，新闻不进入公开研报。
+[新闻调研](../../src/agents/research/skills/news/index.ts) 以 `news:article:{urlHash}` 复用同篇报道，手动任务单独使用 `manual:news:{ticker}:{urlHash}`。旧任务仅在标的和链接均匹配时复用。技能从模型最后一条回复取结构化结论，引用只绑定已读来源。[保存结果](../../src/agents/research/store/news.ts)时，在一次 D1 事务中写入 `research_news_results`、结束任务并为自动调研登记 `news.researched` 事件。事件只携带代码和研究任务 ID。个人数据留在用户侧，新闻不进入公开研报。
 
 公司估值只读取 `/workspace/out/valuation.json`，正文由程序生成。其余报告技能的[执行器](../../src/agents/research/agent.ts)首先取 `/workspace/out/report.md`。文件为空或读取失败时尝试最后一条模型回复。两种来源都经过[同一校验](../../src/agents/research/reports/validate.ts)，包括最少 300 个字符、一级标题、代码围栏和危险标签或链接检查。这一步检查文档结构，不核实财务事实。
 
@@ -92,7 +92,7 @@
 | `web_search` | 检索公开财经信息 | DeepSeek Search，需要服务密钥，查询排除 SEC 域名 |
 | `web_fetch` | 获取公开网页正文节选 | DeepSeek Fetch，需要服务密钥。网页内容按不可信资料处理 |
 
-[主动简报](../../src/agents/user/chat/events.ts) 有四种来源。[持仓新闻](../portfolio-snaptrade.md#持仓新闻)按最新可用持仓和本人订阅匹配，UserAgent 结合持有理由、仓位和风险上限编排简报，写入私有会话后向已开启新闻提醒的设备发送股票代码、新闻标题和简介。同一报道按公司独立研究，只有私有监控和个人助手能看到合并后的标的集合。晚到分析更新原消息的同步序号，保留消息 ID 和已读状态。锁屏只显示相关代码、公开标题和简介。报告发布按自选或授权持仓筛选。宏观同步检查个人规则，有显著信号时还可以展示影响卡片。持仓预热成功后检查风控红线，触发新风险时可通过 `user-briefing` 生成解读。券商断连只在侧边栏的持仓旁标记，不生成主动消息或简报。并非每个事件都调用模型。分发会限制订阅者数量，个人实例还会去重并限制提醒频率。
+[主动简报](../../src/agents/user/chat/events.ts) 有四种来源。[持仓新闻](../portfolio-snaptrade.md#持仓新闻)按最新可用持仓和本人订阅匹配，UserAgent 结合持有理由、仓位和风险上限编排简报，写入私有会话后向已开启新闻提醒的设备发送股票代码、新闻标题和简介。同一报道只做一次公开调研。[UserAgent](../../src/agents/user/chat/news-impact.ts) 复用事件事实，在一次不调用检索工具的简报模型请求中分析相关股票，再在个人会话内补充仓位和持有理由。晚到分析更新原消息的同步序号，保留消息 ID 和已读状态。锁屏只显示相关代码、公开标题和简介。报告发布按自选或授权持仓筛选。宏观同步检查个人规则，有显著信号时还可以展示影响卡片。持仓预热成功后检查风控红线，触发新风险时可通过 `user-briefing` 生成解读。券商断连只在侧边栏的持仓旁标记，不生成主动消息或简报。并非每个事件都调用模型。分发会限制订阅者数量，个人实例还会去重并限制提醒频率。
 
 ### 私有深度研究
 

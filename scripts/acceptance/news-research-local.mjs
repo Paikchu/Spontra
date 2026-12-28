@@ -54,6 +54,7 @@ const script = (
   })
 ).outputFiles[0].text;
 const requests = [];
+const impactRequests = [];
 const issuer = "https://ir.example.org/announcements/order";
 const excerpt = "We signed a five-year contract for the supply of industrial components.";
 const story = { subject: "工业零部件五年供应合同", milestone: "正式签约", scope: "shared" };
@@ -111,10 +112,10 @@ const runtime = new Miniflare(
       }
       if (!req.url.endsWith("/chat/completions")) return new Response("Network disabled", { status: 403 });
       const input = await req.json();
-      requests.push(input);
+      const analysis = input.messages[0].content.includes("你是 Spontra 个人助手");
+      (analysis ? impactRequests : requests).push(input);
       const messages = JSON.stringify(input.messages);
-      const buyer = messages.includes("XBUY");
-      const investigate = !buyer && messages.includes("New supply agreement");
+      const investigate = !analysis && messages.includes("New supply agreement");
       const looping = messages.includes("Loop fixture");
       const needsTool = looping || (investigate && !input.messages.some((m) => m.role === "tool"));
       const command = looping
@@ -127,15 +128,14 @@ const runtime = new Miniflare(
         function: { name: "exec", arguments: JSON.stringify({ backend: "codemode", command }) },
       };
       const content = JSON.stringify(
-        buyer ? {
-          story, verdict: "reported",
-          title: "采购方签订长期零部件协议",
-          summary: "据报道，采购方将分批采购工业零部件。",
-          impact: "采购承诺可能压缩短期现金流。",
-          watchFor: "采购付款节奏",
-          sources: [],
+        analysis ? {
+          companies: [
+            { ticker: "XBUY", relevant: true, impact: "采购承诺可能压缩短期现金流。", watchFor: "采购付款节奏" },
+            { ticker: "DEMO", relevant: true, impact: "供应方的收入将随交付确认。", watchFor: "首批交付时间" },
+          ],
         } : investigate ? {
           story, verdict: "confirmed",
+          participants: [{ticker:"DEMO",role:"供应商"},{ticker:"XBUY",role:"采购方"}],
           title: "公司签订供应合同",
           summary: "公司签署了五年期零部件供应协议。",
           preview: { title: "签下五年期供应合同", body: "协议涵盖工业零部件，收入将随交付确认。" },
@@ -282,54 +282,46 @@ try {
     return response.json();
   };
   const scan = await ask("scan");
-  assert.equal(scan.started, 2, JSON.stringify(scan));
+  assert.equal(scan.started, 1, JSON.stringify(scan));
   const fingerprint = createHash("sha256").update(url + "-new").digest("hex");
   const jobs = await db
     .prepare("SELECT run_id, ticker FROM research_runs WHERE skill_id='news' AND trigger_mode='auto' AND source_fingerprint=? ORDER BY ticker")
     .bind(fingerprint)
     .all();
-  assert.deepEqual(jobs.results.map(row => row.ticker), ["DEMO", "XBUY"]);
-  const [checked, buyer] = await Promise.all(jobs.results.map(row => wait(row.run_id)));
+  assert.deepEqual(jobs.results.map(row => row.ticker), ["DEMO"]);
+  const checked = await wait(jobs.results[0].run_id);
   assert.equal(checked.status, "completed", JSON.stringify(checked));
-  assert.equal(buyer.status, "completed", JSON.stringify(buyer));
-  assert.equal(buyer.model_calls, 1);
-  assert.equal(buyer.searches_used, 0);
-  if (webRequests.length !== 2)
-    console.error("Tool diagnostic", JSON.stringify(requests.at(-1).messages.at(-1)).slice(0, 500));
   assert.deepEqual(webRequests, ["search", "read"]);
   assert.equal(checked.model_calls, 2);
   assert.equal(checked.searches_used, 1);
-  const readFinding = async row => JSON.parse(
-    (await db.prepare("SELECT result_json FROM research_news_results WHERE run_id=?").bind(row.run_id).first()).result_json,
+  const finding = JSON.parse(
+    (await db.prepare("SELECT result_json FROM research_news_results WHERE run_id=?").bind(checked.run_id).first()).result_json,
   );
-  const [finding, buyerFinding] = await Promise.all([checked, buyer].map(readFinding));
-  assert.equal(buyerFinding.research.verdict, "reported");
-  assert.equal(buyerFinding.eventKey, finding.eventKey);
-  for (const item of [finding, buyerFinding]) {
-    assert.deepEqual(item.story, story);
-    assert.equal(item.related, undefined);
-  }
+  assert.deepEqual(finding.story, story);
+  assert.equal(finding.related, undefined);
   assert.equal(finding.research.verdict, "confirmed");
   assert.equal(finding.research.sources[0].url, issuer);
   assert.equal(finding.research.sources[0].kind, "company");
   assert.equal(finding.research.sources[0].quote, excerpt);
   const researchInputs = requests.slice(1).map(input => JSON.stringify(input.messages));
-  assert.equal(researchInputs.length, 3);
-  assert.ok(researchInputs.every(text => text.includes("New supply agreement") && text.includes("DEMO") !== text.includes("XBUY")));
-  assert.ok(researchInputs.some(text => text.includes("DEMO") && text.includes(excerpt)));
-  assert.equal(researchInputs.filter(text => text.includes("XBUY")).length, 1);
-  console.log("Shared event: supplier checked an original in two turns, buyer completed one turn without extra calls.", {
-    supplier: { tokens: checked.tokens_used, ms: checked.execution_ms },
-    buyer: { tokens: buyer.tokens_used, ms: buyer.execution_ms },
-  });
-  for (const row of [checked, buyer]) {
-    const envelope = await db
-      .prepare("SELECT detail FROM pipeline_outbox WHERE type='news.researched' AND json_extract(detail,'$.runId')=?")
-      .bind(row.run_id)
-      .first();
-    assert.deepEqual(JSON.parse(envelope.detail), { runId: row.run_id });
-  }
-  await Promise.all([buyer, checked, buyer, checked].map(row => ask("event?id=" + row.run_id)));
+  assert.equal(researchInputs.length, 2);
+  assert.ok(researchInputs.every(text => text.includes("New supply agreement") && !text.includes("XBUY")));
+  assert.ok(researchInputs.some(text => text.includes(excerpt)));
+  const duplicate = await launch({ ...news, url: url + "-new", ticker: "XBUY" });
+  assert.equal(duplicate.run.runId, checked.run_id);
+  assert.equal(duplicate.reused, true);
+  assert.equal(requests.length, 3);
+  const envelope = await db
+    .prepare("SELECT detail FROM pipeline_outbox WHERE type='news.researched' AND json_extract(detail,'$.runId')=?")
+    .bind(checked.run_id)
+    .first();
+  assert.deepEqual(JSON.parse(envelope.detail), { runId: checked.run_id });
+  await Promise.all(Array.from({length:4}, () => ask("event?id=" + checked.run_id)));
+  assert.equal(impactRequests.length, 1);
+  assert.deepEqual(JSON.parse(impactRequests[0].messages[1].content).tickers, ["DEMO","XBUY"]);
+  assert.equal(impactRequests[0].tools, undefined);
+  assert.equal((await db.prepare("SELECT count(*) n FROM ai_usage WHERE run_id=? AND stage='user-briefing-news-impacts'").bind(checked.run_id).first()).n, 1);
+  console.log("Shared event: one public job, one search and one original, one private request for two issuers.");
   const receipts = await db.prepare("SELECT alert_json, delivered_at FROM portfolio_news_sources").all();
   assert.equal(receipts.results.length, 1);
   const [receipt] = receipts.results;
@@ -343,10 +335,12 @@ try {
   assert.equal(result.briefings.length, 1);
   const [{ bubbles, tickers }] = result.items;
   assert.equal(bubbles.length, 3);
+  assert.match(bubbles[0], /事件核查 · 已核实/);
+  assert.doesNotMatch(bubbles[1], /已核实|已澄清/);
   assert.deepEqual(tickers.toSorted(), ["DEMO", "XBUY"]);
   const [supplierSection, buyerSection] = bubbles[1].split(/(?=XBUY)/);
-  assert.match(supplierSection, /DEMO.*已核实.*收入将随交付确认.*多头.*8\.37%.*首批交付时间/s);
-  assert.match(buyerSection, /XBUY.*尚待官方确认.*采购承诺可能压缩短期现金流.*空头.*4\.62%.*采购付款节奏/s);
+  assert.match(supplierSection, /DEMO.*收入将随交付确认.*多头.*8\.37%.*首批交付时间/s);
+  assert.match(buyerSection, /XBUY.*采购承诺可能压缩短期现金流.*空头.*4\.62%.*采购付款节奏/s);
   assert.doesNotMatch(supplierSection, /4\.62%|空头|采购付款节奏/);
   assert.doesNotMatch(buyerSection, /8\.37%|多头|首批交付时间/);
   assert.ok(bubbles[2].includes(issuer));
@@ -360,17 +354,17 @@ try {
     body: "协议涵盖工业零部件，收入将随交付确认。",
   });
   assert.doesNotMatch(JSON.stringify(pushes), /8\.37|4\.62|synthetic@example|local-private-account|持仓|多头|空头|https?:/);
-  assert.doesNotMatch(JSON.stringify(requests), /8\.37|4\.62|synthetic@example|local-private-account|synthetic-secret/);
-  console.log("Delivery: two independent companies, one personalized thread item, one briefing and one simulated APNs push.");
+  assert.doesNotMatch(JSON.stringify([requests,impactRequests]), /8\.37|4\.62|synthetic@example|local-private-account|synthetic-secret/);
+  console.log("Delivery: two issuer impacts, one personalized thread item, one briefing and one simulated APNs push.");
   const manual = await wait((await launch(news, "admin")).run.runId);
   assert.equal(manual.status, "completed");
   assert.notEqual(manual.run_id, run.run_id);
-  assert.equal((await db.prepare("SELECT count(*) n FROM pipeline_outbox WHERE type='news.researched'").first()).n, 3);
+  assert.equal((await db.prepare("SELECT count(*) n FROM pipeline_outbox WHERE type='news.researched'").first()).n, 2);
   const before = requests.length;
   const capped = await wait((await launch({ ...news, title: "Loop fixture", url: url + "-loop" })).run.runId);
   assert.equal(capped.status, "failed", JSON.stringify(capped));
   assert.ok(requests.length > before && requests.length - before <= 4);
-  assert.equal((await db.prepare("SELECT count(*) n FROM pipeline_outbox WHERE type='news.researched'").first()).n, 3);
+  assert.equal((await db.prepare("SELECT count(*) n FROM pipeline_outbox WHERE type='news.researched'").first()).n, 2);
   console.log(
     "Limits: manual request isolated, looping model stopped without delivery after",
     requests.length - before,

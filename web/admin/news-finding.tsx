@@ -1,6 +1,6 @@
 import { ArrowUpRight } from "reicon-react";
 import type { NewsEvidence, NewsFinding } from "@/src/agents/research/news-contract";
-import type { PortfolioNewsItem } from "@/src/agents/user/portfolio-risk/contract";
+import type { PortfolioNewsImpact, PortfolioNewsItem } from "@/src/agents/user/portfolio-risk/contract";
 import { fmtDateTime } from "./admin-utils";
 
 const verdictLabels = {
@@ -84,11 +84,12 @@ function FindingEvidence({ item, sharedReport }: { item: NewsFinding; sharedRepo
   );
 }
 
-function FindingDetails({ item, grouped, sharedReport, sharedSummary }: {
-  item: NewsFinding;
+function FindingDetails({ item, grouped, sharedReport, sharedSummary, commonEvidence }: {
+  item: PortfolioNewsImpact;
   grouped: boolean;
   sharedReport?: URL;
   sharedSummary: boolean;
+  commonEvidence?: boolean;
 }) {
   const verdict = item.research?.verdict ?? "unverified";
   const quiet = verdict === "unchanged" || verdict === "unverified";
@@ -96,19 +97,19 @@ function FindingDetails({ item, grouped, sharedReport, sharedSummary }: {
     <>
       <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
         <span className="font-semibold text-foreground">{item.ticker}</span>
-        <span className="text-xs text-muted-foreground">{verdictLabels[verdict]}{quiet && " · 不推送"}</span>
+        {!commonEvidence && <span className="text-xs text-muted-foreground">{item.eventEvidence && "事件核查 · "}{verdictLabels[verdict]}{quiet && " · 不推送"}</span>}
         {!grouped && <h3 className="min-w-0 flex-1 basis-48 text-sm font-semibold text-foreground">{item.title}</h3>}
       </div>
       {!sharedSummary && <p>{item.summary}</p>}
       {item.impact && <p><span className="mr-2 font-medium">可能影响</span>{item.impact}</p>}
       {item.research?.watchFor && <p><span className="mr-2 font-medium">接下来关注</span>{item.research.watchFor}</p>}
-      <FindingEvidence item={item} sharedReport={sharedReport} />
+      {!commonEvidence && <FindingEvidence item={item} sharedReport={sharedReport} />}
     </>
   );
 }
 
 export function NewsFindingView({ item }: { item: PortfolioNewsItem }) {
-  const companies = new Map<string, NewsFinding>([[item.ticker, item]]);
+  const companies = new Map<string, PortfolioNewsImpact>([[item.ticker, item]]);
   for (const other of item.related ?? []) {
     if (!companies.has(other.ticker)) companies.set(other.ticker, other);
   }
@@ -117,12 +118,17 @@ export function NewsFindingView({ item }: { item: PortfolioNewsItem }) {
   const sharedSummary = grouped && findings.every(other => other.summary === item.summary);
   const sharedReport = grouped && findings.every(other => other.sourceUrl === item.sourceUrl)
     ? newsUrl(item.sourceUrl) ?? undefined : undefined;
+  const commonEvidence = !!sharedReport && sharedSummary && findings.every(finding =>
+    finding.research.verdict === item.research.verdict &&
+    JSON.stringify(finding.research.sources) === JSON.stringify(item.research.sources));
   return (
     <article className="space-y-1.5 text-[13px] leading-relaxed wrap-anywhere">
       {grouped && (
         <>
           <h3 className="text-sm font-semibold text-foreground">{item.title}</h3>
+          {commonEvidence && <p className="text-xs text-muted-foreground">事件核查 · {verdictLabels[item.research.verdict]}</p>}
           {sharedSummary && <p>{item.summary}</p>}
+          {commonEvidence && <FindingEvidence item={item} sharedReport={sharedReport} />}
           {sharedReport && (
             <div className="text-xs text-muted-foreground">
               <SourceLink label="原始报道" title={item.title} url={sharedReport} date={item.publishedAt} />
@@ -134,7 +140,7 @@ export function NewsFindingView({ item }: { item: PortfolioNewsItem }) {
         <div className="divide-y divide-border">
           {findings.map(finding => (
             <section key={finding.ticker} aria-label={`${finding.ticker} 影响分析`} className="space-y-1.5 py-3 last:pb-0">
-              <FindingDetails item={finding} grouped sharedReport={sharedReport} sharedSummary={sharedSummary} />
+              <FindingDetails item={finding} grouped sharedReport={sharedReport} sharedSummary={sharedSummary} commonEvidence={commonEvidence} />
             </section>
           ))}
         </div>

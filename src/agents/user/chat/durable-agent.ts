@@ -46,11 +46,13 @@ import type { AnalysisEnv } from "../../../operations.ts";
 import type { MacroValuationPack } from "../../../foundation/macro/index.ts";
 import type { PortfolioDashboardResponse } from "../portfolio-risk/index.ts";
 import { newsSubscriber } from "../portfolio-risk/news-personalization.ts";
+import type { PortfolioNewsItem } from "../portfolio-risk/contract.ts";
 import { splitIntoDotsBubbles, stripTrailingPartialBubbleMarker } from "./bubbles.ts";
 import {
   isProactiveResearchSkill,
   PROACTIVE_RESEARCH_BADGES,
   USER_AGENT_STATE_SCHEMA_VERSION,
+  type BriefingDelivery,
   type GuardVerdict,
   type RebalanceActionInput,
   type RebalanceSimulationResult,
@@ -140,6 +142,7 @@ import { UserAgentStore } from "./store.ts";
 import { ensureInvestmentTheses, handleThesisCommand } from "./investment-thesis.ts";
 import { companyPositions } from "./macro-company.ts";
 import { sendCompanionPush, sendMacroPush, sendPortfolioNewsPush, type CompanionPushCategory } from "./macro-push.ts";
+import { ensureNewsImpacts, PortfolioNewsAnalysis } from "./news-analysis.ts";
 import { createNewsTables, findNewsBriefing, newsForHoldings, renderNews, saveNewsCompanies,
   type NewsCompany, type NewsCoverage } from "./news-briefing.ts";
 import {
@@ -188,7 +191,6 @@ function modelErrorCode(message: AssistantMessage): string | undefined {
 }
 
 type ProactiveEvent<Kind extends UserProactiveEventInput["kind"]> = Extract<UserProactiveEventInput, { kind: Kind }>;
-type BriefingDelivery = { accepted: boolean; briefingId?: string; threadItemId?: string; retryable?: boolean };
 
 // Legacy disconnects are status indicators now. Filter before LIMIT so they
 // cannot crowd real messages out of a page or re-enter the model context.
@@ -303,6 +305,7 @@ export class UserAgent extends Agent<Env> {
   private turnQueue: Promise<void> = Promise.resolve();
   private cachedUserHash: string | null = null;
   private lastMaintenanceMs = 0;
+  private readonly newsAnalysis = new PortfolioNewsAnalysis();
 
   private get analysisEnv(): AnalysisEnv {
     return this.env as unknown as AnalysisEnv;
@@ -400,6 +403,7 @@ export class UserAgent extends Agent<Env> {
         headline TEXT NOT NULL, correction INTEGER NOT NULL, subject TEXT, milestone TEXT
       )`);
       createNewsTables(sql);
+      ensureNewsImpacts(sql);
       sql.exec(`CREATE TABLE IF NOT EXISTS user_risk_guardrails (
         rule_id TEXT PRIMARY KEY,
         kind TEXT NOT NULL,
@@ -515,6 +519,7 @@ export class UserAgent extends Agent<Env> {
       cutoff30d,
       cutoff90d,
     );
+    this.db().exec("DELETE FROM user_news_impacts WHERE updated_at < ?", cutoff14d);
     this.db().exec("DELETE FROM pi_request_meter WHERE at < ?", cutoff90dMs);
     this.db().exec(
       `DELETE FROM user_thread_items WHERE created_at < ? AND seq < COALESCE((SELECT seq FROM user_thread_items ORDER BY seq DESC LIMIT 1 OFFSET 300), 0)`,
@@ -1915,14 +1920,49 @@ ${macroContextBlock}${proactiveBlock}
         return { accepted: false };
       }
       const { readNewsCoverage } = await import("../portfolio-risk/news-coverage.ts");
-      const coverage = await readNewsCoverage(env);
-      if (!coverage || !env.DB) return { accepted: false, retryable: true };
-      const news = newsForHoldings(event, coverage);
-      if (!news) return coverage.alerts.length ? { accepted: false, retryable: true } : { accepted: false };
-      const current = await newsSubscriber(env.DB, caller.email, coverage);
+      const db = env.DB;
+      const meta = this.readMeta();
+      if (!db || (meta && meta.user_sub !== caller.userId)) return { accepted: false };
+      let coverage = await readNewsCoverage(env);
+      if (!coverage) return { accepted: false, retryable: true };
+      let item: PortfolioNewsItem = event;
+      if (event.newsBatch) {
+        const { newsBatch: batch, eventKey, ticker, title, summary, preview, story, participants, impact, publishedAt,
+          sourceUrl, severity, research } = event;
+        if (event.related || !Array.isArray(batch.tickers) || !batch.runId) return { accepted: false };
+        const finding = { eventKey, ticker, title, summary, preview, story, participants, impact, publishedAt,
+          sourceUrl, severity, research };
+        const initial = coverage;
+        const matched = batch.tickers.filter(symbol => initial.tickers.includes(symbol));
+        const stillAuthorized = async () => {
+          const fresh = await readNewsCoverage(env);
+          // A quote refresh can change the snapshot hash. The model sees only codes,
+          // so compare the authorized companies and bind the subscriber to the latest snapshot.
+          if (!fresh || fresh.owner !== initial.owner || !matched.every(symbol => fresh.tickers.includes(symbol))) return false;
+          return (await newsSubscriber(db, caller.email, fresh))?.user_sub === caller.userId;
+        };
+        try {
+          const analyzed = await this.newsAnalysis.resolve(this.db(), env, {
+            finding, batch, coverage, userHash: await this.userHashFor(caller.userId), stillAuthorized,
+          });
+          if (!analyzed) return { accepted: false, retryable: !!initial.alerts.length };
+          item = analyzed;
+        } catch {
+          return { accepted: false, retryable: true };
+        }
+        coverage = await readNewsCoverage(env);
+        if (!coverage || coverage.owner !== initial.owner || !matched.every(symbol => coverage!.tickers.includes(symbol))) {
+          return { accepted: false, retryable: true };
+        }
+      }
+      const news = newsForHoldings(item, coverage);
+      if (!news && !event.newsBatch) return coverage.alerts.length ? { accepted: false, retryable: true } : { accepted: false };
+      const current = await newsSubscriber(db, caller.email, coverage);
       if (!current) return { accepted: false, retryable: true };
       if (current.user_sub !== caller.userId) return { accepted: false };
+      if (!news) return { accepted: false, newsItem: item };
       const delivery = this.handlePortfolioNews(caller, news.companies, coverage);
+      if (event.newsBatch) delivery.newsItem = item;
       // Only the RPC that committed both records may notify. APNs failures never undo the briefing.
       if (delivery.accepted && delivery.briefingId && delivery.threadItemId) {
         const result = await sendPortfolioNewsPush(this.analysisEnv, {

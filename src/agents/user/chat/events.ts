@@ -10,7 +10,7 @@ import { assertPortfolioOwnerAccess, readPortfolioDashboard } from "../portfolio
 import type { AnalysisEnv } from "../../../operations.ts";
 import { getUserAgentStub, type UserAgentNamespace, type UserAgentRpcStub } from "./binding.ts";
 import type { ResearchSkillId } from "../../research/contract.ts";
-import { isProactiveResearchSkill, type UserProactiveEventInput } from "./contract.ts";
+import { isProactiveResearchSkill, type NewsBatch, type UserProactiveEventInput } from "./contract.ts";
 import type { UserAgentCallerContext } from "./durable-agent.ts";
 import type { PortfolioNewsItem } from "../portfolio-risk/contract.ts";
 import { newsSubscriber } from "../portfolio-risk/news-personalization.ts";
@@ -100,10 +100,15 @@ async function listSubscribers(
   return res.results;
 }
 
+type NewsReceipt = {
+  status: "delivered" | "skipped" | "failed";
+  item?: PortfolioNewsItem;
+};
+
 export async function portfolioNewsRecipient(
   env: UserAgentEventEnv,
   resolve = getUserAgentStub,
-): Promise<((item: PortfolioNewsItem) => Promise<"delivered" | "skipped" | "failed">) | null> {
+): Promise<((item: PortfolioNewsItem, batch?: NewsBatch) => Promise<NewsReceipt>) | null> {
   const owner = env.PORTFOLIO_OWNER_EMAIL?.trim().toLowerCase();
   if (!env.DB || !owner) return null;
   const sub = await newsSubscriber(env.DB, owner);
@@ -115,10 +120,10 @@ export async function portfolioNewsRecipient(
     userId: sub.user_sub, email: sub.email, displayName: sub.display_name,
     watchlist: watchlists.get(sub.user_sub) ?? [], hasPortfolioAccess: true,
   };
-  return async item => {
-    const result = await stub.ingestProactiveEvent(caller, { ...item, kind: "portfolio_news" }).catch(() => null);
-    if (!result || result.retryable) return "failed";
-    return result.accepted || result.briefingId ? "delivered" : "skipped";
+  return async (item, newsBatch) => {
+    const result = await stub.ingestProactiveEvent(caller, { ...item, kind: "portfolio_news", newsBatch }).catch(() => null);
+    if (!result || result.retryable) return { status: "failed" };
+    return { status: result.accepted || result.briefingId ? "delivered" : "skipped", item: result.newsItem };
   };
 }
 

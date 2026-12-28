@@ -2,9 +2,11 @@ export type PortfolioAssetType = "equity" | "etf" | "option" | "cash" | "crypto"
 
 export type PortfolioNewsEvidence = import("../../research/news-contract.ts").NewsEvidence;
 // Related companies are joined only in the private portfolio and chat layers.
-export type PortfolioNewsItem = import("../../research/news-contract.ts").NewsFinding & {
-  related?: import("../../research/news-contract.ts").NewsFinding[];
+export type PortfolioNewsImpact = import("../../research/news-contract.ts").NewsFinding & {
+  // Sources verify the common event; the private per-issuer impact is an inference.
+  eventEvidence?: true;
 };
+export type PortfolioNewsItem = PortfolioNewsImpact & { related?: PortfolioNewsImpact[] };
 
 export type PortfolioNewsStatus = {
   enabled: boolean;

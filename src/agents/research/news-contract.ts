@@ -22,6 +22,7 @@ export type NewsFinding = {
   summary: string;
   preview?: { title: string; body: string };
   story?: { subject: string; milestone: string; scope?: "issuer" | "shared" };
+  participants?: Array<{ ticker: string; role: string }>;
   impact: string;
   publishedAt: string;
   sourceUrl: string;
@@ -32,3 +33,7 @@ export type NewsFinding = {
     sources: NewsEvidence[];
   };
 };
+
+// Lower-case "article" cannot collide with a legacy (upper-case) ticker.
+export const articleNewsSubject = (fingerprint: string) => `news:article:${fingerprint}`;
+export const issuerNewsSubject = (ticker: string, fingerprint: string) => `news:${ticker}:${fingerprint}`;

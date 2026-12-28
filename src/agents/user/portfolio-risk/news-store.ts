@@ -1,6 +1,6 @@
 import type { PortfolioNewsItem, PortfolioNewsStatus } from "./contract.ts";
 import { sameNewsEvent } from "../chat/news-duplicates.ts";
-import { branchesOf, type Branch, type Candidate, type QueuedStory } from "./news-review.ts";
+import { readCandidate, type LegacyBranch, type QueuedStory } from "./news-review.ts";
 
 export const HOUR = 3_600_000;
 type Watch = {
@@ -118,8 +118,8 @@ export async function claimNewsRun(db: D1Database, owner: string, now: number, m
     totalCount: claim.total_count,
     async enqueue(candidates: QueuedStory[]) {
       if (!candidates.length) return 0;
-      // Keep URL and headline aliases for the full seven-day deduplication period, but
-      // only restore the compact per-issuer receipts while the original article is fresh.
+      // A newly matched holding reopens only private analysis. The completed
+      // research_run_id, canonical URL and original delivery time remain unchanged.
       const { results } = await db.prepare(
         `SELECT source_key, headline_key, candidate_json, research_run_id, attempts, next_retry, delivered_at,
                 json_extract(alert_json, '$._checked') AS checked,
@@ -139,28 +139,21 @@ export async function claimNewsRun(db: D1Database, owner: string, now: number, m
           stories.push(story);
           continue;
         }
-        const pending: Candidate | null = row.candidate_json ? JSON.parse(row.candidate_json) : null;
+        const pending = row.candidate_json ? readCandidate(row.candidate_json) : null;
         if (!pending && (!row.url || !row.published || !row.ticker || !row.research_run_id)) continue;
-        // Newly discovered matches use the first article's canonical URL and publication time.
-        // Previously settled branches carry their verified run IDs and never need another launch.
-        const lead = pending?.lead ?? { ...story.candidate.lead, url: row.url!, publishedAt: row.published!, ticker: row.ticker! };
-        if (Date.parse(lead.publishedAt) < now - 24 * HOUR) continue;
-        const branches: Branch[] = pending ? branchesOf(pending, row.research_run_id, row.attempts)
-          : row.checked ? JSON.parse(row.checked)
-          : [{ ticker: lead.ticker, runId: row.research_run_id!, delivered: row.delivered_at != null }];
-        const added = story.candidate.branches!.filter(b => !branches.some(old => old.ticker === b.ticker));
+        const checked = row.checked ? JSON.parse(row.checked) as LegacyBranch[] | { anchor: string; tickers: string[] } : null;
+        const known = pending?.tickers ?? (Array.isArray(checked)
+          ? checked.map(b => b.ticker) : checked?.tickers ?? [row.ticker!]);
+        const added = story.candidate.tickers.filter(ticker => !known.includes(ticker));
         if (!added.length) continue;
-        if (!pending && story.sourceKey !== row.source_key) {
-          // Never present a later outlet's summary as the original article's words.
-          const old = await db.prepare(`SELECT json_extract(reference_inputs_json, '$[0].content') AS original
-             FROM research_runs WHERE run_id=? AND trigger_mode='auto' AND skill_id='news'
-             AND source_fingerprint=? AND ticker=?`)
-            .bind(row.research_run_id, row.source_key, row.ticker).first<{original: string | null}>();
-          const original = old?.original && JSON.parse(old.original);
-          lead.summary = original?.url === lead.url ? original.summary ?? "" : "";
-          if (original?.url === lead.url && original.title) lead.title = original.title;
-        }
-        const next = JSON.stringify({ lead, branches: branches.concat(added) });
+        // A receipt may display a different company from the public lead. Never
+        // attach another outlet's summary to a previously researched URL.
+        const anchor = (checked && !Array.isArray(checked) && checked.anchor) || row.ticker!;
+        const lead = pending?.lead ?? { ticker: anchor, title: story.candidate.lead.title,
+          summary: story.sourceKey === row.source_key ? story.candidate.lead.summary : "",
+          url: row.url!, publishedAt: row.published! };
+        if (Date.parse(lead.publishedAt) < now - 24 * HOUR) continue;
+        const next = JSON.stringify({ ...pending, lead, tickers: known.concat(added) });
         const updated = await db.prepare(
           `UPDATE portfolio_news_sources SET candidate_json=?, next_retry=0
            WHERE owner_key=? AND source_key=? AND candidate_json IS ? AND next_retry=? AND EXISTS (${active})`,
@@ -235,24 +228,16 @@ export function newsJobs(db: D1Database, owner: string, now: number, lease: stri
       }
       return false;
     },
-    async complete(
-      job: NewsJob, item: PortfolioNewsItem | null, outcome: "delivered" | "skipped" | "retry" | "failed",
-      deferredUntil?: number,
-    ) {
-      const pending: Candidate = JSON.parse(job.candidate_json);
-      const { branches } = pending;
-      if (item && outcome === "delivered" && branches) {
-        const sent = new Set([item.ticker, ...(item.related ?? []).map(b => b.ticker)]);
-        for (const b of branches) if (sent.has(b.ticker)) b.delivered = true;
-      }
-      const receipt = item && branches && branches.length > 1 ? { ...item, _checked: branches } : item;
-      const retry = outcome === "retry" ? now + 10 * 60_000 : deferredUntil;
+    async complete(job: NewsJob, item: PortfolioNewsItem | null, outcome: "delivered" | "skipped" | "retry" | "failed") {
+      const { lead, tickers } = readCandidate(job.candidate_json);
+      const receipt = item && { ...item, _checked: { anchor: lead.ticker, tickers } };
+      const retry = outcome === "retry" ? now + 10 * 60_000 : null;
       await db.prepare(
         `UPDATE portfolio_news_sources SET reviewed_at = ?, alert_json = coalesce(?, alert_json),
            delivered_at = coalesce(delivered_at, ?), next_retry = ?,
            candidate_json = ? WHERE ${guard}`,
       ).bind(now, receipt ? JSON.stringify(receipt) : null, outcome === "delivered" ? now : null,
-        retry ?? (outcome === "failed" ? -1 : 0), retry ? JSON.stringify(pending) : null, ...keys(job)).run();
+        retry ?? (outcome === "failed" ? -1 : 0), retry ? job.candidate_json : null, ...keys(job)).run();
     },
   };
 }

@@ -2,13 +2,13 @@ import { requireDb } from "../../../core.ts";
 import { resolveSnapTradePersonalConfig } from "../../../foundation/brokerage/index.ts";
 import { getYahooNews, type YahooNewsItem } from "../../../foundation/financials/market/yahoo-news.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
-import type { NewsFinding, NewsLead, getNewsRunResult } from "../../research/index.ts";
+import type { NewsLead, getNewsRunResult } from "../../research/index.ts";
 import { portfolioNewsRecipient } from "../chat/events.ts";
-import type { PortfolioNewsItem, PortfolioNewsStatus } from "./contract.ts";
+import type { PortfolioNewsStatus } from "./contract.ts";
 import { readNewsCoverage } from "./news-coverage.ts";
 import { isNewsUpdate } from "./news-personalization.ts";
-import { branchesOf, collectCandidates, type Branch, type Candidate } from "./news-review.ts";
-import { claimNewsRun, HOUR, newsJobs, readNewsStatus, setNewsEnabled } from "./news-store.ts";
+import { collectCandidates, readCandidate } from "./news-review.ts";
+import { claimNewsRun, HOUR, newsJobs, readNewsStatus, setNewsEnabled, type NewsJob } from "./news-store.ts";
 import { portfolioOwnerKey } from "./service.ts";
 
 const SYMBOLS_PER_RUN = 24;
@@ -63,117 +63,126 @@ async function dispatch(
   const counts = { started: 0, delivered: 0, failed: 0 };
   let recipient: ReturnType<typeof portfolioNewsRecipient> | undefined;
 
-  function retry(branch: Branch) {
+  async function retry(job: NewsJob, attempts: number, candidate: string) {
     counts.failed++;
-    branch.runId = undefined;
-    if ((branch.attempts ?? 0) >= MAX_ATTEMPTS) branch.stopped = "failed";
-    else branch.retryAt = now + (branch.attempts || 1) * 10 * 60_000;
+    if (attempts >= MAX_ATTEMPTS) await jobs.complete(job, null, "failed");
+    else await jobs.update(job, null, now + attempts * 10 * 60_000, attempts, candidate);
+  }
+
+  function parkOrSkip(job: NewsJob) {
+    // Missing coverage from a disabled broker is not proof of a sale.
+    return coverage.alerts.length
+      ? jobs.update(job, job.research_run_id, now + HOUR / 2, job.attempts)
+      : jobs.complete(job, null, "skipped");
   }
 
   for (const job of work) {
     if (!await jobs.active()) break;
-    const candidate: Candidate = JSON.parse(job.candidate_json);
+    const candidate = readCandidate(job.candidate_json);
     if (Date.parse(candidate.lead.publishedAt) < now - 24 * HOUR) {
       await jobs.complete(job, null, "skipped");
       continue;
     }
-    const branches = branchesOf(candidate, job.research_run_id, job.attempts)
-      .filter(b => coverage.tickers.includes(b.ticker));
-    if (!branches.length) {
-      // Partial coverage is not a sale. Park disconnected rows without blocking current holdings.
-      if (coverage.alerts.length) await jobs.update(job, job.research_run_id, now + HOUR / 2, job.attempts);
-      else await jobs.complete(job, null, "skipped");
+
+    const tickers = candidate.tickers.filter(ticker => coverage.tickers.includes(ticker));
+    if (!tickers.length && (!coverage.tickers.length || !job.research_run_id)) {
+      await parkOrSkip(job);
       continue;
     }
-    const lead = { ...candidate.lead, ticker: branches[0].ticker };
-    const save = (primary: Branch, retryAt: number) => jobs.update(job, primary.runId ?? null, retryAt,
-      primary.attempts ?? 0, JSON.stringify({ lead, branches }));
 
-    // The private job is one article. Each public request still contains only one ticker.
-    // Only the lease holder can start runs, including additional issuers found on later scans.
-    if (!runId) {
-      for (const branch of branches) {
-        if (counts.started >= STARTS_PER_TICK) break;
-        if (branch.stopped || branch.runId || (branch.retryAt ?? 0) > now) continue;
-        if (!await jobs.active()) return counts;
-        counts.started++;
-        branch.attempts = (branch.attempts ?? 0) + 1;
-        branch.retryAt = undefined;
-        try {
-          const article: NewsLead = {
-            ticker: branch.ticker, url: lead.url, title: lead.title, summary: lead.summary, publishedAt: lead.publishedAt,
-          };
-          branch.runId = await (options.launch ? options.launch(article) : startNews(env, article));
-        } catch {
-          retry(branch);
-        }
+    // The article has one public research anchor, even when several stocks match it.
+    // Legacy jobs can have additional in-flight runs. Read them, never launch siblings.
+    const runs = new Map<string, string>();
+    if (job.research_run_id) runs.set(job.research_run_id, candidate.lead.ticker);
+    for (const branch of candidate.branches ?? []) {
+      if (branch.runId && !branch.stopped) runs.set(branch.runId, branch.ticker);
+    }
+    const lead = candidate.lead;
+    const serialize = (ticker: string) => JSON.stringify({ lead: { ...lead, ticker }, tickers });
+    if (!runs.size) {
+      if (runId || counts.started >= STARTS_PER_TICK) continue;
+      if (job.attempts >= MAX_ATTEMPTS) {
+        await jobs.complete(job, null, "failed");
+        continue;
       }
+      counts.started++;
+      const article: NewsLead = {
+        ticker: tickers[0], url: lead.url, title: lead.title, summary: lead.summary, publishedAt: lead.publishedAt,
+      };
+      let id: string;
+      try {
+        id = await (options.launch ? options.launch(article) : startNews(env, article));
+      } catch {
+        await retry(job, job.attempts + 1, serialize(article.ticker));
+        continue;
+      }
+      if (!await jobs.update(job, id, 0, job.attempts + 1, serialize(article.ticker))) continue;
+      runs.set(id, article.ticker);
     }
 
-    // Publish the full set of associations together, then poll once to catch very fast completions.
-    const primary = branches.find(b => b.runId) ?? branches[0];
-    if (JSON.stringify({ lead, branches }) !== job.candidate_json && !await save(primary, 0)) continue;
     const read = options.result ?? (await import("../../research/index.ts")).getNewsRunResult;
-    let retryAt = Infinity;
-    const results = await Promise.all(branches.map(async (branch): Promise<NewsFinding | null> => {
-      if (branch.stopped) return null;
-      if (!branch.runId || (branch.retryAt ?? 0) > now) {
-        retryAt = Math.min(retryAt, branch.retryAt ?? 0);
-        return null;
+    const states = await Promise.all([...runs].map(async ([id, ticker]) => {
+      const state = await read(db, id, { ticker, sourceFingerprint: job.source_key }).catch(() => undefined);
+      const finding = state?.result;
+      if (state?.status === "completed" && finding && !("related" in finding) && !("newsBatch" in finding)
+          && finding.sourceUrl === lead.url && finding.eventKey === "portfolio-news:" + job.source_key) {
+        return { id, finding };
       }
-      const state = await read(db, branch.runId, {
-        ticker: branch.ticker, sourceFingerprint: job.source_key,
-      }).catch(() => undefined);
-      if (state === undefined) {
-        counts.failed++;
-        branch.retryAt = now + 10 * 60_000;
-      } else if (state?.status === "cancelled") {
-        branch.stopped = "cancelled";
-      } else if (state && state.status !== "failed" && state.status !== "completed") {
-        retryAt = 0;
-      } else {
-        const result = state?.result;
-        if (state?.status === "completed" && result && !("related" in result) && result.ticker === branch.ticker &&
-            result.sourceUrl === lead.url && result.eventKey === "portfolio-news:" + job.source_key) {
-          return result;
-        }
-        retry(branch);
-      }
-      if (branch.retryAt) retryAt = Math.min(retryAt, branch.retryAt);
-      return null;
+      return { state: state?.status, readError: state === undefined };
     }));
-
-    const findings = results.filter((item): item is NewsFinding => !!item);
-    const updates = findings.filter(isNewsUpdate);
-    const notify = results.some((result, i) => result && isNewsUpdate(result) && !branches[i].delivered);
-    // Zero means that at least one branch is running or waiting for a launch slot.
-    // Backing-off branches can fill in the same private message later without a second push.
-    const deferredUntil = Number.isFinite(retryAt) ? retryAt : undefined;
-    if (deferredUntil !== undefined && (!notify || deferredUntil <= now)) {
-      if (job.next_retry !== retryAt || JSON.stringify({ lead, branches }) !== job.candidate_json) {
-        await save(branches.find(b => b.runId) ?? branches[0], retryAt);
+    const ready = states.filter(s => s.finding !== undefined);
+    const selected = ready.find(s => isNewsUpdate(s.finding)) ?? ready[0];
+    // Wait for in-flight legacy runs only if there is no usable material result yet.
+    if (!selected || !isNewsUpdate(selected.finding)) {
+      if (states.some(s => s.readError)) {
+        counts.failed++;
+        await jobs.update(job, job.research_run_id, now + 10 * 60_000, job.attempts);
+        continue;
       }
+      if (states.some(s => s.state && ["planning", "running", "writing", "awaiting_plan_approval"].includes(s.state))) continue;
+    }
+    if (!selected) {
+      if (!tickers.length || states.some(s => s.state === "cancelled")) await jobs.complete(job, null, "skipped");
+      else await retry(job, Math.max(1, job.attempts), serialize(tickers[0]));
       continue;
     }
-    const first = updates[0] ?? findings[0];
-    if (!first) {
-      await jobs.complete(job, null, branches.some(b => b.stopped === "failed") ? "failed" : "skipped");
+    const { id, finding } = selected;
+    // A republished URL must not bring an expired research result back to life.
+    if (!(Date.parse(finding.publishedAt) >= now - 24 * HOUR)) {
+      await jobs.complete(job, null, "skipped");
       continue;
     }
-    const selected = branches.find(b => b.ticker === first.ticker)!;
-    const item: PortfolioNewsItem = updates.length > 1 ? { ...first, related: updates.slice(1) } : first;
-    // The queue callback and cron can race. Reserve the whole article, never an individual branch.
-    if (!await save(selected, now + 5 * 60_000)) continue;
-    if (!notify) {
-      await jobs.complete(job, item, "skipped");
+    // The full article can name participants that were missing from the RSS
+    // excerpt. Match only held issuers here; the UserAgent checks them again.
+    if (Array.isArray(finding.participants)) {
+      for (const party of finding.participants) {
+        const ticker = party?.ticker;
+        if (typeof ticker === "string" && /^[A-Z0-9][A-Z0-9.-]{0,15}$/.test(ticker) &&
+            coverage.tickers.includes(ticker) && !tickers.includes(ticker)) tickers.push(ticker);
+      }
+    }
+    if (!tickers.length) {
+      await parkOrSkip(job);
+      continue;
+    }
+
+    // Claim the complete article before the private call. Queue events and cron
+    // can race, and a later matching feed can add symbols to an existing receipt.
+    if (!await jobs.update(job, id, now + 5 * 60_000, job.attempts, serialize(finding.ticker))) continue;
+    if (!isNewsUpdate(finding)) {
+      await jobs.complete(job, finding, "skipped");
       continue;
     }
     recipient ??= portfolioNewsRecipient(env, options.resolveAgent).catch(() => null);
     const send = await recipient;
-    const result = send ? await send(item).catch(() => "failed" as const) : "failed";
-    if (result === "delivered") counts.delivered++;
-    if (result === "failed") counts.failed++;
-    await jobs.complete(job, item, result === "failed" ? "retry" : result, deferredUntil);
+    const result = await send?.(finding, { tickers, runId: id }).catch(() => null);
+    const status = result?.status ?? "failed";
+    if (status === "delivered") counts.delivered++;
+    if (status === "failed") counts.failed++;
+    // Do not replace a previous private receipt with the public anchor if a
+    // late update is interrupted or fails its final authorization check.
+    const item = result?.item ?? (job.delivered_at !== null ? null : finding);
+    await jobs.complete(job, item, status === "failed" ? "retry" : status);
   }
   return counts;
 }

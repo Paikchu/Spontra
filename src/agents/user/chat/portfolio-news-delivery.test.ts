@@ -308,8 +308,8 @@ test("concurrent outlets share one news delivery, retries keep their own receipt
   assert.deepEqual(await agent.ingestProactiveEvent(owner, articles[winner]), { ...first, accepted: false });
   const send = await portfolioNewsRecipient(env, async () => agent);
   assert.ok(send);
-  assert.equal(await send(articles[1 - winner]), "skipped");
-  assert.equal(await send(articles[winner]), "delivered");
+  assert.equal((await send(articles[1 - winner])).status, "skipped");
+  assert.equal((await send(articles[winner])).status, "delivered");
   assert.equal(requests.length, 1);
 
   const signed = {
@@ -375,17 +375,17 @@ test("the recipient rechecks active ownership and holdings after research, regar
   });
   assert.ok(send);
   snapshot([{ ...position, quantity: 0 }, { ...position, ticker: "OTHER" }]);
-  assert.equal(await send(event), "skipped");
+  assert.equal((await send(event)).status, "skipped");
   snapshot([position]);
   shared.exec("UPDATE portfolio_news_watch SET enabled = 0");
-  assert.equal(await send(event), "failed");
+  assert.equal((await send(event)).status, "failed");
   shared.exec("UPDATE portfolio_news_watch SET enabled = 1; UPDATE user_agent_subscribers SET has_portfolio_access=0");
-  assert.equal(await send(event), "failed");
+  assert.equal((await send(event)).status, "failed");
   shared.exec("UPDATE user_agent_subscribers SET has_portfolio_access=1");
   assert.deepEqual(await agent.ingestProactiveEvent({ ...owner, userId: "impostor" }, event), { accepted: false });
   assert.equal(db.prepare("SELECT count(*) AS n FROM user_briefings").get()?.n, 0);
-  assert.equal(await send(event), "delivered");
-  assert.equal(await send(event), "delivered");
+  assert.equal((await send(event)).status, "delivered");
+  assert.equal((await send(event)).status, "delivered");
   assert.equal(db.prepare("SELECT count(*) AS n FROM user_briefings").get()?.n, 1);
 });
 
@@ -394,7 +394,7 @@ test("ambiguous subscribers cannot read each other's news, and a failed RPC rema
   const send = await portfolioNewsRecipient(env, async () => ({
     async ingestProactiveEvent() { throw new Error("transport unavailable"); },
   }) as never);
-  assert.equal(await send?.(event), "failed");
+  assert.equal((await send?.(event))?.status, "failed");
   shared.exec("INSERT INTO user_agent_subscribers VALUES ('another','owner@example.org','name',1,'2026-01-01')");
   assert.equal(await portfolioNewsRecipient(env, async () => assert.fail("ambiguous recipient")), null);
 });
@@ -699,4 +699,133 @@ test("a late outlet retry retains its exact receipt even after the initial 24-ho
   assert.deepEqual(await agent.ingestProactiveEvent(owner, late), update);
   assert.equal((await agent.readState(owner)).items.length, 1);
   assert.equal(requests.length, 1);
+});
+
+async function batchedNews(t: TestContext) {
+  const fx = await pushFixture(t);
+  const { agent, snapshot } = fx;
+  snapshot([position, buyer, { ...position, ticker: "EXTRA" }]);
+  const batches: string[][] = [];
+  const analysis = agent["newsAnalysis"];
+  const resolve = analysis.resolve.bind(analysis);
+  type Analyze = NonNullable<Parameters<typeof resolve>[3]>;
+  const control: { analyze: Analyze } = {
+    analyze: async (_env, { tickers }) => tickers.map(ticker => ({
+      ticker, relevant: ticker !== "EXTRA", impact: ticker + " 的独立影响", watchFor: ticker + " 的跟踪指标",
+    })),
+  };
+  t.mock.method(analysis, "resolve", (...args: Parameters<typeof resolve>) =>
+    resolve(args[0], args[1], args[2], async (env, request) => {
+      if (!await request.stillAuthorized()) throw new Error("portfolio_access_changed");
+      batches.push(request.tickers);
+      return control.analyze(env, request);
+    }));
+  const send = (tickers: string[]) => agent.ingestProactiveEvent(owner, {
+    ...agreement, newsBatch: { runId: "res_news_ALPHA_batch", tickers },
+  });
+  return { ...fx, batches, control, send };
+}
+
+test("a shared article has one paid batch even on concurrent RPCs; cache survives retries, ignores sold and incidental stocks", async t => {
+  const { agent, batches, requests, send } = await batchedNews(t);
+  const tickers = ["ALPHA", "BETA", "BETA", "SOLD", "EXTRA"];
+  const results = await Promise.all([send(tickers), send(tickers), send(tickers)]);
+  assert.equal(results.filter(r => r.accepted).length, 1);
+  assert.deepEqual(batches, [["ALPHA", "BETA", "EXTRA"]]);
+  const again = await send(tickers);
+  assert.equal(again.accepted, false);
+  assert.deepEqual(again.newsItem?.related?.map(row => row.ticker), ["BETA"]);
+  assert.equal(again.newsItem?.ticker, "ALPHA");
+  assert.doesNotMatch(JSON.stringify(again.newsItem), /newsBatch|3\.15|2\.16|EXTRA|SOLD|owner@/);
+  assert.equal(batches.length, 1);
+  assert.equal(requests.length, 1);
+  const [item] = (await agent.readState(owner)).items;
+  assert.match(item.bubbles[1].text, /ALPHA 的独立影响[\s\S]*BETA 的独立影响/);
+  assert.doesNotMatch(item.bubbles[1].text, /EXTRA|SOLD/);
+  assert.deepEqual(item.attachments.map(a => a.ticker), ["ALPHA", "BETA"]);
+});
+
+test("a single primary needs no additional tokens; late matching positions only analyze the new tickers", async t => {
+  const { batches, send, requests, agent } = await batchedNews(t);
+  const first = await send(["ALPHA"]);
+  assert.ok(first.accepted);
+  assert.deepEqual(batches, []);
+  const expanded = await send(["ALPHA", "BETA"]);
+  assert.equal(expanded.threadItemId, first.threadItemId);
+  assert.equal(expanded.accepted, false);
+  assert.deepEqual(batches, [["BETA"]]);
+  await send(["BETA", "ALPHA"]);
+  assert.deepEqual(batches, [["BETA"]]);
+  assert.equal(requests.length, 1);
+  assert.equal((await agent.readState(owner)).items.length, 1);
+});
+
+test("batch retry never repeats a completed company, even if the first attempt returned only a subset", async t => {
+  const { batches, control, send, requests } = await batchedNews(t);
+  const analyze = control.analyze;
+  control.analyze = async (env, request) => (await analyze(env, request)).slice(0, 1);
+  const partial = await send(["ALPHA","BETA"]);
+  assert.equal(partial.retryable, true);
+  assert.equal(requests.length, 0);
+  const response = await send(["ALPHA","BETA"]);
+  assert.ok(response.accepted);
+  assert.deepEqual(batches, [["ALPHA","BETA"], ["BETA"]]);
+  assert.equal(response.newsItem?.related?.[0].ticker, "BETA");
+  assert.equal(requests.length, 1);
+});
+
+test("a failed batch has bounded retries and cannot pass the lead's conclusion to another company", async t => {
+  const { control, send, batches, requests } = await batchedNews(t);
+  control.analyze = async () => { throw new Error("unavailable"); };
+  assert.ok((await send(["BETA"])).retryable);
+  const stopped = await send(["BETA"]);
+  assert.equal(stopped.accepted, false);
+  assert.equal(stopped.newsItem?.research.verdict, "unverified");
+  await send(["BETA"]);
+  assert.equal(batches.length, 2);
+  assert.equal(requests.length, 0);
+});
+
+test("subscription revoked while the private model runs leaves no impact, message or notification", async t => {
+  const { control, shared, send, db, requests } = await batchedNews(t);
+  const analyze = control.analyze;
+  control.analyze = async (env, request) => {
+    const rows = await analyze(env, request);
+    shared.exec("UPDATE portfolio_news_watch SET enabled=0");
+    return rows;
+  };
+  assert.ok((await send(["ALPHA", "BETA"])).retryable);
+  assert.equal(db.prepare("SELECT count(*) n FROM user_news_impacts").get()?.n, 0);
+  assert.equal(db.prepare("SELECT count(*) n FROM user_briefings").get()?.n, 0);
+  assert.equal(requests.length, 0);
+});
+
+test("a price refresh uses the latest local weights without discarding the paid analysis", async t => {
+  const { agent, snapshot, control, batches, send } = await batchedNews(t);
+  const analyze = control.analyze;
+  control.analyze = async (env, request) => {
+    const rows = await analyze(env, request);
+    snapshot([{ ...position, weightPct: 5.64 }, buyer]);
+    return rows;
+  };
+  const result = await send(["ALPHA","BETA"]);
+  assert.ok(result.accepted);
+  assert.equal(batches.length, 1);
+  const text = (await agent.readState(owner)).items[0].bubbles[1].text;
+  assert.match(text, /5\.64%/);
+  assert.doesNotMatch(text, /3\.15%/);
+  assert.doesNotMatch(JSON.stringify(result.newsItem), /5\.64|3\.15/);
+});
+
+test("an issuer inferred from a different company's announcement is labeled as an impact, not its own confirmation", async t => {
+  const { agent, snapshot, send } = await batchedNews(t);
+  snapshot([buyer]);
+  const result = await send(["ALPHA", "BETA"]);
+  assert.ok(result.accepted);
+  const [item] = (await agent.readState(owner)).items;
+  assert.match(item.bubbles[0].text, /事件核查 · 已核实/);
+  assert.doesNotMatch(item.bubbles[0].text, /BETA · 已核实/);
+  assert.match(item.bubbles[1].text, /BETA 的独立影响/);
+  assert.equal(result.newsItem?.ticker, "BETA");
+  assert.equal(result.newsItem?.eventEvidence, true);
 });

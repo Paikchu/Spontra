@@ -43,7 +43,7 @@ export const SKILL_DEFAULTS: Record<ResearchSkillId, SkillDefaults> = {
     maxTokens: 48_000,
     maxSearches: 3,
     maxFollowupRounds: 0,
-    defaultObjective: "核查 {{companyName}}（{{ticker}}）这条新闻，优先回查公司原始披露，简明说明有何新变化、潜在影响及仍需确认的事项。证据足够时立即结束。",
+    defaultObjective: "核查整篇新闻的新增事实、各方角色和依据，优先看公司原始披露与监管原文。{{companyName}}（{{ticker}}）仅是检索入口。证据足够时立即结束。",
     instructionsMd: NEWS_SKILL_MD,
   },
   valuation: {

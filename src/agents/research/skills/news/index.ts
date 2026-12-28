@@ -4,7 +4,7 @@ import { stripInstructions } from "../../../../ai/web-search/read-page.ts";
 import { D1SecRepository } from "../../../../foundation/sec-filings/index.ts";
 import type { AnalysisEnv } from "../../../../operations.ts";
 import type { ResearchReferenceInput } from "../../contract.ts";
-import type { NewsFinding, NewsLead } from "../../news-contract.ts";
+import { articleNewsSubject, type NewsFinding, type NewsLead } from "../../news-contract.ts";
 import type { ResearchSkillDefinition } from "../../tools/host.ts";
 import { WEB_TOOLS } from "../../tools/policy.ts";
 import { companySecModule } from "../company-sec.ts";
@@ -14,7 +14,8 @@ export const NEWS_TURNS = 4;
 export const NEWS_OUTPUT_TOKENS = 2400;
 export const NEWS_FORMAT = `直接在最终回复中返回一个 JSON 对象，不写文件，不生成长报告，不调用计划工具。
 {"verdict":"confirmed|clarified|reported|unverified|unchanged","title":"简明主题","summary":"新增事实或核查局限","impact":"对公司的具体影响","watchFor":"下一项可核对的指标","severity":"watch|high","sources":[{"id":"实际读过的来源 ID 或 URL","quote":"可选短引文"}]}
-先对照 recent，换来源复述同一进展直接返回 unchanged。仅 confirmed、clarified、reported 在同一对象中增加 "story":{"subject":"具体事项的稳定名称","milestone":"本次实质进展","scope":"issuer 或 shared"} 和 "preview":{"title":"10至18字的具体新闻标题","body":"30至60字的单句简介"}。涉及多家公司的同一事件用 shared。标题、摘要和预览写共同事实，impact 和 watchFor 只写本次标的的具体影响和观察点。保留必要的消息归属和条件。preview 中不写核实状态、查证过程、股票代码、账户信息或交易提示。
+先对照 recent，换来源复述同一进展直接返回 unchanged。仅 confirmed、clarified、reported 在同一对象中增加 "story":{"subject":"具体事项的稳定名称","milestone":"本次实质进展","scope":"issuer 或 shared"}、"participants":[{"ticker":"股票代码","role":"有公开依据的具体角色"}] 和 "preview":{"title":"10至18字的具体新闻标题","body":"30至60字的单句简介"}。涉及多家公司的同一事件用 shared。
+只核查一次整篇新闻。article.ticker 是检索入口，未必是当事方。标题、摘要和预览写共同事实，说明参与方、条款、进度及必要限定。participants 只列有依据的公开公司，不猜代码。若入口公司只是被顺带提及，保留事件本身的结论，impact 和 watchFor 留空。preview 中不写核实状态、查证过程、股票代码、账户信息或交易提示。
 无实质变化可以只返回 {"verdict":"unchanged","summary":"简述理由"}。原文有缺口时明确说明，不向读者下达交易指令。所有事实和分析使用中文。`;
 
 const leadSchema = z.object({
@@ -45,7 +46,7 @@ export function parseNewsLead(ticker: string, value: unknown, refs: ResearchRefe
   return { ...lead, url: publicUrl(lead.url), publishedAt: new Date(lead.publishedAt).toISOString() };
 }
 
-type Domain = { company_name: string; host: string; path_prefix: string };
+type Domain = { ticker?: string; company_name: string; host: string; path_prefix: string };
 export type NewsContext = {
   lead: NewsLead;
   asOf: string;
@@ -67,10 +68,12 @@ async function capture(env: AnalysisEnv, lead: NewsLead, asOf: string, automatic
     )
     .slice(0, 10);
   if (!db) return { lead, asOf, issuers: [], index: [], passages: [], prior: [] };
+  const words = (value: string) => " " + value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim() + " ";
+  const publicText = words(lead.title + " " + lead.summary);
   const [domains, filings, excerpts, prior] = await Promise.all([
     db
       .prepare(
-        "SELECT host, path_prefix, company_name FROM portfolio_news_domains WHERE ticker = ? ORDER BY host LIMIT 8",
+        "SELECT ticker, host, path_prefix, company_name FROM portfolio_news_domains ORDER BY ticker = ? DESC, host",
       )
       .bind(ticker)
       .all<Domain>(),
@@ -91,7 +94,9 @@ async function capture(env: AnalysisEnv, lead: NewsLead, asOf: string, automatic
   return {
     lead,
     asOf,
-    issuers: domains.results,
+    // Public article mentions can point to a counterparty's primary disclosure, without a portfolio lookup.
+    issuers: domains.results.filter(d => d.ticker === ticker || d.company_name.split("|").some(alias =>
+      alias.length >= 3 && publicText.includes(words(alias)))).slice(0, 8),
     index: filings.filings
       .filter(
         (f) =>
@@ -111,9 +116,9 @@ export const newsSkill: ResearchSkillDefinition = {
   id: "news",
   displayName: "新闻调研",
   tools: { research: [], web: WEB_TOOLS, sec: ["readFiling"], business: [] },
-  subjectKey({ ticker, sourceFingerprint }) {
+  subjectKey({ sourceFingerprint }) {
     if (!sourceFingerprint) throw new Error("新闻任务需要事件标识。");
-    return `news:${ticker.trim().toUpperCase()}:${sourceFingerprint}`;
+    return articleNewsSubject(sourceFingerprint);
   },
   async prepareWorkspace(env, input) {
     const pinned = input.journal?.get("news-context");
