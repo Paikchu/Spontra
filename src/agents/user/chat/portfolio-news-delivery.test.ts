@@ -538,3 +538,162 @@ test("shared completed research generates one personalized private message and a
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM user_thread_items").get()?.n, 1);
   assert.match(String(db.prepare("SELECT bubbles_json FROM user_thread_items").get()?.bubbles_json), /股票多头.*3\.15%/);
 });
+
+const buyer = { ...position, ticker: "BETA", quantity: -7, weightPct: -2.16 };
+const agreement = {
+  ...event, title: "两家公司签订零部件供应协议", summary: "双方宣布未来五年分批交付。",
+  story: { subject: "甲乙两家五年供货合同", milestone: "签订正式合同", scope: "shared" as const },
+  impact: "供应方的收入随实际交付确认。",
+  research: { ...event.research, watchFor: "订单兑现率" },
+};
+const buyerReport = {
+  ...agreement, ticker: "BETA", impact: "采购方预付货款可能占用营运资金。",
+  research: { verdict: "reported" as const, sources: [], watchFor: "预付货款节奏" },
+};
+
+test("one notification renders each currently held issuer once with its own impact, context and source status", async t => {
+  const { agent, snapshot, db, requests } = await pushFixture(t);
+  snapshot([position, buyer, { ...position, ticker: "SOLD", quantity: 0 }]);
+  db.prepare("INSERT INTO user_investment_theses VALUES (?, ?, ?)").run("BETA", "关注采购成本", "2025-11-11T00:00:00Z");
+  db.exec(`INSERT INTO user_risk_guardrails (rule_id,kind,ticker,label,threshold,unit,enabled,updated_at) VALUES
+    ('alpha','max_single_weight','ALPHA','one',9,'pct',1,'2025-11-02')`);
+  const grouped = { ...agreement, related: [buyerReport, buyerReport, { ...buyerReport, ticker: "SOLD" }] };
+  const [a, b] = await Promise.all([agent.ingestProactiveEvent(owner, grouped), agent.ingestProactiveEvent(owner, grouped)]);
+  assert.notEqual(a.accepted, b.accepted);
+  assert.equal(a.threadItemId, b.threadItemId);
+  const { items, briefings } = await agent.readState(owner);
+  assert.equal(briefings.length, 1);
+  assert.equal(items.length, 1);
+  const [item] = items;
+  assert.deepEqual(item.attachments.map(x => x.ticker), ["ALPHA", "BETA"]);
+  assert.deepEqual(item.bubbles.map(b => b.bubbleId), ["fact","impact","sources"].map(part => item.itemId + "_" + part));
+  const [alpha, beta] = item.bubbles[1].text.split("**BETA");
+  assert.match(alpha, /ALPHA · 已核实[\s\S]*供应方[\s\S]*多头[\s\S]*3\.15%[\s\S]*9%[\s\S]*订单兑现率/);
+  assert.doesNotMatch(alpha, /采购成本|2\.16%/);
+  assert.match(beta, /尚待官方确认[\s\S]*采购方[\s\S]*空头[\s\S]*2\.16%[\s\S]*采购成本[\s\S]*预付货款节奏/);
+  assert.doesNotMatch(beta, /3\.15%|9%|订单兑现率/);
+  assert.equal(item.bubbles[2].text.split("news.example.org/").length, 2);
+  assert.equal(requests.length, 1);
+  const payload = await requests[0].json() as { aps: { alert: { title: string } }; threadItemId: string };
+  assert.match(payload.aps.alert.title, /^ALPHA、BETA｜/);
+  assert.equal(payload.threadItemId, item.itemId);
+  assert.doesNotMatch(JSON.stringify(payload), /SOLD|9%|3\.15|2\.16|采购成本|已核实|待确认/);
+  const revoked = { ...owner, hasPortfolioAccess: false };
+  for (const options of [{}, { threadItemId: item.itemId }, { afterSeq: 0 }]) {
+    const privateState = await agent.readState(revoked, options);
+    assert.equal(privateState.items.filter(i => i.itemId.startsWith("news_")).length, 0);
+    assert.equal(privateState.briefings.filter(b => b.eventKey?.startsWith("portfolio-news:")).length, 0);
+  }
+});
+
+test("the lead may be sold before delivery; invalid or unrelated matches cannot appear in the remaining notification", async t => {
+  const { agent, snapshot, requests } = await pushFixture(t);
+  snapshot([buyer, { ...position, ticker: "OTHER" }]);
+  const deliver = await agent.ingestProactiveEvent(owner, { ...agreement, related: [
+    buyerReport,
+    { ...buyerReport, ticker: "OTHER", eventKey: "portfolio-news:" + "c".repeat(64) },
+    { ...buyerReport, ticker: "OTHER", sourceUrl: "https://foreign.example.org/different" },
+    { ...buyerReport, ticker: "OTHER", research: { ...buyerReport.research, verdict: "unchanged" } },
+  ] });
+  assert.ok(deliver.accepted);
+  const result = await agent.readState(owner);
+  assert.equal(result.briefings[0].ticker, "BETA");
+  assert.deepEqual(result.items[0].attachments.map(a => a.ticker), ["BETA"]);
+  assert.doesNotMatch(JSON.stringify(result), /ALPHA|OTHER|3\.15%/);
+  assert.equal(requests.length, 1);
+  assert.match(await requests[0].text(), /BETA｜/);
+});
+
+test("a related ticker arriving later updates the same ID and sync cursor but never reopens or re-pushes", async t => {
+  const { agent, snapshot, requests } = await pushFixture(t);
+  snapshot([position, buyer]);
+  const first = await agent.ingestProactiveEvent(owner, agreement);
+  assert.ok(first.accepted && first.briefingId);
+  await agent.updateBriefing(first.briefingId, { read: true });
+  const before = await agent.readState(owner);
+  const other = { ...buyerReport, title: "采购方签订五年供货协议", sourceUrl: "https://buyer.example.org/update",
+    eventKey: "portfolio-news:" + "d".repeat(64) };
+  const second = await agent.ingestProactiveEvent(owner, other);
+  assert.deepEqual(second, { ...first, accepted: false });
+  const changed = await agent.readState(owner, { afterSeq: before.lastSeq });
+  assert.equal(changed.lastSeq, before.lastSeq + 1);
+  assert.equal(changed.items.length, 1);
+  assert.equal(changed.items[0].itemId, first.threadItemId);
+  assert.deepEqual(changed.items[0].attachments.map(x => x.ticker), ["ALPHA", "BETA"]);
+  assert.match(changed.items[0].bubbles[2].text, /buyer\.example\.org/);
+  assert.equal(changed.unreadBriefingsCount, 0);
+  assert.equal(changed.briefings[0].readAt, before.briefings[0].readAt);
+  assert.equal(changed.briefings[0].briefingId, first.briefingId);
+  assert.deepEqual(await agent.ingestProactiveEvent(owner, other), second);
+  assert.deepEqual(await agent.ingestProactiveEvent(owner, agreement), second);
+  assert.equal((await agent.readState(owner)).lastSeq, changed.lastSeq);
+  assert.equal(requests.length, 1);
+  const next = await agent.ingestProactiveEvent(owner, { ...buyerReport, title: "解除采购协议", summary: "双方同意终止合同。",
+    eventKey: "portfolio-news:" + "f".repeat(64), sourceUrl: "https://buyer.example.org/termination",
+    story: { ...buyerReport.story, milestone: "合同终止" } });
+  assert.ok(next.accepted);
+  assert.equal(requests.length, 2);
+});
+
+test("concurrent coverage in different feeds merges by shared event and survives a failed update transaction", async t => {
+  const { agent, snapshot, requests, db } = await pushFixture(t);
+  snapshot([position, buyer]);
+  const other = { ...buyerReport, title: "五年期零部件合同敲定", sourceUrl: "https://second.example.org/b",
+    eventKey: "portfolio-news:" + "d".repeat(64) };
+  const [first, second] = await Promise.all([agreement, other].map(e => agent.ingestProactiveEvent(owner, e)));
+  assert.equal(first.briefingId, second.briefingId);
+  assert.notEqual(first.accepted, second.accepted);
+  assert.equal(requests.length, 1);
+  const state = await agent.readState(owner);
+  assert.equal(state.items.length, 1);
+  assert.equal(state.items[0].attachments.length, 2);
+  snapshot([position, buyer, { ...position, ticker: "CARGO" }]);
+  const late = { ...agreement, ticker: "CARGO", impact: "运输量可能增加。" };
+  db.exec("CREATE TRIGGER fail_edit AFTER UPDATE ON user_thread_items BEGIN SELECT RAISE(ABORT,'interrupted'); END");
+  await assert.rejects(agent.ingestProactiveEvent(owner, late), /interrupted/);
+  assert.equal((await agent.readState(owner)).lastSeq, state.lastSeq);
+  db.exec("DROP TRIGGER fail_edit");
+  await agent.ingestProactiveEvent(owner, late);
+  const final = await agent.readState(owner);
+  assert.equal(final.items.length, 1);
+  assert.equal(final.items[0].attachments.length, 3);
+  assert.match(final.items[0].bubbles[1].text, /运输量/);
+  assert.equal(requests.length, 1);
+});
+
+test("pre-upgrade single-stock news is expanded in place even when dismissed, with original links intact", async t => {
+  const { agent, snapshot, requests, db } = await pushFixture(t);
+  snapshot([position, buyer]);
+  const original = await agent.ingestProactiveEvent(owner, agreement);
+  assert.ok(original.briefingId);
+  await agent.updateBriefing(original.briefingId, { dismiss: true });
+  db.exec("DELETE FROM user_news_companies");
+  db.prepare("INSERT INTO user_news_stories VALUES (?, ?, 0, ?, ?)")
+    .run(agreement.eventKey, agreement.title, agreement.story.subject, agreement.story.milestone);
+  const addition = await agent.ingestProactiveEvent(owner, { ...agreement, related: [buyerReport] });
+  assert.equal(addition.threadItemId, original.threadItemId);
+  assert.equal(addition.accepted, false);
+  const { briefings, items } = await agent.readState(owner);
+  assert.equal(briefings.length, 0);
+  assert.equal(items.length, 1);
+  assert.match(items[0].bubbles[1].text, /供应方[\s\S]*采购方/);
+  assert.match(items[0].bubbles[2].text, /ir\.example\.org/);
+  assert.equal(requests.length, 1);
+});
+
+test("a late outlet retry retains its exact receipt even after the initial 24-hour window", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const { agent, shared, snapshot, requests } = await pushFixture(t);
+  snapshot([position, buyer]);
+  const first = await agent.ingestProactiveEvent(owner, agreement);
+  const late = { ...buyerReport, eventKey: "portfolio-news:" + "f".repeat(64), sourceUrl: "https://buyer.example.org/press" };
+  t.mock.timers.tick(23 * 3_600_000);
+  shared.prepare("UPDATE portfolio_cache SET synced_at=?").run(new Date().toISOString());
+  const update = await agent.ingestProactiveEvent(owner, late);
+  assert.deepEqual(update, { ...first, accepted: false });
+  t.mock.timers.tick(2 * 3_600_000);
+  shared.prepare("UPDATE portfolio_cache SET synced_at=?").run(new Date().toISOString());
+  assert.deepEqual(await agent.ingestProactiveEvent(owner, late), update);
+  assert.equal((await agent.readState(owner)).items.length, 1);
+  assert.equal(requests.length, 1);
+});

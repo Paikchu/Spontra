@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { repeatsNews } from "./news-duplicates.ts";
+import { repeatsNews, sameNewsEvent } from "./news-duplicates.ts";
 
 test("parallel rewrites of the same decision match in either order even without story metadata", () => {
   const one = {
@@ -34,4 +34,19 @@ test("closely worded updates with a new stage or a different amount remain eligi
     title: "中西部工厂二期项目扩建计划申请被驳回",
     summary: deal.summary + "申请已被驳回。",
   }, [deal]));
+});
+
+test("different issuers must share a specific event, not merely use similar templates", () => {
+  const contract = (ticker: string, parties: string) => ({
+    ticker, title: parties + "签署风场五年期风电机组供货协议",
+    summary: "双方约定分批发货，首批将在下一季度交付，合同金额根据实际供货数量结算。",
+    story: { scope: "shared" as const, subject: parties + "风场供货协议", milestone: "完成签约" },
+    correction: false,
+  });
+  const a = contract("AAA", "甲乙双方A区");
+  const b = contract("BBB", "丙丁双方B区");
+  assert.equal(sameNewsEvent(a,b), false);
+  assert.equal(sameNewsEvent(a,{...a, ticker:"CCC", title:"风场供应商确定"}),true);
+  assert.equal(sameNewsEvent(a,{...a, ticker:"CCC", story:{ ...a.story, scope:"issuer" }}),false);
+  assert.equal(sameNewsEvent({...a, correction:true},{...a,ticker:"CCC"}), false);
 });

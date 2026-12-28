@@ -1,7 +1,6 @@
 import type { PortfolioNewsItem } from "../portfolio-risk/contract.ts";
 
 type Story = Pick<PortfolioNewsItem, "title" | "summary" | "story">;
-const DAY = 86_400_000;
 
 function normalize(text: string) {
   return text.normalize("NFKC").toLowerCase().replace(/\s+/g, "").replace(/[^\p{L}\p{N}+.%-]+/gu, " ").trim();
@@ -54,29 +53,27 @@ export function repeatsNews(item: Story, prior: Story[]): boolean {
   });
 }
 
-type RecentStory = {
-  title: string; summary: string; subject: string | null; milestone: string | null;
-  headline: string | null; correction: number | null;
-};
+type CompanyStory = Story & { ticker: string; correction: boolean };
 
-// UserAgent calls this inside the same synchronous transaction that inserts the message.
-// Existing briefings remain useful after an upgrade, including read and dismissed messages.
-export function alreadyBriefed(db: SqlStorage, event: PortfolioNewsItem, createdAt: string): boolean {
-  const since = new Date(Date.parse(createdAt) - DAY).toISOString();
-  const rows = db.exec<RecentStory>(
-    `SELECT b.title, b.summary, s.headline, s.correction, s.subject, s.milestone FROM user_briefings b
-      LEFT JOIN user_news_stories s ON s.event_key = b.event_key
-      WHERE b.ticker = ? AND b.created_at >= ? AND b.event_key GLOB 'portfolio-news:*'`,
-    event.ticker, since,
-  ).toArray();
-  const correction = event.research.verdict === "clarified";
-  return repeatsNews(event, rows.flatMap(row => {
-    const previousCorrection = row.correction === null ? row.title.startsWith(event.ticker + " · 已澄清 · ") : !!row.correction;
-    if (correction && !previousCorrection) return [];
-    return [{
-      title: row.headline ?? row.title.replace(/^[^·]+ · [^·]+ · /, ""),
-      summary: row.summary,
-      story: row.subject && row.milestone ? { subject: row.subject, milestone: row.milestone } : undefined,
-    }];
-  }));
+function comparableNames(left: string, right: string) {
+  if (normalize(left) === normalize(right)) return true;
+  const a = pairs(left), b = pairs(right);
+  const overlap = common(a, b);
+  return overlap >= 5 && overlap >= Math.min(a.size, b.size) * 0.8 && overlap >= Math.max(a.size, b.size) * 0.65;
+}
+
+// A shared event can affect two issuers differently. Matching ordinary company
+// results (e.g. two earnings reports) by a short generic headline is unsafe.
+export function sameNewsEvent(item: CompanyStory, previous: CompanyStory) {
+  if (item.correction && !previous.correction) return false;
+  if (item.ticker === previous.ticker) return repeatsNews(item, [previous]);
+  const scopes = [item.story?.scope, previous.story?.scope];
+  if (scopes.includes("issuer")) return false;
+  if (item.story && previous.story) {
+    if (!comparableNames(item.story.subject, previous.story.subject)) return false;
+    if (scopes.includes("shared") && normalize(item.story.milestone) === normalize(previous.story.milestone)) return true;
+  }
+  // Older research had no scope. Require detailed overlap in both the title
+  // and the opening facts, not just identical generic subject/milestone labels.
+  return sameCoverage(features(item), features(previous));
 }

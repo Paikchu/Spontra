@@ -1,7 +1,10 @@
 export type PortfolioAssetType = "equity" | "etf" | "option" | "cash" | "crypto" | "bond" | "other";
 
 export type PortfolioNewsEvidence = import("../../research/news-contract.ts").NewsEvidence;
-export type PortfolioNewsItem = import("../../research/news-contract.ts").NewsFinding;
+// Related companies are joined only in the private portfolio and chat layers.
+export type PortfolioNewsItem = import("../../research/news-contract.ts").NewsFinding & {
+  related?: import("../../research/news-contract.ts").NewsFinding[];
+};
 
 export type PortfolioNewsStatus = {
   enabled: boolean;

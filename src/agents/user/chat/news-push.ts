@@ -1,7 +1,10 @@
 import { stripInstructions } from "../../../ai/web-search/read-page.ts";
 import type { PortfolioNewsItem } from "../portfolio-risk/contract.ts";
 
-export type NewsPushContent = Pick<PortfolioNewsItem, "ticker" | "title" | "summary" | "impact" | "preview" | "research">;
+type NewsSymbol = Pick<PortfolioNewsItem, "ticker" | "research">;
+export type NewsPushContent = Pick<PortfolioNewsItem, "ticker" | "title" | "summary" | "impact" | "preview" | "research"> & {
+  related?: readonly NewsSymbol[];
+};
 
 // Verification labels belong to the private briefing, not the notification.
 export function newsVerdict({ verdict, sources }: NewsPushContent["research"]) {
@@ -68,25 +71,37 @@ function withoutHeadline(text: string, title: string): string {
   return text;
 }
 
+function eligibleNews(item: NewsSymbol) {
+  return typeof item?.ticker === "string" && /^[A-Z0-9][A-Z0-9.-]{0,15}$/.test(item.ticker) &&
+    ["confirmed", "clarified", "reported"].includes(item.research?.verdict);
+}
+
+function tickerLabel(news: NewsPushContent) {
+  const symbols = new Set([news.ticker]);
+  for (const item of news.related ?? []) if (eligibleNews(item)) symbols.add(item.ticker);
+  const label = [...symbols].join("、");
+  return symbols.size > 1 && (symbols.size > 3 || label.length > 15)
+    ? `${news.ticker}等${symbols.size}只` : label;
+}
+
 // Only public research fields may appear here. Never use the private thread bubbles as a preview.
 export function newsAlert(news: NewsPushContent) {
-  if (!/^[A-Z0-9][A-Z0-9.-]{0,15}$/.test(news?.ticker) ||
-      !["confirmed", "clarified", "reported"].includes(news.research?.verdict)) return null;
-
+  if (!eligibleNews(news)) return null;
   const { ticker, preview } = news;
+  const label = tickerLabel(news);
   const subject = [preview?.title, news.title].map(plain).map(text => {
     const title = text.startsWith(ticker) && /^[\s·｜|：:]/u.test(text.slice(ticker.length))
       ? text.slice(ticker.length).replace(/^[\s·｜|：:]+/u, "") : text;
     return withoutReview(title).replace(/。+$/u, "");
   }).find(Boolean) ?? "";
-  const shortTitle = shorten(subject, 22);
+  const shortTitle = shorten(subject, label === ticker ? 22 : Math.min(22, 33 - label.length));
   const body = [preview?.body, news.summary, news.impact, news.research.watchFor]
     .map(plain)
     .map(text => shorten(withoutHeadline(withoutReview(text), subject), 76))
     .find(Boolean);
   if (!shortTitle && !body) return null;
   return {
-    title: shortTitle ? `${ticker}｜${shortTitle}` : ticker,
+    title: shortTitle ? `${label}｜${shortTitle}` : label,
     body: body || "点开查看事件背景和可能影响。",
   };
 }

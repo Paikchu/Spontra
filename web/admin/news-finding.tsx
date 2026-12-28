@@ -1,5 +1,6 @@
 import { ArrowUpRight } from "reicon-react";
 import type { NewsEvidence, NewsFinding } from "@/src/agents/research/news-contract";
+import type { PortfolioNewsItem } from "@/src/agents/user/portfolio-risk/contract";
 import { fmtDateTime } from "./admin-utils";
 
 const verdictLabels = {
@@ -46,7 +47,7 @@ function SourceLink({ label, url, title, date }: { label: string; url: URL; titl
   );
 }
 
-export function NewsFindingView({ item }: { item: NewsFinding }) {
+function FindingEvidence({ item, sharedReport }: { item: NewsFinding; sharedReport?: URL }) {
   const { research } = item;
   const report = newsUrl(item.sourceUrl);
   const sources = (research?.sources ?? []).flatMap(source => {
@@ -56,25 +57,18 @@ export function NewsFindingView({ item }: { item: NewsFinding }) {
   });
   const originalLinks = new Map(sources.map(source => [source.url.href, source]));
   const quotes = sources.filter(source => source.quote?.trim());
-  const verdict = research?.verdict ?? "unverified";
-  const quiet = verdict === "unchanged" || verdict === "unverified";
+  const includeReport = report && !sharedReport && !originalLinks.has(report.href);
   return (
-    <article className="space-y-1.5 text-[13px] leading-relaxed wrap-anywhere">
-      <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-        <span className="font-semibold text-foreground">{item.ticker}</span>
-        <span className="text-xs text-muted-foreground">{verdictLabels[verdict]}{quiet && " · 不推送"}</span>
-        <h3 className="min-w-0 flex-1 basis-48 text-sm font-semibold text-foreground">{item.title}</h3>
-      </div>
-      <p>{item.summary}</p>
-      {item.impact && <p><span className="mr-2 font-medium">可能影响</span>{item.impact}</p>}
-      {research?.watchFor && <p><span className="mr-2 font-medium">接下来关注</span>{research.watchFor}</p>}
-      <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
-        {Array.from(originalLinks.values(), source => (
-          <SourceLink key={source.url.href} label={sourceLabels[source.kind]} title={source.title} url={source.url}
-            date={source.publishedAt || (source.url.href === report?.href ? item.publishedAt : "")} />
-        ))}
-        {report && !originalLinks.has(report.href) && <SourceLink label="原始报道" title={item.title} url={report} date={item.publishedAt} />}
-      </div>
+    <>
+      {(originalLinks.size > 0 || includeReport) && (
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
+          {Array.from(originalLinks.values(), source => (
+            <SourceLink key={source.url.href} label={sourceLabels[source.kind]} title={source.title} url={source.url}
+              date={source.publishedAt || (source.url.href === report?.href ? item.publishedAt : "")} />
+          ))}
+          {includeReport && <SourceLink label="原始报道" title={item.title} url={report} date={item.publishedAt} />}
+        </div>
+      )}
       {quotes.length > 0 && (
         <details>
           <summary className="w-fit cursor-pointer text-muted-foreground hover:text-foreground">原文摘录</summary>
@@ -86,6 +80,65 @@ export function NewsFindingView({ item }: { item: NewsFinding }) {
           ))}
         </details>
       )}
+    </>
+  );
+}
+
+function FindingDetails({ item, grouped, sharedReport, sharedSummary }: {
+  item: NewsFinding;
+  grouped: boolean;
+  sharedReport?: URL;
+  sharedSummary: boolean;
+}) {
+  const verdict = item.research?.verdict ?? "unverified";
+  const quiet = verdict === "unchanged" || verdict === "unverified";
+  return (
+    <>
+      <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+        <span className="font-semibold text-foreground">{item.ticker}</span>
+        <span className="text-xs text-muted-foreground">{verdictLabels[verdict]}{quiet && " · 不推送"}</span>
+        {!grouped && <h3 className="min-w-0 flex-1 basis-48 text-sm font-semibold text-foreground">{item.title}</h3>}
+      </div>
+      {!sharedSummary && <p>{item.summary}</p>}
+      {item.impact && <p><span className="mr-2 font-medium">可能影响</span>{item.impact}</p>}
+      {item.research?.watchFor && <p><span className="mr-2 font-medium">接下来关注</span>{item.research.watchFor}</p>}
+      <FindingEvidence item={item} sharedReport={sharedReport} />
+    </>
+  );
+}
+
+export function NewsFindingView({ item }: { item: PortfolioNewsItem }) {
+  const companies = new Map<string, NewsFinding>([[item.ticker, item]]);
+  for (const other of item.related ?? []) {
+    if (!companies.has(other.ticker)) companies.set(other.ticker, other);
+  }
+  const findings = [...companies.values()];
+  const grouped = findings.length > 1;
+  const sharedSummary = grouped && findings.every(other => other.summary === item.summary);
+  const sharedReport = grouped && findings.every(other => other.sourceUrl === item.sourceUrl)
+    ? newsUrl(item.sourceUrl) ?? undefined : undefined;
+  return (
+    <article className="space-y-1.5 text-[13px] leading-relaxed wrap-anywhere">
+      {grouped && (
+        <>
+          <h3 className="text-sm font-semibold text-foreground">{item.title}</h3>
+          {sharedSummary && <p>{item.summary}</p>}
+          {sharedReport && (
+            <div className="text-xs text-muted-foreground">
+              <SourceLink label="原始报道" title={item.title} url={sharedReport} date={item.publishedAt} />
+            </div>
+          )}
+        </>
+      )}
+      {grouped ? (
+        <div className="divide-y divide-border">
+          {findings.map(finding => (
+            <section key={finding.ticker} aria-label={`${finding.ticker} 影响分析`} className="space-y-1.5 py-3 last:pb-0">
+              <FindingDetails item={finding} grouped sharedReport={sharedReport} sharedSummary={sharedSummary} />
+            </section>
+          ))}
+        </div>
+      ) : <FindingDetails item={item} grouped={false} sharedSummary={false} />}
     </article>
   );
 }

@@ -41,14 +41,11 @@ import {
   resolveProviders,
 } from "../../../ai/providers/index.ts";
 import { aiUsageFromMetrics, recordAiUsage } from "../../../ai/runs/usage.ts";
-import { stripInstructions } from "../../../ai/web-search/read-page.ts";
-import { publicUrl } from "../../../ai/web-search/validation.ts";
-import { normalizeTicker } from "../../../foundation/financials/runtime/policy.ts";
 import { sha256 } from "../../../lib/sha256.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import type { MacroValuationPack } from "../../../foundation/macro/index.ts";
 import type { PortfolioDashboardResponse } from "../portfolio-risk/index.ts";
-import { isNewsUpdate, newsHoldingContext, newsSubscriber } from "../portfolio-risk/news-personalization.ts";
+import { newsSubscriber } from "../portfolio-risk/news-personalization.ts";
 import { splitIntoDotsBubbles, stripTrailingPartialBubbleMarker } from "./bubbles.ts";
 import {
   isProactiveResearchSkill,
@@ -138,11 +135,11 @@ import { evaluateAndPersistGuardrails, loadPersonalizedMacroContext } from "./gu
 import { collectInquiries, delegateResearch, ensureInquiryLinks } from "./inquiry.ts";
 import { TurnResearchContext } from "./research-context.ts";
 import { UserAgentStore } from "./store.ts";
-import { ensureInvestmentTheses, handleThesisCommand, readInvestmentThesis } from "./investment-thesis.ts";
+import { ensureInvestmentTheses, handleThesisCommand } from "./investment-thesis.ts";
 import { companyPositions } from "./macro-company.ts";
 import { sendCompanionPush, sendMacroPush, sendPortfolioNewsPush, type CompanionPushCategory } from "./macro-push.ts";
-import { newsVerdict } from "./news-push.ts";
-import { alreadyBriefed } from "./news-duplicates.ts";
+import { createNewsTables, findNewsBriefing, newsForHoldings, renderNews, saveNewsCompanies,
+  type NewsCompany, type NewsCoverage } from "./news-briefing.ts";
 import {
   classifyDeliveryTier,
   computeNextDigestUtc,
@@ -249,40 +246,11 @@ function parseJsonSafe<T>(raw: string | null | undefined, fallback: T): T {
 function contextForItem(row: ThreadItemRow, limit: number): string {
   // Keep externally sourced text and links out of both model prompts.
   if (row.item_id.startsWith("news_")) {
-    const ticker = parseJsonSafe<UserChatAttachment[]>(row.attachments_json, [])[0]?.ticker;
-    return `持仓新闻 · ${ticker}。需要细节时请重新检索公开来源。`;
+    const tickers = parseJsonSafe<UserChatAttachment[]>(row.attachments_json, [])
+      .map(a => a.ticker).filter(ticker => ticker && /^[A-Z0-9.-]{1,16}$/.test(ticker));
+    return `持仓新闻 · ${tickers.join("、")}。需要细节时请重新检索公开来源。`;
   }
   return parseJsonSafe<UserAgentBubble[]>(row.bubbles_json, []).map(b => b.text).join(" ").slice(0, limit);
-}
-
-function newsText(value: string, limit: number): string {
-  if (typeof value !== "string") return "";
-  return stripInstructions(value).replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim().slice(0, limit);
-}
-
-function inlineText(value: string): string {
-  return value.replace(/[\\`*_[\]<>~&!]/g, "\\$&");
-}
-
-function newsSourceLink(label: string, rawUrl: string, publishedAt?: string): string | null {
-  if (typeof rawUrl !== "string"
-      || rawUrl.length > 4096 || /[\s\p{Cc}\p{Cf}\\<>]/u.test(rawUrl)) return null;
-  let source: URL;
-  try {
-    source = new URL(publicUrl(rawUrl));
-  } catch {
-    return null;
-  }
-  if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(source.hostname)) return null;
-  const link = source.href.replace(/\(/g, "%28").replace(/\)/g, "%29").replace(/&/g, "&amp;");
-  const reference = `[${label} · ${source.hostname}](${link})`;
-  if (!publishedAt) return reference;
-  const published = Date.parse(publishedAt);
-  if (!Number.isFinite(published) || published > Date.now()) return null;
-  const time = /^\d{4}-\d{2}-\d{2}$/.test(publishedAt)
-    ? publishedAt
-    : "北京时间 " + new Date(published + 8 * 60 * 60_000).toISOString().slice(0, 16).replace("T", " ");
-  return `${reference} · ${time}`;
 }
 
 function parseToolArgs(raw: unknown): unknown {
@@ -420,6 +388,7 @@ export class UserAgent extends Agent<Env> {
         event_key TEXT PRIMARY KEY REFERENCES user_briefings(event_key) ON DELETE CASCADE,
         headline TEXT NOT NULL, correction INTEGER NOT NULL, subject TEXT, milestone TEXT
       )`);
+      createNewsTables(sql);
       sql.exec(`CREATE TABLE IF NOT EXISTS user_risk_guardrails (
         rule_id TEXT PRIMARY KEY,
         kind TEXT NOT NULL,
@@ -712,14 +681,15 @@ export class UserAgent extends Agent<Env> {
     };
   }
 
-  private listBriefings(limit = 30): UserBriefingItem[] {
+  private listBriefings(limit = 30, hasPortfolioAccess = !!this.readMeta()?.has_portfolio_access): UserBriefingItem[] {
+    const rows = hasPortfolioAccess ? BRIEFING_ROWS : BRIEFING_ROWS + " AND b.event_key NOT GLOB 'portfolio-news:*'";
     const db = this.db();
-    const recent = db.exec<BriefingRow>(`${BRIEFING_ROWS} ORDER BY b.created_at DESC LIMIT ?`, limit + 1).toArray();
+    const recent = db.exec<BriefingRow>(`${rows} ORDER BY b.created_at DESC LIMIT ?`, limit + 1).toArray();
     if (recent.length > limit) {
       recent.pop();
       // Keep the recent window intact. Conversation order can differ from briefing timestamps.
       const first = db.exec<BriefingRow>(
-        `${BRIEFING_ROWS} AND b.read_at IS NULL AND i.seq IS NOT NULL ORDER BY i.seq, b.briefing_id LIMIT 1`,
+        `${rows} AND b.read_at IS NULL AND i.seq IS NOT NULL ORDER BY i.seq, b.briefing_id LIMIT 1`,
       ).toArray()[0];
       if (first && !recent.some(row => row.briefing_id === first.briefing_id)) recent.push(first);
     }
@@ -1728,25 +1698,26 @@ ${macroContextBlock}${proactiveBlock}
 
     // Keep the page and lastSeq on one snapshot, with no await between the reads.
     const limit = Math.min(100, Math.max(1, Math.floor(options.limit ?? 60)));
+    const visibleThread = caller.hasPortfolioAccess ? VISIBLE_THREAD : VISIBLE_THREAD + " AND item_id NOT GLOB 'news_*'";
     let rows: ThreadItemRow[];
     if (options.threadItemId) {
-      rows = this.db().exec<ThreadItemRow>(`${VISIBLE_THREAD} AND item_id = ? LIMIT 1`, options.threadItemId).toArray();
+      rows = this.db().exec<ThreadItemRow>(`${visibleThread} AND item_id = ? LIMIT 1`, options.threadItemId).toArray();
     } else if (afterSeq > 0) {
       rows = this.db()
-        .exec<ThreadItemRow>(`${VISIBLE_THREAD} AND seq > ? ORDER BY seq ASC LIMIT ?`, afterSeq, limit)
+        .exec<ThreadItemRow>(`${visibleThread} AND seq > ? ORDER BY seq ASC LIMIT ?`, afterSeq, limit)
         .toArray();
     } else if (beforeSeq !== undefined) {
       rows = this.db()
-        .exec<ThreadItemRow>(`${VISIBLE_THREAD} AND seq < ? ORDER BY seq DESC LIMIT ?`, beforeSeq, limit)
+        .exec<ThreadItemRow>(`${visibleThread} AND seq < ? ORDER BY seq DESC LIMIT ?`, beforeSeq, limit)
         .toArray()
         .reverse();
     } else {
       rows = this.db()
-        .exec<ThreadItemRow>(`${VISIBLE_THREAD} ORDER BY seq DESC LIMIT ?`, limit)
+        .exec<ThreadItemRow>(`${visibleThread} ORDER BY seq DESC LIMIT ?`, limit)
         .toArray()
         .reverse();
     }
-    const briefings = this.listBriefings(30);
+    const briefings = this.listBriefings(30, caller.hasPortfolioAccess);
     const unreadBriefingsCount = briefings.filter((b) => !b.readAt).length;
     const bundle = this.analysisEnv.DB
       ? await readUserProfileBundle(this.analysisEnv.DB, { id: caller.userId, email: caller.email }).catch(() => null)
@@ -1898,23 +1869,23 @@ ${macroContextBlock}${proactiveBlock}
     if (event.kind === "portfolio_news") {
       const { assertPortfolioOwnerAccess } = await import("../portfolio-risk/service.ts");
       const env = this.analysisEnv;
-      if (!isNewsUpdate(event) || !caller.userId.trim() || !caller.hasPortfolioAccess || !assertPortfolioOwnerAccess(env, caller.email).allowed) {
+      if (!caller.userId.trim() || !caller.hasPortfolioAccess || !assertPortfolioOwnerAccess(env, caller.email).allowed) {
         return { accepted: false };
       }
       const { readNewsCoverage } = await import("../portfolio-risk/news-coverage.ts");
       const coverage = await readNewsCoverage(env);
       if (!coverage || !env.DB) return { accepted: false, retryable: true };
-      const context = newsHoldingContext(coverage, event.ticker);
-      if (!context) return coverage.alerts.length ? { accepted: false, retryable: true } : { accepted: false };
+      const news = newsForHoldings(event, coverage);
+      if (!news) return coverage.alerts.length ? { accepted: false, retryable: true } : { accepted: false };
       const current = await newsSubscriber(env.DB, caller.email, coverage);
       if (!current) return { accepted: false, retryable: true };
       if (current.user_sub !== caller.userId) return { accepted: false };
-      const delivery = this.handlePortfolioNews(caller, event, context);
+      const delivery = this.handlePortfolioNews(caller, news.companies, coverage);
       // Only the RPC that committed both records may notify. APNs failures never undo the briefing.
       if (delivery.accepted && delivery.briefingId && delivery.threadItemId) {
         const result = await sendPortfolioNewsPush(this.analysisEnv, {
           userId: caller.userId, briefingId: delivery.briefingId, threadItemId: delivery.threadItemId,
-          news: event,
+          news: news.push,
         });
         console.log(JSON.stringify({ event: "portfolio-news-apple-push", ...result }));
       }
@@ -2389,67 +2360,52 @@ ${macroContextBlock}${proactiveBlock}
     return delivery;
   }
 
-  private handlePortfolioNews(caller: UserAgentCallerContext, event: ProactiveEvent<"portfolio_news">, context: string): BriefingDelivery {
-    const { eventKey, ticker, research } = event;
-    const title = newsText(event.title, 112);
-    const summary = newsText(event.summary, 480);
-    const impact = newsText(event.impact, 360) || "对公司经营的具体影响仍需观察。";
-    const watchFor = newsText(research.watchFor, 240) || "关注公司或监管机构的下一次披露。";
-    const report = newsSourceLink("报道", event.sourceUrl, event.publishedAt);
-    if (!title || !summary || !event.publishedAt || !report
-        || !/^portfolio-news:[a-f0-9]{64}$/.test(eventKey) || !/^[A-Z0-9.-]{1,16}$/.test(ticker)) return { accepted: false };
-
-    if (!Array.isArray(research.sources)) return { accepted: false };
-    const labels = { filing: "监管申报", company: "公司公告", regulator: "监管公告", media: "媒体报道" };
-    const sources = research.sources.map(source => source && Object.hasOwn(labels, source.kind)
-      ? newsSourceLink(labels[source.kind], source.url, source.publishedAt)
-      : null);
-    if (sources.includes(null)) return { accepted: false };
-
-    const verdict = newsVerdict(research);
-    const references = [...new Set(sources)];
-    if (!research.sources.some(s => s.url === event.sourceUrl)) references.push(report);
-    const headline = `${ticker} · ${verdict} · ${title}`;
+  private handlePortfolioNews(
+    caller: UserAgentCallerContext, incoming: NewsCompany[], coverage: NewsCoverage,
+  ): BriefingDelivery {
     const createdAt = new Date().toISOString();
-    const threadItemId = `news_${crypto.randomUUID().slice(0, 12)}`;
-
     return this.ctx.storage.transactionSync(() => {
       const meta = this.readMeta();
       if (meta && meta.user_sub !== caller.userId) return { accepted: false };
       if (!meta) this.syncMeta(caller);
-      // A lost receipt for the same article needs the original IDs. Another outlet
-      // repeating the same development should not create a second receipt or push.
-      const prior = this.db().exec<BriefingRow>("SELECT * FROM user_briefings WHERE event_key = ?", eventKey).toArray()[0];
-      if (prior) return { accepted: false, briefingId: prior.briefing_id, threadItemId: prior.thread_item_id ?? undefined };
-      if (alreadyBriefed(this.db(), event, createdAt)) return { accepted: false };
+      const db = this.db();
+      const prior = findNewsBriefing(db, incoming, createdAt);
+      const companies = prior?.companies ?? [];
+      const additions = incoming.filter(item => !companies.some(saved => saved.ticker === item.ticker));
+      if (prior && !additions.length) {
+        // Same article retries need a receipt. A repeat from another outlet is a quiet skip.
+        return prior.exact
+          ? { accepted: false, briefingId: prior.briefingId, threadItemId: prior.threadItemId }
+          : { accepted: false };
+      }
+      const eventKey = prior?.eventKey ?? incoming[0].eventKey;
+      const threadItemId = prior?.threadItemId ?? `news_${crypto.randomUUID().slice(0, 12)}`;
+      const active = [...companies, ...additions].filter(part => coverage.tickers.includes(part.ticker));
+      if (!active.length) return { accepted: false };
+      const { headline, summary, attachments, bubbles } = renderNews(
+        db, threadItemId, active, coverage, this.listGuardrails(),
+      );
+      const ticker = active[0].ticker;
+      if (prior) {
+        // Refresh an existing conversation item by ID on the next incremental sync.
+        // The original read/dismiss state, push link and delivery window survive.
+        db.exec("UPDATE user_thread_items SET seq=?, bubbles_json=?, attachments_json=? WHERE item_id=?",
+          this.nextSeq(), JSON.stringify(bubbles), JSON.stringify(attachments), threadItemId);
+        db.exec("UPDATE user_briefings SET title=?, summary=?, ticker=? WHERE briefing_id=?",
+          headline.slice(0, 120), summary.slice(0, 320), ticker, prior.briefingId);
+        saveNewsCompanies(db, eventKey, [...companies, ...additions]);
+        return { accepted: false, briefingId: prior.briefingId, threadItemId };
+      }
+
       const briefing = this.insertBriefingIfNew({
         eventKey, category: "market", severity: "watch", title: headline, summary, ticker,
         target: { kind: "thread_item", threadItemId }, threadItemId, createdAt,
       });
       if (!briefing) return { accepted: false };
-      this.db().exec(
-        "INSERT INTO user_news_stories(event_key, headline, correction, subject, milestone) VALUES (?, ?, ?, ?, ?)",
-        eventKey, title, Number(research.verdict === "clarified"), event.story?.subject ?? null, event.story?.milestone ?? null,
-      );
-      const symbol = normalizeTicker(ticker) || ticker;
-      const thesis = readInvestmentThesis(this.db(), symbol, new Date(event.publishedAt).toISOString());
-      const thesisText = thesis && newsText(thesis.text, 600);
-      const limit = this.listGuardrails().find(rule => rule.enabled && rule.kind === "max_single_weight"
-        && rule.ticker === symbol && Number.isFinite(rule.threshold));
-      const personal = [
-        inlineText(context),
-        limit ? `你为该标的设置的单票仓位上限为 ${limit.threshold}%。` : "",
-        thesisText ? `你在报道前记录的持有理由是「${inlineText(thesisText.length > 120 ? thesisText.slice(0, 120) + "…" : thesisText)}」。` : "",
-      ].filter(Boolean).join("\n");
+      saveNewsCompanies(db, eventKey, active);
       this.insertItem({
         itemId: threadItemId, clientMessageId: null, role: "assistant", origin: "proactive_event",
-        status: "completed", createdAt, cards: [], toolSteps: [],
-        attachments: [{ kind: "ticker", ticker, label: ticker }],
-        bubbles: [
-          { bubbleId: `${threadItemId}_fact`, text: `**${inlineText(headline)}**\n${inlineText(summary)}` },
-          { bubbleId: `${threadItemId}_impact`, text: `**与你持仓的关系**\n${personal}\n\n**可能影响**\n${inlineText(impact)}\n\n**接下来关注**\n${inlineText(watchFor)}` },
-          { bubbleId: `${threadItemId}_sources`, text: references.join("\n\n") },
-        ],
+        status: "completed", createdAt, cards: [], toolSteps: [], attachments, bubbles,
       });
       return { accepted: true, briefingId: briefing.briefingId, threadItemId };
     });

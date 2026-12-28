@@ -2,13 +2,13 @@ import { requireDb } from "../../../core.ts";
 import { resolveSnapTradePersonalConfig } from "../../../foundation/brokerage/index.ts";
 import { getYahooNews, type YahooNewsItem } from "../../../foundation/financials/market/yahoo-news.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
-import type { NewsLead, getNewsRunResult } from "../../research/index.ts";
+import type { NewsFinding, NewsLead, getNewsRunResult } from "../../research/index.ts";
 import { portfolioNewsRecipient } from "../chat/events.ts";
-import type { PortfolioNewsStatus } from "./contract.ts";
+import type { PortfolioNewsItem, PortfolioNewsStatus } from "./contract.ts";
 import { readNewsCoverage } from "./news-coverage.ts";
 import { isNewsUpdate } from "./news-personalization.ts";
-import { collectCandidates, type Candidate } from "./news-review.ts";
-import { claimNewsRun, HOUR, newsJobs, readNewsStatus, setNewsEnabled, type NewsJob } from "./news-store.ts";
+import { branchesOf, collectCandidates, type Branch, type Candidate } from "./news-review.ts";
+import { claimNewsRun, HOUR, newsJobs, readNewsStatus, setNewsEnabled } from "./news-store.ts";
 import { portfolioOwnerKey } from "./service.ts";
 
 const SYMBOLS_PER_RUN = 24;
@@ -63,83 +63,117 @@ async function dispatch(
   const counts = { started: 0, delivered: 0, failed: 0 };
   let recipient: ReturnType<typeof portfolioNewsRecipient> | undefined;
 
-  async function retry(job: NewsJob, attempts: number) {
+  function retry(branch: Branch) {
     counts.failed++;
-    if (attempts >= MAX_ATTEMPTS) await jobs.complete(job, null, "failed");
-    else await jobs.update(job, null, now + attempts * 10 * 60_000, attempts);
+    branch.runId = undefined;
+    if ((branch.attempts ?? 0) >= MAX_ATTEMPTS) branch.stopped = "failed";
+    else branch.retryAt = now + (branch.attempts || 1) * 10 * 60_000;
   }
 
   for (const job of work) {
     if (!await jobs.active()) break;
-    const { lead, alternatives } = JSON.parse(job.candidate_json) as Candidate;
-    if (Date.parse(lead.publishedAt) < now - 24 * HOUR) {
+    const candidate: Candidate = JSON.parse(job.candidate_json);
+    if (Date.parse(candidate.lead.publishedAt) < now - 24 * HOUR) {
       await jobs.complete(job, null, "skipped");
       continue;
     }
-    if (!coverage.tickers.includes(lead.ticker)) {
-      const next = alternatives.find(ticker => coverage.tickers.includes(ticker));
-      if (next) {
-        const replacement: Candidate = { lead: { ...lead, ticker: next }, alternatives: alternatives.filter(t => t !== next) };
-        if (!await jobs.update(job, null, 0, 0, JSON.stringify(replacement))) continue;
-        lead.ticker = next;
-      } else {
-        // Partial coverage is not a sale. Park these rows instead of taking every slot on each tick.
-        if (coverage.alerts.length) await jobs.update(job, job.research_run_id, now + HOUR / 2, job.attempts);
-        else await jobs.complete(job, null, "skipped");
-        continue;
-      }
+    const branches = branchesOf(candidate, job.research_run_id, job.attempts)
+      .filter(b => coverage.tickers.includes(b.ticker));
+    if (!branches.length) {
+      // Partial coverage is not a sale. Park disconnected rows without blocking current holdings.
+      if (coverage.alerts.length) await jobs.update(job, job.research_run_id, now + HOUR / 2, job.attempts);
+      else await jobs.complete(job, null, "skipped");
+      continue;
     }
-    if (!job.research_run_id) {
-      // Event callbacks only settle the associated run. Only the lease holder starts research.
-      if (runId || counts.started >= STARTS_PER_TICK) continue;
-      counts.started++;
-      let id: string;
-      try {
-        id = await (options.launch ? options.launch(lead) : startNews(env, lead));
-      } catch {
-        await retry(job, job.attempts + 1);
-        continue;
+    const lead = { ...candidate.lead, ticker: branches[0].ticker };
+    const save = (primary: Branch, retryAt: number) => jobs.update(job, primary.runId ?? null, retryAt,
+      primary.attempts ?? 0, JSON.stringify({ lead, branches }));
+
+    // The private job is one article. Each public request still contains only one ticker.
+    // Only the lease holder can start runs, including additional issuers found on later scans.
+    if (!runId) {
+      for (const branch of branches) {
+        if (counts.started >= STARTS_PER_TICK) break;
+        if (branch.stopped || branch.runId || (branch.retryAt ?? 0) > now) continue;
+        if (!await jobs.active()) return counts;
+        counts.started++;
+        branch.attempts = (branch.attempts ?? 0) + 1;
+        branch.retryAt = undefined;
+        try {
+          const article: NewsLead = {
+            ticker: branch.ticker, url: lead.url, title: lead.title, summary: lead.summary, publishedAt: lead.publishedAt,
+          };
+          branch.runId = await (options.launch ? options.launch(article) : startNews(env, article));
+        } catch {
+          retry(branch);
+        }
       }
-      if (!await jobs.update(job, id, 0, job.attempts + 1)) continue;
     }
 
-    const id = job.research_run_id!;
+    // Publish the full set of associations together, then poll once to catch very fast completions.
+    const primary = branches.find(b => b.runId) ?? branches[0];
+    if (JSON.stringify({ lead, branches }) !== job.candidate_json && !await save(primary, 0)) continue;
     const read = options.result ?? (await import("../../research/index.ts")).getNewsRunResult;
-    const state = await read(db, id, { ticker: lead.ticker, sourceFingerprint: job.source_key }).catch(() => undefined);
-    if (state === undefined) {
-      counts.failed++;
-      await jobs.update(job, id, now + 10 * 60_000, job.attempts);
-      continue;
-    }
-    if (!state || state.status === "failed") {
-      await retry(job, job.attempts);
-      continue;
-    }
-    if (state.status === "cancelled") {
-      await jobs.complete(job, null, "skipped");
-      continue;
-    }
-    if (state.status !== "completed") continue;
-    const finding = state.result;
-    if (!finding || finding.ticker !== lead.ticker || finding.sourceUrl !== lead.url ||
-        finding.eventKey !== "portfolio-news:" + job.source_key) {
-      await retry(job, job.attempts);
-      continue;
-    }
-    if (!isNewsUpdate(finding)) {
-      await jobs.complete(job, finding, "skipped");
-      continue;
-    }
+    let retryAt = Infinity;
+    const results = await Promise.all(branches.map(async (branch): Promise<NewsFinding | null> => {
+      if (branch.stopped) return null;
+      if (!branch.runId || (branch.retryAt ?? 0) > now) {
+        retryAt = Math.min(retryAt, branch.retryAt ?? 0);
+        return null;
+      }
+      const state = await read(db, branch.runId, {
+        ticker: branch.ticker, sourceFingerprint: job.source_key,
+      }).catch(() => undefined);
+      if (state === undefined) {
+        counts.failed++;
+        branch.retryAt = now + 10 * 60_000;
+      } else if (state?.status === "cancelled") {
+        branch.stopped = "cancelled";
+      } else if (state && state.status !== "failed" && state.status !== "completed") {
+        retryAt = 0;
+      } else {
+        const result = state?.result;
+        if (state?.status === "completed" && result && !("related" in result) && result.ticker === branch.ticker &&
+            result.sourceUrl === lead.url && result.eventKey === "portfolio-news:" + job.source_key) {
+          return result;
+        }
+        retry(branch);
+      }
+      if (branch.retryAt) retryAt = Math.min(retryAt, branch.retryAt);
+      return null;
+    }));
 
-    // The outbox event and the cron fallback can race. Reserve delivery, then rely on the
-    // recipient's eventKey transaction to handle a crash after the RPC and before the receipt.
-    if (!await jobs.update(job, id, now + 5 * 60_000, job.attempts)) continue;
+    const findings = results.filter((item): item is NewsFinding => !!item);
+    const updates = findings.filter(isNewsUpdate);
+    const notify = results.some((result, i) => result && isNewsUpdate(result) && !branches[i].delivered);
+    // Zero means that at least one branch is running or waiting for a launch slot.
+    // Backing-off branches can fill in the same private message later without a second push.
+    const deferredUntil = Number.isFinite(retryAt) ? retryAt : undefined;
+    if (deferredUntil !== undefined && (!notify || deferredUntil <= now)) {
+      if (job.next_retry !== retryAt || JSON.stringify({ lead, branches }) !== job.candidate_json) {
+        await save(branches.find(b => b.runId) ?? branches[0], retryAt);
+      }
+      continue;
+    }
+    const first = updates[0] ?? findings[0];
+    if (!first) {
+      await jobs.complete(job, null, branches.some(b => b.stopped === "failed") ? "failed" : "skipped");
+      continue;
+    }
+    const selected = branches.find(b => b.ticker === first.ticker)!;
+    const item: PortfolioNewsItem = updates.length > 1 ? { ...first, related: updates.slice(1) } : first;
+    // The queue callback and cron can race. Reserve the whole article, never an individual branch.
+    if (!await save(selected, now + 5 * 60_000)) continue;
+    if (!notify) {
+      await jobs.complete(job, item, "skipped");
+      continue;
+    }
     recipient ??= portfolioNewsRecipient(env, options.resolveAgent).catch(() => null);
     const send = await recipient;
-    const result = send ? await send(finding).catch(() => "failed" as const) : "failed";
+    const result = send ? await send(item).catch(() => "failed" as const) : "failed";
     if (result === "delivered") counts.delivered++;
     if (result === "failed") counts.failed++;
-    await jobs.complete(job, finding, result === "failed" ? "retry" : result);
+    await jobs.complete(job, item, result === "failed" ? "retry" : result, deferredUntil);
   }
   return counts;
 }
@@ -186,10 +220,10 @@ export async function runPortfolioNews(env: AnalysisEnv, options: RunOptions = {
       cursor = cursor + selected.length < totalCount ? cursor + selected.length : 0;
       if (selected.length < totalCount) warnings.push("标的较多，按批次轮流检查。");
       failure = "保存新闻线索失败，稍后重试。";
-      const candidates = await collectCandidates(db, feeds, await run.seen(), now);
-      await run.enqueue(candidates);
+      const candidates = await collectCandidates(db, feeds, tickers, now);
+      const added = await run.enqueue(candidates);
       if (!totalCount) summary = warnings.length ? "暂时无法确认是否空仓。" : "当前没有需要监控的股票、ETF 或股票期权。";
-      else if (checkedCount) summary = candidates.length ? `本轮新增 ${candidates.length} 条新闻线索。` : "本轮没有新增新闻。";
+      else if (checkedCount) summary = added ? `本轮新增 ${added} 条新闻线索。` : "本轮没有新增新闻。";
     }
     failure = "新闻调研任务暂不可用，已保留进度，稍后重试。";
     const result = await dispatch(env, coverage, now, options, run.runId);

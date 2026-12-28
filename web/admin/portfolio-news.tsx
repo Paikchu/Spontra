@@ -135,7 +135,7 @@ export function PortfolioNews({ configured, onUnauthorized, standalone = false }
         )}
       </div>
       <div className="space-y-1 text-xs leading-relaxed text-muted-foreground">
-        <p>定期查找相关新闻。研究助手先查公司披露和监管资料，个人助手结合当前持仓决定是否提醒。仅有媒体报道时会注明。调研用时因事件而异，开启后会产生模型和联网费用。</p>
+        <p>研究助手优先查阅公司披露和监管资料，个人助手结合当前持仓决定是否提醒。同一事件涉及多只股票时只提醒一次，逐家说明可能影响和后续观察点。开启后会产生模型和联网费用。</p>
         {!configured ? <p>请先配置 SnapTrade Personal 并连接券商。</p> : !error && status?.message && (
           <p role="status" className={warning ? "text-[var(--caution)]" : undefined}>{status.message}</p>
         )}

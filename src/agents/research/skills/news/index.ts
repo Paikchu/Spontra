@@ -14,7 +14,7 @@ export const NEWS_TURNS = 4;
 export const NEWS_OUTPUT_TOKENS = 2400;
 export const NEWS_FORMAT = `直接在最终回复中返回一个 JSON 对象，不写文件，不生成长报告，不调用计划工具。
 {"verdict":"confirmed|clarified|reported|unverified|unchanged","title":"简明主题","summary":"新增事实或核查局限","impact":"对公司的具体影响","watchFor":"下一项可核对的指标","severity":"watch|high","sources":[{"id":"实际读过的来源 ID 或 URL","quote":"可选短引文"}]}
-先对照 recent，换来源复述同一进展直接返回 unchanged。仅 confirmed、clarified、reported 在同一对象中增加 "story":{"subject":"具体事项的稳定名称","milestone":"本次实质进展"} 和 "preview":{"title":"10至18字的具体新闻标题","body":"30至60字的单句简介"}。用公开事实写出变化及关键细节，保留必要的消息归属和条件。preview 中不写核实状态、查证过程、股票代码、账户信息或交易提示。
+先对照 recent，换来源复述同一进展直接返回 unchanged。仅 confirmed、clarified、reported 在同一对象中增加 "story":{"subject":"具体事项的稳定名称","milestone":"本次实质进展","scope":"issuer 或 shared"} 和 "preview":{"title":"10至18字的具体新闻标题","body":"30至60字的单句简介"}。涉及多家公司的同一事件用 shared。标题、摘要和预览写共同事实，impact 和 watchFor 只写本次标的的具体影响和观察点。保留必要的消息归属和条件。preview 中不写核实状态、查证过程、股票代码、账户信息或交易提示。
 无实质变化可以只返回 {"verdict":"unchanged","summary":"简述理由"}。原文有缺口时明确说明，不向读者下达交易指令。所有事实和分析使用中文。`;
 
 const leadSchema = z.object({

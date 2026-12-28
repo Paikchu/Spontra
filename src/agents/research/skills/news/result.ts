@@ -14,6 +14,7 @@ const draft = z.object({
   preview: z.object({ title: z.string(), body: z.string() }).optional().catch(undefined),
   story: z.object({
     subject: z.string().trim().min(2).max(96),
+    scope: z.enum(["issuer", "shared"]).optional().catch(undefined),
     milestone: z.string().trim().min(2).max(96),
   }).optional().catch(undefined),
   impact: z.string().optional(),

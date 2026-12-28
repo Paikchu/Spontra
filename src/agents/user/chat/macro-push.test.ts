@@ -222,6 +222,49 @@ test("news is opt-in per installation, sends the public headline and context, an
   assert.equal(requests.length, 2);
 });
 
+test("one multi-company event sends one alert per device and routes to the shared briefing", async t => {
+  const { db } = database(t);
+  const { env } = await credentials(db);
+  await updateMacroPushDevice(env, db, "owner", "PUT", { ...device("bb"), topics: ["portfolio_news"] });
+  const requests: Request[] = [];
+  const related = {
+    ...reported, ticker: "BETA", title: "已核实", preview: { title: "私人持有理由", body: "你的仓位 9%" },
+    summary: "私人账户", impact: "个性化分析", weight: 9,
+  };
+  const target = {
+    userId: "owner", briefingId: "brf_group", threadItemId: "news_group",
+    news: { ...reported, related: [related, reported, related] },
+  };
+  const result = await sendPortfolioNewsPush(env, target, async (url, init) => {
+    requests.push(new Request(url, init));
+    return new Response(null);
+  });
+  assert.equal(result.accepted, 1);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].headers.get("apns-collapse-id"), target.briefingId);
+  assert.deepEqual(await requests[0].json(), {
+    aps: {
+      alert: { title: "ALPHA、BETA｜海外订单进入谈判阶段", body: reported.preview!.body },
+      sound: "default", "thread-id": "portfolio-news",
+    },
+    kind: "portfolio_news", accountTag: await sha256(target.userId),
+    briefingId: target.briefingId, threadItemId: target.threadItemId,
+  });
+});
+
+test("multi-company prefixes count unique eligible symbols and keep space for the headline", () => {
+  const title = (...symbols: string[]) => newsAlert({
+    ...reported, related: symbols.map(ticker => ({ ticker, research: reported.research })),
+  })!.title;
+  assert.equal(title("BETA", "ALPHA", "X"), "ALPHA、BETA、X｜海外订单进入谈判阶段");
+  assert.equal(title("BRK.B", "0700.HK"), "ALPHA等3只｜海外订单进入谈判阶段");
+  assert.equal(title("B", "C", "D", "D", "A B"), "ALPHA等4只｜海外订单进入谈判阶段");
+  assert.equal(newsAlert({ ...reported, related: [
+    { ticker: "BETA", research: { ...reported.research, verdict: "unchanged" } },
+    { ticker: "ALERT", research: { ...reported.research, verdict: "unverified" } },
+  ] })?.title, title());
+});
+
 test("the lock screen omits every verification label and falls back to public facts for old items", () => {
   const { preview, ...legacy } = reported;
   const source = { kind: "company" as const, title: "公告", url: "https://ir.example.org", publishedAt: "", quote: "" };
