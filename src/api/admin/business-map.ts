@@ -44,7 +44,7 @@ export async function featureRuns(db: D1Database, now = Date.now()): Promise<Map
     .catch(() => ({ results: [] }));
 
   for (const row of rows.results) {
-    const feature: Feature | null = row.skill_id === 'earnings' ? 'filings' : row.skill_id === 'business' ? 'tree' : (row.skill_id === 'valuation' || row.skill_id === 'expectations') ? 'valuation' : null;
+    const feature: Feature | null = row.skill_id === 'earnings' ? 'filings' : row.skill_id === 'business' ? 'tree' : row.skill_id === 'valuation' ? 'valuation' : null;
     if (!feature) continue;
     const key = `${feature}:${row.ticker}`;
     const state: 'running' | 'queued' = row.status === 'running' || row.status === 'writing' ? 'running' : 'queued';

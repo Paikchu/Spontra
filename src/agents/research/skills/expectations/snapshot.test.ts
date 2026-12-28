@@ -121,6 +121,30 @@ test("statement CSV uses original quarter scale, base currency cash flows, dated
   assert.doesNotMatch(data.financials + data.context, /321\.23|Yahoo/);
 });
 
+test("expectations uses the verified share count on the balance sheet date, with no later cover count", async t => {
+  const { env, latest, cache, bodies } = fixture(t);
+  const source = { ticker, accessionNumber: accession(2), reportDate: latest.periodEnd, form: "10-Q",
+    documentUrl: document(accession(2)), filedAt: "2026-11-12" };
+  cache("sec:disclosure-audit:v1:" + ticker + ":test", {
+    ticker, source, inventoryKey: "inventory", archivedAt: "2026-11-13T00:00:00Z",
+  });
+  const fact = (end: string, amount: number) => ({
+    kind: "numeric", status: "parsed", taxonomy: "standard", numericValue: String(amount),
+    unit: { denominator: [], numerator: [{ name: "xbrli:shares" }] },
+    concept: { name: "us-gaap:CommonStockSharesOutstanding" },
+    context: { entity: { identifier: cik }, period: { kind: "instant", end }, dimensions: [] },
+  });
+  bodies.set("inventory", JSON.stringify({ source, facts: [fact("2026-11-01", 7738), fact(latest.periodEnd, 7100)] }));
+  const capture = () => captureSnapshot(env, ticker, now, chart([], []));
+  const snapshot = await capture();
+  assert.match(snapshot.capital!, /期末在外普通股 .*7100 股/);
+  assert.doesNotMatch(snapshot.capital!, /7738/);
+  bodies.delete("inventory");
+  const missing = await capture();
+  assert.equal(missing.capital, undefined);
+  assert.equal(missing.financials, snapshot.financials);
+});
+
 test("only completed exchange sessions count, newest twenty closes and exact seven-day cutoff", async t => {
   const { env } = fixture(t);
   const days = Array.from({ length: 111 }, (_, i) => new Date(now.getTime() - (110 - i) * 86400000))

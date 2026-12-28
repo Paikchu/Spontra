@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { companyLayerStatuses, type CompanyHealth } from "./company-status.ts";
+import { featureRuns } from "./business-map.ts";
+
+test("an expectations refresh cannot mark an independent valuation in progress", async () => {
+  const db = { prepare: () => ({ bind: () => ({ all: async () => ({
+    results: ["expectations", "valuation"].map((skill_id, i) => ({
+      skill_id, ticker: "TEST" + i, status: "running", updated_at: "2026-12-01", created_at: "2026-12-01",
+    })),
+  }) }) }) };
+  const active = await featureRuns(db as unknown as D1Database);
+  assert.deepEqual([...active.keys()], ["valuation:TEST1"]);
+});
 
 const settings = { automaticCollection: true, generation: { filings: true, tree: true, valuation: false } };
 const feature = () => ({ on: true, publishedAt: "2026-12-09", run: null, progress: [], failure: null });

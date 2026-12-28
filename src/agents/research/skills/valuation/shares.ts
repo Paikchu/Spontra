@@ -1,7 +1,6 @@
 import { readStoredAudits, type DisclosureArchiveEnv } from "../../../../foundation/financials/data/disclosure-audit.ts";
 import type { DisclosureFact, FilingDisclosures } from "../../../../foundation/financials/runtime/disclosure-extraction.ts";
 import { edgarArchiveCik } from "../../../../foundation/sec-archive/sec-sources.ts";
-import type { ForecastBasis } from "./model.ts";
 
 function consolidated(fact: DisclosureFact, cik: number, end: string) {
   const c = fact.context, unit = fact.unit;
@@ -41,9 +40,9 @@ export function shareInputs(inventory: FilingDisclosures, start: string, end: st
   return { shares, dilutedShares };
 }
 
-export async function archivedShareInputs(env: DisclosureArchiveEnv, basis: ForecastBasis) {
-  const { ticker, periodEnd, asOf } = basis;
-  const quarter = basis.history[0]!;
+export async function archivedShareInputs(env: DisclosureArchiveEnv, ticker: string, asOf: string,
+  quarter: { periodStart: string; periodEnd: string; source: string }) {
+  const { periodEnd } = quarter;
   const cik = quarter.source.split(/\s+/).map(edgarArchiveCik).find(Boolean);
   if (!cik) return;
   const audits = await readStoredAudits(env.DB, ticker, periodEnd);

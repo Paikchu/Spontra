@@ -128,7 +128,7 @@ export async function captureValuation(
       date: business.publishedAt,
     },
   ];
-  const shareInputs = await archivedShareInputs({ DB: db, SEC_FILINGS: env.SEC_FILINGS }, basis);
+  const shareInputs = await archivedShareInputs({ DB: db, SEC_FILINGS: env.SEC_FILINGS }, ticker, asOf, basis.history[0]!);
   const capital = [shareInputs?.text, data.capital].filter(Boolean).join("\n\n");
   if (capital) documents.push({ id: "capital", title: "已披露资本结构", text: capital });
   if (results)

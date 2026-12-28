@@ -11,6 +11,7 @@ import { D1SecRepository } from "../../../../foundation/sec-filings/sec/d1.ts";
 import { readFiscalFocus } from "../../../../foundation/sec-filings/sec/fiscal-focus.ts";
 import { sha256 } from "../../../../lib/sha256.ts";
 import { inCurrencyUnits } from "../workspace-inputs.ts";
+import { archivedShareInputs } from "../valuation/shares.ts";
 import type { ResearchSkillId } from "../../contract.ts";
 import { extractMarkdownMeta, extractMarkdownSection } from "../../reports/validate.ts";
 import { listPublishedResearch, readPublishedResearch } from "../../store/publications.ts";
@@ -166,12 +167,16 @@ export async function statements(db: D1Database, ticker: string, cutoff: number)
     .filter(q => available(q.periodEnd, cutoff) && (!q.reportedAt || available(q.reportedAt, cutoff))
       && q.sources.length > 0 && q.sources.every(s => isSecUrl(s.url) && available(s.publishedAt ?? q.reportedAt, cutoff)))
     .sort((a, b) => b.periodEnd.localeCompare(a.periodEnd)).slice(0, 8);
-  const currency = quarters[0]?.currency;
-  if (!currency || !/^[A-Z]{3}$/.test(currency)) return null;
+  const current = quarters[0];
+  if (!current || !/^[A-Z]{3}$/.test(current.currency)) return null;
+  const currency = current.currency;
   const rows = quarters.map(q => quarterRow(q, capital.find(c => c.periodEnd === q.periodEnd)?.cashFlow, cutoff));
   return {
     financials: [header, ...rows].join("\n"), currency, outdated: publication.outdated, versionId: publication.versionId, incomeModel: quarters[0]?.incomeModel,
     capital: capitalInputs(derived, quarters, cutoff),
+    latest: current.periodStart
+      ? { periodStart: current.periodStart, periodEnd: current.periodEnd, source: current.sources.map(s => s.url).join(" ") }
+      : undefined,
   };
 }
 
@@ -257,6 +262,10 @@ export async function captureSnapshot(
     latestResearch(db, ticker, "earnings", cutoff).catch(() => null),
   ]) : [null, null, [], null, null, null] as const;
   const currency = data?.currency ?? null;
+  const shares = db && data?.latest && env.SEC_FILINGS
+    ? await archivedShareInputs({ DB: db, SEC_FILINGS: env.SEC_FILINGS }, ticker, now.toISOString(), data.latest).catch(() => undefined)
+    : undefined;
+  const capital = [shares?.text, data?.capital].filter(Boolean).join("\n\n");
   const { quote, closes } = await market ?? { quote: null, closes: [] };
   const context = [
     data ? "财务数据为单季、本币基础单位，已应用来源倍率。NA 表示缺失。资本开支按现金流出列为正数。" : "暂无可核验的季度财务数据。",
@@ -271,6 +280,6 @@ export async function captureSnapshot(
   return {
     ticker, asOf: Number.isFinite(cutoff) ? now.toISOString() : "",
     name: focus?.issuers.get(ticker)?.name || ticker, currency, quote, closes, financials: data?.financials ?? header,
-    ...(data?.capital ? { capital: data.capital } : {}), filings: [...filings], prior, context,
+    ...(capital ? { capital } : {}), filings: [...filings], prior, context,
   };
 }
