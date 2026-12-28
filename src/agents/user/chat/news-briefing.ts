@@ -42,7 +42,7 @@ function newsSourceLink(label: string, rawUrl: string, publishedAt?: string): st
   return `${reference} · ${time}`;
 }
 
-export type NewsCompany = Pick<NewsFinding, "eventKey" | "ticker" | "title" | "summary" | "story" | "publishedAt" | "impact"> & {
+export type NewsCompany = Pick<NewsFinding, "eventKey" | "ticker" | "title" | "summary" | "story" | "publishedAt" | "impact" | "developmentAt" | "change"> & {
   eventEvidence?: true;
   verdict: string;
   correction: boolean;
@@ -70,6 +70,7 @@ export function newsCompany(item: PortfolioNewsImpact): NewsCompany | null {
   }
   return {
     ticker, eventKey, story, publishedAt, title, summary, sources, eventEvidence: item.eventEvidence,
+    developmentAt: item.developmentAt, change: newsText(item.change ?? "", 240),
     verdict: newsVerdict(research), correction: research.verdict === "clarified",
     impact: newsText(item.impact, 360) || "对公司经营的具体影响仍需观察。",
     watchFor: newsText(research.watchFor, 240) || "关注公司或监管机构的下一次披露。",
@@ -206,8 +207,14 @@ export function renderNews(
   const headline = multiple || main.eventEvidence ? `${prefix}｜${main.title}` : `${main.ticker} · ${main.verdict} · ${main.title}`;
   const commonEvidence = (!multiple && !!main.eventEvidence) || (multiple && companies.every(c => c.eventKey === main.eventKey && c.verdict === main.verdict
     && c.sources.join("\n") === main.sources.join("\n")));
-  const fact = [`**${inlineText(headline)}**`, commonEvidence ? `事件核查 · ${main.verdict}` : "", inlineText(main.summary)]
-    .filter(Boolean).join("\n");
+  const disclosed = main.developmentAt && (main.developmentAt.length === 10
+    ? main.developmentAt : "北京时间 " + new Date(Date.parse(main.developmentAt) + 8 * 3_600_000).toISOString().slice(0, 16).replace("T", " "));
+  const fact = [
+    `**${inlineText(headline)}**`, commonEvidence ? `事件核查 · ${main.verdict}` : "",
+    disclosed ? `进展披露时间 · ${disclosed}` : "",
+    main.change && !main.summary.includes(main.change) ? `**本次变化**　${inlineText(main.change)}` : "",
+    inlineText(main.summary),
+  ].filter(Boolean).join("\n");
   const analyses = companies.map(c => companyAnalysis(db, c, coverage, guardrails, multiple, commonEvidence));
   const references = new Map<string, string[]>();
   for (const c of companies) {

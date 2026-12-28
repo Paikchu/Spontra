@@ -6,7 +6,7 @@ import type { AnalysisEnv } from "../../../operations.ts";
 import type { UserAgentRpcStub } from "../chat/binding.ts";
 import { PORTFOLIO_CACHE_SCHEMA_VERSION, type PortfolioNewsItem } from "./contract.ts";
 import { configurePortfolioNews, portfolioNewsStatus, runPortfolioNews, deliverNewsResearch } from "./news.ts";
-import { articleNewsSubject, issuerNewsSubject, type NewsLead, type NewsFinding } from "../../research/news-contract.ts";
+import { newsArticleFingerprint, articleNewsSubject, issuerNewsSubject, type NewsLead, type NewsFinding } from "../../research/news-contract.ts";
 import type { NewsBatch } from "../chat/contract.ts";
 import { sha256 } from "../../../lib/sha256.ts";
 import { portfolioOwnerKey } from "./service.ts";
@@ -68,15 +68,17 @@ async function fixture(t: TestContext) {
     deliver(ticker: string): boolean;
     relevant(ticker: string): boolean;
     launch(lead: NewsLead): Promise<string>;
+    compare: import("./news-intake.ts").CompareBatch;
   } = {
     feed: ticker => feed(ticker === "ALPHA" ? article("story", "Product approved") : ""),
     deliver: (ticker: string) => !!ticker,
+    compare: async pairs => pairs.map(() => "unknown"),
     relevant: () => true,
     launch: async (lead: NewsLead) => {
       const id = "res_" + inputs.length;
       inputs.push(lead);
       jobs.set(id, lead);
-      const hash = await sha256(lead.url);
+      const hash = await newsArticleFingerprint(lead);
       db.prepare(`INSERT INTO research_runs
         (run_id, skill_id, skill_version, trigger_mode, subject_key, ticker, source_fingerprint, objective, status, created_at, updated_at)
         VALUES (?, 'news', 1, 'auto', ?, ?, ?, 'test', 'running', ?, ?)`)
@@ -86,10 +88,10 @@ async function fixture(t: TestContext) {
   };
   async function complete(id: string, verdict: NewsFinding["research"]["verdict"] = "reported") {
     const lead = jobs.get(id)!;
-    const hash = await sha256(lead.url);
+    const hash = await newsArticleFingerprint(lead);
     const finding: NewsFinding = {
       eventKey: "portfolio-news:" + hash, ticker: lead.ticker, title: "新进展", summary: "本次调研结果。",
-      impact: "上市可能提前。", sourceUrl: lead.url, publishedAt: lead.publishedAt, severity: "watch",
+      impact: "上市可能提前。", sourceUrl: lead.url, publishedAt: lead.publishedAt, developmentAt: lead.publishedAt, severity: "watch",
       research: { verdict, watchFor: "关注下一次确认。", sources: [] },
     };
     db.prepare("INSERT INTO research_news_results SELECT run_id,subject_key,?,? FROM research_runs WHERE run_id=?")
@@ -125,7 +127,7 @@ async function fixture(t: TestContext) {
   };
   const resolveAgent = async () => receiver as UserAgentRpcStub;
   const run = (time = now, manual = false) => runPortfolioNews(env, {
-    now: time, manual, fetcher, launch: mock.launch, resolveAgent,
+    now: time, manual, fetcher, launch: mock.launch, resolveAgent, compare: mock.compare,
   });
   const notify = (id: string, time = now) => deliverNewsResearch(env, id, { now: time, resolveAgent });
   const enable = (on = true) => configurePortfolioNews(env, on);
@@ -594,7 +596,7 @@ test("already-paid legacy siblings are drained once without launching a third ta
   await enable();
   await run();
   const lead = inputs[0];
-  const hash = await sha256(lead.url);
+  const hash = await newsArticleFingerprint(lead);
   db.prepare("UPDATE research_runs SET subject_key=? WHERE run_id='res_0'").run(issuerNewsSubject("ALPHA", hash));
   const second = await mock.launch({ ...lead, ticker: "BETA" });
   db.prepare("UPDATE research_runs SET subject_key=? WHERE run_id=?").run(issuerNewsSubject("BETA", hash), second);
@@ -702,4 +704,282 @@ test("a new feed timestamp cannot revive a cached day-old article", async t => {
   await notify("res_0");
   assert.deepEqual(batches, []);
   assert.equal((await status()).items.length, 0);
+});
+
+const storyItem = (slug: string, title: string, summary: string, time: number) =>
+  article(slug, title, time).replace("New product approval confirmed", summary);
+const dealName = "Alpha announces offshore wind project supply contract";
+const negotiating = "Alpha is negotiating a long term equipment contract with the wind project developer.";
+const signed = "Alpha signed the equipment contract today. The order totals $120 million.";
+const rewrite = "Wind project developer negotiates equipment supply contract with Alpha";
+
+test("different outlets in the same scan share a single launch and retain both private issuers and all aliases", async t => {
+  const { db, mock, run, enable, inputs, complete, notify, batches, status } = await fixture(t);
+  const checks: number[] = [];
+  mock.compare = async pairs => { checks.push(pairs.length); return pairs.map(() => "same"); };
+  mock.feed = symbol => feed(symbol === "ALPHA"
+    ? storyItem("wire", dealName, negotiating, now - 5000)
+    : storyItem("rewrite", rewrite, "The same developer and Alpha discuss their equipment supply contract.", now - 1000));
+  await enable();
+  await run();
+  assert.deepEqual(checks, [1]);
+  assert.equal(inputs.length, 1);
+  assert.equal(inputs[0].publishedAt, at(now - 5000));
+  assert.match((await status()).message, /合并 1 条/);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM portfolio_news_sources").get()?.n, 1);
+  await complete("res_0");
+  await notify("res_0");
+  assert.deepEqual(batches[0].tickers, ["ALPHA","BETA"]);
+  await run(now + HOUR / 3, true);
+  assert.deepEqual(checks, [1]);
+  assert.equal(inputs.length, 1);
+  assert.equal(batches.length, 1);
+});
+
+test("a subsequent outlet reuses a finished investigation for an additional holding and does not reset the clock", async t => {
+  const { mock, run, enable, inputs, complete, notify, batches, received } = await fixture(t);
+  mock.compare = async pairs => pairs.map(() => "same");
+  mock.feed = symbol => feed(symbol === "ALPHA" ? storyItem("wire", dealName, negotiating, now - 3000) : "");
+  await enable();
+  await run();
+  await complete("res_0");
+  await notify("res_0");
+  mock.feed = symbol => feed(symbol === "BETA" ? storyItem("copy", rewrite, negotiating, now + 3000) : "");
+  await run(now + HOUR / 4, true);
+  assert.equal(inputs.length,1);
+  assert.equal(batches.length,2);
+  assert.deepEqual(batches[1], {runId:"res_0",tickers:["ALPHA","BETA"]});
+  assert.equal(received[1].publishedAt, inputs[0].publishedAt);
+  assert.equal(received[1].sourceUrl, inputs[0].url);
+});
+
+test("a new time on identical copy is not new; an actual same-URL and same-headline revision gets one incremental job", async t => {
+  const { db, mock, run, enable, inputs, complete, notify, sent } = await fixture(t);
+  let summary = negotiating;
+  let published = now - 1000;
+  mock.feed = symbol => feed(symbol === "ALPHA" ? storyItem("rolling", dealName, summary, published) : "");
+  mock.compare = async pairs => pairs.map(() => "update");
+  await enable();
+  await run();
+  await complete("res_0");
+  await notify("res_0");
+  published += 5000;
+  await run(now + HOUR / 6, true);
+  assert.equal(inputs.length, 1);
+  summary = signed;
+  await run(now + HOUR / 3, true);
+  assert.equal(inputs.length, 2);
+  assert.equal(inputs[1].url,inputs[0].url);
+  assert.deepEqual(inputs[1].previous,{runId:"res_0"});
+  assert.match(inputs[1].revision ?? "", /^[a-f0-9]{64}$/);
+  await complete("res_1");
+  await notify("res_1",now + HOUR / 3);
+  await run(now + HOUR / 2, true);
+  assert.equal(inputs.length,2);
+  assert.equal(sent.length,2);
+  assert.equal(db.prepare("SELECT count(distinct source_key) n FROM portfolio_news_sources").get()?.n,2);
+});
+
+test("two developments first seen together investigate only the latest facts and collect the other company's ticker", async t => {
+  const { mock, run, enable, inputs, complete, notify, batches } = await fixture(t);
+  mock.feed = symbol => feed(symbol === "ALPHA" ? storyItem("first",dealName,negotiating,now - 20000)
+    : storyItem("other",dealName,signed,now - 2000));
+  mock.compare = async pairs => pairs.map(() => "update");
+  await enable();
+  await run();
+  assert.equal(inputs.length,1);
+  assert.equal(inputs[0].summary, signed);
+  await complete("res_0");
+  await notify("res_0");
+  assert.deepEqual(batches[0].tickers.toSorted(),["ALPHA","BETA"]);
+});
+
+test("an update waits for an in-flight baseline instead of launching a second full investigation", async t => {
+  const { mock, run, enable, inputs, complete, notify } = await fixture(t);
+  mock.feed = s => feed(s === "ALPHA" ? storyItem("one",dealName,negotiating,now - 20000) : "");
+  await enable();
+  await run();
+  mock.feed = s => feed(s === "ALPHA" ? storyItem("next",dealName,signed,now - 2000) : "");
+  mock.compare = async pairs => pairs.map(() => "update");
+  await run(now + HOUR / 6, true);
+  assert.equal(inputs.length,1);
+  await complete("res_0");
+  await notify("res_0",now + HOUR / 6);
+  await run(now + HOUR / 3);
+  assert.equal(inputs.length,2);
+  assert.deepEqual(inputs[1].previous, {runId:"res_0"});
+  assert.equal(inputs[1].revision,undefined);
+});
+
+test("an explicit historical recap never starts research; unknown, expired or future developments cannot reach UserAgent", async t => {
+  for (const value of [null, "bogus", at(now - 24 * HOUR - 1), at(now + 1)]) {
+    const { db, mock, run, enable, inputs, complete, notify, batches, status } = await fixture(t);
+    mock.feed = symbol => feed(symbol === "ALPHA"
+      ? storyItem("past","A look back at Alpha's 2021 acquisition", "A six-year retrospective.", now - 5000) + article("latest", dealName) : "");
+    await enable();
+    await run();
+    assert.equal(inputs.length,1);
+    assert.match((await status()).message,/跳过 1 条旧闻/);
+    await complete("res_0");
+    db.prepare("UPDATE research_news_results SET result_json=json_set(result_json,'$.developmentAt',?)").run(value);
+    await notify("res_0");
+    assert.equal(batches.length,0);
+    assert.equal(db.prepare("SELECT count(*) n FROM portfolio_news_sources WHERE candidate_json IS NOT NULL").get()?.n,0);
+  }
+});
+
+test("a recap cannot reserve the URL against a later announcement, or incur a second comparison", async t => {
+  const { mock, run, enable, inputs } = await fixture(t);
+  await enable();
+  mock.feed = s => feed(s === "ALPHA" ? storyItem("rolling", "2020 year in review","Historic recap", now - 2000) : "");
+  await run();
+  assert.equal(inputs.length,0);
+  mock.feed = s => feed(s === "ALPHA" ? storyItem("rolling", dealName,signed,now) : "");
+  await run(now + HOUR/6,true);
+  assert.equal(inputs.length,1);
+  assert.equal(inputs[0].summary,signed);
+  let calls = 0;
+  mock.compare = async pairs => { calls++; return pairs.map(() => "stale"); };
+  mock.feed = s => feed(s === "ALPHA" ? storyItem("rolling", dealName,"The agreement was announced several years ago.",now) : "");
+  await run(now + HOUR/4,true);
+  await run(now + HOUR/2,true);
+  assert.equal(calls,1);
+  assert.equal(inputs.length,1);
+});
+
+test("consecutive revisions of the same URL keep the completed baseline and latest content", async t => {
+  const { mock, run, inputs, enable, complete, notify } = await fixture(t);
+  mock.compare = async pairs => pairs.map(() => "update");
+  const offer = (sum: number) => storyItem("live",dealName,"Alpha's announced order totals $" + sum + " million.",now-5000+sum);
+  mock.feed = s => feed(s === "ALPHA" ? offer(100) : "");
+  await enable();
+  await run();
+  await complete("res_0");
+  await notify("res_0");
+  mock.feed = s => feed(s === "ALPHA" ? offer(120) : offer(150));
+  await run(now+HOUR/6,true);
+  assert.equal(inputs.length,2);
+  assert.match(inputs[1].summary,/150 million/);
+  assert.ok(inputs[1].revision);
+  assert.deepEqual(inputs[1].previous,{runId:"res_0"});
+  await run(now+HOUR/3,true);
+  assert.equal(inputs.length,2);
+});
+
+test("a delayed duplicate with another URL reuses a prior rewrite even without a model call", async t => {
+  const { mock, run, inputs, enable } = await fixture(t);
+  mock.feed = s => feed(s === "ALPHA" ? storyItem("original",dealName,negotiating,now-1000) : storyItem("copy",rewrite,negotiating,now));
+  let calls = 0;
+  mock.compare = async pairs => { calls++; return pairs.map(()=>"same"); };
+  await enable();
+  await run();
+  assert.equal(calls,1);
+  mock.feed = () => feed(storyItem("third",rewrite,negotiating,now+300));
+  await run(now+HOUR/6,true);
+  assert.equal(calls,1);
+  assert.equal(inputs.length,1);
+});
+
+test("a new material update replaces a queued lead without spending a launch on the older edition", async t => {
+  const { mock, run, inputs, enable, db } = await fixture(t);
+  mock.compare = async pairs => pairs.map(()=>"update");
+  mock.feed = s => feed(s === "ALPHA" ? storyItem("rolling",dealName,negotiating,now - 2000) : "");
+  await enable();
+  await run();
+  db.exec("UPDATE portfolio_news_sources SET research_run_id=NULL,attempts=0; DELETE FROM research_runs");
+  mock.feed = s => feed(s === "ALPHA" ? storyItem("rolling",dealName,signed,now) : "");
+  await run(now+HOUR/4,true);
+  assert.equal(inputs.length,2);
+  assert.equal(inputs[1].summary,signed);
+  assert.equal(inputs[1].previous,undefined);
+  assert.equal(db.prepare("SELECT count(*) n FROM portfolio_news_sources").get()?.n,1);
+});
+
+test("the two differently titled chip bill stories are compared before a single public launch across issuers", async t => {
+  const { mock, enable, run, inputs, batches, complete, notify } = await fixture(t);
+  const first = "MP Materials Climbs 4% and USA Rare Earth Jumps 8% After Trump Says He’ll Let the China Chip Export Bill Become Law Without His Signature";
+  const other = "Update: Shares of US Chipmakers Fall, Rare Earth Stocks Rise Premarket as Trump to Allow Export Controls Modernization Act to Become Law";
+  mock.feed = ticker => feed(ticker === "ALPHA"
+    ? storyItem("first",first,"Washington just tightened the screws on AI chip sales to China.", now-5000)
+    : storyItem("second",other,"Updates with additional context on rare earth stocks.", now-4000));
+  let calls = 0;
+  mock.compare = async pairs => {
+    calls++;
+    assert.equal(inputs.length, 0);
+    assert.equal(pairs.length, 1);
+    assert.equal(pairs[0].current.title,other);
+    return ["same"];
+  };
+  await enable();
+  await run();
+  assert.equal(calls,1);
+  assert.equal(inputs.length,1);
+  await complete("res_0");
+  await notify("res_0");
+  assert.deepEqual(batches[0].tickers.toSorted(),["ALPHA","BETA"]);
+});
+
+test("unknown close matches defer instead of charging for a second full investigation", async t => {
+  const { mock, enable, run, inputs, status } = await fixture(t);
+  mock.feed = ticker => feed(ticker === "ALPHA" ? storyItem("rolling",dealName,negotiating,now-2000) : "");
+  await enable();
+  await run();
+  mock.feed = ticker => feed(ticker === "ALPHA" ? storyItem("rolling",dealName,
+    "Alpha is negotiating a long term contract with an offshore wind equipment developer.",now-1000) : "");
+  mock.compare = async () => { throw new Error("provider down"); };
+  await run(now + HOUR/6,true);
+  assert.equal(inputs.length,1);
+  assert.match((await status()).message,/待下次采集/);
+});
+
+test("an old feed reprint with a fresh timestamp still hits the original event and cannot refresh its delivery window", async t => {
+  const { mock, enable, inputs, run, complete, notify, batches, snapshot } = await fixture(t);
+  await enable();
+  mock.feed = s => feed(s === "ALPHA" ? storyItem("one",dealName,negotiating,now-4000) : "");
+  await run();
+  await complete("res_0");
+  await notify("res_0");
+  const later = now+25*HOUR;
+  snapshot({},later);
+  mock.feed = s => feed(s === "BETA" ? storyItem("later",rewrite,negotiating,later-1000) : "");
+  mock.compare = async pairs => pairs.map(()=>"same");
+  await run(later,true);
+  assert.equal(inputs.length,1);
+  assert.equal(batches.length,1);
+});
+
+test("an expired baseline cannot keep an article waiting behind the queue indefinitely", async t => {
+  const { mock, enable, run, inputs, db, snapshot } = await fixture(t);
+  await enable();
+  mock.feed = s => feed(s === "ALPHA" ? article("old",dealName,now-24*HOUR+100) : "");
+  await run();
+  const later = now+1000;
+  snapshot({},later);
+  await run(later);
+  assert.equal(inputs.length,1);
+  assert.equal(db.prepare("SELECT count(*) n FROM portfolio_news_sources WHERE candidate_json IS NOT NULL").get()?.n,0);
+});
+
+test("noisy feeds have a bounded comparison budget; pausing invalidates subsequent batches and their writes", async t => {
+  for (const pause of [true, false]) {
+    const { mock, enable, run, db, inputs } = await fixture(t);
+    const calls: number[] = [];
+    mock.feed = symbol => feed(Array.from({ length: 28 }, (_, i) => {
+      const n = (symbol === "BETA" ? 100 : 0) + i;
+      return storyItem("report" + n, "Proposed engineering contract for Northern industrial site " + n,
+        "The equipment supply contract for the Northern industrial site remains under discussion.", now - n);
+    }).join(""));
+    mock.compare = async pairs => {
+      calls.push(pairs.length);
+      if (pause) await enable(false);
+      return pairs.map(() => "different");
+    };
+    await enable();
+    await run();
+    assert.deepEqual(calls, pause ? [16] : [16,16,16,16]);
+    if (pause) {
+      assert.equal(inputs.length,0);
+      assert.equal(db.prepare("SELECT count(*) n FROM portfolio_news_sources").get()?.n,0);
+    } else assert.equal(inputs.length,6);
+  }
 });

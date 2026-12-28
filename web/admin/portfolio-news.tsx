@@ -135,7 +135,7 @@ export function PortfolioNews({ configured, onUnauthorized, standalone = false }
         )}
       </div>
       <div className="space-y-1 text-xs leading-relaxed text-muted-foreground">
-        <p>研究助手优先查阅公司披露和监管资料，个人助手结合当前持仓决定是否提醒。同一事件涉及多只股票时只提醒一次，逐家说明可能影响和后续观察点。开启后会产生模型和联网费用。</p>
+        <p>调研前先合并重复报道，优先查阅公司披露和监管原文。只有报道和新增事实均在近 24 小时内才提醒，时间不明时仅保留记录。同一进展涉及多只持仓时合并提醒、逐股分析。开启后会产生模型和联网费用。</p>
         {!configured ? <p>请先配置 SnapTrade Personal 并连接券商。</p> : !error && status?.message && (
           <p role="status" className={warning ? "text-[var(--caution)]" : undefined}>{status.message}</p>
         )}

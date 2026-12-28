@@ -5,8 +5,7 @@ import { getResearchSkill, renderObjectiveTemplate } from "./skills/registry.ts"
 import type { AnalysisEnv } from "../../operations.ts";
 import { aiToolEnvironment } from "../../ai/config.ts";
 import { readFiscalFocus } from "../../foundation/sec-filings/index.ts";
-import { sha256 } from "../../lib/sha256.ts";
-import { issuerNewsSubject, type NewsLead } from "./news-contract.ts";
+import { issuerNewsSubject, isFreshPublication, newsArticleFingerprint, type NewsLead } from "./news-contract.ts";
 import { parseNewsLead } from "./skills/news/index.ts";
 import { findAutomaticNewsRun, getNewsRunResult, reusableNewsRun } from "./store/news.ts";
 
@@ -52,8 +51,8 @@ export async function launchResearchRun(
   if (!env.DB) throw new Error("D1 binding unavailable");
   const ticker = input.ticker.trim().toUpperCase();
   const skillDef = getResearchSkill(input.skillId);
-  const news = input.skillId === "news" ? parseNewsLead(ticker, input.news, input.referenceInputs) : null;
-  const sourceFingerprint = news ? await sha256(news.url) : input.sourceFingerprint ?? null;
+  const news = input.skillId === "news" ? parseNewsLead(ticker, input.news, input.referenceInputs, input.triggerMode === "auto") : null;
+  const sourceFingerprint = news ? await newsArticleFingerprint(news) : input.sourceFingerprint ?? null;
   const key = skillDef.subjectKey({ ticker, accessionNumber: input.accessionNumber, sourceFingerprint });
   // An operator's prompt and typed excerpt must not seed the automatic delivery cache.
   const subjectKey = news && input.triggerMode === "admin"
@@ -65,6 +64,7 @@ export async function launchResearchRun(
     : await findActiveRunBySubject(env.DB, subjectKey);
   if (automaticArticle) {
     if (active) return { run: active, reused: true };
+    if (news && !isFreshPublication(news.publishedAt, Date.now())) throw new Error("该报道已超过自动调研的时效窗口。");
   } else if (news) {
     if (active && (await getNewsRunResult(env.DB, active.runId))?.status !== "failed") {
       return { run: active, reused: true };

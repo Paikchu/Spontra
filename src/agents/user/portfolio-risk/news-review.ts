@@ -1,22 +1,22 @@
 import { publicUrl } from "../../../ai/web-search/validation.ts";
 import type { YahooNewsItem } from "../../../foundation/financials/market/yahoo-news.ts";
 import { sha256 } from "../../../lib/sha256.ts";
-import type { NewsLead } from "../../research/news-contract.ts";
+import { isFreshPublication, type NewsLead } from "../../research/news-contract.ts";
 
 // Only the public lead can enter ResearchAgent. Matching symbols belong to the private monitor.
-export type Candidate = { lead: NewsLead; tickers: string[] };
+export type Candidate = { lead: NewsLead; tickers: string[]; after?: string };
 export type QueuedStory = { candidate: Candidate; sourceKey: string; headlineKey: string };
 export type LegacyBranch = { ticker: string; runId?: string; stopped?: "failed" | "cancelled" };
 
 // Already running per-issuer tasks may finish during deployment. Consume their
 // receipts, but never create another task from an unstarted legacy branch.
 export function readCandidate(json: string): Candidate & { branches?: LegacyBranch[] } {
-  const { lead, tickers, alternatives, branches } = JSON.parse(json) as {
-    lead: NewsLead; tickers?: string[]; alternatives?: string[]; branches?: LegacyBranch[];
+  const { lead, tickers, alternatives, branches, after } = JSON.parse(json) as {
+    lead: NewsLead; tickers?: string[]; after?: string; alternatives?: string[]; branches?: LegacyBranch[];
   };
   const symbols = tickers ?? branches?.filter(b => b.stopped !== "cancelled").map(b => b.ticker)
     ?? [lead.ticker, ...(alternatives ?? [])];
-  return { lead, tickers: [...new Set(symbols)], branches };
+  return { lead, tickers: [...new Set(symbols)], branches, after };
 }
 
 const words = (s: string) => " " + s.normalize("NFKC").replace(/[^a-zA-Z0-9]+/g, " ").trim() + " ";
@@ -55,19 +55,15 @@ export async function collectCandidates(
   const byKey = new Map<string, QueuedStory>();
   for (const [ticker, items] of feeds) {
     for (const item of items) {
-      const published = Date.parse(item.publishedAt);
-      if (!Number.isFinite(published) || published > now || published < now - 86_400_000) continue;
+      if (!isFreshPublication(item.publishedAt, now)) continue;
       const url = publicUrl(item.url);
       const sourceKey = await sha256(url);
       const headlineKey = await sha256(item.title.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim());
-      const first = byKey.get(sourceKey);
-      const second = byKey.get(headlineKey);
-      const story = first ?? second ?? { sourceKey, headlineKey, candidate: { lead: { ...item, url, ticker }, tickers: [] } };
+      // A live article can change under the same URL or title. Leave different
+      // editions intact for the event comparison, including changes in the summary.
+      const key = JSON.stringify([sourceKey, headlineKey, item.summary]);
+      const story = byKey.get(key) ?? { sourceKey, headlineKey, candidate: { lead: { ...item, url, ticker }, tickers: [] } };
       const matches = new Set(story.candidate.tickers);
-      if (first && second && first !== second) {
-        for (const symbol of second.candidate.tickers) matches.add(symbol);
-        for (const [key, value] of byKey) if (value === second) byKey.set(key, first);
-      }
       matches.add(ticker);
       const text = [field(item.title), field(item.summary)];
       for (const symbol of tickers) if (text.some(field => namedIn(field, symbol, names.get(symbol)))) matches.add(symbol);
@@ -77,9 +73,8 @@ export async function collectCandidates(
       };
       story.candidate.tickers = [...matches].sort((a, b) => score(a) - score(b));
       story.candidate.lead.ticker = story.candidate.tickers[0];
-      byKey.set(sourceKey, story);
-      byKey.set(headlineKey, story);
+      byKey.set(key, story);
     }
   }
-  return [...new Set(byKey.values())].sort((a, b) => b.candidate.lead.publishedAt.localeCompare(a.candidate.lead.publishedAt));
+  return [...byKey.values()].sort((a, b) => b.candidate.lead.publishedAt.localeCompare(a.candidate.lead.publishedAt));
 }

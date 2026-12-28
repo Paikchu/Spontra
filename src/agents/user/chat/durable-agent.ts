@@ -42,6 +42,7 @@ import {
 } from "../../../ai/providers/index.ts";
 import { aiUsageFromMetrics, recordAiUsage } from "../../../ai/runs/usage.ts";
 import { sha256 } from "../../../lib/sha256.ts";
+import { isFreshNews } from "../../research/news-contract.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import type { MacroValuationPack } from "../../../foundation/macro/index.ts";
 import type { PortfolioDashboardResponse } from "../portfolio-risk/index.ts";
@@ -1914,6 +1915,9 @@ ${macroContextBlock}${proactiveBlock}
     event: UserProactiveEventInput,
   ): Promise<BriefingDelivery> {
     if (event.kind === "portfolio_news") {
+      const inTime = () => !event.newsBatch || isFreshNews(event, Date.now());
+      const defer = (): BriefingDelivery => inTime() ? { accepted: false, retryable: true } : { accepted: false };
+      if (!inTime()) return { accepted: false };
       const { assertPortfolioOwnerAccess } = await import("../portfolio-risk/service.ts");
       const env = this.analysisEnv;
       if (!caller.userId.trim() || !caller.hasPortfolioAccess || !assertPortfolioOwnerAccess(env, caller.email).allowed) {
@@ -1924,14 +1928,14 @@ ${macroContextBlock}${proactiveBlock}
       const meta = this.readMeta();
       if (!db || (meta && meta.user_sub !== caller.userId)) return { accepted: false };
       let coverage = await readNewsCoverage(env);
-      if (!coverage) return { accepted: false, retryable: true };
+      if (!coverage) return defer();
       let item: PortfolioNewsItem = event;
       if (event.newsBatch) {
         const { newsBatch: batch, eventKey, ticker, title, summary, preview, story, participants, impact, publishedAt,
-          sourceUrl, severity, research } = event;
+          developmentAt, developmentSource, change, sourceUrl, severity, research } = event;
         if (event.related || !Array.isArray(batch.tickers) || !batch.runId) return { accepted: false };
         const finding = { eventKey, ticker, title, summary, preview, story, participants, impact, publishedAt,
-          sourceUrl, severity, research };
+          developmentAt, developmentSource, change, sourceUrl, severity, research };
         const initial = coverage;
         const matched = batch.tickers.filter(symbol => initial.tickers.includes(symbol));
         const stillAuthorized = async () => {
@@ -1939,35 +1943,38 @@ ${macroContextBlock}${proactiveBlock}
           // A quote refresh can change the snapshot hash. The model sees only codes,
           // so compare the authorized companies and bind the subscriber to the latest snapshot.
           if (!fresh || fresh.owner !== initial.owner || !matched.every(symbol => fresh.tickers.includes(symbol))) return false;
-          return (await newsSubscriber(db, caller.email, fresh))?.user_sub === caller.userId;
+          // Called before each model request and again before caching its answer.
+          return (await newsSubscriber(db, caller.email, fresh))?.user_sub === caller.userId && inTime();
         };
         try {
           const analyzed = await this.newsAnalysis.resolve(this.db(), env, {
             finding, batch, coverage, userHash: await this.userHashFor(caller.userId), stillAuthorized,
           });
-          if (!analyzed) return { accepted: false, retryable: !!initial.alerts.length };
+          if (!analyzed) return initial.alerts.length ? defer() : { accepted: false };
           item = analyzed;
         } catch {
-          return { accepted: false, retryable: true };
+          return defer();
         }
         coverage = await readNewsCoverage(env);
         if (!coverage || coverage.owner !== initial.owner || !matched.every(symbol => coverage!.tickers.includes(symbol))) {
-          return { accepted: false, retryable: true };
+          return defer();
         }
       }
       const news = newsForHoldings(item, coverage);
       if (!news && !event.newsBatch) return coverage.alerts.length ? { accepted: false, retryable: true } : { accepted: false };
       const current = await newsSubscriber(db, caller.email, coverage);
-      if (!current) return { accepted: false, retryable: true };
+      if (!inTime()) return { accepted: false };
+      if (!current) return defer();
       if (current.user_sub !== caller.userId) return { accepted: false };
       if (!news) return { accepted: false, newsItem: item };
       const delivery = this.handlePortfolioNews(caller, news.companies, coverage);
       if (event.newsBatch) delivery.newsItem = item;
       // Only the RPC that committed both records may notify. APNs failures never undo the briefing.
-      if (delivery.accepted && delivery.briefingId && delivery.threadItemId) {
+      if (delivery.accepted && delivery.briefingId && delivery.threadItemId && inTime()) {
         const result = await sendPortfolioNewsPush(this.analysisEnv, {
           userId: caller.userId, briefingId: delivery.briefingId, threadItemId: delivery.threadItemId,
           news: news.push,
+          timing: event.newsBatch ? { publishedAt: event.publishedAt, developmentAt: event.developmentAt } : undefined,
         });
         console.log(JSON.stringify({ event: "portfolio-news-apple-push", ...result }));
       }

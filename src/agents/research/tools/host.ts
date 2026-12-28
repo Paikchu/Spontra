@@ -116,6 +116,7 @@ function createWebTools(ctx: ResearchHostContext, names: SkillTools["web"]): Res
   const policy = {
     operationId: runId,
     asOf: ctx.researchCutoff,
+    preservePublishedTime: skill.skillId === "news",
     ticker,
     // Live news must not inherit day-old search results or evict longer-lived research pages.
     cache: skill.skillId === "news" ? { scope: `news:${ticker}`, maxAgeMs: 10 * 60_000 } : undefined,

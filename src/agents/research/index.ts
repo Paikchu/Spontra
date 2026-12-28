@@ -66,5 +66,6 @@ export { launchResearchRun, getResearchAgentStub, type ResearchAgentNamespace, t
 export { INQUIRY_ID, INQUIRY_TIMEOUT, type InquiryRequest, type InquiryStatus, type InquiryReport, type ResearchBrief } from "./inquiry/contract.ts";
 export { getInquiryAgent } from "./reader.ts";
 export type { NewsFinding, NewsEvidence, NewsLead } from "./news-contract.ts";
+export { newsArticleFingerprint, isFreshNews, isFreshPublication } from "./news-contract.ts";
 export { getNewsRunResult, readNewsResult } from "./store/news.ts";
 export { parseNewsLead } from "./skills/news/index.ts";

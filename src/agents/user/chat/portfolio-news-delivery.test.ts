@@ -519,7 +519,7 @@ test("shared completed research generates one personalized private message and a
   shared.exec(read("0089_research_agent_v2").split("-- Drop retired legacy")[0]);
   shared.exec(read("0099_news_research"));
   const now = new Date().toISOString();
-  const result = { ...event, publishedAt: now };
+  const result = { ...event, publishedAt: now, developmentAt: now };
   const runId = "res_news_ALPHA_1";
   const hash = event.eventKey.slice("portfolio-news:".length);
   const subject = "news:ALPHA:" + hash;
@@ -720,11 +720,64 @@ async function batchedNews(t: TestContext) {
       batches.push(request.tickers);
       return control.analyze(env, request);
     }));
-  const send = (tickers: string[]) => agent.ingestProactiveEvent(owner, {
-    ...agreement, newsBatch: { runId: "res_news_ALPHA_batch", tickers },
+  const now = new Date().toISOString();
+  const send = (tickers: string[], dates: { publishedAt?: string; developmentAt?: string } = {}) => agent.ingestProactiveEvent(owner, {
+    ...agreement, publishedAt: now, developmentAt: now, ...dates, newsBatch: { runId: "res_news_ALPHA_batch", tickers },
   });
   return { ...fx, batches, control, send };
 }
+
+test("automatic news requires a recent article and a recent development before any paid work", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const { send, batches, db, requests } = await batchedNews(t);
+  const expired = new Date(Date.now() - 86_400_001).toISOString();
+  const future = new Date(Date.now() + 1).toISOString();
+  for (const dates of [
+    { publishedAt: expired }, { publishedAt: future }, { developmentAt: expired }, { developmentAt: future },
+    { developmentAt: "invalid" }, { developmentAt: undefined },
+  ]) {
+    assert.deepEqual(await send(["ALPHA", "BETA"], dates), { accepted: false });
+  }
+  assert.equal(batches.length, 0);
+  assert.equal(requests.length, 0);
+  assert.equal(db.prepare("SELECT count(*) n FROM user_briefings").get()?.n, 0);
+});
+
+test("a story expiring during the paid analysis is dropped without caching, retrying, writing or pushing", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const { send, batches, control, db, requests } = await batchedNews(t);
+  const analyze = control.analyze;
+  control.analyze = async (env, request) => {
+    const rows = await analyze(env, request);
+    t.mock.timers.tick(2_000);
+    return rows;
+  };
+  const dates = { developmentAt: new Date(Date.now() - 86_399_000).toISOString() };
+  assert.deepEqual(await send(["ALPHA", "BETA"], dates), { accepted: false });
+  assert.deepEqual(await send(["ALPHA", "BETA"], dates), { accepted: false });
+  assert.equal(batches.length, 1);
+  assert.equal(db.prepare("SELECT count(*) n FROM user_news_impacts").get()?.n, 0);
+  assert.equal(db.prepare("SELECT count(*) n FROM user_briefings").get()?.n, 0);
+  assert.equal(db.prepare("SELECT count(*) n FROM user_thread_items").get()?.n, 0);
+  assert.equal(requests.length, 0);
+});
+
+test("the subscriber lookup rechecks the clock before a paid batch and before a single-company shortcut delivers", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const { send, env, db, requests, batches } = await batchedNews(t);
+  const prepare = env.DB.prepare.bind(env.DB);
+  t.mock.method(env.DB, "prepare", (query: string) => {
+    if (query.includes("FROM user_agent_subscribers")) t.mock.timers.tick(2_000);
+    return prepare(query);
+  });
+  for (const tickers of [["ALPHA", "BETA"], ["ALPHA"]]) {
+    const dates = { publishedAt: new Date(Date.now() - 86_399_000).toISOString() };
+    assert.deepEqual(await send(tickers, dates), { accepted: false });
+  }
+  assert.equal(batches.length, 0);
+  assert.equal(db.prepare("SELECT count(*) n FROM user_briefings").get()?.n, 0);
+  assert.equal(requests.length, 0);
+});
 
 test("a shared article has one paid batch even on concurrent RPCs; cache survives retries, ignores sold and incidental stocks", async t => {
   const { agent, batches, requests, send } = await batchedNews(t);

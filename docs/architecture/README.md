@@ -59,7 +59,7 @@
 
 ### 报告何时可见
 
-[新闻调研](../../src/agents/research/skills/news/index.ts) 以 `news:article:{urlHash}` 复用同篇报道，手动任务单独使用 `manual:news:{ticker}:{urlHash}`。旧任务仅在标的和链接均匹配时复用。技能从模型最后一条回复取结构化结论，引用只绑定已读来源。[保存结果](../../src/agents/research/store/news.ts)时，在一次 D1 事务中写入 `research_news_results`、结束任务并为自动调研登记 `news.researched` 事件。事件只携带代码和研究任务 ID。个人数据留在用户侧，新闻不进入公开研报。
+[新闻调研](../../src/agents/research/skills/news/index.ts) 先[归并重复报道](../../src/agents/user/portfolio-risk/news-intake.ts)，以 `news:article:{urlHash}` 复用原调研。同一链接有实质更新时将内容版本纳入指纹，仅把上次已完成的自动调研摘要和阶段传给补查任务。手动任务单独使用 `manual:news:{ticker}:{urlHash}`。旧任务仅在标的和链接均匹配时复用。技能从模型最后一条回复取结构化结论，引用只绑定已读来源。[保存结果](../../src/agents/research/store/news.ts)时，在一次 D1 事务中写入 `research_news_results`、结束任务并为自动调研登记 `news.researched` 事件。事件只携带代码和研究任务 ID。个人数据留在用户侧，新闻不进入公开研报。
 
 公司估值只读取 `/workspace/out/valuation.json`，正文由程序生成。其余报告技能的[执行器](../../src/agents/research/agent.ts)首先取 `/workspace/out/report.md`。文件为空或读取失败时尝试最后一条模型回复。两种来源都经过[同一校验](../../src/agents/research/reports/validate.ts)，包括最少 300 个字符、一级标题、代码围栏和危险标签或链接检查。这一步检查文档结构，不核实财务事实。
 

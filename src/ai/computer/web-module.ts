@@ -55,10 +55,12 @@ function wrapUntrusted(source: string, text: string): string {
   return `<untrusted source="${safeSource}">\n${safeText}\n</untrusted>`;
 }
 
-function validPublishedDate(value: string | null | undefined): string | null {
+function validPublishedDate(value: string | null | undefined, preserveTime?: boolean): string | null {
   if (!value) return null;
   const parsed = Date.parse(value);
-  return Number.isFinite(parsed) ? new Date(parsed).toISOString().slice(0, 10) : null;
+  if (!Number.isFinite(parsed)) return null;
+  const instant = new Date(parsed).toISOString();
+  return preserveTime && /T\d\d:\d\d/i.test(value) ? instant : instant.slice(0, 10);
 }
 
 function isAfterCutoff(publishedAt: string | null, asOf?: string): boolean {
@@ -148,7 +150,7 @@ export async function executeWebSearch(
   for (const raw of rawHits) {
     if (!isHttpsUrl(raw.url) || isSecHost(raw.url) || isExcludedHost(raw.url)) continue;
     if (!isAllowedDomain(raw.url, policy.allowedDomains)) continue;
-    const publishedAt = validPublishedDate(raw.publishedAt);
+    const publishedAt = validPublishedDate(raw.publishedAt, policy.preservePublishedTime);
     if (isAfterCutoff(publishedAt, policy.asOf)) continue;
     let existing = state.hits.find((h) => h.url === raw.url);
     if (!existing) {
@@ -244,7 +246,7 @@ export async function executeWebRead(
     const sourceUrl = fetched.finalUrl ?? targetUrl;
     checkReadUrl(sourceUrl, policy);
     const sameHost = new URL(sourceUrl).hostname === new URL(targetUrl).hostname;
-    const resolvedPublishedAt = validPublishedDate(fetched.publishedAt) ?? (sameHost ? hitPublishedAt : null);
+    const resolvedPublishedAt = validPublishedDate(fetched.publishedAt, policy.preservePublishedTime) ?? (sameHost ? hitPublishedAt : null);
     if (isAfterCutoff(resolvedPublishedAt, policy.asOf)) {
       throw new Error(`source publishedAt ${resolvedPublishedAt} exceeds asOf ${policy.asOf}`);
     }

@@ -123,6 +123,14 @@ export function NewsFindingView({ item }: { item: PortfolioNewsItem }) {
     JSON.stringify(finding.research.sources) === JSON.stringify(item.research.sources));
   return (
     <article className="space-y-1.5 text-[13px] leading-relaxed wrap-anywhere">
+      {item.developmentAt && (
+        <p className="text-xs text-muted-foreground">
+          进展披露时间 · <time dateTime={item.developmentAt}>
+            {item.developmentAt.length === 10 ? item.developmentAt : fmtDateTime(item.developmentAt)}
+          </time>
+        </p>
+      )}
+      {item.change && !item.summary.includes(item.change) && <p><strong>本次变化</strong>　{item.change}</p>}
       {grouped && (
         <>
           <h3 className="text-sm font-semibold text-foreground">{item.title}</h3>

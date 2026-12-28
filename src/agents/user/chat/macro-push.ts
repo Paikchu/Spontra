@@ -1,6 +1,7 @@
 import type { MacroSignalCategory } from "../../../foundation/macro/index.ts";
 import { sha256 } from "../../../lib/sha256.ts";
 import type { AnalysisEnv, MacroPushEnv } from "../../../operations.ts";
+import { isFreshNews, type NewsFinding } from "../../research/news-contract.ts";
 import { newsAlert, type NewsPushContent } from "./news-push.ts";
 
 type Environment = "sandbox" | "production";
@@ -32,7 +33,7 @@ type MacroPushInput = PushTarget & {
 type CompanionPushInput = PushTarget & {
   category: CompanionPushCategory;
 };
-type NewsPushInput = PushTarget & { news: NewsPushContent };
+type NewsPushInput = PushTarget & { news: NewsPushContent; timing?: Pick<NewsFinding, "publishedAt" | "developmentAt"> };
 type PushInput =
   | (MacroPushInput & { kind: "macro_signal" })
   | (NewsPushInput & { kind: "portfolio_news" })
@@ -148,14 +149,16 @@ async function providerToken(auth: Credentials) {
 }
 
 async function deliver(
-  db: D1Database, device: Device, input: PushTarget, payload: string, auth: Credentials, fetcher: typeof fetch,
+  db: D1Database, device: Device, input: PushInput, payload: string, auth: Credentials, fetcher: typeof fetch,
 ): Promise<keyof PushResult> {
   const host = auth.environment === "sandbox" ? "api.sandbox.push.apple.com" : "api.push.apple.com";
+  const token = await providerToken(auth);
+  if (input.kind === "portfolio_news" && input.timing && !isFreshNews(input.timing, Date.now())) return "skipped";
   const response = await fetcher(`https://${host}/3/device/${device.device_token}`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
-      authorization: `bearer ${await providerToken(auth)}`,
+      authorization: `bearer ${token}`,
       "apns-topic": "com.spontra.ios",
       "apns-push-type": "alert",
       "apns-priority": "10",

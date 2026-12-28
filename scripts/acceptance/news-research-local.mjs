@@ -55,11 +55,15 @@ const script = (
 ).outputFiles[0].text;
 const requests = [];
 const impactRequests = [];
+const comparisons = [];
+let edition = "original";
+const increase = "The manufacturer announced today that the order has doubled.";
 const issuer = "https://ir.example.org/announcements/order";
 const excerpt = "We signed a five-year contract for the supply of industrial components.";
 const story = { subject: "工业零部件五年供应合同", milestone: "正式签约", scope: "shared" };
 const webRequests = [];
 const now = new Date().toISOString();
+let editionAt = now;
 const url = "https://news.example.org/story";
 const pushes = [];
 const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
@@ -94,8 +98,12 @@ const runtime = new Miniflare(
         return new Response(null, { status: 200 });
       }
       if (new URL(req.url).hostname === "feeds.finance.yahoo.com") {
+        const copy = edition === "copy";
+        const title = copy ? "Manufacturer secures five-year industrial component contract" : "New supply agreement for five-year industrial components";
+        const summary = edition === "increase" ? increase : "Industrial parts maker signs a five-year manufacturing and supply order.";
+        const link = copy ? "https://second.example.org/rewritten" : url + "-new";
         return new Response(
-          `<rss><channel><item><title>New supply agreement</title><description>Pending verification</description><link>${url}-new</link><pubDate>${now}</pubDate></item></channel></rss>`,
+          `<rss><channel><item><title>${title}</title><description>${summary}</description><link>${link}</link><pubDate>${editionAt}</pubDate></item></channel></rss>`,
         );
       }
       if (req.url.endsWith("/tools/search")) {
@@ -113,9 +121,11 @@ const runtime = new Miniflare(
       if (!req.url.endsWith("/chat/completions")) return new Response("Network disabled", { status: 403 });
       const input = await req.json();
       const analysis = input.messages[0].content.includes("你是 Spontra 个人助手");
-      (analysis ? impactRequests : requests).push(input);
+      const compare = input.messages[0].content.includes("你是新闻事件比对员");
+      (compare ? comparisons : analysis ? impactRequests : requests).push(input);
       const messages = JSON.stringify(input.messages);
-      const investigate = !analysis && messages.includes("New supply agreement");
+      const followup = !analysis && !compare && messages.includes(increase);
+      const investigate = !analysis && !compare && !followup && messages.includes("New supply agreement");
       const looping = messages.includes("Loop fixture");
       const needsTool = looping || (investigate && !input.messages.some((m) => m.role === "tool"));
       const command = looping
@@ -128,13 +138,21 @@ const runtime = new Miniflare(
         function: { name: "exec", arguments: JSON.stringify({ backend: "codemode", command }) },
       };
       const content = JSON.stringify(
-        analysis ? {
+        compare ? {
+          results: JSON.parse(input.messages[1].content).pairs.map(({ id }) => ({
+            id, decision: edition === "copy" ? "same" : "update"
+          })),
+        } : followup ? {
+          title: "供应协议采购量翻倍", summary: "制造商表示采购量增加。", change: "订单规模从原计划增加至两倍。",
+          verdict: "reported", story: { ...story, milestone: "采购量翻倍" },
+          freshness: { sourceId: "article", basis: "first_report", excerpt: increase },
+        } : analysis ? {
           companies: [
             { ticker: "XBUY", relevant: true, impact: "采购承诺可能压缩短期现金流。", watchFor: "采购付款节奏" },
             { ticker: "DEMO", relevant: true, impact: "供应方的收入将随交付确认。", watchFor: "首批交付时间" },
           ],
         } : investigate ? {
-          story, verdict: "confirmed",
+          story, verdict: "confirmed", freshness: { sourceId: issuer, basis: "disclosure" },
           participants: [{ticker:"DEMO",role:"供应商"},{ticker:"XBUY",role:"采购方"}],
           title: "公司签订供应合同",
           summary: "公司签署了五年期零部件供应协议。",
@@ -370,6 +388,38 @@ try {
     requests.length - before,
     "turns.",
   );
+  const baselineCalls = requests.length;
+  edition = "copy";
+  editionAt = new Date().toISOString();
+  assert.equal((await ask("scan")).started, 0);
+  assert.equal(comparisons.length, 1);
+  assert.equal((await ask("scan")).started, 0);
+  assert.equal(comparisons.length, 1);
+  assert.equal(requests.length, baselineCalls);
+  assert.equal(pushes.length, 1);
+  assert.equal(impactRequests.length, 1);
+  edition = "increase";
+  editionAt = new Date().toISOString();
+  assert.equal((await ask("scan")).started, 1);
+  const revision = await db.prepare("SELECT run_id FROM research_runs WHERE json_extract(reference_inputs_json,'$[0].content') LIKE '%order has doubled%'").first();
+  assert.ok(revision?.run_id);
+  const latest = await wait(revision.run_id);
+  assert.equal(latest.status, "completed", JSON.stringify(latest));
+  assert.notEqual(latest.source_fingerprint, checked.source_fingerprint);
+  const supplement = JSON.parse((await db.prepare("SELECT result_json FROM research_news_results WHERE run_id=?").bind(revision.run_id).first()).result_json);
+  assert.equal(supplement.change, "订单规模从原计划增加至两倍。");
+  assert.equal(supplement.research.verdict, "reported");
+  assert.ok(Date.parse(supplement.developmentAt) > Date.parse(finding.developmentAt));
+  assert.equal(requests.length,baselineCalls+1);
+  const followupPrompt = JSON.stringify(requests.at(-1).messages);
+  assert.ok(followupPrompt.includes("正式签约"));
+  assert.ok(!followupPrompt.includes(checked.run_id));
+  assert.equal((await ask("scan")).started,0);
+  await ask("event?id=" + revision.run_id);
+  assert.equal(pushes.length, 2);
+  assert.match((await ask("read")).items.at(-1).bubbles[0],/本次变化.*两倍/);
+  assert.deepEqual(webRequests, ["search", "read"]);
+  console.log("Intake: two media versions shared a single investigation; only the new contract terms triggered a one-turn follow-up.");
 } finally {
   await runtime.dispose();
 }

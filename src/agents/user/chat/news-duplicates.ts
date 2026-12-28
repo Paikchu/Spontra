@@ -1,6 +1,6 @@
 import type { PortfolioNewsItem } from "../portfolio-risk/contract.ts";
 
-type Story = Pick<PortfolioNewsItem, "title" | "summary" | "story">;
+type Story = Pick<PortfolioNewsItem, "title" | "summary" | "story" | "developmentAt" | "change">;
 
 function normalize(text: string) {
   return text.normalize("NFKC").toLowerCase().replace(/\s+/g, "").replace(/[^\p{L}\p{N}+.%-]+/gu, " ").trim();
@@ -53,7 +53,7 @@ export function repeatsNews(item: Story, prior: Story[]): boolean {
   });
 }
 
-type CompanyStory = Story & { ticker: string; correction: boolean };
+type CompanyStory = Story & { ticker: string; correction: boolean; publishedAt?: string };
 
 function comparableNames(left: string, right: string) {
   if (normalize(left) === normalize(right)) return true;
@@ -66,6 +66,10 @@ function comparableNames(left: string, right: string) {
 // results (e.g. two earnings reports) by a short generic headline is unsafe.
 export function sameNewsEvent(item: CompanyStory, previous: CompanyStory) {
   if (item.correction && !previous.correction) return false;
+  // A checked follow-up can share most of the original wording with its predecessor.
+  if (item.change && item.story && item.developmentAt && previous.story &&
+      normalize(item.story.milestone) !== normalize(previous.story.milestone) &&
+      Date.parse(item.developmentAt) > Date.parse(previous.developmentAt ?? previous.publishedAt ?? "")) return false;
   if (item.ticker === previous.ticker) return repeatsNews(item, [previous]);
   const scopes = [item.story?.scope, previous.story?.scope];
   if (scopes.includes("issuer")) return false;

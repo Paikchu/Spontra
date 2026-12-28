@@ -197,6 +197,9 @@ test("news is opt-in per installation, sends the public headline and context, an
   const tokens = () => requests.map(request => request.url.split("/").at(-1)).sort();
   assert.equal((await sendPortfolioNewsPush(env, { ...alert, news: reported }, capture)).skipped, 1);
   assert.equal((await sendPortfolioNewsPush(env, { ...target, threadItemId: "news_" }, capture)).skipped, 1);
+  const expires = { publishedAt: new Date().toISOString(), developmentAt: new Date(Date.now()-86_401_000).toISOString() };
+  assert.equal((await sendPortfolioNewsPush(env, { ...target, timing: expires }, capture)).skipped, 2);
+  assert.equal(requests.length, 0);
   assert.equal((await sendPortfolioNewsPush(env, target, capture)).accepted, 2);
   assert.deepEqual(tokens(), [news.deviceToken, both.deviceToken]);
   for (const request of requests) {

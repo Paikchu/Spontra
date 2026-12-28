@@ -6,11 +6,14 @@ import { stripInstructions } from "../../../../ai/web-search/read-page.ts";
 import type { NewsEvidence, NewsFinding } from "../../news-contract.ts";
 import type { SourceDocument } from "../business/evidence.ts";
 import type { NewsContext } from "./index.ts";
+import { assessDevelopment, freshnessSchema } from "./freshness.ts";
 
 const draft = z.object({
   verdict: z.enum(["confirmed", "clarified", "reported", "unverified", "unchanged"]),
   title: z.string().optional(),
   summary: z.string().trim().min(1),
+  freshness: freshnessSchema.optional().catch(undefined),
+  change: z.string().optional().catch(undefined),
   preview: z.object({ title: z.string(), body: z.string() }).optional().catch(undefined),
   story: z.object({
     subject: z.string().trim().min(2).max(96),
@@ -53,14 +56,16 @@ export function newsFinding(
   context: NewsContext,
   web: WorkspaceWebState,
   filings: SourceDocument[],
+  automatic = false,
 ): NewsFinding {
   const { lead } = context;
   const value = draft.parse(parseModelJson(raw));
   const docs = [
     ...context.passages.map((p) => ({ ...p, kind: "filing" as const })),
-    ...filings.flatMap((f) =>
-      f.url && f.text.trim() ? [{ ...f, kind: "filing" as const, url: f.url, publishedAt: f.date ?? "" }] : [],
-    ),
+    ...filings.flatMap((f) => {
+      const accepted = context.index.find(entry => f.id.startsWith("sec-" + entry.accession + "-"))?.date;
+      return f.url && f.text.trim() ? [{ ...f, kind: "filing" as const, url: f.url, publishedAt: accepted ?? f.date ?? "" }] : [];
+    }),
     ...Object.values(web.fetched).map((p) => ({
       ...p,
       url: p.finalUrl || p.url,
@@ -95,8 +100,20 @@ export function newsFinding(
   if ((verdict === "confirmed" || verdict === "clarified") && !sources.some((s) => s.kind !== "media")) {
     verdict = "reported";
   }
-  const summary = clean(value.summary, 480);
+  let summary = clean(value.summary, 480);
   if (!summary) throw new Error("新闻调研未返回有效结论。");
+  const change = context.previous ? clean(value.change, 240) : "";
+  let timing;
+  if (automatic && verdict !== "unchanged" && verdict !== "unverified") {
+    const result = assessDevelopment(context, docs, sources, value.freshness, value.story, change);
+    if ("quiet" in result) {
+      verdict = result.quiet;
+      summary = (result.reason + summary).slice(0, 480);
+    } else {
+      timing = result.timing;
+      if (timing.reported) verdict = "reported";
+    }
+  }
   const relevant = verdict !== "unchanged" && verdict !== "unverified";
   const participants: NonNullable<NewsFinding["participants"]> = [];
   if (relevant) {
@@ -117,6 +134,8 @@ export function newsFinding(
     publishedAt: lead.publishedAt,
     title: clean(value.title, 112) || "新闻进展",
     summary,
+    ...(timing ? { developmentAt: timing.at, developmentSource: timing.source } : {}),
+    ...(relevant && change ? { change } : {}),
     ...(participants.length ? { participants } : {}),
     ...(value.story && relevant ? { story: value.story } : {}),
     ...(preview?.title && preview.body ? { preview } : {}),

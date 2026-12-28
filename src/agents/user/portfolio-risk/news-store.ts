@@ -1,6 +1,7 @@
 import type { PortfolioNewsItem, PortfolioNewsStatus } from "./contract.ts";
+import { enqueueNews, type CompareBatch } from "./news-intake.ts";
 import { sameNewsEvent } from "../chat/news-duplicates.ts";
-import { readCandidate, type LegacyBranch, type QueuedStory } from "./news-review.ts";
+import { readCandidate, type QueuedStory } from "./news-review.ts";
 
 export const HOUR = 3_600_000;
 type Watch = {
@@ -109,71 +110,14 @@ export async function claimNewsRun(db: D1Database, owner: string, now: number, m
   ).bind(runId, now + 9 * 60_000, owner, now, now, Number(manual), owner, now).first<Watch>();
   if (!claim) return null;
   const scan = manual || claim.next_check <= now;
-  const active = "SELECT 1 FROM portfolio_news_watch WHERE owner_key = ? AND run_id = ? AND enabled = 1";
   return {
     runId,
     scan,
     cursor: claim.cursor,
     checkedCount: claim.checked_count,
     totalCount: claim.total_count,
-    async enqueue(candidates: QueuedStory[]) {
-      if (!candidates.length) return 0;
-      // A newly matched holding reopens only private analysis. The completed
-      // research_run_id, canonical URL and original delivery time remain unchanged.
-      const { results } = await db.prepare(
-        `SELECT source_key, headline_key, candidate_json, research_run_id, attempts, next_retry, delivered_at,
-                json_extract(alert_json, '$._checked') AS checked,
-                json_extract(alert_json, '$.sourceUrl') AS url, json_extract(alert_json, '$.ticker') AS ticker,
-                json_extract(alert_json, '$.publishedAt') AS published
-         FROM portfolio_news_sources WHERE owner_key = ?
-           AND (source_key IN (SELECT value FROM json_each(?)) OR headline_key IN (SELECT value FROM json_each(?)))`,
-      ).bind(owner, JSON.stringify(candidates.map(s => s.sourceKey)), JSON.stringify(candidates.map(s => s.headlineKey)))
-        .all<NewsJob & { headline_key: string; checked: string | null;
-        url: string | null; ticker: string | null; published: string | null }>();
-      const byKey = new Map(results.flatMap(row => [[row.source_key, row], [row.headline_key, row]] as const));
-      const stories: QueuedStory[] = [];
-      let expanded = 0;
-      for (const story of candidates) {
-        const row = byKey.get(story.sourceKey) ?? byKey.get(story.headlineKey);
-        if (!row) {
-          stories.push(story);
-          continue;
-        }
-        const pending = row.candidate_json ? readCandidate(row.candidate_json) : null;
-        if (!pending && (!row.url || !row.published || !row.ticker || !row.research_run_id)) continue;
-        const checked = row.checked ? JSON.parse(row.checked) as LegacyBranch[] | { anchor: string; tickers: string[] } : null;
-        const known = pending?.tickers ?? (Array.isArray(checked)
-          ? checked.map(b => b.ticker) : checked?.tickers ?? [row.ticker!]);
-        const added = story.candidate.tickers.filter(ticker => !known.includes(ticker));
-        if (!added.length) continue;
-        // A receipt may display a different company from the public lead. Never
-        // attach another outlet's summary to a previously researched URL.
-        const anchor = (checked && !Array.isArray(checked) && checked.anchor) || row.ticker!;
-        const lead = pending?.lead ?? { ticker: anchor, title: story.candidate.lead.title,
-          summary: story.sourceKey === row.source_key ? story.candidate.lead.summary : "",
-          url: row.url!, publishedAt: row.published! };
-        if (Date.parse(lead.publishedAt) < now - 24 * HOUR) continue;
-        const next = JSON.stringify({ ...pending, lead, tickers: known.concat(added) });
-        const updated = await db.prepare(
-          `UPDATE portfolio_news_sources SET candidate_json=?, next_retry=0
-           WHERE owner_key=? AND source_key=? AND candidate_json IS ? AND next_retry=? AND EXISTS (${active})`,
-        ).bind(next, owner, row.source_key, row.candidate_json, row.next_retry, owner, runId).run();
-        if (updated.meta.changes) {
-          row.candidate_json = next;
-          row.next_retry = 0;
-          expanded++;
-        }
-      }
-      // Keep small batches even when several hundred stories arrive at once.
-      for (let offset = 0; offset < stories.length; offset += 48) {
-        await db.prepare(
-          `INSERT INTO portfolio_news_sources (owner_key, source_key, headline_key, reviewed_at, candidate_json)
-           SELECT ?, json_extract(value,'$.sourceKey'), json_extract(value,'$.headlineKey'), ?, json_extract(value,'$.candidate')
-           FROM json_each(?) WHERE EXISTS (${active})
-           ON CONFLICT(owner_key, source_key) DO NOTHING`,
-        ).bind(owner, now, JSON.stringify(stories.slice(offset, offset + 48)), owner, runId).run();
-      }
-      return stories.length + expanded;
+    enqueue(candidates: QueuedStory[], compare: CompareBatch) {
+      return enqueueNews(db, owner, runId, now, candidates, compare);
     },
     async finish(status: Pick<PortfolioNewsStatus, "state" | "message" | "checkedCount" | "totalCount">, cursor: number) {
       if (!scan && status.state !== "error") {
@@ -210,7 +154,8 @@ export function newsJobs(db: D1Database, owner: string, now: number, lease: stri
            SELECT 1 FROM json_each(candidate_json, '$.branches') WHERE json_extract(value, '$.runId') = ?
          ))
          ORDER BY json_extract(candidate_json, '$.lead.ticker') IN (SELECT value FROM json_each(?)) DESC,
-           research_run_id IS NULL, max(next_retry, reviewed_at), rowid LIMIT 32`,
+           research_run_id IS NULL, json_extract(candidate_json, '$.lead.publishedAt') DESC,
+           max(next_retry, reviewed_at), rowid LIMIT 32`,
       ).bind(owner, now, runId ?? null, runId ?? null, runId ?? null, JSON.stringify(tickers)).all<NewsJob>();
       return results;
     },

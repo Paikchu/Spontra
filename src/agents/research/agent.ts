@@ -59,6 +59,7 @@ import { usesBuiltInBusinessReport } from "./skills/business/report.ts";
 import { SYSTEM_PROMPT_MD } from "./prompts-source.ts";
 import { NEWS_FORMAT, NEWS_OUTPUT_TOKENS, NEWS_TURNS, type NewsContext } from "./skills/news/index.ts";
 import { newsFinding } from "./skills/news/result.ts";
+import { newsArticleFingerprint } from "./news-contract.ts";
 import { readNewsResult, saveNewsFinding } from "./store/news.ts";
 import { VALUATION_PATH } from "./skills/valuation/index.ts";
 import { draftHash as valuationDigest, prepareDraft, type ReviewedModel } from "./skills/valuation/model.ts";
@@ -1341,9 +1342,11 @@ export class ResearchAgent extends Agent<Env> {
           const snapshot = this.skillJournal().get("news-context");
           if (!snapshot || !spec.sourceFingerprint) throw new Error("新闻调研输入缺失");
           const context: NewsContext = JSON.parse(snapshot);
+          if (await newsArticleFingerprint(context.lead) !== spec.sourceFingerprint) throw new Error("新闻版本与调研任务不符");
           const finding = newsFinding(
             await this.readLastReply(row.session_id), spec.sourceFingerprint,
             context, JSON.parse(row.web_state_json), await this.businessFilings(),
+            spec.triggerMode === "auto",
           );
           if (this.readState()?.stopped !== 0) return;
           this.committing = true;

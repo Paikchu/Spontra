@@ -12,6 +12,7 @@ export type WorkspaceWebPolicy = {
   operationId: string;
   ticker?: string;
   asOf?: string;
+  preservePublishedTime?: boolean;
   cache?: { scope: string; maxAgeMs: number };
   allowedDomains?: readonly string[];
   maxSearches: number;

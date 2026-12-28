@@ -50,3 +50,14 @@ test("different issuers must share a specific event, not merely use similar temp
   assert.equal(sameNewsEvent(a,{...a, ticker:"CCC", story:{ ...a.story, scope:"issuer" }}),false);
   assert.equal(sameNewsEvent({...a, correction:true},{...a,ticker:"CCC"}), false);
 });
+
+test("a verified newer milestone survives an otherwise identical summary", () => {
+  const before = {
+    ticker:"DEMO", title:"二期建设项目", summary:"二期建设项目", correction:false,
+    story:{ subject:"二期项目", milestone:"申请建设许可" }, developmentAt:"2026-12-25T13:00:00Z"
+  };
+  const after = { ...before, change:"监管机构已正式批准建设", developmentAt:"2026-12-26T13:00:00Z",
+    story:{ ...before.story, milestone:"许可获批" } };
+  assert.equal(sameNewsEvent(after,before),false);
+  assert.equal(sameNewsEvent(after,after),true);
+});

@@ -4,7 +4,7 @@ import { stripInstructions } from "../../../../ai/web-search/read-page.ts";
 import { D1SecRepository } from "../../../../foundation/sec-filings/index.ts";
 import type { AnalysisEnv } from "../../../../operations.ts";
 import type { ResearchReferenceInput } from "../../contract.ts";
-import { articleNewsSubject, type NewsFinding, type NewsLead } from "../../news-contract.ts";
+import { articleNewsSubject, newsArticleFingerprint, type NewsFinding, type NewsLead } from "../../news-contract.ts";
 import type { ResearchSkillDefinition } from "../../tools/host.ts";
 import { WEB_TOOLS } from "../../tools/policy.ts";
 import { companySecModule } from "../company-sec.ts";
@@ -16,6 +16,8 @@ export const NEWS_FORMAT = `直接在最终回复中返回一个 JSON 对象，�
 {"verdict":"confirmed|clarified|reported|unverified|unchanged","title":"简明主题","summary":"新增事实或核查局限","impact":"对公司的具体影响","watchFor":"下一项可核对的指标","severity":"watch|high","sources":[{"id":"实际读过的来源 ID 或 URL","quote":"可选短引文"}]}
 先对照 recent，换来源复述同一进展直接返回 unchanged。仅 confirmed、clarified、reported 在同一对象中增加 "story":{"subject":"具体事项的稳定名称","milestone":"本次实质进展","scope":"issuer 或 shared"}、"participants":[{"ticker":"股票代码","role":"有公开依据的具体角色"}] 和 "preview":{"title":"10至18字的具体新闻标题","body":"30至60字的单句简介"}。涉及多家公司的同一事件用 shared。
 只核查一次整篇新闻。article.ticker 是检索入口，未必是当事方。标题、摘要和预览写共同事实，说明参与方、条款、进度及必要限定。participants 只列有依据的公开公司，不猜代码。若入口公司只是被顺带提及，保留事件本身的结论，impact 和 watchFor 留空。preview 中不写核实状态、查证过程、股票代码、账户信息或交易提示。
+自动调研仅提醒 asOf 前 24 小时内首次公开的新事实。需提醒时另给 "freshness":{"sourceId":"本次原文 ID 或链接","basis":"disclosure"}，该原文须在 sources 中且本身首次披露此次变化。首发报道改用 "basis":"first_report" 和 "excerpt":"含首发或今日发生标记的原句"。引用 article.summary 时 sourceId 填 article。不得用转载、抓取、股价反应或未来执行时间。时效不明返回 unverified。
+有 previous 时仅补查变化，给 "change":"本次与此前相比具体变了什么" 和新的 story.milestone。无实质变化直接返回 unchanged。
 无实质变化可以只返回 {"verdict":"unchanged","summary":"简述理由"}。原文有缺口时明确说明，不向读者下达交易指令。所有事实和分析使用中文。`;
 
 const leadSchema = z.object({
@@ -30,7 +32,12 @@ const leadSchema = z.object({
   publishedAt: z.iso.datetime({ offset: true }),
 });
 
-export function parseNewsLead(ticker: string, value: unknown, refs: ResearchReferenceInput[] = []): NewsLead {
+const automaticLead = leadSchema.extend({
+  previous: z.object({ runId: z.string().regex(/^res_news_[A-Z0-9.-]{1,16}_[\w-]{1,64}$/) }).optional(),
+  revision: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+}).refine(lead => !lead.revision || !!lead.previous);
+
+export function parseNewsLead(ticker: string, value: unknown, refs: ResearchReferenceInput[] = [], automatic = false): NewsLead {
   if (value == null && refs.length === 1 && refs[0].kind === "text" && refs[0].label === "news") {
     try {
       value = JSON.parse(refs[0].content);
@@ -38,7 +45,8 @@ export function parseNewsLead(ticker: string, value: unknown, refs: ResearchRefe
       throw new Error("新闻线索格式无效。");
     }
   }
-  const parsed = leadSchema.safeParse(value);
+  // Manual launches and admin retries must never hydrate an automatic investigation's state.
+  const parsed = (automatic ? automaticLead : leadSchema).safeParse(value);
   if (!parsed.success || parsed.data.ticker !== ticker || Date.parse(parsed.data.publishedAt) > Date.now()) {
     throw new Error("请提供与标的相符的新闻标题、公开链接及有效的发布时间。");
   }
@@ -47,6 +55,7 @@ export function parseNewsLead(ticker: string, value: unknown, refs: ResearchRefe
 }
 
 type Domain = { ticker?: string; company_name: string; host: string; path_prefix: string };
+type Baseline = Pick<NewsFinding, "title" | "summary" | "story" | "publishedAt" | "developmentAt">;
 export type NewsContext = {
   lead: NewsLead;
   asOf: string;
@@ -54,7 +63,22 @@ export type NewsContext = {
   index: Array<{ accession: string; form: string; date: string }>;
   passages: Array<{ id: string; title: string; url: string; publishedAt: string; text: string }>;
   prior: Array<Pick<NewsFinding, "title" | "summary" | "publishedAt" | "story">>;
+  previous?: Baseline;
 };
+
+async function previousFinding(db: D1Database, runId: string, asOf: string): Promise<Baseline> {
+  const row = await db.prepare(`SELECT n.result_json FROM research_runs r JOIN research_news_results n
+      ON n.run_id=r.run_id AND n.subject_key=r.subject_key
+      WHERE r.run_id=? AND r.trigger_mode='auto' AND r.skill_id='news' AND r.status='completed'
+        AND n.completed_at <= ? AND r.subject_key IN ('news:article:' || r.source_fingerprint,
+          'news:' || r.ticker || ':' || r.source_fingerprint)
+        AND json_extract(n.result_json,'$.ticker')=r.ticker
+        AND json_extract(n.result_json,'$.eventKey')='portfolio-news:' || r.source_fingerprint`)
+    .bind(runId, asOf).first<{ result_json: string }>();
+  if (!row) throw new Error("前次自动新闻调研未完成或关联无效。");
+  const { title, summary, story, publishedAt, developmentAt } = JSON.parse(row.result_json) as NewsFinding;
+  return { title, summary: summary.slice(0, 360), story, publishedAt, developmentAt };
+}
 
 async function capture(env: AnalysisEnv, lead: NewsLead, asOf: string, automatic: boolean): Promise<NewsContext> {
   const db = env.DB;
@@ -67,10 +91,11 @@ async function capture(env: AnalysisEnv, lead: NewsLead, asOf: string, automatic
         ),
     )
     .slice(0, 10);
+  if (!db && lead.previous) throw new Error("无法读取前次调研。");
   if (!db) return { lead, asOf, issuers: [], index: [], passages: [], prior: [] };
   const words = (value: string) => " " + value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim() + " ";
   const publicText = words(lead.title + " " + lead.summary);
-  const [domains, filings, excerpts, prior] = await Promise.all([
+  const [domains, filings, excerpts, prior, previous] = await Promise.all([
     db
       .prepare(
         "SELECT ticker, host, path_prefix, company_name FROM portfolio_news_domains ORDER BY ticker = ? DESC, host",
@@ -79,7 +104,7 @@ async function capture(env: AnalysisEnv, lead: NewsLead, asOf: string, automatic
       .all<Domain>(),
     new D1SecRepository(db).listPublicFilings(ticker, null, 16),
     newsFilings(env, ticker, terms, Date.parse(asOf), 2),
-    automatic
+    automatic && !lead.previous
       ? db
           .prepare(
             `SELECT n.result_json FROM research_runs r JOIN research_news_results n ON n.run_id=r.run_id
@@ -90,10 +115,12 @@ async function capture(env: AnalysisEnv, lead: NewsLead, asOf: string, automatic
           .bind(ticker, asOf)
           .all<{ result_json: string }>()
       : { results: [] },
+    lead.previous ? previousFinding(db, lead.previous.runId, asOf) : undefined,
   ]);
   return {
     lead,
     asOf,
+    previous,
     // Public article mentions can point to a counterparty's primary disclosure, without a portfolio lookup.
     issuers: domains.results.filter(d => d.ticker === ticker || d.company_name.split("|").some(alias =>
       alias.length >= 3 && publicText.includes(words(alias)))).slice(0, 8),
@@ -123,17 +150,22 @@ export const newsSkill: ResearchSkillDefinition = {
   async prepareWorkspace(env, input) {
     const pinned = input.journal?.get("news-context");
     if (input.restoring && !pinned) throw new Error("新闻任务缺少原始输入快照。");
-    const lead = parseNewsLead(input.ticker, null, input.referenceInputs);
+    const lead = parseNewsLead(input.ticker, null, input.referenceInputs, input.triggerMode === "auto");
     let context: NewsContext;
     if (pinned) context = JSON.parse(pinned);
     else {
       context = await capture(env, lead, input.researchDate ?? new Date().toISOString(), input.triggerMode === "auto");
       if (input.journal) context = JSON.parse(input.journal.putOnce("news-context", JSON.stringify(context)));
     }
-    if (context.lead.ticker !== input.ticker || context.lead.url !== lead.url) throw new Error("新闻快照与事件不符。");
+    if (context.lead.ticker !== input.ticker || await newsArticleFingerprint(context.lead) !== await newsArticleFingerprint(lead)
+        || context.lead.previous?.runId !== lead.previous?.runId || Boolean(context.previous) !== Boolean(lead.previous)) {
+      throw new Error("新闻快照与事件不符。");
+    }
     const content = JSON.stringify({
       asOf: context.asOf,
-      article: { ...lead, title: stripInstructions(lead.title), summary: stripInstructions(lead.summary) },
+      article: { ticker: lead.ticker, url: lead.url, publishedAt: lead.publishedAt,
+        title: stripInstructions(lead.title), summary: stripInstructions(lead.summary) },
+      previous: context.previous,
       officialSites: context.issuers,
       secIndex: context.index,
       secPassages: context.passages,

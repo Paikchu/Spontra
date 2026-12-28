@@ -13,6 +13,8 @@ import { getNewsRunResult, readNewsResult, reusableNewsRun, saveNewsFinding } fr
 import type { ResearchRunLaunchSpec } from "../../contract.ts";
 import { newsSkill, parseNewsLead, type NewsContext } from "./index.ts";
 import { newsFinding } from "./result.ts";
+import { isFreshNews, isFreshPublication, newsArticleFingerprint } from "../../news-contract.ts";
+import { executeWebRead, executeWebSearch } from "../../../../ai/computer/web-module.ts";
 
 const lead = {
   ticker: "DEMO",
@@ -246,6 +248,7 @@ test("news events support international symbols but require a news run ID", () =
 });
 
 test("one public article is reserved across ticker feeds and completed results are reused", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(indexed.asOf) });
   const { sql, db } = fixture(t);
   const starts: ResearchRunLaunchSpec[] = [];
   const stub = "data:text/javascript," + encodeURIComponent("export const getAgentByName = async (ns, key) => ns.get(key)");
@@ -290,6 +293,18 @@ test("one public article is reserved across ticker feeds and completed results a
   assert.notEqual(manual.run.runId, first.run.runId);
   assert.equal(await getNewsRunResult(db, manual.run.runId, other), null);
   assert.equal(sql.prepare("SELECT count(*) n FROM pipeline_outbox").get()?.n, 1);
+  const update = { ...lead, ticker: started.ticker, previous: { runId: started.runId }, revision: "e".repeat(64) };
+  const revised = await launchResearchRun(env, { skillId: "news", news: update, ticker: started.ticker, triggerMode: "auto" });
+  assert.notEqual(revised.run.runId, started.runId);
+  assert.equal(revised.run.sourceFingerprint, await sha256(lead.url + "\n" + update.revision));
+  const again = await launchResearchRun(env, { skillId: "news", news: update, ticker: started.ticker, triggerMode: "auto" });
+  assert.equal(again.run.runId, revised.run.runId);
+  assert.equal(starts.length, 3);
+  await assert.rejects(launchResearchRun(env, {
+    skillId:"news", triggerMode:"auto", ticker:lead.ticker,
+    news: { ...lead, url: lead.url + "/past", publishedAt: "2024-12-01T10:00:00Z" },
+  }), /时效窗口/);
+  assert.equal(starts.length, 3);
 });
 
 test("automatic delivery binds the anchor and URL to the actual stored research, legacy jobs remain issuer-specific", async t => {
@@ -339,4 +354,117 @@ test("participant roles use public context, are compact and do not inherit accou
   assert.deepEqual(output({ participants }).participants, [{ ticker: "BUY", role: "采购方 采购设备" }]);
   assert.equal(output({ participants, verdict: "unchanged" }).participants, undefined);
   assert.equal(output({ participants: "malformed" }).participants, undefined);
+});
+
+test("publication and first public development each need a strict, non-future time in the rolling window", () => {
+  const now = Date.parse("2026-03-01T12:30:00.000Z");
+  const publishedAt = "2026-03-01T08:00:00Z";
+  assert.ok(isFreshPublication("2026-02-28T20:30:00+08:00", now));
+  assert.ok(!isFreshPublication("2026-02-28T20:29:59.999+08:00", now));
+  assert.ok(isFreshNews({publishedAt, developmentAt:"2026-03-01"}, now));
+  assert.ok(!isFreshNews({publishedAt, developmentAt:"2026-02-28"}, now));
+  assert.ok(!isFreshNews({publishedAt}, now));
+  assert.ok(!isFreshPublication("2026-03-01", now));
+  for (const invalid of ["2026-02-29T15:30:00Z", "2026-02-29", "2026-03-01T08:00:00", "bad", "2026-03-01T12:30:00.001Z"]) {
+    assert.ok(!isFreshPublication(invalid, now), invalid);
+    assert.ok(!isFreshNews({publishedAt, developmentAt:invalid}, now), invalid);
+  }
+  assert.ok(!isFreshNews({publishedAt:"2026-01-01T00:00:00Z", developmentAt:publishedAt},now));
+});
+
+test("an automatic update must cite an actually read, current disclosure; recent reposts cannot refresh old facts", () => {
+  const raw = { verdict: "confirmed", summary: "公司宣布获得许可。", sources:["filing-1"],
+    freshness: { sourceId:"filing-1", basis:"disclosure" } };
+  const assess = (publishedAt: string, changes = {}) => newsFinding(
+    JSON.stringify({...raw, ...changes}), fingerprint,
+    {...indexed, passages:[{...indexed.passages[0],publishedAt}]}, emptyWorkspaceWebState(), [], true,
+  );
+  const current = assess(lead.publishedAt);
+  assert.equal(current.developmentAt, lead.publishedAt);
+  assert.equal(current.developmentSource, indexed.passages[0].url);
+  assert.equal(current.research.verdict, "confirmed");
+  assert.equal(assess("2025-01-04T12:59:59Z").research.verdict,"unchanged");
+  assert.equal(assess("2025-01-04T13:00:00Z").research.verdict,"confirmed");
+  for (const stamp of ["", "2025-01-05T13:00:01Z", "2025-02-31", "invalid"]) {
+    assert.equal(assess(stamp).research.verdict,"unverified");
+  }
+  for (const changes of [
+    {sources:[]}, {freshness:{sourceId:"h1",basis:"disclosure"}}, {freshness:undefined},
+    {freshness:{sourceId:"article",basis:"disclosure"}}, {developmentAt:lead.publishedAt, freshness:"fake"},
+  ]) assert.equal(assess(lead.publishedAt,changes).research.verdict,"unverified");
+});
+
+test("a genuine first report may use the lead excerpt; a headline, old recap, or future delivery cannot establish timing", () => {
+  const assess = (summary: string, excerpt = summary) => newsFinding(JSON.stringify({
+    verdict:"confirmed",summary:"报道说公司将投产。", sources:["filing-1"],
+    freshness:{sourceId:"article",basis:"first_report",excerpt},
+  }),fingerprint,{...indexed,lead:{...lead,summary}},emptyWorkspaceWebState(),[],true);
+  const first = assess("The company announced today that deliveries begin in 2027.");
+  assert.equal(first.research.verdict,"reported");
+  assert.equal(first.developmentAt,lead.publishedAt);
+  assert.equal(first.developmentSource,lead.url);
+  for (const text of [
+    "", "Factory expansion", "Deliveries will begin on 2027-06-01.", "Today we recap expansion announced last year.",
+    "First reported on Friday, the contract remains unsigned.", "The companies have an exclusive distribution agreement.",
+    "Exclusive: The factory opened on August 7, 2024.", "独家报道：工厂于2024年9月20日正式开工。",
+  ]) assert.equal(assess(text).research.verdict,"unverified",text);
+  assert.equal(assess("Opening tomorrow", "Company just announced a new order").research.verdict, "unverified");
+});
+
+test("supplemental verification pins only completed public findings, rejects stale stages and isolates operator input", async t => {
+  const {sql, db} = fixture(t);
+  await createResearchRunRow(db,spec,0);
+  const previous = {runId:spec.runId};
+  const revision = "f".repeat(64);
+  const updated = {...lead,previous,revision};
+  const refs = [{...ref,content:JSON.stringify(updated)}];
+  assert.deepEqual(parseNewsLead(lead.ticker, updated), lead);
+  assert.deepEqual(parseNewsLead(lead.ticker,null,refs,true),updated);
+  assert.throws(() => parseNewsLead(lead.ticker,{...lead,revision},[],true));
+  assert.throws(() => parseNewsLead(lead.ticker,{...updated,revision:"invalid"},[],true));
+  assert.equal(await newsArticleFingerprint(lead),await sha256(lead.url));
+  assert.equal(await newsArticleFingerprint({...lead,previous}),await sha256(lead.url));
+  const story = {subject:"甲厂扩建",milestone:"申请许可"};
+  const result = {...output({story}),developmentAt:"2025-01-05T10:00:00Z"};
+  const workspace = () => newsSkill.prepareWorkspace({ DB:db } as AnalysisEnv,{
+    ...spec,runId:"res_news_DEMO_next",referenceInputs:refs,researchDate:new Date(Date.now()+5000).toISOString(),
+  });
+  await assert.rejects(workspace(),/前次自动/);
+  await saveNewsFinding(db,spec,result,10);
+  const content = (await workspace()).contextSummary;
+  assert.deepEqual(JSON.parse(content).previous.story,story);
+  assert.deepEqual(JSON.parse(content).recent,[]);
+  assert.ok(!content.includes(spec.runId));
+  assert.ok(!content.includes(revision));
+  sql.exec("UPDATE research_runs SET trigger_mode='admin'");
+  await assert.rejects(workspace(),/前次自动/);
+
+  const assess = (change: string, milestone: string, publishedAt = lead.publishedAt) => newsFinding(JSON.stringify({
+    verdict:"confirmed",story:{...story,milestone},change,summary:"公司取得施工许可。",sources:["filing-1"],
+    freshness:{sourceId:"filing-1",basis:"disclosure"},
+  }), fingerprint, {...indexed,previous:result,lead:updated,passages:[{...indexed.passages[0],publishedAt}]},
+    emptyWorkspaceWebState(), [], true);
+  assert.equal(assess("","取得许可").research.verdict,"unchanged");
+  assert.equal(assess("没有实质性变化","取得许可").research.verdict,"unchanged");
+  assert.equal(assess("新媒体再报道","申请许可").research.verdict,"unchanged");
+  assert.equal(assess("已获得正式许可","取得许可",result.developmentAt).research.verdict,"unchanged");
+  assert.equal(assess("已获得正式许可","取得许可").change,"已获得正式许可");
+});
+
+test("news web search and page reads preserve instants and reject future hits without changing other research", async () => {
+  const stamp = "2025-01-05T20:15:00+08:00";
+  const ir = "https://ir.example.org/press/item";
+  for (const preservePublishedTime of [true,false]) {
+    const state = emptyWorkspaceWebState();
+    const policy = { operationId:"run", preservePublishedTime, asOf:indexed.asOf, maxSearches:1,maxWebReads:1 };
+    const hit = { title:"News",url:ir,snippet:"News",publishedAt:stamp };
+    const hits = await executeWebSearch({} as AnalysisEnv, policy,state,"new factory", {
+      searchProvider:async()=>[hit,{...hit,url:ir+"2",publishedAt:"2025-01-05T16:00:00Z"}],
+    });
+    assert.equal(hits.hits.length,preservePublishedTime ? 1 : 2);
+    const page = await executeWebRead({} as AnalysisEnv, policy,state,"h1",{
+      fetchPage:async url=>({finalUrl:url,text:"company disclosure"}),
+    });
+    assert.equal(page.publishedAt,preservePublishedTime ? "2025-01-05T12:15:00.000Z" : "2025-01-05");
+  }
 });
