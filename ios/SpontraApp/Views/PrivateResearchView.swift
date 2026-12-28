@@ -80,8 +80,19 @@ private struct PrivateResearchReader: View {
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                         .lineSpacing(5)
                 }
+                if let tests = report.tests, !tests.isEmpty {
+                    DisclosureGroup("研究假设与验证方法") {
+                        ForEach(tests.indices, id: \.self) { index in
+                            let item = tests[index]
+                            paragraph(item.claim, item.test + "\n\n推翻条件 · " + item.refute)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.top, 12)
+                        }
+                    }
+                    .font(DesignTokens.Typography.rowTitle)
+                }
                 ForEach(report.findings.indices, id: \.self) { i in
-                    finding(report.findings[i])
+                    finding(report.findings[i], impact: i == report.findings.count - 1 ? report.impact : nil)
                 }
                 Divider()
                 finding(report.counterpoint, prefix: "反面证据")
@@ -90,7 +101,7 @@ private struct PrivateResearchReader: View {
                 if !report.gaps.isEmpty {
                     paragraph("资料缺口", report.gaps.joined(separator: "\n"))
                 }
-                Text("AI 根据公开申报整理。请结合原文和自身风险承受能力作出判断。")
+                Text("AI 根据公开资料整理。请结合原文和自身风险承受能力作出判断。")
                     .font(DesignTokens.Typography.meta)
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
             }
@@ -116,7 +127,7 @@ private struct PrivateResearchReader: View {
         }
     }
 
-    private func finding(_ finding: PrivateResearchReport.Finding, prefix: String? = nil) -> some View {
+    private func finding(_ finding: PrivateResearchReport.Finding, prefix: String? = nil, impact: PrivateResearchReport.Impact? = nil) -> some View {
         let sources = finding.refs.compactMap { id in report.sources.first { $0.id == id } }
         return VStack(alignment: .leading, spacing: 12) {
             if let prefix {
@@ -124,21 +135,32 @@ private struct PrivateResearchReader: View {
                     .font(DesignTokens.Typography.sectionEyebrow)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
             }
-            paragraph(finding.heading, finding.analysis)
+            if let impact {
+                PrivateResearchImpact(impact: impact)
+            } else {
+                paragraph(finding.heading, finding.analysis)
+            }
             if !sources.isEmpty {
                 DisclosureGroup {
                     ForEach(sources) { source in
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("〔\(source.id)〕\(source.ticker) · \(source.form) · \(source.reportDate)")
+                            Text("〔\(source.id)〕\(source.sourceLabel)")
                                 .font(DesignTokens.Typography.bodyCompactEmphasis)
                                 .foregroundStyle(DesignTokens.Colors.textPrimary)
+                            if let title = source.title, !title.isEmpty {
+                                Text(title)
+                                    .font(DesignTokens.Typography.meta)
+                                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            }
                             Text(source.text)
                                 .font(DesignTokens.Typography.bodyCompact)
                                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                                 .lineSpacing(3)
                             if let original = source.original {
                                 Link(destination: original) {
-                                    Label("查看 SEC 文件 · \(source.filingDate)", systemImage: "arrow.up.right.square")
+                                    Label(source.kind == "web" || source.kind == "transcript"
+                                          ? "查看来源 · " + (original.host ?? "")
+                                          : "查看 SEC 文件 · \(source.filingDate)", systemImage: "arrow.up.right.square")
                                         .font(DesignTokens.Typography.metaEmphasis)
                                         .frame(minHeight: 40)
                                 }
@@ -155,5 +177,68 @@ private struct PrivateResearchReader: View {
                 .tint(DesignTokens.Colors.techBlue)
             }
         }
+    }
+}
+
+private struct PrivateResearchImpact: View {
+    let impact: PrivateResearchReport.Impact
+
+    private func display(_ value: Double) -> String {
+        value.formatted(.number.precision(.significantDigits(1...6)))
+    }
+
+    private func input(_ value: Double, _ reference: Int?) -> String {
+        display(value) + (reference.map { "〔\($0)〕" } ?? "（假设）")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("情景测算 · " + impact.target)
+                .font(DesignTokens.Typography.reportHeading1)
+                .accessibilityAddTraits(.isHeader)
+            Text([impact.horizon + "，" + impact.mechanism, impact.transmission].compactMap { $0 }.joined(separator: "\n\n"))
+                .font(DesignTokens.Typography.reportBody)
+                .lineSpacing(5)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(impact.metric + " · " + impact.unit)
+                    .font(DesignTokens.Typography.meta)
+                Text("\(display(impact.base)) → \(display(impact.stress))")
+                    .font(DesignTokens.Typography.reportHeading1.monospacedDigit())
+                if let percent = impact.changePct {
+                    Text("较基准变化 \(display(percent))%")
+                } else {
+                    Text("较基准变化 \(display(impact.change)) " + (impact.unit == "%" ? "个百分点" : impact.unit))
+                }
+            }
+            .font(DesignTokens.Typography.bodyCompact)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 14))
+
+            DisclosureGroup("查看计算式和假设") {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(impact.metric + " = " + impact.formula).font(.system(.subheadline, design: .monospaced))
+                    ForEach(impact.inputs, id: \.key) { variable in
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(variable.key + " · " + variable.label + "（" + variable.unit + "）")
+                                .font(DesignTokens.Typography.bodyCompactEmphasis)
+                            Text(input(variable.base, variable.baseRef) + " → " + input(variable.stress, variable.stressRef))
+                                .monospacedDigit()
+                            Text(variable.basis).foregroundStyle(DesignTokens.Colors.textSecondary)
+                        }
+                    }
+                }
+                .font(DesignTokens.Typography.bodyCompact)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 10)
+            }
+            .font(DesignTokens.Typography.rowTitle)
+            Text((impact.inputs.allSatisfy { $0.baseRef == nil && $0.stressRef == nil }
+                  ? "全部输入均为假设，仅展示影响机制。" : "条件测算，不代表公司指引。") + impact.limit)
+                .font(DesignTokens.Typography.bodyCompact)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+        }
+        .foregroundStyle(DesignTokens.Colors.textPrimary)
     }
 }

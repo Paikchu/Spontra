@@ -2893,13 +2893,13 @@ ${breachSummary}
         }
         if (verdict.research) {
           const brief = verdict.research;
-          const step = { toolName: "deep_research", label: "正在委托研究助手核对 SEC 原文…" };
+          const step = { toolName: "deep_research", label: "正在委托研究助手调查和验证…" };
           sendEvent({ type: "tool_status", operationId: clientMessageId, step: { ...step, status: "running" } });
           await delegateResearch(this.db(), this.analysisEnv, userHash, clientMessageId, brief);
           sendEvent({ type: "tool_status", operationId: clientMessageId, step: { ...step, status: "done" } });
           const assistantItem = this.persistAssistantTurnIdempotent({
             clientMessageId, status: "completed", cards: [], toolSteps: [{ ...step, status: "done" }],
-            text: "已开始研究「" + brief.topic + "」。我会核对相关公司的 SEC 申报和反面证据，完成后把简报和报告入口发到这里。你可以继续提问。",
+            text: "已开始研究「" + brief.topic + "」。我会查阅相关公司的披露，核对行业证据并测算影响。简报和报告入口会发到这里。你可以继续提问。",
           });
           resolveCompletion(assistantItem);
           sendEvent({ type: "done", operationId: clientMessageId, assistantItem, lastSeq: assistantItem.seq });

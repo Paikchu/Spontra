@@ -44,7 +44,7 @@ export async function collectInquiries(sql: SqlStorage, env: AnalysisEnv, owner:
     if (result.status === "completed") {
       deliver(row.id, result.summary, {
         kind: "report_link", cardId: row.id, title: result.title, badge: "深度研究",
-        publishedAt: result.asOf, ticker: null, summary: `已核对 ${result.sourceCount} 处 SEC 原文`,
+        publishedAt: result.asOf, ticker: null, summary: `已核对 ${result.sourceCount} 处原文`,
         target: { kind: "private_research", reportId: row.id },
       });
     } else {

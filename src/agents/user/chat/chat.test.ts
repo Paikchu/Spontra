@@ -397,6 +397,26 @@ describe("user/chat provider routing and financial guard", () => {
     assert.equal((await classify(question, {}, true)).research, undefined);
   });
 
+  it("does not delegate an invented cutoff and keeps an explicitly requested historical period", async () => {
+    const topic = "消费需求是否在 2024 年见顶？";
+    const seen: string[] = [];
+    const classify = (text: string) => evaluateFinancialDomainGuard({
+      env: { DEEPSEEK_API_KEY: "test-official" } as AnalysisEnv, text,
+      fetcher: async (_url, init) => {
+        const prompt = JSON.parse(JSON.parse(String(init?.body)).messages[1].content);
+        seen.push(prompt.currentDate);
+        return sseJsonResponse({ allowed: true, category: "industry_supply_chain",
+          research: { scope: "industry", topic: prompt.correction ? text : topic } });
+      },
+    });
+    const undated = "消费需求见顶了吗？";
+    assert.equal((await classify(undated)).research?.topic, undated);
+    assert.equal(seen.length, 2);
+    assert.equal(seen[0], new Date().toISOString().slice(0, 10));
+    assert.equal((await classify(topic)).research?.topic, topic);
+    assert.equal(seen.length, 3);
+  });
+
   it("still uses virtual Muse when only an OpenRouter key is available", async () => {
     let requestedUrl = "";
     const captured: { body: Record<string, unknown> | null } = { body: null };

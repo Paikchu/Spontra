@@ -297,3 +297,25 @@ extension AgentSyncTests {
         #expect(title == "请升级客户端查看")
     }
 }
+
+extension AgentSyncTests {
+    @Test func privateResearchReaderKnowsMarketSourcesAndLegacyReports() throws {
+        let data = """
+        {"id":"pr_demo","title":"研究","asOf":"2026-11-01","summary":"摘要","findings":[],
+         "counterpoint":{"heading":"对照","analysis":"不确定","refs":[2]},"unknowns":"未知","watch":"新披露",
+         "sources":[{"id":2,"ticker":"","form":"公开资料","filingDate":"","reportDate":"",
+         "accessionNumber":"","url":"https://stats.example.org/index","text":"Sample",
+         "kind":"web","title":"Price index","retrievedAt":"2026-11-01T10:17:11Z"}],"gaps":[]}
+        """
+        let report = try JSONDecoder().decode(PrivateResearchReport.self, from: Data(data.utf8))
+        #expect(report.impact == nil && report.tests == nil)
+        var source = try #require(report.sources.first)
+        #expect(source.sourceLabel == "stats.example.org · 采集于 2026-11-01")
+        #expect(source.original?.host == "stats.example.org")
+        source.kind = "filing"
+        #expect(source.original == nil)
+        let invalid = data.replacingOccurrences(of: "https://stats.example.org", with: "http://stats.example.org")
+        let other = try JSONDecoder().decode(PrivateResearchReport.self, from: Data(invalid.utf8))
+        #expect(other.sources.first?.original == nil)
+    }
+}

@@ -273,6 +273,38 @@ struct PrivateResearchReport: Decodable, Sendable, Identifiable {
         let refs: [Int]
     }
 
+    struct ResearchTest: Decodable, Sendable {
+        let claim: String
+        let test: String
+        let refute: String
+    }
+
+    struct Impact: Decodable, Sendable {
+        struct Input: Decodable, Sendable {
+            let key: String
+            let label: String
+            let unit: String
+            let base: Double
+            let stress: Double
+            let baseRef: Int?
+            let stressRef: Int?
+            let basis: String
+        }
+        let target: String
+        let horizon: String
+        let metric: String
+        let unit: String
+        let mechanism: String
+        let transmission: String?
+        let formula: String
+        let inputs: [Input]
+        let base: Double
+        let stress: Double
+        let change: Double
+        let changePct: Double?
+        let limit: String
+    }
+
     struct Source: Decodable, Sendable, Identifiable {
         let id: Int
         let ticker: String
@@ -283,9 +315,30 @@ struct PrivateResearchReport: Decodable, Sendable, Identifiable {
         let url: URL
         let text: String
 
+        var kind: String? = nil
+        var title: String? = nil
+        var retrievedAt: String? = nil
+
+        var sourceLabel: String {
+            let site = url.host ?? ""
+            switch kind {
+            case "web": return [site, reportDate.isEmpty ? "采集于 " + String((retrievedAt ?? "").prefix(10)) : reportDate]
+                .joined(separator: " · ")
+            case "transcript": return "\(ticker) · 电话会资料 · \(reportDate)"
+            default: return "\(ticker) · \(form) · \(reportDate)"
+            }
+        }
+
         var original: URL? {
-            guard url.scheme == "https", url.host == "www.sec.gov", url.user == nil, url.password == nil,
-                  url.port == nil, url.path.hasPrefix("/Archives/edgar/data/"),
+            guard url.scheme == "https", let host = url.host?.lowercased(), url.user == nil, url.password == nil,
+                  url.port == nil else { return nil }
+            if kind == "web" || kind == "transcript" {
+                guard host.contains("."), !host.contains(":"), host.last?.isNumber == false,
+                      ![".local", ".internal", ".localhost", ".test", ".invalid", ".sec.gov"].contains(where: host.hasSuffix),
+                      host != "sec.gov" else { return nil }
+                return url
+            }
+            guard host == "www.sec.gov", url.path.hasPrefix("/Archives/edgar/data/"),
                   url.path.contains("/" + accessionNumber.replacingOccurrences(of: "-", with: "") + "/") else { return nil }
             return url
         }
@@ -296,6 +349,8 @@ struct PrivateResearchReport: Decodable, Sendable, Identifiable {
     let asOf: String
     let summary: String
     let findings: [Finding]
+    let tests: [ResearchTest]?
+    let impact: Impact?
     let counterpoint: Finding
     let unknowns: String
     let watch: String
@@ -788,7 +843,7 @@ enum AgentPreviewFixtures {
     static var initialItems: [UserThreadItemDTO] {
         if let report = research {
             let link = ReportLinkCardDTO(cardId: report.id, badge: "深度研究", title: report.title,
-                                         summary: "已核对 \(report.sources.count) 处 SEC 原文", ticker: nil,
+                                         summary: "已核对 \(report.sources.count) 处原文", ticker: nil,
                                          publishedAt: report.asOf, target: .privateResearch(reportId: report.id))
             return [
                 UserThreadItemDTO(seq: 1, itemId: "prompt", clientMessageId: "preview", role: "user", status: "completed",

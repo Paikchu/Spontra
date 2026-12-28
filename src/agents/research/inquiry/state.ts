@@ -55,7 +55,7 @@ export function privateInquiry(sql: SqlStorage) {
       sql.exec("UPDATE inquiry SET attempts=attempts+1 WHERE k=1");
       try {
         const report = await analyzeInquiry(env, JSON.parse(row.request), row.plan ? JSON.parse(row.plan) : undefined,
-          plan => sql.exec("UPDATE inquiry SET plan=? WHERE k=1", JSON.stringify(plan)));
+          checkpoint => sql.exec("UPDATE inquiry SET plan=? WHERE k=1 AND result IS NULL", JSON.stringify(checkpoint)), sql);
         if (status(owner)?.status !== "pending") return;
         const { title, summary, asOf } = report;
         finish({ status: "completed", title, summary, asOf, sourceCount: report.sources.length }, report);
