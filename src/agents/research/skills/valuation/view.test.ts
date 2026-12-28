@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { calculate, type ModelCase } from "./calculator.ts";
 import { draftHash, prepareDraft, checkLabels, type ReviewedModel, type Proposal } from "./model.ts";
 import { sampleInputs } from "./test-fixture.ts";
+import { renderValuation, valuationExplanation } from "./report.ts";
 import { impliedHurdle, valuationScreen, type SourceState } from "./view.ts";
 
 const enabled: SourceState = {
@@ -177,4 +178,24 @@ test("an archived report without components and a deliberate empty selection bot
     assert.equal(screen.previousPublishedAt, null);
     assert.equal(screen.attribution, null);
   }
+});
+
+test("reader explanations translate model fields without rewriting a reviewed draft or an English source", async () => {
+  const model = await sample(p => {
+    p.risks = "缺乏可比数据，交叉验证为null。已在interest与shareGrowth中反映。";
+    p.capitalNote = "负债以外另扣otherClaims，加回nonOperatingAssets。原文 net interest income。";
+    p.selection.reason = "估值区间依据经营情景，crossCheck 留空。";
+  });
+  const original = JSON.stringify(model);
+  const view = valuationScreen(model, enabled, quote, date);
+  const body = renderValuation(model);
+  assert.equal(view.risks, "缺乏可比数据，交叉验证未提供。已在利息费用与稀释股数增速中反映。");
+  assert.ok(view.reason.includes("辅助估值"));
+  const link = "https://example.test/data/shareGrowth";
+  assert.equal(valuationExplanation(link), link);
+  assert.equal(valuationExplanation("null hypothesis"), "null hypothesis");
+  assert.equal(valuationExplanation("本期capex增加三百万"), "本期资本开支增加三百万");
+  assert.ok(body.includes(view.risks));
+  assert.ok(body.includes("负债以外另扣其他扣减项，加回非经营性资产。原文 net interest income。"));
+  assert.equal(JSON.stringify(model), original);
 });

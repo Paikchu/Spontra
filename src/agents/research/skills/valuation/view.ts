@@ -3,6 +3,7 @@ import { labels, priceGap, type ModelCase, type Value } from "./calculator.ts";
 import type { ResearchPublicationDetail, ValuationScreen, PriceRecord } from "../../contract.ts";
 import type { ReviewedModel } from "./model.ts";
 import { cases } from "./model.ts";
+import { valuationExplanation } from "./report.ts";
 
 export type SourceState = {
   financialChanged: number;
@@ -260,8 +261,8 @@ export function valuationScreen(
     periodEnd: basis.periodEnd,
     reviewOn: p.reviewAt,
     method: labels[p.selection.primary],
-    reason: p.selection.reason,
-    risks: p.risks,
+    reason: valuationExplanation(p.selection.reason),
+    risks: valuationExplanation(p.risks),
     businessId: basis.business.publicationId,
     earningsId: basis.earnings?.publicationId ?? null,
     prices: { bear: s.bear.value.price, base: s.base.value.price, bull: s.bull.value.price },
@@ -274,7 +275,7 @@ export function valuationScreen(
     drivers: p.drivers
       .map(({ id, reason, field }) => {
         const { hypothesis, indicator, reviewAt, upside, downside } = basis.business.drivers.drivers[id - 1]!;
-        return { id, hypothesis, indicator, reviewAt, upside, downside, reason, watch: field === "watch" };
+        return { id, hypothesis, indicator, reviewAt, upside, downside, reason: valuationExplanation(reason), watch: field === "watch" };
       })
       .sort(
         (a, b) =>

@@ -20,6 +20,32 @@ const fields: Record<string, string> = {
   segments: "分部假设",
   watch: "只观察",
 };
+const readerFields = new Map(Object.entries({
+  ...fields,
+  // In prose these can be amounts as well as ratios.
+  capex: "资本开支",
+  interest: "利息费用",
+  depreciation: "折旧摊销",
+  tax: "税负",
+  crossCheck: "辅助估值",
+  nonOperatingAssets: "非经营性资产",
+  otherClaims: "其他扣减项",
+  dilutedShares: "稀释股数",
+}));
+
+// Only format explanations. Keep the proposal, citations and source IDs intact.
+export function valuationExplanation(text: string) {
+  return text
+    .replace(/为\s*(?:null|undefined)\b(?=\s*[，。；、）]|\s*$)/g, "未提供")
+    .replace(/https?:\/\/[^\s，。；、）]+|\b[a-z][a-zA-Z]*\b/g, (key: string, index: number, source: string) => {
+      const label = readerFields.get(key);
+      if (!label) return key;
+      const withinChinese = /\p{Script=Han}/u.test(source.charAt(index - 1)) &&
+        /\p{Script=Han}/u.test(source.charAt(index + key.length));
+      return withinChinese || /[A-Z]/.test(key) ? label : key;
+    });
+}
+
 const num = (n: number) =>
   n.toLocaleString(
     "zh-CN",
@@ -34,6 +60,7 @@ const plain = (s: string) =>
     .replace(/[\r\n|<>[\]#*_\x60]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+const explanation = (text: string) => plain(valuationExplanation(text));
 const link = (title: string, url?: string) => {
   if (!url || !/^https:\/\/[^\s<>]+$/i.test(url)) return plain(title);
   return "[" + plain(title) + "](" + url.replace(/\(/g, "%28").replace(/\)/g, "%29") + ")";
@@ -118,7 +145,7 @@ export function renderValuation(model: ReviewedModel): string {
     "# " + b.ticker + " 公司估值 · " + labels[value.method],
     headline + summary + "本次估计基于截至 " + b.periodEnd + " 的财务数据。情景范围不代表收益承诺或股价上下限。",
     "## 经营情景与方法",
-    plain(p.selection.reason),
+    explanation(p.selection.reason),
     [
       "| 情景 | 首年盈利 | 每股盈利 | 每股估值 |" + (check ? " 辅助估值 |" : ""),
       "|---|---:|---:|---:|" + (check ? "---:|" : ""),
@@ -146,8 +173,8 @@ export function renderValuation(model: ReviewedModel): string {
         pct(check.price / value.price - 1) +
         "。保留主方法结果。"
       : "",
-    plain(p.selection.alternative),
-    "复核方法　" + plain(p.selection.reconsider),
+    explanation(p.selection.alternative),
+    "复核方法　" + explanation(p.selection.reconsider),
   ];
   if (attribution && attribution.change !== 0) {
     lines.push("## 估值变动");
@@ -178,7 +205,7 @@ export function renderValuation(model: ReviewedModel): string {
       const unit = chart.unit === "percent" ? "比例" : chart.unit === "currency" ? b.currency : b.currency + " / 股";
       lines.push(
         "### " + chart.title,
-        plain(chart.reason),
+        explanation(chart.reason),
         [
           "| 条件或期间 | " + unit + " |",
           "|---|---:|",
@@ -191,7 +218,7 @@ export function renderValuation(model: ReviewedModel): string {
               " |",
           ),
         ].join("\n"),
-        plain(chart.detail),
+        explanation(chart.detail),
       );
     }
   }
@@ -200,7 +227,7 @@ export function renderValuation(model: ReviewedModel): string {
     const d = b.business.drivers.drivers[item.id - 1]!;
     lines.push(
       "### " + plain(d.hypothesis),
-      "**" + fields[item.field] + "**　" + plain(item.reason),
+      "**" + fields[item.field] + "**　" + explanation(item.reason),
       "支持依据　" + plain(d.evidence),
       "反面证据　" + plain(d.counterEvidence),
       "下次核实　" + plain(d.indicator) + "（" + plain(d.reviewAt) + "）",
@@ -254,7 +281,7 @@ export function renderValuation(model: ReviewedModel): string {
       ].join("\n"),
     );
   }
-  lines.push(...basisDetails(base.input, base.value), plain(p.capitalNote), "## 参数与依据");
+  lines.push(...basisDetails(base.input, base.value), explanation(p.capitalNote), "## 参数与依据");
   for (const a of p.assumptions) {
     const settings = a.fields.flatMap((f) => {
       if (f === "segments") return [];
@@ -270,7 +297,7 @@ export function renderValuation(model: ReviewedModel): string {
       "**" +
         a.fields.map((f) => fields[f]).join("、") +
         "**　" +
-        plain(a.reason) +
+        explanation(a.reason) +
         "（" +
         a.evidence.map((c) => plain(c.sourceId)).join("、") +
         "）",
@@ -279,7 +306,7 @@ export function renderValuation(model: ReviewedModel): string {
   }
   for (const group of p.benchmarks) {
     lines.push(
-      "**" + (group.segment ? plain(group.segment) + " " : "") + labels[group.metric] + "**　" + plain(group.reason),
+      "**" + (group.segment ? plain(group.segment) + " " : "") + labels[group.metric] + "**　" + explanation(group.reason),
       "样本为 " +
         group.samples
           .map((s) => plain(s.name) + " " + num(s.value) + " 倍（" + s.date + "，" + plain(s.sourceId) + "）")
@@ -292,7 +319,7 @@ export function renderValuation(model: ReviewedModel): string {
     const amount = scenario.value.fundingShortfall ?? scenario.check?.fundingShortfall;
     return amount && amount > 0 ? [names[k] + "情景 " + num(amount)] : [];
   });
-  lines.push("## 风险与复核", plain(p.risks));
+  lines.push("## 风险与复核", explanation(p.risks));
   if (pressure.length)
     lines.push(
       "按可扣现金与未来五年累计企业自由现金流估算，最大资金缺口为" +
