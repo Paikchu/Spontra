@@ -38,6 +38,11 @@ export function cleanSecAccession(value: string): string {
   return String(value ?? "").trim().replace(/[^0-9A-Za-z-]/g, "");
 }
 
+export function isEarningsFiling({ form, items }: Pick<SecFiling, "form" | "items">): boolean {
+  if (/^8-K(?:\/A)?$/.test(form)) return items.split(",").some(item => item.trim() === "2.02");
+  return /^(?:10-[QK]|20-F|40-F|6-K)(?:\/A)?$/.test(form);
+}
+
 function isBusinessFiling(form: string): boolean {
   return BUSINESS_FILING_FORMS.has(form);
 }

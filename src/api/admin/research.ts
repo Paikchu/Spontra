@@ -1,4 +1,5 @@
 import {
+  EarningsInputError,
   getResearchAgentStub,
   getResearchRun,
   getResearchRunDetail,
@@ -240,6 +241,7 @@ export async function handleResearchAdminRequest(request: Request, env: Analysis
 
     return json({ error: "Not found" }, 404);
   } catch (error) {
+    if (error instanceof EarningsInputError) return json({ error: error.message }, 409);
     if (error instanceof SyntaxError) return json({ error: "请求参数格式无效。" }, 400);
     return json({ error: error instanceof Error ? error.message : String(error) }, 500);
   }

@@ -58,24 +58,21 @@ export const earningsSkill: ResearchSkillDefinition = {
     const repo = db ? new D1SecRepository(db) : null;
     const initialSources: ResearchSourceRead[] = [];
 
-    let filing = input.accessionNumber && repo
-      ? await repo.getPublicFiling(ticker, input.accessionNumber).catch(() => null)
-      : null;
-    if (!filing && repo) {
-      const recent = await repo.listPublicFilings(ticker, null, 15).catch(() => ({ filings: [], nextCursor: null }));
-      filing = recent.filings.find((f) => /^(?:10-[QK]|20-F|40-F|8-K|6-K)/.test(f.form)) ?? recent.filings[0] ?? null;
-    }
+    const filing = input.accessionNumber && repo ? await repo.getPublicFiling(ticker, input.accessionNumber) : null;
+    if (repo && !filing) throw new Error("未找到本次研究绑定的财报，已停止分析。");
 
     const accession = filing?.accessionNumber ?? input.accessionNumber ?? "";
-    const materialState = accession ? await readFilingMaterialState(env, ticker, accession).catch(() => null) : null;
+    const materialState = accession ? await readFilingMaterialState(env, ticker, accession) : null;
     const [material, financials, fiscalFocus, transcript, recentFilings] = await Promise.all([
-      materialState?.status === "ready" ? readMaterialSnapshot(env, materialState.ref).catch(() => null) : null,
+      materialState?.status === "ready" ? readMaterialSnapshot(env, materialState.ref) : null,
       readResearchFinancials(db, ticker, "earnings"),
       db ? readFiscalFocus(db, ticker).catch(() => null) : null,
       accession ? loadLatestTranscript(env, ticker, accession, filing?.reportDate ?? null) : null,
       repo ? repo.listPublicFilings(ticker, null, 12).catch(() => ({ filings: [], nextCursor: null })) : { filings: [], nextCursor: null },
     ]);
 
+    if (repo && (!material || material.ref.ticker !== ticker || material.ref.accession !== accession))
+      throw new Error("财报原文缺失或与指定申报不匹配，已停止分析。");
     const companyName = fiscalFocus?.issuers.get(ticker)?.name || filing?.companyName || ticker;
     const dataAsOf = filing?.filingDate || filing?.reportDate || nowIso.slice(0, 10);
 

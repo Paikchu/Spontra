@@ -1,6 +1,6 @@
 import { D1CacheStore, type SecCacheRecord } from "../../storage/sec-cache.ts";
 import type { D1Like } from "../../storage/d1-support.ts";
-import type { SecFiling, SecFilingWithSummary } from "./sec.ts";
+import { isEarningsFiling, type SecFiling, type SecFilingWithSummary } from "./sec.ts";
 import { decodePageCursor, encodePageCursor } from "./config.ts";
 
 export type PublicFilingPage = {
@@ -135,6 +135,21 @@ export class D1SecRepository {
       WHERE f.ticker = ? AND f.accession_number IN (SELECT value FROM json_each(?))
     `).bind(ticker, JSON.stringify(accessions)).all<PublicFilingRow>();
     return rows.results.map(filingFromRow);
+  }
+
+  async latestEarningsReport(rawTicker: string): Promise<SecFilingWithSummary | null> {
+    // Prefer the full statements when a release and a periodic report arrive on the same day.
+    const rows = await this.database.prepare(`
+      SELECT ${filingColumns} FROM sec_filings f
+      WHERE f.ticker = ? AND f.form IN ('10-Q','10-K','20-F','40-F','6-K','8-K',
+        '10-Q/A','10-K/A','20-F/A','40-F/A','6-K/A','8-K/A')
+      ORDER BY f.filing_date DESC, f.form IN ('8-K','8-K/A','6-K','6-K/A'), f.accepted_at DESC, f.accession_number DESC
+    `).bind(rawTicker.trim().toUpperCase()).all<PublicFilingRow>();
+    for (const row of rows.results) {
+      const filing = filingFromRow(row);
+      if (isEarningsFiling(filing)) return filing;
+    }
+    return null;
   }
 
   /** Frequent event filings can push the last full business description off the first page. */

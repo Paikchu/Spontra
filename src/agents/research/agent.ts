@@ -547,7 +547,7 @@ export class ResearchAgent extends Agent<Env> {
                 Date.now() - row.execution_started_at < skill.maxWallMs - 120_000 &&
                 researchSearchConfigured(this.analysisEnv);
               const issue = this.reportIssue(row, draft, canResearch);
-              if (issue && !(await this.ctx.storage.get("report-repair-requested"))) {
+              if (issue && skill.skillId !== "business" && !(await this.ctx.storage.get("report-repair-requested"))) {
                 await this.ctx.storage.put("report-repair-requested", true);
                 return {
                   kind: "continue" as const,
@@ -557,23 +557,26 @@ export class ResearchAgent extends Agent<Env> {
               if (skill.skillId === "business") {
                 const spec = JSON.parse(row.spec_json) as ResearchRunLaunchSpec;
                 const materials = await this.researchMaterials(row);
-                const sourceIssue = citationIssue(draft, materials.docs, materials.entries);
-                const drivers = usesBuiltInBusinessReport(skill)
-                  ? await extractValuationDrivers(draft, spec.ticker, row.data_as_of, materials.docs)
-                  : null;
-                if (sourceIssue || (drivers && !drivers.ok)) {
-                  const key = "business-citation-repairs";
-                  const attempts = (await this.ctx.storage.get<number>(key)) ?? 0;
-                  if (attempts >= 2) return undefined;
+                const { drivers, issue: evidenceIssue } = await this.checkBusinessDraft(row, skill, draft, materials);
+                const key = "business-citation-repairs";
+                const attempts = (await this.ctx.storage.get<number>(key)) ?? 0;
+                const structure = attempts ? this.reportIssue(row, draft) : issue;
+                if (structure || evidenceIssue) {
+                  if (attempts >= 3) return undefined;
                   await this.ctx.storage.put(key, attempts + 1);
+                  const problems = [structure, evidenceIssue].filter(Boolean).join("\n");
+                  if (this.analysisEnv.DB) await appendResearchStep(this.analysisEnv.DB, {
+                    runId: spec.runId, phase: "write", stepType: "tool_activity",
+                    summary: "业务稿校验，第 " + (attempts + 1) + " 次修订：" + problems.slice(0, 280),
+                  }).catch(() => undefined);
                   return {
                     kind: "continue" as const,
                     continue: [
                       drivers
                         ? "请一次 edit 修正全部引用与估值字段，只用实际读过的材料。"
                         : "请一次 edit 修正全部引用，只用实际读过的材料。保留自定义报告结构。",
-                      sourceIssue,
-                      drivers && !drivers.ok ? drivers.issue + "\n" + valuationGuide : null,
+                      problems,
+                      drivers && !drivers.ok ? valuationGuide : null,
                     ]
                       .filter(Boolean)
                       .join("\n"),
@@ -621,6 +624,18 @@ export class ResearchAgent extends Agent<Env> {
     const web = parseJson<WorkspaceWebState>(row.web_state_json, emptyWorkspaceWebState());
     const local = [...(this.cachedPrepared?.documents ?? []), ...filings];
     return { docs: evidenceDocuments(web, spec.referenceInputs, local), entries: entries ?? [] };
+  }
+
+  private async checkBusinessDraft(row: StateRow, skill: ResearchSkillConfig, body: string,
+    materials: { docs: SourceDocument[]; entries: EvidenceEntry[] }) {
+    const spec = JSON.parse(row.spec_json) as ResearchRunLaunchSpec;
+    const drivers = usesBuiltInBusinessReport(skill)
+      ? await extractValuationDrivers(body, spec.ticker, row.data_as_of, materials.docs,
+        parseJson<ResearchPlan>(row.plan_json, { summary: "", items: [] }).businessLines)
+      : null;
+    const issue = [citationIssue(body, materials.docs, materials.entries), drivers && !drivers.ok ? drivers.issue : null]
+      .filter(Boolean).join("\n");
+    return { drivers, issue: issue || null };
   }
 
   private async valuationDraft(row: StateRow) {
@@ -1446,28 +1461,19 @@ export class ResearchAgent extends Agent<Env> {
           if (stopped()) return;
           const skill = JSON.parse(row.skill_json) as ResearchSkillConfig;
           const materials = spec.skillId === "business" ? await this.researchMaterials(row) : null;
-          const pending = materials
-            ? citationIssue(rawMarkdown, materials.docs, materials.entries)
-              ?? await pendingReviewIssue(await this.ctx.storage.get<StoredReview>("business-review"), rawMarkdown, materials)
+          const checked = materials ? await this.checkBusinessDraft(row, skill, rawMarkdown, materials) : null;
+          const pending = materials ? this.reportIssue(row, rawMarkdown) ?? checked?.issue
+            ?? await pendingReviewIssue(await this.ctx.storage.get<StoredReview>("business-review"), rawMarkdown, materials)
             : null;
-          const drivers =
-            materials && !pending && usesBuiltInBusinessReport(skill)
-              ? await extractValuationDrivers(
-                  rawMarkdown,
-                  spec.ticker,
-                  row.data_as_of,
-                  materials.docs,
-                  parseJson<ResearchPlan>(row.plan_json, { summary: "", items: [] }).businessLines,
-                )
-              : null;
-          if (drivers?.ok) {
+          const drivers = checked?.drivers;
+          if (!pending && drivers?.ok) {
             await writeWorkspaceFile(this.workspace.fs, WORKSPACE_OUT + "/valuation-drivers.json", JSON.stringify(drivers.value, null, 2));
           }
           if (stopped()) return;
           const published = await publishMarkdownReport(env, {
             valuation,
             valuationDrivers: drivers?.ok ? drivers.value : undefined,
-            reportIssue: (markdown) => pending ?? (drivers && !drivers.ok ? drivers.issue : this.reportIssue(row, markdown)),
+            reportIssue: (markdown) => pending ?? this.reportIssue(row, markdown),
             beforeCommit: () => {
               if (stopped()) return false;
               this.committing = true;

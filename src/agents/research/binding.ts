@@ -7,6 +7,8 @@ import { aiToolEnvironment } from "../../ai/config.ts";
 import { readFiscalFocus } from "../../foundation/sec-filings/index.ts";
 import { issuerNewsSubject, isFreshPublication, newsArticleFingerprint, type NewsLead } from "./news-contract.ts";
 import { parseNewsLead } from "./skills/news/index.ts";
+import { earningsTarget, EarningsInputError } from "./skills/earnings/target.ts";
+import { flushOutbox } from "../../pipeline/outbox.ts";
 import { findAutomaticNewsRun, getNewsRunResult, reusableNewsRun } from "./store/news.ts";
 
 export type ResearchAgentRpcStub = {
@@ -51,6 +53,19 @@ export async function launchResearchRun(
   if (!env.DB) throw new Error("D1 binding unavailable");
   const ticker = input.ticker.trim().toUpperCase();
   const skillDef = getResearchSkill(input.skillId);
+  if (input.skillId === "earnings" && (input.triggerMode === "admin" || !input.accessionNumber)) {
+    const target = await earningsTarget(env.DB, ticker, input.accessionNumber);
+    if (!target) throw new EarningsInputError(input.accessionNumber
+      ? "找不到该公司指定的 SEC 申报，请核对编号。" : "尚未收录该公司的财报。");
+    const { filing, fingerprint } = target;
+    if (!fingerprint) {
+      await flushOutbox(env);
+      throw new EarningsInputError(target.status === "blocked"
+        ? "财报原文准备受阻，请检查原始披露。" : "正在准备财报原文，请待材料就绪后再试。");
+    }
+    input = { ...input, accessionNumber: filing.accessionNumber, sourceFingerprint: fingerprint,
+      form: filing.form, periodEnd: filing.reportDate };
+  }
   const news = input.skillId === "news" ? parseNewsLead(ticker, input.news, input.referenceInputs, input.triggerMode === "auto") : null;
   const sourceFingerprint = news ? await newsArticleFingerprint(news) : input.sourceFingerprint ?? null;
   const key = skillDef.subjectKey({ ticker, accessionNumber: input.accessionNumber, sourceFingerprint });
@@ -126,9 +141,9 @@ export async function launchResearchRun(
     const stub = await getResearchAgentStub(env, runId);
     if (!stub) throw new Error("RESEARCH_AGENTS Durable Object binding is not configured");
     const started = await stub.startRun(spec);
-    if (news && !started.ok) throw new Error("新闻调研未能启动");
+    if (!started.ok) throw new Error(news ? "新闻调研未能启动" : "研究任务未能启动");
   } catch (error) {
-    if (spec.skillId === "valuation" || news) {
+    if (spec.skillId === "valuation" || spec.skillId === "earnings" || news) {
       const current = await getResearchRun(env.DB, runId);
       if (current?.status === "planning" && !current.plan) {
         await syncResearchRunProjection(env.DB, runId, {

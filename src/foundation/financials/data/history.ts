@@ -18,7 +18,7 @@ const FACT_RETENTION_DAYS = 450;
 
 type HistoryDocument = {url: string; accession: string; filedAt: string; periodEnd: string; form: string};
 type HistoryCursor = {version: string; ticker: string; industry: DocumentSource['industry']; documents: HistoryDocument[]; index: number; reports?: number; facts: Fact[]; structures?: Record<string, RevenueStructure>; issues: string[]; attempts?: Record<string, number>; partial?: boolean; startedAt: string; finishedAt?: string; read?: string[]};
-export type HistoryStepResult = {ticker: string; documents: number; finished: boolean; quarters: number; issues: string[]; partial?: boolean; retry?: {accession: string; attempts: number; remaining: number}; resolvedIssues?: string[]};
+export type HistoryStepResult = {ticker: string; documents: number; finished: boolean; quarters: number; issues: string[]; partial?: boolean; pendingMaterial?: string; retry?: {accession: string; attempts: number; remaining: number}; resolvedIssues?: string[]};
 
 const REVENUE_TAGS = new Set(['RevenueFromContractWithCustomerExcludingAssessedTax', 'Revenues', 'SalesRevenueNet', 'RevenuesNetOfInterestExpense', 'Revenue', 'RevenueFromContractsWithCustomers', 'RevenueNotFromContractWithCustomer']);
 const local = (tag: string) => tag.split(':').at(-1)!;
@@ -175,6 +175,7 @@ export async function runHistoryStep(db: D1Database, reader: SecReader, target: 
   const incoming: RevenueHistoryQuarter[] = [];
   const resolvedIssues: string[] = [];
   let attempted = 0, notices = 0, retry: HistoryStepResult['retry'];
+  let pendingMaterial: string | undefined;
   cursor.attempts ??= {};
   const killed = (await repository.getCache<{accession: string; count: number}>(readingKey(target.cik)))?.payload;
   const next = cursor.documents[cursor.index];
@@ -210,7 +211,11 @@ export async function runHistoryStep(db: D1Database, reader: SecReader, target: 
       cursor.read.push(document.accession);
       cursor.reports = (cursor.reports ?? 0) + 1;
       cursor.index++;
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && error.message === "FILING_MATERIAL_PENDING") {
+        pendingMaterial = document.accession;
+        break;
+      }
       if (!reading) attempted++;
       const attempts = (cursor.attempts[document.accession] ?? 0) + 1;
       cursor.attempts[document.accession] = attempts;
@@ -233,7 +238,7 @@ export async function runHistoryStep(db: D1Database, reader: SecReader, target: 
   cursor.structures = Object.fromEntries(Object.entries(cursor.structures ?? {}).filter(([accession]) => cursor.facts.some(f => f.source.accession === accession)));
   await repository.setCache(cursorKey(target.cik), cursor, now.toISOString());
   await db.prepare('DELETE FROM sec_cache WHERE cache_key = ?').bind(readingKey(target.cik)).run();
-  return {ticker: target.ticker, documents: attempted, finished, quarters: history.quarters.length, issues: cursor.issues.slice(-5), partial: cursor.partial ?? false, ...(retry ? {retry} : {}), ...(resolvedIssues.length ? {resolvedIssues} : {})};
+  return {ticker: target.ticker, documents: attempted, finished, quarters: history.quarters.length, issues: cursor.issues.slice(-5), partial: cursor.partial ?? false, ...(pendingMaterial ? {pendingMaterial} : {}), ...(retry ? {retry} : {}), ...(resolvedIssues.length ? {resolvedIssues} : {})};
 }
 
 export async function readRevenueHistory(db: D1Database, cik: string, ticker: string): Promise<RevenueHistory | null> {

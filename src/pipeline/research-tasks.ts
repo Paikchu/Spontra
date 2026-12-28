@@ -1,9 +1,9 @@
 import { readCompletePublicationForTicker } from "../foundation/financials/data/publication.ts";
-import { readFilingMaterialState } from "../foundation/filing-material/store.ts";
 import { D1SecRepository } from "../foundation/sec-filings/index.ts";
 import { companyPolicyEnvironment, featureEnabled, featureTickersFor } from "../foundation/financials/data/company-policy.ts";
 import { sha256 } from "../lib/sha256.ts";
 import {
+  earningsTarget,
   findActiveRunBySubject,
   hasCompletedRunForFingerprint,
   launchResearchRun,
@@ -11,7 +11,6 @@ import {
 import { valuationTask } from "./valuation.ts";
 import type { TaskImplementation, TaskOutcome } from "./tasks.ts";
 
-const EARNINGS_FORMS = /^(?:10-[QK]|20-F|40-F|8-K|6-K)(?:\/A)?$/;
 const BUSINESS_VERSION = "research-business.v4";
 
 export const RESEARCH_TASKS = {
@@ -64,9 +63,8 @@ export const RESEARCH_TASKS = {
       if (!featureEnabled(policy, "filings") || !featureTickersFor(policy, "filings").includes(ticker)) {
         return { status: "done", detail: { skipped: "filings feature disabled" } };
       }
-      const repo = new D1SecRepository(db);
-      const recent = await repo.listPublicFilings(ticker, null, 15).catch(() => ({ filings: [], nextCursor: null }));
-      const target = recent.filings.find((f) => EARNINGS_FORMS.test(f.form));
+      const resolved = await earningsTarget(db, ticker);
+      const target = resolved?.filing;
       if (!target) {
         return { status: "done", detail: { skipped: "no earnings filing indexed" } };
       }
@@ -74,28 +72,11 @@ export const RESEARCH_TASKS = {
       if (await findActiveRunBySubject(db, subjectKey)) {
         return { status: "done", detail: { skipped: "already running", accession: target.accessionNumber } };
       }
-      const matState = await readFilingMaterialState(env, ticker, target.accessionNumber).catch(() => null);
-      if (matState?.status !== "ready") {
-        return { status: "later", afterMs: 60_000, detail: { waiting: "material pending", accession: target.accessionNumber } };
+      const fingerprint = resolved.fingerprint;
+      if (!fingerprint) {
+        return { status: "later", afterMs: resolved.status === "blocked" ? 900_000 : 60_000,
+          detail: { waiting: "material " + resolved.status, accession: target.accessionNumber } };
       }
-      const transcriptRow = await db
-        .prepare(
-          `SELECT id, updated_at FROM company_transcripts
-           WHERE ticker = ? AND status = 'ready'
-             AND (accession = ? OR (? IS NOT NULL AND period_end = ?))
-           ORDER BY updated_at DESC LIMIT 1`,
-        )
-        .bind(ticker, target.accessionNumber, target.reportDate || null, target.reportDate || null)
-        .first<{ id: string; updated_at: string }>()
-        .catch(() => null);
-
-      const fingerprint = await sha256(JSON.stringify({
-        skill: "earnings",
-        ticker,
-        accession: target.accessionNumber,
-        materialVersion: matState.ref.version,
-        transcriptId: transcriptRow?.id ?? null,
-      }));
       if (await hasCompletedRunForFingerprint(db, subjectKey, fingerprint)) {
         return { status: "done", detail: { skipped: "up to date", accession: target.accessionNumber } };
       }

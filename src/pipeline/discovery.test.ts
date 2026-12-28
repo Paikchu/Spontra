@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import test from "node:test";
+import { earningsTarget, launchResearchRun } from "../agents/research/index.ts";
+import { runHistoryStep } from "../foundation/financials/data/history.ts";
 import { readFilingMaterialState } from "../foundation/filing-material/store.ts";
-import { refreshCompanyEvents } from "../foundation/sec-filings/index.ts";
+import { D1SecRepository, isEarningsFiling, refreshCompanyEvents } from "../foundation/sec-filings/index.ts";
+import { secArchiveDocumentUrl, secArchiveRoot } from "../foundation/sec-archive/sec-sources.ts";
 import { D1CacheStore } from "../foundation/storage/sec-cache.ts";
 import { discoveryStateKey, runSecDiscovery, type DiscoveryState } from "./discovery.ts";
 
@@ -100,4 +103,78 @@ test("SEC discovery on the migrated schema recovers interrupted filings without 
   const indexed = sql.prepare("SELECT accession_number FROM sec_filings WHERE ticker = ? ORDER BY accession_number").all(ticker);
   assert.deepEqual(indexed.map(row => row.accession_number), [baseline, release, quarterly]);
   assert.equal(events("filings.indexed").length, 1);
+});
+
+test("earnings pins the actual accession, skips non-results events and requests missing materials once", async t => {
+  const sql = new DatabaseSync(":memory:");
+  t.after(() => sql.close());
+  const DB = migratedDatabase(sql);
+  const env = { DB, SEC_FILINGS: {} as R2Bucket, SEC_USER_AGENT: "test" };
+  const repo = new D1SecRepository(DB);
+  const ticker = "TEST", quarterly = "0000000011-26-000001";
+  const add = async (number: number, form: string, filingDate: string, items = "") => {
+    const accessionNumber = "0000000011-26-" + String(number).padStart(6, "0");
+    const root = secArchiveRoot(11, accessionNumber);
+    await repo.upsertFilingIndex({
+      ticker, form, filingDate, accessionNumber, items, cik: "0000000011", cikNumber: 11,
+      reportDate: "2026-09-30", description: form, primaryDocument: "main.htm", companyName: ticker,
+      documentUrl: secArchiveDocumentUrl(root, "main.htm"), indexUrl: secArchiveDocumentUrl(root, "index.htm"),
+    });
+  };
+  await add(1, "10-Q", "2026-10-22");
+  await add(2, "8-K", "2026-10-22", "2.02,9.01");
+  for (let i = 3; i < 24; i++) await add(i, "8-K", "2026-11-01", "8.01,9.01");
+  assert.equal(isEarningsFiling({ form: "8-K", items: "12.02,2.020" }), false);
+  const spec = { ticker, skillId: "earnings", triggerMode: "admin" } as const;
+  await assert.rejects(launchResearchRun(env, { ...spec, accessionNumber: "0000000011-26-000091" }), /指定/);
+  await assert.rejects(launchResearchRun(env, spec), /准备财报原文/);
+  await assert.rejects(launchResearchRun(env, spec), /准备财报原文/);
+  assert.equal(sql.prepare("SELECT count(*) n FROM research_runs WHERE ticker = ?").get(ticker)?.n, 0);
+  assert.equal(sql.prepare("SELECT count(*) n FROM pipeline_outbox WHERE type = 'filing.material.requested'").get()?.n, 1);
+  const state = await readFilingMaterialState(env, ticker, quarterly);
+  assert.equal(state?.status, "preparing");
+  sql.prepare(`UPDATE sec_cache SET payload=json_set(payload,'$.status','ready','$.ref',json(?))
+      WHERE cache_key LIKE 'filing-material:state:%'`).run(JSON.stringify({ ticker, accession: quarterly, version: "v1" }));
+  const key = "earnings:" + ticker + ":" + quarterly;
+  sql.prepare(`INSERT INTO research_runs(run_id,skill_id,skill_version,trigger_mode,subject_key,ticker,
+    accession_number,objective,status,created_at,updated_at) VALUES('existing','earnings',1,'auto',?,?,?,'test','running',?,?)`)
+    .run(key, ticker, quarterly, new Date().toISOString(), new Date().toISOString());
+  const resolved = await launchResearchRun(env, spec);
+  assert.equal(resolved.reused, true);
+  assert.equal(resolved.run.subjectKey, key);
+  assert.equal(resolved.run.accessionNumber, quarterly);
+  const original = await earningsTarget(DB, ticker, quarterly);
+  assert.ok(original?.fingerprint);
+  await add(24, "8-K/A", "2026-12-01", "8.01, 2.02,9.01");
+  assert.equal((await repo.latestEarningsReport(ticker))?.accessionNumber, "0000000011-26-000024");
+  assert.deepEqual(await earningsTarget(DB, ticker, quarterly), original);
+});
+
+test("waiting for the filing archive does not use up the history reader's failure attempts", async t => {
+  const sql = new DatabaseSync(":memory:");
+  t.after(() => sql.close());
+  const db = migratedDatabase(sql);
+  const target = { ticker: "TEST", cik: "0000000011" }, accession = "0000000011-26-000002";
+  const now = new Date("2026-12-22T00:00:00Z");
+  let pending = true;
+  const reader = {
+    read: async () => assert.fail("no unarchived document"),
+    issuerDirectory: async () => [],
+    submissions: async () => ({ cik: target.cik, filings: { recent: {
+      accessionNumber: [accession], form: ["10-Q"], filingDate: ["2026-10-26"],
+      reportDate: ["2026-09-30"], primaryDocument: ["main.htm"],
+    } } }),
+    material: async () => { throw new Error(pending ? "FILING_MATERIAL_PENDING" : "source unavailable"); },
+  };
+  for (let i = 0; i < 4; i++) {
+    const step = await runHistoryStep(db, reader, target, now);
+    assert.equal(step.pendingMaterial, accession);
+    assert.equal(step.finished, false);
+    assert.deepEqual(step.issues, []);
+    assert.equal(step.retry, undefined);
+  }
+  pending = false;
+  assert.equal((await runHistoryStep(db, reader, target, now)).retry?.attempts, 1);
+  assert.equal((await runHistoryStep(db, reader, target, now)).retry?.attempts, 2);
+  assert.deepEqual((await runHistoryStep(db, reader, target, now)).issues, [accession + ":SOURCE_RETRY_EXHAUSTED"]);
 });

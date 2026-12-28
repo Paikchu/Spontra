@@ -103,7 +103,8 @@ export async function runFinancialMaintenanceTick(env: AnalysisEnv, deps = depen
       const result = await deps.history(env.DB, reader, { ticker: row.ticker, cik: state.cik! }, new Date(), 1);
       const resolved = new Set(result.resolvedIssues ?? []);
       issues.splice(0, issues.length, ...issues.filter(issue => !resolved.has(issue)), ...result.issues);
-      await finish(result.finished ? "audit" : "history", { completedSteps: result.finished ? 3 : 2, issues: [...new Set(issues)].slice(-100) });
+      await finish(result.finished ? "audit" : "history", { completedSteps: result.finished ? 3 : 2,
+        delayMs: result.pendingMaterial ? 60_000 : 0, issues: [...new Set(issues)].slice(-100) });
     } else if (row.stage === "audit") {
       const publication = await readCompletePublicationForTicker(env.DB, row.ticker);
       if(publication.flow?.quarters.some(q=>q.segmentDisclosure!=='single_reportable_segment'&&q.segments.some(s=>s.id==='reported-company-total')))issues.push('REVENUE_BREAKDOWN_NOT_VERIFIED');
@@ -140,7 +141,9 @@ export async function runFinancialMaintenanceTick(env: AnalysisEnv, deps = depen
       }
     } else await finish(row.stage, { status: "failed", errorCode: "UNKNOWN_STAGE" });
   } catch (error) {
-    if (error instanceof Error && ["SEC_ISSUER_NOT_FOUND", "ISSUER_IDENTITY_MISMATCH"].includes(error.message)) {
+    if (error instanceof Error && error.message === "FILING_MATERIAL_PENDING") {
+      await finish(row.stage, { delayMs: 60_000 });
+    } else if (error instanceof Error && ["SEC_ISSUER_NOT_FOUND", "ISSUER_IDENTITY_MISMATCH"].includes(error.message)) {
       await finish(row.stage, { status: "failed", errorCode: error.message });
     } else if (error instanceof Error && error.message.startsWith("REPUBLICATION_")) {
       await finish(row.stage, {status:"partial",errorCode:error.message});

@@ -121,7 +121,7 @@ export const FINANCIAL_TASKS = {
       const cursor = await env.DB!.prepare("SELECT json_extract(payload, '$.finishedAt') finished FROM sec_cache WHERE cache_key = ?").bind(`sec:revenue-history-cursor:v1:${job.cik}`).first<{ finished: string | null }>();
       const result = await runHistoryStep(env.DB!, archiveReader(env, ticker, causeId), { ticker, cik: job.cik }, now, 3, { restartFinished: !!cursor?.finished });
       if (result.finished) return { status: "done", detail: result };
-      return { status: "later", afterMs: result.retry ? 10 * MINUTE : SECOND, detail: result };
+      return { status: "later", afterMs: result.pendingMaterial ? MINUTE : result.retry ? 10 * MINUTE : SECOND, detail: result };
     },
   },
 

@@ -11,7 +11,7 @@ export function businessToolGuide(tools: readonly BusinessToolName[]): string {
   return `用 import { collectEvidence } from "codemode:business"。await collectEvidence() 返回材料 ID，网页用 read 返回的 id。一次传入 await collectEvidence([{sourceId, quote, claim, scope}])。quote 是带限定条件的原文连续短句，claim 是准备写进报告的简短事实，scope 标出对象和期间。原句重复时补 offset 或扩大引文。返回 located 仅表示定位成功，未经独立审查不得当作支持结论的证明。`;
 }
 
-export const businessPacingGuide = `优先在 8–12 轮内完成取证。已知网址时把通用 read 合并到一次 exec，只返回相关片段。集中更新计划，不要回显整份计划。正文建议 2500–4000 个汉字，尽量一次写完。一段只讲一件事，保留计量口径和例外。把已发生的事实和有条件的推演分成两句，假想客户和推断要明示。不要根据产品规格猜实际订单，也不要用功能条款推定用户行为。没有合同或价目表就明确写收费方式未知，禁止凭配置或能力推导实际付费单位。引用请在段内写明，不用“同上”。标题也要有据。不要反复回读和重写，系统会独立核对引文。\n`;
+export const businessPacingGuide = `优先在 8–12 轮内完成取证。已知网址时把通用 read 合并到一次 exec，只返回相关片段。集中更新计划，不要回显整份计划。正文建议 2500–4000 个汉字，尽量一次写完。一段只讲一件事，保留计量口径和例外。把已发生的事实和有条件的推演分成两句，假想客户和推断要明示。不要根据产品规格猜实际订单，也不要用功能条款推定用户行为。没有合同或价目表就明确写收费方式未知，禁止凭配置或能力推导实际付费单位。引用请在段内写明，不用“同上”。标题也要有据。长文用 collectEvidence 定位支持关键数字、收费条款和估值假设的具体原句。一次 readFiling 只返回原文的一段，引用该段时在链接旁保留精确 sourceId。修订只改有问题的行，不要重抄整份报告。\n`;
 
 export type SourceDocument = { id: string; title: string; text: string; url?: string; date?: string | null };
 

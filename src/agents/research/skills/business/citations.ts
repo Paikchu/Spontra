@@ -127,14 +127,34 @@ function bindChecks(body: string, docs: SourceDocument[], entries: EvidenceEntry
   return { raw, checks, missing, located, lines };
 }
 
+// Locate relevant parts of long pages without treating the author's words as evidence.
+function matchingPassages(text: string, claims: string) {
+  const terms = (value: string) => value.match(/[a-z][a-z0-9-]{2,}|\d[\d,]*(?:\.\d+)?%?/gi) ?? [];
+  const tokens = new Set(terms(claims.toLowerCase().replace(/(?:call|sec|ref)-[\d-]+|w[a-f\d]{16}/g, ""))
+    .filter(s => !/^20\d\d$|^\d{1,2}$/.test(s)));
+  if (!tokens.size || text.length <= 1000) return [];
+  const matches = [];
+  for (let start = 0; start < text.length; start += 500) {
+    const words = terms(text.slice(start, start + 500).toLowerCase());
+    const score = new Set(words.filter(w => tokens.has(w))).size;
+    if (score) matches.push({ start, score });
+  }
+  return matches.sort((a, b) => b.score - a.score).slice(0, 3);
+}
+
 // Merge overlapping windows before slicing. Every located quotation keeps its own context.
-function sourceView(doc: SourceDocument, located: EvidenceEntry[], prefix: number, radius: number) {
+function sourceView(doc: SourceDocument, located: EvidenceEntry[], prefix: number, radius: number,
+  matches: ReturnType<typeof matchingPassages> = []) {
   const ranges = located
     .filter((e) => e.sourceId === doc.id)
     .map((e) => ({
       start: Math.max(0, e.offset - radius),
       end: Math.min(doc.text.length, e.offset + e.quote.length + radius),
     }))
+    .concat(matches.slice(0, prefix >= 1000 ? 3 : prefix >= 500 ? 1 : 0).map(({ start }) => ({
+      start: Math.max(0, start - radius),
+      end: Math.min(doc.text.length, start + 500 + radius),
+    })))
     .sort((a, b) => a.start - b.start);
   const merged = [{ start: 0, end: Math.min(doc.text.length, prefix) }];
   for (const range of ranges) {
@@ -158,20 +178,25 @@ function sourceView(doc: SourceDocument, located: EvidenceEntry[], prefix: numbe
 
 /** Bind actual prose to the sources cited there. A bibliography cannot attest to an assertion. */
 export function reviewInput(body: string, docs: SourceDocument[], entries: EvidenceEntry[]) {
-  const { lines, checks, missing, located } = bindChecks(body, docs, entries);
+  const { lines, checks, missing, located, raw } = bindChecks(body, docs, entries);
   const requiredIds = new Set(checks.flatMap((c) => c.sourceIds));
   const selected = docs.filter((d) => requiredIds.has(d.id));
   const extra = docs.filter((d) => !requiredIds.has(d.id)).slice(0, Math.max(0, 24 - selected.length));
   const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
   const budget = 104_000 - bytes({ lines, checks, missing });
-  let sources = selected.map((doc) => sourceView(doc, located, 1000, 160));
+  const matches = selected.map(doc => matchingPassages(doc.text, checks
+    .filter(c => c.line && c.sourceIds.includes(doc.id))
+    .map(c => plainText(raw[c.line - 1]!)).join("\n")));
+  const excerpts = (prefix: number, radius: number) =>
+    selected.map((doc, i) => sourceView(doc, located, prefix, radius, matches[i]));
+  let sources = excerpts(1000, 160);
   for (const [prefix, radius] of [
     [500, 160],
     [200, 96],
     [100, 48],
   ] as const) {
     if (bytes(sources) <= budget) break;
-    sources = selected.map((doc) => sourceView(doc, located, prefix, radius));
+    sources = excerpts(prefix, radius);
   }
   let remaining = budget - bytes(sources);
   for (const doc of extra) {

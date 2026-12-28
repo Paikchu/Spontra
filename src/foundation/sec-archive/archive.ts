@@ -40,6 +40,8 @@ export function archivingReader(env: ArchiveEnv, ticker: string, causeId: string
     const materialEnv = { ...env, DB: env.DB };
     const state = await getFilingMaterial(materialEnv, ticker, filing.accession);
     if (state?.status === "ready") return readMaterialSnapshot(materialEnv, state.ref);
+    if (state?.status === "blocked" || (state?.status === "preparing" && state.stalled))
+      throw new Error("FILING_MATERIAL_BLOCKED");
     const discovered = (await new D1CacheStore(env.DB).getCache<DiscoveryState>(discoveryStateKey(ticker)))?.payload;
     const known = discovered?.current?.find(item => item.accession === filing.accession);
     await requestFilingMaterial(materialEnv, {

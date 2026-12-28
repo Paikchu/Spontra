@@ -18,6 +18,16 @@ import {
 
 const docs = [{ id: "d1", url: "https://demo.test/price", title: "价格说明", text: "试行月费按月收取，可能调整。" }];
 const body = "# 测试\n\n这是永久月费。[说明](https://demo.test/price)";
+test("late figures and qualifications from a long cited document reach the independent reviewer", () => {
+  const text = "Introduction. ".repeat(450) + "Usage grew by 146% in the pilot only. Not a forecast.";
+  const draft = "# 业务\n\n试点用量增加 146%，保证持续增长。[数据](https://demo.test/price)";
+  const input = reviewInput(draft, [{ ...docs[0]!, text }], []);
+  const source = input.sources[0]!;
+  assert.match(JSON.stringify(source), /146% in the pilot only\. Not a forecast/);
+  assert.doesNotMatch(JSON.stringify(source), /保证持续增长/);
+  for (const p of source.passages) assert.equal(text.slice(p.start, p.start + p.text.length), p.text);
+});
+
 test("review is evidence-only, refers to actual lines and settles cached input once", async (t) => {
   const db = new DatabaseSync(":memory:");
   t.after(() => db.close());

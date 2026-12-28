@@ -71,6 +71,12 @@ function derivedWith(quarter: CapitalQuarter): MapDerived {
 
 test("report skills mount matching financials while short news tasks receive event context only", async () => {
   assert.deepEqual(checkCompleteFlow(flow), { complete: true, reasons: [] });
+  const ref = { ticker: flow.ticker, accession, version: "test" };
+  const filing = { ...ref, form: source.form, filedAt: source.filedAt, documentUrl: url, reportDate: periodEnd };
+  const material = { ref, filing, documents: [], tables: [], facts: [], blocks: [{
+    id: "p1", documentId: "main", filename: "test.htm", kind: "paragraph", text: "Reported revenue in thousands.",
+    path: [], locator: { page: null },
+  }] };
   const db = {
     prepare(sql: string) {
       return {
@@ -80,6 +86,10 @@ test("report skills mount matching financials while short news tasks receive eve
               if (sql.includes("SELECT COALESCE(")) return { cik: "0000000011" };
               if (sql.includes("SELECT v.payload_json")) return { payload_json: JSON.stringify(flow) };
               if (values[0] === "sec:map-derived:v1:TEST") return { payload: JSON.stringify(derivedWith(capital)) };
+              if (sql.includes("FROM sec_filings") && values[1] === accession)
+                return { ...filing, cik: "0000000011", filingDate: source.filedAt, accessionNumber: accession };
+              if (values[0] === "filing-material:state:v1:TEST:" + accession)
+                return { payload: JSON.stringify({ status: "ready", ref, filing }) };
               return null;
             },
             async all() { return { results: [] }; },
@@ -88,7 +98,9 @@ test("report skills mount matching financials while short news tasks receive eve
       };
     },
   } as unknown as D1Database;
-  const env = { DB: db, SEC_USER_AGENT: "test", SEC_FILINGS: {} as R2Bucket };
+  const env = { DB: db, SEC_USER_AGENT: "test", SEC_FILINGS: {
+    get: async () => ({ text: async () => JSON.stringify(material) }),
+  } as unknown as R2Bucket };
   const snapshot = await captureSnapshot(env, flow.ticker, new Date("2026-11-12"), async () => new Response(null, { status: 503 }));
   for (const skill of Object.values(RESEARCH_SKILLS)) {
     if (skill.id === "news") {
@@ -107,7 +119,9 @@ test("report skills mount matching financials while short news tasks receive eve
         documents:[{id:"financials",title:"测试财务数据",text:snapshot.financials}],filings:[],previous:null,
       }) : null, putOnce: () => assert.fail("unexpected write") },
       runId: "test", ticker: flow.ticker, objective: "check inputs", referenceInputs: [],
+      accessionNumber: skill.id === "earnings" ? accession : null,
     });
+    if (skill.id === "earnings") assert.ok(workspace.initialSources.some(s => s.url === url));
     const filename = skill.id === "earnings" ? "financials-history.csv" : "financials.csv";
     const csv = workspace.workspaceFiles.find(file => file.path === "/workspace/in/" + filename)?.content;
     assert.ok(typeof csv === "string");

@@ -1,7 +1,7 @@
 export * from "./report-contract.ts";
 export * from "./filings-contract.ts";
 export { D1SecRepository, filingIndexInsert } from "./sec/d1.ts";
-export { cleanSecAccession, type SecFilingFeed } from "./sec/sec.ts";
+export { cleanSecAccession, isEarningsFiling, type SecFilingFeed } from "./sec/sec.ts";
 export { fiscalFields, readFiscalFocus, stampFlow, stampHistory } from "./sec/fiscal-focus.ts";
 export { fiscalPeriodsInSequence, inFiscalSequence } from "./sec/fiscal-sequence.ts";
 export { compactName, issuerNames } from "./sec/disclosures.ts";
