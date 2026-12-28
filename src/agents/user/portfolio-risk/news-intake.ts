@@ -112,7 +112,7 @@ export async function enqueueNews(
   compare: CompareBatch,
 ) {
   const active = "SELECT 1 FROM portfolio_news_watch WHERE owner_key=? AND run_id=? AND enabled=1";
-  const stats = { added: 0, merged: 0, updates: 0, stale: 0, compared: 0, deferred: 0 };
+  const stats = { added: 0, expanded: 0, merged: 0, indexed: 0, updates: 0, stale: 0, compared: 0, deferred: 0 };
   if (!candidates.length) return stats;
   const { results } = await db
     .prepare(
@@ -239,14 +239,17 @@ export async function enqueueNews(
     if (parent && !stale && (!update || Date.parse(lead.publishedAt) < Date.parse(parent.info.lead.publishedAt))) {
       owners.set(lead, parent);
       if (parent.info.decision === "stale") continue;
-      if (!parent.info.editions.includes(version)) {
-        parent.info.editions.push(version);
+      const newCopy = !parent.info.editions.includes(version);
+      const newOutlet = !parent.info.urls.includes(sourceKey);
+      if (newCopy || newOutlet) {
+        // Seeding a fingerprint for a pre-upgrade row is not a new duplicate.
+        const backfill = parent.row && !parent.row.intake_json && !newOutlet &&
+          parent.info.editions.length === 0 && (await edition(parent.info.lead)) === version;
+        if (newCopy) parent.info.editions.push(version);
+        if (newOutlet) parent.info.urls.push(sourceKey);
         parent.dirty = true;
-        stats.merged++;
-      }
-      if (!parent.info.urls.includes(sourceKey)) {
-        parent.info.urls.push(sourceKey);
-        parent.dirty = true;
+        if (backfill) stats.indexed++;
+        else stats.merged++;
       }
       if (isFreshPublication(parent.info.lead.publishedAt, now)) {
         for (const ticker of candidate.tickers) {
@@ -343,7 +346,7 @@ export async function enqueueNews(
           )
           .bind(JSON.stringify(item.candidate), metadata, owner, item.key, row.candidate_json, row.next_retry, owner, lease)
           .run();
-        if (saved.meta.changes) stats.added++;
+        if (saved.meta.changes) stats.expanded++;
       } else if (item.dirty) {
         await db
           .prepare(

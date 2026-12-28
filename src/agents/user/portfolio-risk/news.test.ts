@@ -983,3 +983,25 @@ test("noisy feeds have a bounded comparison budget; pausing invalidates subseque
     } else assert.equal(inputs.length,6);
   }
 });
+
+test("indexing historical text is not a newly merged outlet and adding a holding is not a new investigation", async t => {
+  const { db, enable, run, mock, inputs, status, complete, notify } = await fixture(t);
+  await enable();
+  await run();
+  await complete("res_0");
+  await notify("res_0");
+  db.exec("UPDATE portfolio_news_sources SET intake_json=NULL");
+  db.prepare("UPDATE research_runs SET reference_inputs_json=?")
+    .run(JSON.stringify([{kind:"text", label:"news", content:JSON.stringify(inputs[0])}]));
+  await run(now+HOUR/6,true);
+  assert.doesNotMatch((await status()).message, /已合并|本轮新增/);
+  mock.feed = t => feed(t === "BETA" ? article("copy", "Product approved") : "");
+  await run(now+HOUR/3,true);
+  const message = (await status()).message;
+  assert.match(message,/已合并 1 条/);
+  assert.match(message,/1 条已有报道匹配到其他持仓/);
+  assert.doesNotMatch(message,/本轮新增/);
+  await run(now+HOUR/2,true);
+  assert.doesNotMatch((await status()).message, /已合并|本轮新增|匹配到其他持仓/);
+  assert.equal(inputs.length,1);
+});

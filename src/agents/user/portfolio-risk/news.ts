@@ -265,6 +265,7 @@ export async function runPortfolioNews(env: AnalysisEnv, options: RunOptions = {
       else if (checkedCount) summary = [
         added ? `本轮新增 ${added} 条新闻线索。` : "本轮没有新增新闻。",
         merged ? `已合并 ${merged} 条重复报道。` : "",
+        intake.expanded ? `${intake.expanded} 条已有报道匹配到其他持仓。` : "",
         updates ? `${updates} 条涉及新进展。` : "",
         stale ? `已跳过 ${stale} 条旧闻。` : "",
         intake.deferred ? `${intake.deferred} 条线索待下次采集再判断。` : "",
