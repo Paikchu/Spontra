@@ -1,6 +1,6 @@
 import { securities } from "../../lib/catalog/issuer-directory.ts";
 import type { FinancialMaintenanceCompany, FinancialMaintenanceCompanyDetail, FinancialMaintenanceCompanyList, FinancialMaintenanceMetric, FinancialMaintenancePeriod } from "../../foundation/financials/maintenance-contract.ts";
-import { FLOW_METRICS, type BusinessFlowQuarter, type FlowAmount } from "../../foundation/financials/business-flow-contract.ts";
+import { FLOW_METRICS, incomeDetailsBefore, incomeDetailId, type BusinessFlowQuarter, type FlowAmount } from "../../foundation/financials/business-flow-contract.ts";
 import { checkCompleteQuarter, requiredFlowMetrics } from "../../foundation/financials/runtime/completeness.ts";
 import { aiIsEnabled, normalizeTicker } from "../../foundation/financials/runtime/policy.ts";
 import { dataTickersFor, trackedTickersFor } from "../../core.ts";
@@ -94,14 +94,7 @@ export function periodFromQuarter(q: BusinessFlowQuarter): FinancialMaintenanceP
   // amount, and check the same statement identities used for publication.
   const required = requiredFlowMetrics(q.incomeModel);
   for (const id of FLOW_METRICS) {
-    if (id === "operatingExpenses") for (const part of q.expenseComponents ?? []) {
-      if (part.id === "reported-expense-total") continue;
-      if (part.group !== "direct" && part.group !== "other" && q.figures[part.group]?.value === part.amount.value) continue;
-      add("expense:" + part.id, part.name, part.amount);
-    }
-    if (id === "other" && (q.otherComponents?.length ?? 0) > 1)
-      for (const part of q.otherComponents!) add("other:" + part.id, part.name, part.amount);
-    if (id === "net") for (const part of q.afterTaxComponents ?? []) add("afterTax:" + part.id, part.name, part.amount);
+    for (const part of incomeDetailsBefore(q, id)) add(incomeDetailId(id, part.id), part.name, part.amount);
     if (required.includes(id) || q.figures[id]) {
       const direct = id === "operatingExpenses" && q.incomeModel === "direct_operating";
       add(id, direct ? "营业成本及费用合计" : labels[id] ?? id, q.figures[id]);

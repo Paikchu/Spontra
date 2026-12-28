@@ -66,6 +66,22 @@ export type BusinessFlowQuarter = {
 
   sources: FlowSource[];
 } & Partial<FiscalPeriodFields>;
+
+// Detail rows belong immediately before the subtotal they explain. Individual
+// expense lines already represented by a named figure are shown only once.
+export function incomeDetailsBefore(q: BusinessFlowQuarter, metric: FlowMetric) {
+  if (metric === "operatingExpenses") return (q.expenseComponents ?? []).filter(part =>
+    part.id !== "reported-expense-total" && (part.group === "other" || part.group === "direct"
+      || q.figures[part.group]?.value !== part.amount.value));
+  if (metric === "other" && q.otherComponents && q.otherComponents.length > 1) return q.otherComponents;
+  if (metric === "net") return q.afterTaxComponents ?? [];
+  return [];
+}
+
+export function incomeDetailId(metric: FlowMetric, id: string) {
+  return (metric === "operatingExpenses" ? "expense" : metric === "net" ? "afterTax" : "other") + ":" + id;
+}
+
 export type PublicBusinessFlow = {
   schemaVersion: "business-flow.v1";
   ticker: string;

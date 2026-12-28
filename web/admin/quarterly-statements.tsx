@@ -2,7 +2,7 @@ import "./quarterly-statements.css";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/web/shared/ui/table";
 import { useEffect, useRef, useState } from 'react';
 import type { BusinessMapCharts } from '@/src/api/admin/types/business-map-admin';
-import { FLOW_METRICS, type BusinessFlowQuarter, type FlowAmount, type FlowMetric } from '@/src/foundation/financials/business-flow-contract';
+import { FLOW_METRICS, incomeDetailsBefore, incomeDetailId, type BusinessFlowQuarter, type FlowAmount, type FlowMetric } from '@/src/foundation/financials/business-flow-contract';
 import type { CapitalLine, CapitalQuarter } from '@/src/foundation/financials/capital-structure-contract';
 import { translateStatementLabel } from './financial-statement-presentation';
 import { adminApi } from './admin-api';
@@ -21,8 +21,23 @@ function profitRows(quarters: BusinessFlowQuarter[]): Row[] {
     const values = new Map(quarters.map(q => [q.periodEnd, pick(q)]));
     if ([...values.values()].some(v => v != null)) rows.push({ key, label, values, kind, note });
   };
-  for (const metric of FLOW_METRICS) add(`m-${metric}`, INCOME_STATEMENT_LABELS[metric], q => amount(q.figures[metric], q), TOTALS.has(metric) ? 'total' : undefined,
-    quarters.some(q => q.figures[metric]?.basis === 'derived') ? '含推导' : undefined);
+  for (const metric of FLOW_METRICS) {
+    const details = new Map<string, Row>();
+    for (const q of quarters) for (const part of incomeDetailsBefore(q, metric)) {
+      const key = incomeDetailId(metric, part.id);
+      const row: Row = details.get(key) ?? {
+        key, label: translateStatementLabel(part.name.replace(/\s+\(related party of .+\)$/i, "")),
+        original: part.name, values: new Map(),
+      };
+      row.values.set(q.periodEnd, amount(part.amount, q));
+      if (part.amount.basis === 'derived') row.note = '含推导';
+      details.set(key, row);
+    }
+    rows.push(...details.values());
+    const direct = metric === 'operatingExpenses' && quarters.every(q => q.incomeModel === 'direct_operating');
+    add(`m-${metric}`, direct ? '营业成本及费用合计' : INCOME_STATEMENT_LABELS[metric], q => amount(q.figures[metric], q),
+      TOTALS.has(metric) ? 'total' : undefined, quarters.some(q => q.figures[metric]?.basis === 'derived') ? '含推导' : undefined);
+  }
   return rows;
 }
 
