@@ -101,6 +101,20 @@ struct HomeUnreadTests {
         #expect(HomeUnread.shortcut(in: excluded + [unread], items: [])?.first == unread)
     }
 
+    @Test func tappingAQuoteFindsTheOriginalWithoutReadingItsBriefing() throws {
+        let source = message("news_original", seq: 1)
+        let unread = briefing(source.itemId)
+        let quote = try #require(source.replyReference)
+        let jump = ConversationJump(quote: quote)
+        #expect(jump.isQuote && jump.stillAvailable(in: []))
+        #expect(jump.unreadBatch == nil)
+        #expect(jump.briefingToMarkRead(in: [unread]) == nil)
+        let ordinary = ConversationJump(itemId: source.itemId)
+        #expect(jump != ordinary)
+        #expect(ordinary.briefingToMarkRead(in: [unread]) == unread)
+        #expect(ConversationJump(itemId: source.itemId, briefingId: "other").briefingToMarkRead(in: [unread]) == nil)
+    }
+
     @Test func earliestMayStillNeedLoadingOnLegacyServers() {
         let earlier = briefing("missing", at: "2026-12-26T20:00:00+08:00")
         let later = briefing("loaded", at: "2026-12-26T12:00:00.001Z")
@@ -278,6 +292,22 @@ struct HomeChatTimelineTests {
         }
         #expect(liveReference == nil)
         #expect(savedReference?.itemId == "a")
+    }
+
+    @Test func quotesDistinguishBothSidesOfOneTurnAfterBackfill() throws {
+        let answer = reply("answer", seq: 2, text: ["第一段", "结论"], client: "same-turn")
+        let question = UserThreadItemDTO(
+            seq: 1, itemId: "question", clientMessageId: "same-turn", role: "user", status: "completed",
+            bubbles: [.init(bubbleId: "q", text: "为什么？", emphasis: nil)],
+            cards: [], attachments: [], createdAt: answer.createdAt
+        )
+        let promptJump = ConversationJump(quote: try #require(question.replyReference))
+        let answerJump = ConversationJump(quote: try #require(answer.replyReference))
+        let partial = HomeChatTimeline(items: [answer])
+        #expect(partial.firstRowIDs[promptJump.itemId] == nil)
+        let timeline = HomeChatTimeline(items: HomeUnread.mergingItems([question], local: [answer]))
+        #expect(timeline.firstRowIDs[promptJump.itemId] == "user_same-turn")
+        #expect(timeline.firstRowIDs[answerJump.itemId] == "agent_same-turn_0")
     }
 
     @Test func syncBeforeStreamCompletionDoesNotDuplicateBubblesOrCards() {

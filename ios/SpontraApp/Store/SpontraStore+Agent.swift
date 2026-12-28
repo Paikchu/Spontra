@@ -100,6 +100,7 @@ struct ConversationJump: Equatable {
     let briefingId: String?
     let notification: BriefingAnalysisRoute?
     let unreadBatch: HomeUnread.Batch?
+    private(set) var isQuote = false
 
     init(itemId: String, briefingId: String? = nil, unreadBatch: HomeUnread.Batch? = nil) {
         self.itemId = itemId
@@ -114,6 +115,18 @@ struct ConversationJump: Equatable {
         self.briefingId = news.briefingId
         self.notification = news
         self.unreadBatch = nil
+    }
+
+    init(quote: UserChatReplyDTO) {
+        self.init(itemId: quote.itemId)
+        isQuote = true
+    }
+
+    func briefingToMarkRead(in unread: [UserBriefingItemDTO]) -> UserBriefingItemDTO? {
+        guard !isQuote, notification == nil else { return nil }
+        return unread.first {
+            $0.conversationItemId == itemId && (briefingId == nil || $0.id == briefingId)
+        }
     }
 
     func stillAvailable(in briefings: [UserBriefingItemDTO]) -> Bool {

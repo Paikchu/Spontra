@@ -52,12 +52,14 @@ struct HomeMessageComposer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var draft: HomeChatDraft
     @FocusState.Binding var isComposerFocused: Bool
+    let showOriginal: (UserChatReplyDTO) -> Void
     let submit: () -> Void
     @State private var fieldHeight: CGFloat?
     private static let controlSize: CGFloat = 44
     private static let resizeAnimation = Animation.smooth(duration: 0.20)
 
     var body: some View {
+        let hasQuote = draft.replyTo != nil
         VStack(spacing: 8) {
             if !draft.attachments.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -105,43 +107,28 @@ struct HomeMessageComposer: View {
                 .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
             }
 
-            VStack(spacing: 0) {
+            VStack(spacing: 7) {
                 if let reply = draft.replyTo {
-                    HStack(spacing: 6) {
-                        ChatReplyPreview(reply: reply)
-                            .equatable()
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Button {
-                            DesignTokens.selectionTick()
-                            draft.replyTo = nil
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .symbolRenderingMode(.hierarchical)
-                                .font(.title3)
-                                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                                .frame(width: 44, height: 44)
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("取消引用")
+                    ChatDraftReplyBar(reply: reply) {
+                        showOriginal(reply)
+                    } cancel: {
+                        DesignTokens.selectionTick()
+                        draft.replyTo = nil
                     }
-                    .padding(.leading, 18)
-                    .padding(.trailing, 6)
-                    .padding(.top, 12)
-                    .padding(.bottom, 2)
+                    .padding(.horizontal, 6)
                     .id(reply.itemId)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 6)))
                 }
 
                 composerRow
+                    .liquidGlass(RoundedRectangle(cornerRadius: 25, style: .continuous))
             }
-            .liquidGlass(RoundedRectangle(cornerRadius: 25, style: .continuous))
+            .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: draft.replyTo?.itemId)
             .padding(.horizontal, 14)
             .padding(.bottom, 8)
             .padding(.top, 4)
         }
         .animation(reduceMotion ? nil : Self.resizeAnimation, value: draft.attachments.count)
-        .animation(DesignTokens.Motion.resolved(.smooth(duration: 0.24), reduceMotion: reduceMotion), value: draft.replyTo?.itemId)
         .alert("暂时无法发送", isPresented: Binding(
             get: { draft.validationError != nil },
             set: { if !$0 { draft.validationError = nil } }
@@ -154,12 +141,13 @@ struct HomeMessageComposer: View {
             LinearGradient(
                 stops: [
                     .init(color: DesignTokens.Colors.canvas.opacity(0), location: 0),
-                    .init(color: DesignTokens.Colors.canvas.opacity(0.85), location: 0.45),
+                    .init(color: DesignTokens.Colors.canvas.opacity(hasQuote ? 1 : 0.85), location: hasQuote ? 0.16 : 0.45),
                     .init(color: DesignTokens.Colors.canvas, location: 1)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
             )
+            .padding(.top, hasQuote ? -16 : 0)
             .ignoresSafeArea(edges: .bottom)
             .allowsHitTesting(false)
         )

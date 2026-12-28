@@ -106,6 +106,46 @@ private struct BubbleLongPress: UIGestureRecognizerRepresentable {
     }
 }
 
+struct ChatDraftReplyBar: View {
+    let reply: UserChatReplyDTO
+    let showOriginal: () -> Void
+    let cancel: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: showOriginal) {
+                ChatReplyPreview(reply: reply)
+                    .equatable()
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .padding(.leading, 13)
+                    .padding(.vertical, 5)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("跳转到引用消息")
+            .accessibilityValue("\(reply.role == "user" ? "我" : "Spontra")，\(reply.text)")
+
+            Button(action: cancel) {
+                Image(systemName: "xmark.circle.fill")
+                    .symbolRenderingMode(.hierarchical)
+                    .font(.title3)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("取消引用")
+        }
+        .padding(.trailing, 3)
+        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 0.5)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
 struct ChatReplyPreview: View, Equatable {
     let reply: UserChatReplyDTO
     var sent = false
@@ -126,13 +166,17 @@ struct ChatReplyPreview: View, Equatable {
     var body: some View {
         let accent = sent ? Color.white : DesignTokens.Colors.techBlue
         VStack(alignment: .leading, spacing: 3) {
-            Text(reply.role == "user" ? "我" : "Spontra")
-                .font(DesignTokens.Typography.metaEmphasis)
-                .foregroundStyle(accent)
+            HStack(spacing: 4) {
+                if !sent { Image(systemName: "quote.opening") }
+                Text(reply.role == "user" ? "我" : "Spontra")
+                if !sent { Image(systemName: "arrow.up.left").imageScale(.small) }
+            }
+            .font(DesignTokens.Typography.metaEmphasis)
+            .foregroundStyle(accent)
             Text(verbatim: preview)
                 .font(DesignTokens.Typography.bodyCompact)
                 .foregroundStyle(sent ? .white : DesignTokens.Colors.textPrimary)
-                .lineLimit(typeSize.isAccessibilitySize ? 1 : 2)
+                .lineLimit(sent && !typeSize.isAccessibilitySize ? 2 : 1)
         }
         .padding(.leading, 10)
         .overlay(alignment: .leading) {

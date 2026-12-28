@@ -37,9 +37,15 @@ struct HomeStageView<Header: View>: View {
         ChatReplyActions(selection: $replySelection) { reference in
             DesignTokens.selectionTick()
             replySelection = nil
+            // 选中引用只更新草稿，保留键盘状态和当前阅读位置。
             store.homeChatDraft.replyTo = reference
-            isComposerFocused = true
         }
+    }
+
+    private func showOriginal(_ reply: UserChatReplyDTO) {
+        guard store.homeChatDraft.replyTo?.itemId == reply.itemId else { return }
+        DesignTokens.selectionTick()
+        beginJump(ConversationJump(quote: reply))
     }
 
     var body: some View {
@@ -56,14 +62,23 @@ struct HomeStageView<Header: View>: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if store.account.isSignedIn {
-                HomeMessageComposer(draft: store.homeChatDraft, isComposerFocused: $isComposerFocused, submit: submitDraft)
-                    .id(store.account.sessionGeneration)
-                    .simultaneousGesture(TapGesture().onEnded { replySelection = nil })
+                HomeMessageComposer(
+                    draft: store.homeChatDraft, isComposerFocused: $isComposerFocused,
+                    showOriginal: showOriginal, submit: submitDraft
+                )
+                .id(store.account.sessionGeneration)
+                .simultaneousGesture(TapGesture().onEnded { replySelection = nil })
             }
         }
         // 不与气泡的长按同时识别，否则松手时会立刻收起刚出现的按钮。
         .onTapGesture { replySelection = nil }
-        .onChange(of: store.isMenuOpen) { _, _ in replySelection = nil }
+        .onChange(of: store.isMenuOpen) { _, open in
+            replySelection = nil
+            if open, jump?.isQuote == true { cancelJump() }
+        }
+        .onChange(of: store.homeChatDraft.replyTo?.itemId) { _, itemId in
+            if let jump, jump.isQuote, jump.itemId != itemId { cancelJump() }
+        }
         .onChange(of: store.agentHasPortfolioAccess) { _, allowed in
             if !allowed, store.homeChatDraft.replyTo?.requiresPortfolioAccess == true { store.homeChatDraft.replyTo = nil }
         }
@@ -307,13 +322,14 @@ struct HomeStageView<Header: View>: View {
     }
 
     private func beginJump(_ request: ConversationJump) {
+        guard jump != request else { return }
         replySelection = nil
         isComposerFocused = false
         scrolling.pause()
         visibleJumpRow = nil
         verifiedNewsID = nil
         jump = request
-        if unrelatedWelcome(request) { showBriefingsIfUnavailable(request) }
+        if unrelatedWelcome(request) { handleUnavailableJump(request) }
     }
 
     private func cancelJump() {
@@ -323,9 +339,13 @@ struct HomeStageView<Header: View>: View {
         scrolling.resumeIfNearEnd()
     }
 
-    private func showBriefingsIfUnavailable(_ request: ConversationJump) {
+    private func handleUnavailableJump(_ request: ConversationJump) {
         guard jump == request, store.account.isSignedIn else { return }
         cancelJump()
+        if request.isQuote {
+            store.showToast("暂时找不到原消息", icon: "exclamationmark.circle")
+            return
+        }
         unavailableBriefingId = request.briefingId
             ?? store.agentBriefings.first(where: { $0.conversationItemId == request.itemId })?.id
         store.isHomeBriefingSheetPresented = true
@@ -333,15 +353,13 @@ struct HomeStageView<Header: View>: View {
 
     private func finishJump(_ request: ConversationJump) {
         guard jump == request else { return }
-        guard !unrelatedWelcome(request) else { return showBriefingsIfUnavailable(request) }
+        guard !unrelatedWelcome(request) else { return handleUnavailableJump(request) }
         cancelJump()
         if let route = request.notification {
             if verifiedNewsID == route.id { store.markNewsNotificationVisible(route) }
             return
         }
-        guard let briefing = store.unreadAgentBriefings.first(where: {
-            $0.conversationItemId == request.itemId && (request.briefingId == nil || $0.id == request.briefingId)
-        }) else { return }
+        guard let briefing = request.briefingToMarkRead(in: store.unreadAgentBriefings) else { return }
         store.markBriefingRead(briefing)
     }
 
@@ -395,7 +413,11 @@ struct HomeStageView<Header: View>: View {
                                         .frame(height: 16)
                                         .allowsHitTesting(false)
                                         .onScrollVisibilityChange { visible in
-                                            visibleJumpRow = visible ? row.id : nil
+                                            if visible {
+                                                visibleJumpRow = row.id
+                                            } else if visibleJumpRow == row.id {
+                                                visibleJumpRow = nil
+                                            }
                                         }
                                 }
                             }
@@ -422,6 +444,7 @@ struct HomeStageView<Header: View>: View {
                 if scrolling.showsJumpToBottom && !timeline.rows.isEmpty && !store.isMenuOpen {
                     Button {
                         DesignTokens.lightImpact()
+                        cancelJump()
                         scrolling.revealEnd(proxy, animation: reduceMotion ? nil : DesignTokens.Motion.chatInsert)
                     } label: {
                         Image(systemName: "arrow.down")
@@ -452,7 +475,7 @@ struct HomeStageView<Header: View>: View {
                        profile.onboardingStatus == "not_started" {
                         onboardingBanner
                     }
-                    unreadShortcut(isLoading: jump != nil && targetRow == nil)
+                    unreadShortcut(isLoading: jump?.isQuote == false && targetRow == nil)
                 }
             }
             .scrollDismissesKeyboard(.interactively)
@@ -501,7 +524,7 @@ struct HomeStageView<Header: View>: View {
                         guard !Task.isCancelled, jump == request else { return }
                         guard store.isCurrentNewsAccount(route) else { return cancelJump() }
                         guard loaded, store.agentTimeline.firstRowIDs[request.itemId] != nil else {
-                            return showBriefingsIfUnavailable(request)
+                            return handleUnavailableJump(request)
                         }
                         verifiedNewsID = route.id
                         return
@@ -511,11 +534,11 @@ struct HomeStageView<Header: View>: View {
                     await store.loadMissingConversationItem(request.itemId)
                     guard !Task.isCancelled else { return }
                     if store.agentTimeline.firstRowIDs[request.itemId] == nil {
-                        showBriefingsIfUnavailable(request)
+                        handleUnavailableJump(request)
                     }
                     return
                 }
-                guard !unrelatedWelcome(request) else { return showBriefingsIfUnavailable(request) }
+                guard !unrelatedWelcome(request) else { return handleUnavailableJump(request) }
                 let animate = !reduceMotion && request.notification == nil
                 withAnimation(animate ? .smooth(duration: 0.3) : nil) {
                     proxy.scrollTo(targetRow, anchor: .top)
@@ -529,10 +552,10 @@ struct HomeStageView<Header: View>: View {
                         proxy.scrollTo(targetRow, anchor: .top)
                     }
                 }
-                // 滚动可能被布局变化打断，超时只展示简报，不确认已读。
+                // 布局变化可能打断滚动。超时按跳转来源处理，不确认已读。
                 try? await Task.sleep(for: .milliseconds(600))
                 guard !Task.isCancelled, visibleJumpRow != targetRow else { return }
-                showBriefingsIfUnavailable(request)
+                handleUnavailableJump(request)
             }
             .task(id: scenePhase == .active && !store.isMenuOpen ? visibleJumpRow : nil) {
                 guard scenePhase == .active, !store.isMenuOpen, let jump, let targetRow, visibleJumpRow == targetRow,
@@ -541,7 +564,7 @@ struct HomeStageView<Header: View>: View {
                 if let batch = jump.unreadBatch, !unrelatedWelcome(jump) {
                     store.dismissedUnreadBatch = batch
                 }
-                try? await Task.sleep(for: .milliseconds(500))
+                try? await Task.sleep(for: .milliseconds(jump.isQuote ? 950 : 500))
                 guard !Task.isCancelled, visibleJumpRow == targetRow, !store.isMenuOpen,
                       store.briefingAnalysis == nil, !store.isHomeBriefingSheetPresented else { return }
                 finishJump(jump)
