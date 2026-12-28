@@ -7,7 +7,7 @@ import { buildDefaultSkillConfig } from "../../store/skills.ts";
 import { valuationSkill } from "./index.ts";
 import { checkLabels, draftHash, prepareDraft, type Draft, type Proposal } from "./model.ts";
 import { sampleInputs } from "./test-fixture.ts";
-import { approveDraft, nextValuationRound, reviewLimit, reviewValuation, parseChecks } from "./review.ts";
+import { approveDraft, nextValuationRound, reviewLimit, reviewValuation, parseChecks, revisionFigures } from "./review.ts";
 import { renderValuation } from "./report.ts";
 import { decodeModel, encodeModel, isReviewedModel } from "./publication.ts";
 import { trailingYear } from "./snapshot.ts";
@@ -180,6 +180,10 @@ test("independent reviewer is metered, completeness and final inputs are compuls
   fixture.documents.push({ id: "ref-1", title: "无关材料", text: "unrelated-private-text" });
   fixture.proposal.analysis = [{ id: "margin", driver: 1, reason: "检验续约折扣对利润的影响" }];
   const draft = await compile(fixture);
+  const figures = revisionFigures(draft);
+  assert.match(figures, /base 年度盈利 .*FCFF .*最大资金缺口/);
+  assert.ok(figures.includes(draft.scenarios.base.value.years.map(y => Math.round(y.fcff!)).join("、")));
+  assert.ok(!figures.includes(String(draft.scenarios.base.value.price)));
   const db = new DatabaseSync(":memory:");
   t.after(() => db.close());
   const sql = {
@@ -214,7 +218,10 @@ test("independent reviewer is metered, completeness and final inputs are compuls
   assert.equal(result.tokens, 81);
   assert.equal(readMeterStatus(sql, "case", opts.skill.maxTokens).spent, 111);
   const caps: number[] = [];
-  const retried = await reviewValuation({ ...opts, runId: "cut" }, async (_env, _fetch, _stage, _system, _payload, _model, _time, tuning) => {
+  const timeouts: number[] = [];
+  const retried = await reviewValuation({ ...opts, runId: "cut", remainingMs: 300_000 }, async (_env, _fetch, _stage, _system, _payload, _model, time, tuning) => {
+    assert.ok(time !== undefined);
+    timeouts.push(time);
     caps.push(tuning!.maxTokens!);
     const cut = caps.length === 1;
     tuning!.onMetrics!({ usage: { prompt_tokens: 90, completion_tokens: cut ? caps[0] : 21 },
@@ -225,6 +232,7 @@ test("independent reviewer is metered, completeness and final inputs are compuls
   assert.equal(retried.status, "reviewed");
   assert.equal(retried.requests, 2);
   assert.ok(caps[1]! > caps[0]!);
+  assert.deepEqual(timeouts, [150_000, 225_000]);
   assert.equal(readMeterStatus(sql, "cut", opts.skill.maxTokens).spent, 201 + caps[0]!);
   let attempt = 0;
   const incomplete = await reviewValuation({ ...opts, runId: "incomplete" }, async () =>

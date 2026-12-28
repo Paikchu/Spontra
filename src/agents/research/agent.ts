@@ -64,7 +64,7 @@ import { newsArticleFingerprint } from "./news-contract.ts";
 import { readNewsResult, saveNewsFinding } from "./store/news.ts";
 import { VALUATION_PATH } from "./skills/valuation/index.ts";
 import { draftHash as valuationDigest, prepareDraft, type ReviewedModel } from "./skills/valuation/model.ts";
-import { approveDraft, nextValuationRound, reviewLimit, reviewValuation, type ValuationReview } from "./skills/valuation/review.ts";
+import { approveDraft, nextValuationRound, reviewLimit, reviewValuation, revisionFigures, type ValuationReview } from "./skills/valuation/review.ts";
 import { renderValuation } from "./skills/valuation/report.ts";
 import { getResearchSkill, skillTools } from "./skills/registry.ts";
 import { researchToolGuide } from "./tools/guide.ts";
@@ -746,6 +746,7 @@ export class ResearchAgent extends Agent<Env> {
     }
     return problems.length && round < reviewLimit
       ? "对照原文逐项核实以下异议，用 exec 局部修正 valuation.json。保留已核实内容，复核受影响的计算。若异议与披露或程序口径矛盾，用原文和计算澄清。无法证明则删除断言或说明缺口。\n" + problems.join("\n")
+        + "\n本轮修改前的程序测算（第 1 至 5 年，财报本币元和股，四舍五入）。改动后重新计算，不得用估值结果反推假设。\n" + revisionFigures(prepared.draft)
       : null;
   }
 
