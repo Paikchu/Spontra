@@ -330,7 +330,7 @@ export function parseMaterialHtml(filing: MaterialFiling, source: MaterialSource
       tableLocations.set(asset.tableId, { node: piece.node, grid, headers: converted.headers, columnMap: converted.columnMap });
     }
   }
-  const inline = extractFilingDisclosures(html, { ticker: filing.ticker, accessionNumber: filing.accession, documentUrl: source.url, form: filing.form, reportDate: filing.reportDate, filedAt: filing.filedAt });
+  const inline = extractFilingDisclosures(html, { ticker: filing.ticker, accessionNumber: filing.accession, documentUrl: source.url, form: filing.form, reportDate: filing.reportDate, filedAt: filing.filedAt }, parsed);
   const inlineBlock = inline.facts.length || inline.contexts.length || inline.footnotes.length ? materialBlock(source, {
     kind: "code", title: "Inline XBRL facts, contexts, units and footnotes",
     text: `\`\`\`json\n${JSON.stringify({ facts: inline.facts.map(fact => omit(fact, "rawHtml", "source")), contexts: inline.contexts, units: inline.units, footnotes: inline.footnotes, relationships: inline.relationships })}\n\`\`\``,

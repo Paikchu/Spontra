@@ -15,8 +15,8 @@ export interface FinancialStatements {
 const loc=(n:Element):DisclosureLocator=>({start:n.start,end:n.end,elementId:n.attributes.id??n.attributes.name??null});
 const ancestor=(n:Element,tag:string):Element|null=>{for(let p=n.parent;p;p=p.parent)if(p.local===tag)return p;return null;};
 const itemNumber=(s:string)=>s.match(/\bitem[\s_.-]*(\d+[a-z]?)/i)?.[1]?.toLowerCase();
-export function extractFinancialStatements(html:string,inventory:FilingDisclosures):FinancialStatements {
- const {nodes}=parseMarkup(html),anchors=new Map<string,Element>();
+export function extractFinancialStatements(html:string,inventory:FilingDisclosures,parsed=parseMarkup(html)):FinancialStatements {
+ const {nodes}=parsed,anchors=new Map<string,Element>();
  for(const n of nodes){const id=n.attributes.id??n.attributes.name;if(id&&!anchors.has(id))anchors.set(id,n);}
  const generic=(t:string)=>/^(?:item\s*\d+[a-z]?\.?|\d{1,3})$/i.test(t);
  const rowTitle=(n:Element)=>{const row=ancestor(n,'tr');if(!row)return null;const t=normalizedText(row).replace(/\s+\d{1,3}$/,'').replace(/^[a-z]\)\s+/i,'').trim();return t&&!generic(t)?t:null;};

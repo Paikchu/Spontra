@@ -69,6 +69,7 @@ export type MaterialArchiveInventory = {
     filename: string;
     reason:
       | "archived-as-complete-submission"
+      | "indexed-as-individual-files"
       | "sec-generated-filing-index"
       | "sec-generated-filing-header-index"
       | "sec-generated-xbrl-viewer"

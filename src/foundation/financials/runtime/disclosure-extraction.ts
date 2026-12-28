@@ -390,8 +390,8 @@ function indexById<T extends { id: string | null }>(items: T[]): Map<string, T[]
   return map;
 }
 
-export function extractFilingDisclosures(html: string, source: DisclosureSource): FilingDisclosures {
-  const { nodes, root, issues: documentIssues } = parseMarkup(html);
+export function extractFilingDisclosures(html: string, source: DisclosureSource, parsed = parseMarkup(html)): FilingDisclosures {
+  const { nodes, root, issues: documentIssues } = parsed;
   const contexts = nodes.filter((node) => isInstance(node, "context")).map((node) => readContext(node, html));
   const units = nodes.filter((node) => isInstance(node, "unit")).map((node) => readUnit(node, html));
   const contextMap = indexById(contexts);

@@ -1,7 +1,7 @@
 import { SEC_DOCUMENT_MAX_BYTES } from "../runtime/limits.ts";
 import { edgarArchiveCik } from "../../sec-archive/sec-sources.ts";
 import {extractFinancialStatements, STATEMENTS_VERSION, type FinancialStatements} from "../runtime/financial-statements.ts";
-import { DISCLOSURE_EXTRACTION_VERSION, extractFilingDisclosures, type FilingDisclosures } from "../runtime/disclosure-extraction.ts";
+import { DISCLOSURE_EXTRACTION_VERSION, extractFilingDisclosures, parseMarkup, type FilingDisclosures } from "../runtime/disclosure-extraction.ts";
 import type { DisclosureAuditSummary } from "../disclosure-audit-contract.ts";
 import type { CapitalFiling } from "../capital-structure-contract.ts";
 import { CAPITAL_VERSION, extractCapitalFiling } from "../runtime/capital-structure.ts";
@@ -36,13 +36,14 @@ export async function archiveFilingDisclosures(env: DisclosureArchiveEnv, ticker
   const existing = await repository.getCache<StoredAudit>(cacheKey);
   if (existing?.payload.contentSha256 === contentSha256 && existing.payload.parserVersion === DISCLOSURE_EXTRACTION_VERSION && existing.payload.statements?.version === STATEMENTS_VERSION
     && existing.payload.capital?.version === CAPITAL_VERSION) return summary(existing.payload);
+  const parsed = parseMarkup(html);
   const inventory = extractFilingDisclosures(html, { ticker, accessionNumber: source.accession, documentUrl: source.url,
-    form: metadata.form ?? "SEC", reportDate: metadata.reportDate ?? "", filedAt: source.filedAt });
+    form: metadata.form ?? "SEC", reportDate: metadata.reportDate ?? "", filedAt: source.filedAt }, parsed);
   const base = `financial-disclosures/${DISCLOSURE_EXTRACTION_VERSION}/${ticker}/${source.accession}/${documentId}/${contentSha256}`;
   const rawKey = base + "/source.html", inventoryKey = base + "/inventory.json";
   await env.SEC_FILINGS.put(rawKey, html, { httpMetadata: { contentType: "text/html; charset=utf-8" } });
   await env.SEC_FILINGS.put(inventoryKey, JSON.stringify(inventory), { httpMetadata: { contentType: "application/json" } });
-  const statements = extractFinancialStatements(html, inventory);
+  const statements = extractFinancialStatements(html, inventory, parsed);
   const statementsKey = base + "/" + STATEMENTS_VERSION + ".json";
   await env.SEC_FILINGS.put(statementsKey, JSON.stringify(statements), { httpMetadata: { contentType: "application/json" } });
   const capital = extractCapitalFiling(statements, { accession: source.accession, url: source.url, filedAt: source.filedAt, form: inventory.source.form }, inventory);

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { initializeRequestMeter, readMeterStatus } from "../../../../ai/pi/request-budget.ts";
+import { SecModelOutputError } from "../../../../ai/model-stream.ts";
 import { buildDefaultSkillConfig } from "../../store/skills.ts";
 import { valuationSkill } from "./index.ts";
 import { checkLabels, draftHash, prepareDraft, type Draft, type Proposal } from "./model.ts";
@@ -169,11 +170,25 @@ test("independent reviewer is metered, completeness and final inputs are compuls
   });
   assert.equal(result.tokens, 81);
   assert.equal(readMeterStatus(sql, "case", opts.skill.maxTokens).spent, 111);
+  const caps: number[] = [];
+  const retried = await reviewValuation({ ...opts, runId: "cut" }, async (_env, _fetch, _stage, _system, _payload, _model, _time, tuning) => {
+    caps.push(tuning!.maxTokens!);
+    const cut = caps.length === 1;
+    tuning!.onMetrics!({ usage: { prompt_tokens: 90, completion_tokens: cut ? caps[0] : 21 },
+      ...(cut ? { error: "output_token_limit" } : {}) });
+    if (cut) throw new SecModelOutputError("output_token_limit", "truncated");
+    return { checks };
+  });
+  assert.equal(retried.status, "reviewed");
+  assert.equal(retried.requests, 2);
+  assert.ok(caps[1]! > caps[0]!);
+  assert.equal(readMeterStatus(sql, "cut", opts.skill.maxTokens).spent, 201 + caps[0]!);
   assert.equal(parseChecks({ checks: checks.slice(0, 4) }), null);
   assert.equal(parseChecks({ checks: [checks[0], ...checks.slice(0, 4)] }), null);
   const declined = await reviewValuation(opts, async () => ({
     checks: checks.map((c) => ({ ...c, pass: c.key !== "capital" })),
   }));
+  assert.equal(declined.requests, 1);
   await assert.rejects(approveDraft(draft, declined), /未解决/);
   const budget = await reviewValuation({ ...opts, remainingMs: 100 }, async () => assert.fail("no call"));
   assert.equal(budget.requests, 0);

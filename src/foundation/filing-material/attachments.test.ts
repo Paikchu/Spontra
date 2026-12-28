@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { classifyFilingEntry, isSecDerivedNoise } from "./classify.ts";
+import { archiveMaterialEntry, loadMaterialManifest } from "./archive.ts";
+import { secArchiveRoot } from "../sec-archive/sec-sources.ts";
 import { readCachedAttachmentSource, readFilingAttachment } from "./attachment.ts";
 import type { MaterialSnapshot } from "./contract.ts";
 import type { AnalysisEnv } from "../../operations.ts";
@@ -37,6 +39,48 @@ function mockR2() {
     },
   };
 }
+
+test("an oversized submission uses the SEC inventory without downloading embedded exhibits", async () => {
+  const accession = "0000000011-26-000001", root = secArchiveRoot(11, accession) + "/";
+  const filing = {
+    ticker: "TEST", accession, cik: "0000000011", form: "424B4", companyName: "Example", reportDate: "",
+    primaryDocument: "offer.htm", documentUrl: root + "offer.htm", indexUrl: root + accession + "-index.htm",
+    filedAt: "2026-06-12",
+  };
+  const receipt = { first: async () => null, run: async () => ({}) };
+  const makeEnv = () => ({
+    SEC_FILINGS: mockR2().bucket, SEC_USER_AGENT: "test",
+    DB: { prepare: () => ({ bind: () => receipt }) },
+  }) as unknown as AnalysisEnv;
+  const header = accession + "-index-headers.html";
+  const names = ["offer.htm", "exhibit.jpg", accession + ".txt"];
+  const rows = names.map((name, i) => '<tr><td></td><td>document</td><td><a href="' + name
+    + '">' + name + '</a></td><td>' + ["424B4","GRAPHIC",""][i] + '</td><td>' + [142,30e6,42e6][i] + '</td></tr>');
+  const requests: string[] = [];
+  let count = 2;
+  const fetcher: typeof fetch = async url => {
+    const name = String(url).slice(root.length);
+    requests.push(name);
+    if (name === "index.json") return Response.json({ directory: { item: [...names, header].map(name => ({ name })) } });
+    if (name.endsWith("-index.htm")) return new Response(rows.join(""));
+    if (name === header) return new Response("<ACCESSION-NUMBER>" + accession + "\n<PUBLIC-DOCUMENT-COUNT>" + count
+      + "\n&lt;FILENAME&gt;offer.htm\n&lt;FILENAME&gt;exhibit.jpg\n");
+    if (name === "offer.htm") return new Response("<html>full offering</html>", { headers: { "content-type": "text/html" } });
+    throw new Error("unexpected request " + name);
+  };
+  const env = makeEnv();
+  const manifest = await loadMaterialManifest(env, filing, { fetcher, delayMs: 0 });
+  assert.deepEqual(manifest.entries.map(e => e.filename), ["offer.htm"]);
+  assert.equal(manifest.attachments?.[0]?.tier, "lazy-image");
+  assert.equal(manifest.attachments?.[0]?.start, null);
+  assert.equal(manifest.submission.filename, header);
+  assert.equal(manifest.inventory.excluded.find(e => e.filename.endsWith(".txt"))?.reason, "indexed-as-individual-files");
+  const primary = await archiveMaterialEntry(env, manifest, manifest.entries[0]!, async () => assert.fail(), { fetcher });
+  assert.equal(await (await env.SEC_FILINGS.get(primary.rawKey))?.text(), "<html>full offering</html>");
+  assert.deepEqual(requests, [accession + "-index.htm", "index.json", header, "offer.htm"]);
+  count++;
+  await assert.rejects(loadMaterialManifest(makeEnv(), filing, { fetcher, delayMs: 0 }), /SUBMISSION_INDEX_INCOMPLETE/);
+});
 
 test("classifyFilingEntry & isSecDerivedNoise separate 10-Q/8-K hot files, lazy attachments, and SEC noise", () => {
   const tenQ = { form: "10-Q", primaryDocument: "acme-20260831.htm" };

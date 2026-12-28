@@ -2,6 +2,7 @@ import { z } from "zod";
 import { MATERIAL_ARCHIVE_INVENTORY_VERSION, type MaterialArchiveInventory, type MaterialAttachmentEntry, type MaterialFiling, type MaterialSource } from "./contract.ts";
 import { classifyFilingEntry, isSecDerivedNoise } from "./classify.ts";
 import { decodeEntities } from "../financials/runtime/disclosure-extraction.ts";
+import { SEC_DOCUMENT_MAX_BYTES } from "../financials/runtime/limits.ts";
 import { parseSecArchiveDocumentUrl } from "../sec-archive/sec-sources.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 import { D1CacheStore } from "../storage/sec-cache.ts";
@@ -77,8 +78,8 @@ function submissionEntries(bytes: Uint8Array, root: string): { entries: Manifest
   return { entries, headerEnd: text.search(/<DOCUMENT>/i) };
 }
 
-function indexEntries(html: string, root: string): ManifestEntry[] {
-  const entries: ManifestEntry[] = [];
+function indexEntries(html: string, root: string) {
+  const entries: Array<ManifestEntry & { size: number }> = [];
   for (const row of html.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
     const cells = [...row[1]!.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi)].map(cell => cell[1]!);
     if (cells.length < 4) continue;
@@ -91,7 +92,8 @@ function indexEntries(html: string, root: string): ManifestEntry[] {
     const filename = decodeURIComponent(url.pathname.slice(new URL(root).pathname.length));
     if (!filename || /-index\.html?$/.test(filename)) continue;
     const description = decodeEntities(cells[1]!.replace(/<[^>]*>/g, " ")).trim();
-    entries.push({ filename, url: url.href, type: decodeEntities(cells[3]!.replace(/<[^>]*>/g, " ")).trim() || "DOCUMENT", ...(description ? { description } : {}), start: null, end: null, container: null });
+    const size = Number(cells[4]?.replace(/<[^>]*>|,/g, "").trim()) || 0;
+    entries.push({ filename, url: url.href, size, type: decodeEntities(cells[3]!.replace(/<[^>]*>/g, " ")).trim() || "DOCUMENT", ...(description ? { description } : {}), start: null, end: null, container: null });
   }
   return entries;
 }
@@ -128,13 +130,31 @@ export async function loadMaterialManifest(env: AnalysisEnv, filing: MaterialFil
   const reader = materialEdgarReader(env.SEC_USER_AGENT, { delayMs: 250, ...options });
   const index = await reader.index(filing.cik, filing.accession), directoryText = await reader.directory(filing.cik, filing.accession);
   const directory = directorySchema.parse(JSON.parse(directoryText));
-  const bytes = await reader.submission(filing.cik, filing.accession);
   const root = filingRoot(filing);
   const submissionName = `${filing.accession}.txt`;
-  const submission = await putSource(env, filing, { filename: submissionName, type: "SUBMISSION", url: `${root}${submissionName}`, start: null, end: null, container: null }, bytes, "text/plain");
-  const parsed = submissionEntries(bytes, root);
+  const indexFiles = indexEntries(index, root);
+  // Very large submissions mostly contain embedded attachments. Keep the SEC
+  // header and inventory, and fetch each document by its own immutable URL.
+  const byFile = (indexFiles.find(f => f.filename === submissionName)?.size ?? 0) > SEC_DOCUMENT_MAX_BYTES;
+  const filename = byFile
+    ? directory.directory.item.find(f => f.name === filing.accession + "-index-headers.html" || f.name === filing.accession + "-index-headers.htm")?.name
+    : submissionName;
+  if (!filename) throw new Error("SUBMISSION_HEADER_MISSING");
+  const bytes = byFile
+    ? new Uint8Array(await (await reader.document(root + filename)).arrayBuffer())
+    : await reader.submission(filing.cik, filing.accession);
+  if (byFile) {
+    const header = decodeEntities(decode(bytes));
+    const names = [...header.matchAll(/<FILENAME>([^\r\n<]+)/gi)].map(m => m[1]!.trim());
+    const count = Number(/<PUBLIC-DOCUMENT-COUNT>\s*(\d+)/i.exec(header)?.[1]);
+    if (!header.includes("<ACCESSION-NUMBER>" + filing.accession) || names.length !== count
+      || !names.includes(filing.primaryDocument) || names.some(name => !indexFiles.some(f => f.filename === name)))
+      throw new Error("SUBMISSION_INDEX_INCOMPLETE");
+  }
+  const submission = await putSource(env, filing, { filename, type: "SUBMISSION", url: root + filename, start: null, end: null, container: null }, bytes, "text/plain");
+  const parsed = byFile ? { entries: [], headerEnd: bytes.byteLength } : submissionEntries(bytes, root);
   const union = new Map(parsed.entries.map(entry => [entry.filename, entry]));
-  for (const entry of indexEntries(index, root)) {
+  for (const entry of indexFiles) {
     if (entry.filename === submissionName) continue;
     const existing = union.get(entry.filename);
     if (!existing) union.set(entry.filename, entry);
@@ -148,7 +168,7 @@ export async function loadMaterialManifest(env: AnalysisEnv, filing: MaterialFil
     excluded.push({ filename, reason });
   };
   for (const { name: filename } of directory.directory.item) {
-    if (filename === submissionName) { addExcluded(filename, "archived-as-complete-submission"); continue; }
+    if (filename === submissionName) { addExcluded(filename, byFile ? "indexed-as-individual-files" : "archived-as-complete-submission"); continue; }
     if (filename === `${filing.accession}-index.htm` || filename === `${filing.accession}-index.html`) {
       addExcluded(filename, "sec-generated-filing-index"); continue;
     }

@@ -39,6 +39,18 @@ test("late figures and qualifications from a long cited document reach the indep
   for (const p of source.passages) assert.equal(text.slice(p.start, p.start + p.text.length), p.text);
 });
 
+test("review uses the spare batch space for a full cited source, without reusing a changed qualification", async () => {
+  const page = { ...docs[0]!, text: "说明。".repeat(2000) + "续约时才会调整月费。" };
+  const input = reviewInput(body, [page], []);
+  const batch = await reviewBatches(input, undefined, [page]);
+  assert.equal(batch.batches[0]?.payload.sources[0]?.excerpt, page.text);
+  const other = { ...page, text: page.text + "不含服务费。" };
+  const revised = await reviewBatches(input, undefined, [other]);
+  assert.notEqual(batch.signatures[0], revised.signatures[0]);
+  const oversized = await reviewBatches(input, undefined, [{ ...page, text: page.text.repeat(30) }]);
+  assert.deepEqual(oversized.batches[0]?.payload.sources, input.sources);
+});
+
 test("review is evidence-only, refers to actual lines and settles cached input once", async (t) => {
   const db = new DatabaseSync(":memory:");
   t.after(() => db.close());

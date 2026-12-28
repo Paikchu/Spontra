@@ -1,5 +1,6 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { z } from "zod";
+import { SecModelOutputError } from "../../../../ai/model-stream.ts";
 import { reserveRequest } from "../../../../ai/pi/request-budget.ts";
 import { aiUsageFromMetrics } from "../../../../ai/runs/usage.ts";
 import { callWorkerSecModel, type AnalysisEnv } from "../../../../operations.ts";
@@ -116,49 +117,56 @@ export async function reviewValuation(
     evidence: evidenceWindows(draft, opts.docs),
   };
   const bytes = new TextEncoder().encode(prompt + JSON.stringify(payload)).length;
-  const cap = 8192,
-    timeout = Math.min(120_000, opts.remainingMs - 15_000);
-  if (bytes > 160_000 || timeout < 10_000 || opts.cancelled()) return result("budget");
-  const settle = reserveRequest(
-    opts.sql,
-    runId,
-    runId + ":valuation-review:" + round,
-    bytes + cap + 512,
-    skill.maxTokens,
-  );
-  if (!settle) return result("budget");
-  requests++;
-  try {
-    const verdict = await call(opts.env, fetch, "valuation-challenge", prompt, payload, skill.modelId, timeout, {
-      providerId: skill.providerId ?? undefined,
-      ticker: draft.basis.ticker,
+  const deadline = Date.now() + opts.remainingMs - 15_000;
+  // Output includes the provider's reasoning. Retry only a truncated response,
+  // with the same sealed inputs and a separate charge to the same task budget.
+  for (const cap of [16_384, 32_768]) {
+    const timeout = Math.min(150_000, deadline - Date.now());
+    if (bytes > 160_000 || timeout < 10_000 || opts.cancelled()) return result("budget");
+    const settle = reserveRequest(
+      opts.sql,
       runId,
-      kind: "research-valuation-review",
-      reasoning: "low",
-      maxTokens: cap,
-      onMetrics(metrics) {
-        const u = aiUsageFromMetrics(metrics, { at: "", durationMs: 0, provider: skill.providerId ?? "" });
-        tokens += u.inputTokens - u.cachedTokens + u.outputTokens;
-        settle({
-          stopReason: metrics.error ? "error" : "stop",
-          usage: {
-            input: u.inputTokens - u.cachedTokens,
-            cacheRead: u.cachedTokens,
-            cacheWrite: 0,
-            output: u.outputTokens,
-          } as AssistantMessage["usage"],
-        });
-      },
-    });
-    const checks = parseChecks(verdict);
-    if (checks && !opts.cancelled()) return result("reviewed", checks);
-  } catch {
-    // A transport or parsing error cannot authorize a publication.
+      runId + ":valuation-review:" + round + ":" + requests,
+      bytes + cap + 512,
+      skill.maxTokens,
+    );
+    if (!settle) return result("budget");
+    requests++;
+    try {
+      const verdict = await call(opts.env, fetch, "valuation-challenge", prompt, payload, skill.modelId, timeout, {
+        providerId: skill.providerId ?? undefined,
+        ticker: draft.basis.ticker,
+        runId,
+        kind: "research-valuation-review",
+        reasoning: "low",
+        maxTokens: cap,
+        onMetrics(metrics) {
+          const u = aiUsageFromMetrics(metrics, { at: "", durationMs: 0, provider: skill.providerId ?? "" });
+          tokens += u.inputTokens - u.cachedTokens + u.outputTokens;
+          settle({
+            stopReason: metrics.error ? "error" : "stop",
+            usage: {
+              input: u.inputTokens - u.cachedTokens,
+              cacheRead: u.cachedTokens,
+              cacheWrite: 0,
+              output: u.outputTokens,
+            } as AssistantMessage["usage"],
+          });
+        },
+      });
+      const checks = parseChecks(verdict);
+      if (checks && !opts.cancelled()) return result("reviewed", checks);
+      break;
+    } catch (error) {
+      if (!(error instanceof SecModelOutputError && error.code === "output_token_limit")) break;
+    }
   }
   return result("unavailable");
 }
 
 export async function approveDraft(draft: Draft, review: ValuationReview | undefined): Promise<ReviewedModel> {
+  if (review?.status === "budget") throw new Error("独立估值审查预算不足，未发布本次估值。");
+  if (review?.status === "unavailable") throw new Error("估值审查请求未返回完整判定，未发布本次估值。");
   if (
     !review ||
     review.status !== "reviewed" ||
