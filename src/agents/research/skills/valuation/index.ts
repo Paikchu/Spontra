@@ -116,7 +116,8 @@ export const valuationSkill: ResearchSkillDefinition = {
           "，收入合计 " +
           (basis.revenue ?? "缺失"),
         "业务研究 " + business.publicationId + "，假设和验证条件如下。",
-        ...(valuation.shareInputs ? ["template.json 中已填写的股数来自同期 XBRL，原文在 capital.md，按股计，倍率为 1。核对后保留。不重复加总股类和合计。"] : []),
+        ...(valuation.shareInputs?.shares || valuation.shareInputs?.dilutedShares
+          ? ["template.json 中已填写的股数来自同期 XBRL，原文在 capital.md，按股计，倍率为 1。核对后保留。不重复加总股类和合计。"] : []),
         ...business.drivers.drivers.map((d, i) =>
           [i + 1, d.confidence === "低" || !d.sources.length ? "仅限 watch，不能绑定图表" : d.variable, d.hypothesis, d.indicator, d.reviewAt].join(" · "),
         ),

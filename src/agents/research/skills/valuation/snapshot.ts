@@ -6,11 +6,11 @@ import { readPublishedResearch } from "../../store/publications.ts";
 import { filingIndex, latestResearch, statements } from "../expectations/snapshot.ts";
 import type { SourceDocument } from "../business/evidence.ts";
 import type { ForecastBasis, PriorBase } from "./model.ts";
-import { archivedShareInputs } from "./shares.ts";
+import { archivedCapitalInputs } from "./shares.ts";
 
 export type ValuationSnapshot = {
   analysisVersion?: 1;
-  shareInputs?: Awaited<ReturnType<typeof archivedShareInputs>>;
+  shareInputs?: Awaited<ReturnType<typeof archivedCapitalInputs>>;
   basis: ForecastBasis;
   documents: SourceDocument[];
   filings: Awaited<ReturnType<typeof filingIndex>>;
@@ -128,7 +128,7 @@ export async function captureValuation(
       date: business.publishedAt,
     },
   ];
-  const shareInputs = await archivedShareInputs({ DB: db, SEC_FILINGS: env.SEC_FILINGS }, ticker, asOf, basis.history[0]!);
+  const shareInputs = await archivedCapitalInputs({ DB: db, SEC_FILINGS: env.SEC_FILINGS }, ticker, asOf, data.currency, basis.history[0]!);
   const capital = [shareInputs?.text, data.capital].filter(Boolean).join("\n\n");
   if (capital) documents.push({ id: "capital", title: "已披露资本结构", text: capital });
   if (results)

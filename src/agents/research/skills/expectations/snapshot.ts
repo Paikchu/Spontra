@@ -11,7 +11,7 @@ import { D1SecRepository } from "../../../../foundation/sec-filings/sec/d1.ts";
 import { readFiscalFocus } from "../../../../foundation/sec-filings/sec/fiscal-focus.ts";
 import { sha256 } from "../../../../lib/sha256.ts";
 import { inCurrencyUnits } from "../workspace-inputs.ts";
-import { archivedShareInputs } from "../valuation/shares.ts";
+import { archivedCapitalInputs } from "../valuation/shares.ts";
 import type { ResearchSkillId } from "../../contract.ts";
 import { extractMarkdownMeta, extractMarkdownSection } from "../../reports/validate.ts";
 import { listPublishedResearch, readPublishedResearch } from "../../store/publications.ts";
@@ -262,10 +262,10 @@ export async function captureSnapshot(
     latestResearch(db, ticker, "earnings", cutoff).catch(() => null),
   ]) : [null, null, [], null, null, null] as const;
   const currency = data?.currency ?? null;
-  const shares = db && data?.latest && env.SEC_FILINGS
-    ? await archivedShareInputs({ DB: db, SEC_FILINGS: env.SEC_FILINGS }, ticker, now.toISOString(), data.latest).catch(() => undefined)
+  const disclosures = db && data?.latest && env.SEC_FILINGS
+    ? await archivedCapitalInputs({ DB: db, SEC_FILINGS: env.SEC_FILINGS }, ticker, now.toISOString(), data.currency, data.latest).catch(() => undefined)
     : undefined;
-  const capital = [shares?.text, data?.capital].filter(Boolean).join("\n\n");
+  const capital = [disclosures?.text, data?.capital].filter(Boolean).join("\n\n");
   const { quote, closes } = await market ?? { quote: null, closes: [] };
   const context = [
     data ? "财务数据为单季、本币基础单位，已应用来源倍率。NA 表示缺失。资本开支按现金流出列为正数。" : "暂无可核验的季度财务数据。",

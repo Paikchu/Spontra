@@ -40,7 +40,31 @@ export function shareInputs(inventory: FilingDisclosures, start: string, end: st
   return { shares, dilutedShares };
 }
 
-export async function archivedShareInputs(env: DisclosureArchiveEnv, ticker: string, asOf: string,
+// Debt due within a year and finance leases can be embedded in broader
+// balance-sheet captions. Surface the footnotes, without summing overlapping facts.
+export function debtLines(inventory: FilingDisclosures, end: string, cik: number, currency: string) {
+  const amounts = new Map<string, Set<number>>();
+  for (const f of inventory.facts) {
+    const c = f.context, u = f.unit;
+    if (f.status !== "parsed" || f.kind !== "numeric" || f.taxonomy !== "standard" || f.nil ||
+      !c || c.period.kind !== "instant" || c.period.end !== end || c.dimensions.length || Number(c.entity?.identifier) !== cik ||
+      !u || u.numerator.length !== 1 || u.denominator.length || u.numerator[0]?.namespaceUri !== "http://www.xbrl.org/2003/iso4217" ||
+      u.numerator[0].name.split(":").at(-1) !== currency || !f.numericValue ||
+      !/^us-gaap:(?:DebtCurrent|LongTermDebtCurrent|NotesPayableCurrent|ShortTermBorrowings|CommercialPaper|FinanceLeaseLiability(?:Current|Noncurrent)?)$/.test(f.concept.name)) continue;
+    const amount = Number(f.numericValue);
+    if (!Number.isFinite(amount) || amount < 0) continue;
+    const values = amounts.get(f.concept.name) ?? new Set<number>();
+    values.add(amount);
+    amounts.set(f.concept.name, values);
+  }
+  const rows = [...amounts].flatMap(([key, values]) => values.size === 1
+    ? [[end, key, [...values][0], currency].join(" | ")] : []);
+  return rows.length ? ["## 同期期末借款及融资租赁附注（本币基础单位）",
+    "短期借款、长期债务流动部分和融资租赁可能列在其他负债。逐项核实，合计与明细不可相加，未列示不代表零。",
+    ...rows].join("\n") : "";
+}
+
+export async function archivedCapitalInputs(env: DisclosureArchiveEnv, ticker: string, asOf: string, currency: string,
   quarter: { periodStart: string; periodEnd: string; source: string }) {
   const { periodEnd } = quarter;
   const cik = quarter.source.split(/\s+/).map(edgarArchiveCik).find(Boolean);
@@ -55,11 +79,13 @@ export async function archivedShareInputs(env: DisclosureArchiveEnv, ticker: str
   const { source } = inventory;
   if (source.ticker !== ticker || source.accessionNumber !== audit.source.accessionNumber
     || source.documentUrl !== audit.source.documentUrl || source.reportDate !== periodEnd || source.filedAt !== audit.source.filedAt)
-    throw new Error("股数披露与财报档案不匹配");
+    throw new Error("资本披露与财报档案不匹配");
   const inputs = shareInputs(inventory, quarter.periodStart, periodEnd, cik);
-  if (!inputs.shares && !inputs.dilutedShares) return;
-  const text = ["## 普通股股数（单位为股，倍率 1）",
+  const notes = debtLines(inventory, periodEnd, cik, currency);
+  const hasShares = inputs.shares || inputs.dilutedShares;
+  if (!hasShares && !notes) return;
+  const text = [hasShares && "## 普通股股数（单位为股，倍率 1）",
     "[" + source.form + " · " + source.accessionNumber + " · " + source.filedAt + "](" + source.documentUrl + ")",
-    inputs.shares?.quote, inputs.dilutedShares?.quote].filter(Boolean).join("\n");
+    inputs.shares?.quote, inputs.dilutedShares?.quote, notes].filter(Boolean).join("\n");
   return { ...inputs, text };
 }

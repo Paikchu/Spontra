@@ -134,11 +134,25 @@ test("expectations uses the verified share count on the balance sheet date, with
     concept: { name: "us-gaap:CommonStockSharesOutstanding" },
     context: { entity: { identifier: cik }, period: { kind: "instant", end }, dimensions: [] },
   });
-  bodies.set("inventory", JSON.stringify({ source, facts: [fact("2026-11-01", 7738), fact(latest.periodEnd, 7100)] }));
+  const debt = (key: string, amount: number, currency = "USD") => ({
+    ...fact(latest.periodEnd, amount), concept: { name: "us-gaap:" + key },
+    unit: { denominator: [], numerator: [{ name: "iso4217:" + currency, namespaceUri: "http://www.xbrl.org/2003/iso4217" }] },
+  });
+  bodies.set("inventory", JSON.stringify({ source, facts: [
+    fact("2026-11-01", 7738), fact(latest.periodEnd, 7100),
+    debt("ShortTermBorrowings", 54), debt("ShortTermBorrowings", 54), debt("CommercialPaper", 0),
+    debt("FinanceLeaseLiability", 135), debt("LongTermDebtCurrent", 23),
+    debt("NotesPayableCurrent", 15, "EUR"), debt("DebtCurrent", 5), debt("DebtCurrent", 7),
+  ] }));
   const capture = () => captureSnapshot(env, ticker, now, chart([], []));
   const snapshot = await capture();
   assert.match(snapshot.capital!, /期末在外普通股 .*7100 股/);
   assert.doesNotMatch(snapshot.capital!, /7738/);
+  assert.equal(snapshot.capital!.match(/ShortTermBorrowings/g)?.length, 1);
+  assert.match(snapshot.capital!, /LongTermDebtCurrent \| 23 \| USD/);
+  assert.match(snapshot.capital!, /FinanceLeaseLiability \| 135 \| USD/);
+  assert.match(snapshot.capital!, /CommercialPaper \| 0 \| USD/);
+  assert.doesNotMatch(snapshot.capital!, /NotesPayableCurrent|us-gaap:DebtCurrent/);
   bodies.delete("inventory");
   const missing = await capture();
   assert.equal(missing.capital, undefined);
