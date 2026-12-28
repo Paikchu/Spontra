@@ -1985,7 +1985,7 @@ ${macroContextBlock}${proactiveBlock}
     const prefix = `${nowIso.slice(0, 10)}%`;
     const row = this.db()
       .exec<{ n: number }>(
-        "SELECT COUNT(1) AS n FROM user_briefings WHERE created_at LIKE ? AND thread_item_id GLOB 'cmp_*'",
+        "SELECT COUNT(1) AS n FROM user_briefings WHERE created_at LIKE ? AND thread_item_id GLOB 'cmp_*' AND category <> 'digest'",
         prefix,
       )
       .toArray()[0];
@@ -2279,80 +2279,86 @@ ${macroContextBlock}${proactiveBlock}
     event: ProactiveEvent<"scheduled_digest">,
     nowIso: string,
   ): Promise<BriefingDelivery> {
-    if (this.hasCooldownRecord(event.eventKey)) return { accepted: false };
-    const buffered = this.db()
-      .exec<{ id: number; title: string; summary: string; ticker: string | null; severity: string }>(
-        "SELECT id, title, summary, ticker, severity FROM user_digest_buffer WHERE flushed_at IS NULL ORDER BY id ASC LIMIT 20",
-      )
-      .toArray();
-    if (!buffered.length) return { accepted: false };
-
     const { profile, policy } = await readInvestmentProfileAndPolicy(this.analysisEnv.DB, caller.userId);
-    const ids = buffered.map((r) => r.id);
-    const digestTitle = policy.defaultCadence === "realtime_plus_daily" ? "伴投盘前快报" : "伴投周度复盘";
-    const lines = buffered.slice(0, 8).map((r) => `- **${r.title}**：${r.summary}`);
-    const summaryText = `共汇总 ${buffered.length} 条关注动态（按「${policy.styleLabelZh}」风格筛选）。`;
-    const bodyText = `**${digestTitle}**（${buffered.length} 项）\n${lines.join("\n")}`;
+    // The displayed items, their briefing and the buffer acknowledgement commit together.
+    const delivery: BriefingDelivery = this.ctx.storage.transactionSync(() => {
+      if (this.hasCooldownRecord(event.eventKey)) return { accepted: false };
+      const buffered = this.db()
+        .exec<{ id: number; title: string; summary: string; ticker: string | null; severity: string }>(
+          "SELECT id, title, summary, ticker, severity FROM user_digest_buffer WHERE flushed_at IS NULL ORDER BY id ASC LIMIT 20",
+        )
+        .toArray();
+      if (!buffered.length) return { accepted: false };
 
-    this.markCooldown(event.eventKey, "digest", nowIso);
-    const threadItemId = `cmp_${crypto.randomUUID().slice(0, 12)}`;
-    const briefing = this.insertBriefingIfNew({
-      eventKey: event.eventKey,
-      category: "digest",
-      severity: buffered.some((r) => r.severity === "high") ? "watch" : "info",
-      title: `${digestTitle} · ${buffered.length} 项更新`,
-      summary: summaryText,
-      ticker: buffered[0]?.ticker ?? null,
-      target: { kind: "thread_item", threadItemId },
-      threadItemId,
-      createdAt: nowIso,
-    });
-    if (!briefing) return { accepted: false };
+      const ids = buffered.map((r) => r.id);
+      const digestTitle = policy.defaultCadence === "realtime_plus_daily" ? "伴投盘前快报" : "伴投周度复盘";
+      const lines = buffered.map((r) => `- **${r.title}**：${r.summary}`);
+      const summaryText = `共汇总 ${buffered.length} 条关注动态（按「${policy.styleLabelZh}」风格筛选）。`;
+      const bodyText = `**${digestTitle}**（${buffered.length} 项）\n${lines.join("\n")}`;
 
-    this.insertItem({
-      itemId: threadItemId,
-      clientMessageId: null,
-      role: "assistant",
-      origin: "proactive_event",
-      status: "completed",
-      bubbles: [{ bubbleId: `${threadItemId}_1`, text: bodyText }],
-      cards: [{
-        kind: "proactive_signal",
-        cardId: `psig_${crypto.randomUUID().slice(0, 8)}`,
-        signalType: "digest",
-        severity: "info",
-        badge: digestTitle,
+      const threadItemId = `cmp_${crypto.randomUUID().slice(0, 12)}`;
+      const briefing = this.insertBriefingIfNew({
+        eventKey: event.eventKey,
+        category: "digest",
+        severity: buffered.some((r) => r.severity === "high") ? "watch" : "info",
         title: `${digestTitle} · ${buffered.length} 项更新`,
         summary: summaryText,
-        ticker: null,
-        metrics: [
-          { label: "汇总条数", value: String(buffered.length) },
-          { label: "当前风格", value: policy.styleLabelZh },
-        ],
-        actionLabel: "展开复盘",
-        suggestedFollowUp: "结合这些动态，帮我总结本周最值得优先关注的两件事",
+        ticker: buffered[0]?.ticker ?? null,
         target: { kind: "thread_item", threadItemId },
-      }],
-      toolSteps: [],
-      attachments: [],
-      createdAt: nowIso,
-    });
+        threadItemId,
+        createdAt: nowIso,
+      });
+      if (!briefing) return { accepted: false };
 
-    for (const id of ids) {
-      this.db().exec("UPDATE user_digest_buffer SET flushed_at = ? WHERE id = ?", nowIso, id);
-    }
+      this.insertItem({
+        itemId: threadItemId,
+        clientMessageId: null,
+        role: "assistant",
+        origin: "proactive_event",
+        status: "completed",
+        bubbles: [{ bubbleId: `${threadItemId}_1`, text: bodyText }],
+        cards: [{
+          kind: "proactive_signal",
+          cardId: `psig_${crypto.randomUUID().slice(0, 8)}`,
+          signalType: "digest",
+          severity: "info",
+          badge: digestTitle,
+          title: `${digestTitle} · ${buffered.length} 项更新`,
+          summary: summaryText,
+          ticker: null,
+          metrics: [
+            { label: "汇总条数", value: String(buffered.length) },
+            { label: "当前风格", value: policy.styleLabelZh },
+          ],
+          actionLabel: "展开复盘",
+          suggestedFollowUp: "结合这些动态，帮我总结本周最值得优先关注的两件事",
+          target: { kind: "thread_item", threadItemId },
+        }],
+        toolSteps: [],
+        attachments: [],
+        createdAt: nowIso,
+      });
+
+      for (const id of ids) {
+        this.db().exec("UPDATE user_digest_buffer SET flushed_at = ? WHERE id = ?", nowIso, id);
+      }
+
+      this.markCooldown(event.eventKey, "digest", nowIso);
+      return { accepted: true, briefingId: briefing.briefingId, threadItemId };
+    });
+    if (!delivery.accepted || !delivery.briefingId || !delivery.threadItemId) return delivery;
 
     if (!isWithinQuietHours(new Date(nowIso), profile.timezone, policy.quietHours)) {
       const pushResult = await sendCompanionPush(this.analysisEnv, {
         userId: caller.userId,
-        briefingId: briefing.briefingId,
-        threadItemId,
+        briefingId: delivery.briefingId,
+        threadItemId: delivery.threadItemId,
         category: "scheduled_digest",
       }).catch(() => ({ accepted: 0, failed: 1, removed: 0, skipped: 0 }));
       console.log(JSON.stringify({ event: "companion-apple-push", category: "scheduled_digest", ...pushResult }));
     }
 
-    return { accepted: true, briefingId: briefing.briefingId, threadItemId };
+    return delivery;
   }
 
   private handlePortfolioNews(caller: UserAgentCallerContext, event: ProactiveEvent<"portfolio_news">, context: string): BriefingDelivery {

@@ -42,7 +42,17 @@ async function fixture(t: TestContext, dashboard?: unknown) {
       return { toArray: () => rows };
     },
   };
-  const ctx = { storage: { sql }, waitUntil() {} };
+  const ctx = { storage: { sql, transactionSync<T>(callback: () => T): T {
+    db.exec("BEGIN");
+    try {
+      const result = callback();
+      db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  } }, waitUntil() {} };
   const agent = new UserAgent(ctx as unknown as DurableObjectState, { dashboard, OPENROUTER_API_KEY: "test-only" } as unknown as Env);
   const aborted: string[] = [];
   const submitted: string[] = [];
@@ -330,4 +340,85 @@ test("a stop during the financial guard prevents model submission even when the 
   assert.match(await pending, /event: error/);
   assert.deepEqual(aborted, []);
   assert.deepEqual(submitted, []);
+});
+
+
+test("digest displays every acknowledged item, preserves overflow, and does not consume immediate budget", async (t) => {
+  const { agent, db } = await fixture(t);
+  await agent.readState(caller);
+  const now = new Date().toISOString();
+  const insert = db.prepare(`INSERT INTO user_digest_buffer
+    (event_key, detector, severity, ticker, title, summary, created_at, flushed_at)
+    VALUES (?, 'price_guardrail', ?, 'ALPHA', ?, ?, ?, NULL)`);
+  for (let i = 1; i <= 21; i++) insert.run("event-" + i, i === 20 ? "high" : "watch", "Title " + i, "Content " + i, now);
+  const digest = (n: number) => agent.ingestProactiveEvent(caller, {
+    kind: "scheduled_digest", eventKey: "digest:" + n, windowKey: String(n), cadence: "realtime_plus_daily",
+  });
+  const [first, duplicate] = await Promise.all([digest(1), digest(1)]);
+  assert.equal([first, duplicate].filter(x => x.accepted).length, 1);
+  const delivery = first.accepted ? first : duplicate;
+  const state = await agent.readState(caller);
+  const item = state.items.find(x => x.itemId === delivery.threadItemId)!;
+  assert.ok(item);
+  assert.equal(item.bubbles[0]!.text.match(/^- \*\*Title /gm)?.length, 20);
+  assert.match(item.bubbles[0]!.text, /Title 20\*\*：Content 20/);
+  assert.doesNotMatch(item.bubbles[0]!.text, /Title 21/);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM user_digest_buffer WHERE flushed_at IS NOT NULL").get()!.n, 20);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM user_digest_buffer WHERE flushed_at IS NULL").get()!.n, 1);
+  const countBudget = () => (agent as unknown as { countCompanionP0Today: (nowIso: string) => number }).countCompanionP0Today(now);
+  assert.equal(countBudget(), 0);
+  const second = await digest(2);
+  assert.equal(second.accepted, true);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM user_digest_buffer WHERE flushed_at IS NULL").get()!.n, 0);
+  assert.match((await agent.readState(caller)).items.find(x => x.itemId === second.threadItemId)!.bubbles[0]!.text, /Title 21\*\*：Content 21/);
+  assert.equal(countBudget(), 0);
+  db.prepare(`UPDATE user_briefings SET category = 'guardrail_breach' WHERE event_key = 'digest:2'`).run();
+  assert.equal(countBudget(), 1);
+});
+
+test("failed digest insert rolls back briefing, cooldown and buffer acknowledgement", async (t) => {
+  const { agent, db } = await fixture(t);
+  await agent.readState(caller);
+  db.prepare(`INSERT INTO user_digest_buffer
+    (event_key, detector, severity, ticker, title, summary, created_at, flushed_at)
+    VALUES ('pending', 'price_guardrail', 'high', 'ALPHA', 'title', 'summary', ?, NULL)`).run(new Date().toISOString());
+  db.exec(`CREATE TRIGGER fail_digest BEFORE INSERT ON user_thread_items WHEN NEW.item_id GLOB 'cmp_*'
+    BEGIN SELECT RAISE(ABORT, 'synthetic insertion failure'); END`);
+  const digest = () => agent.ingestProactiveEvent(caller, {
+    kind: "scheduled_digest", eventKey: "digest:retry", windowKey: "retry", cadence: "realtime_plus_daily",
+  });
+  await assert.rejects(digest(), /synthetic insertion failure/);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM user_briefings WHERE event_key = 'digest:retry'").get()!.n, 0);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM user_event_cooldowns WHERE event_key = 'digest:retry'").get()!.n, 0);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM user_digest_buffer WHERE flushed_at IS NULL").get()!.n, 1);
+  db.exec("DROP TRIGGER fail_digest");
+  assert.equal((await digest()).accepted, true);
+});
+
+test("a missing or invalid price does not overwrite the last observed guardrail state", async (t) => {
+  const { agent, db } = await fixture(t);
+  const below = await agent.upsertGuardrailRpc(caller, { kind: "price_below", ticker: "ALPHA", threshold: 100 });
+  const above = await agent.upsertGuardrailRpc(caller, { kind: "price_above", ticker: "BETA", threshold: 100 });
+  const rows = () => db.prepare("SELECT * FROM user_risk_guardrails ORDER BY rule_id").all();
+  let n = 0;
+  const batch = (pricesByTicker: Record<string, number>) => agent.ingestProactiveEvent(caller, {
+    kind: "market_signals_batch", eventKey: "batch:" + ++n, asOfDate: "2026-12-28", pricesByTicker, signals: [],
+  });
+  await batch({ ALPHA: 95, BETA: 105 });
+  const breached = rows();
+  assert.equal(breached.length, 2);
+  assert.ok(breached.every(r => r.last_state === "breached"));
+  assert.equal(breached.find(r => r.rule_id === below.guardrail.ruleId)!.last_observed_value, 95);
+  assert.equal(breached.find(r => r.rule_id === above.guardrail.ruleId)!.last_observed_value, 105);
+  const cooldowns = db.prepare("SELECT * FROM user_event_cooldowns ORDER BY event_key").all();
+  await batch({ OTHER: 120 });
+  await batch({ ALPHA: 0, BETA: -1, OTHER: 120 });
+  assert.deepEqual(rows(), breached);
+  assert.deepEqual(db.prepare("SELECT * FROM user_event_cooldowns ORDER BY event_key").all(), cooldowns);
+  await batch({ ALPHA: 95, BETA: 105 });
+  assert.ok(rows().every(r => r.last_state === "breached"));
+  await batch({ ALPHA: 110, BETA: 90 });
+  assert.ok(rows().every(r => r.last_state === "ok"));
+  await batch({ ALPHA: 95, BETA: 105 });
+  assert.ok(rows().every(r => r.last_state === "breached"));
 });

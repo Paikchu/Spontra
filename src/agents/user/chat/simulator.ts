@@ -567,30 +567,18 @@ export function evaluateRiskGuardrails(
         detail = `期权名义杠杆占比 ${observed}%（上限 ${rule.threshold}%）`;
         break;
       }
-      case "price_below": {
-        const ticker = rule.ticker ? normalizeSymbolTicker(rule.ticker) : "";
-        const rawPrice =
-          (ticker ? equityByTicker.get(ticker)?.price : undefined) ??
-          (ticker ? externalPricesByTicker?.[ticker] : undefined);
-        observed = rawPrice !== undefined && rawPrice !== null ? round2(rawPrice) : null;
-        breached = observed !== null && observed <= rule.threshold;
-        detail =
-          observed !== null
-            ? `${ticker} 当前参考价 $${observed}（跌破红线 $${rule.threshold}）`
-            : `${ticker || "标的"} 暂无最新参考价`;
-        break;
-      }
+      case "price_below":
       case "price_above": {
         const ticker = rule.ticker ? normalizeSymbolTicker(rule.ticker) : "";
         const rawPrice =
           (ticker ? equityByTicker.get(ticker)?.price : undefined) ??
           (ticker ? externalPricesByTicker?.[ticker] : undefined);
-        observed = rawPrice !== undefined && rawPrice !== null ? round2(rawPrice) : null;
-        breached = observed !== null && observed >= rule.threshold;
-        detail =
-          observed !== null
-            ? `${ticker} 当前参考价 $${observed}（突破目标价 $${rule.threshold}）`
-            : `${ticker || "标的"} 暂无最新参考价`;
+        // A missing observation is not a recovery or a new price breach.
+        if (typeof rawPrice !== "number" || !Number.isFinite(rawPrice) || rawPrice <= 0) continue;
+        observed = round2(rawPrice);
+        const below = rule.kind === "price_below";
+        breached = below ? observed <= rule.threshold : observed >= rule.threshold;
+        detail = `${ticker} 当前参考价 $${observed}（${below ? "跌破红线" : "突破目标价"} $${rule.threshold}）`;
         break;
       }
       default:
