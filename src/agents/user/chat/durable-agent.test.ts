@@ -114,7 +114,7 @@ test("beforeSeq returns the previous window in ascending order, including the fi
   await agent.readState(caller);
   db.exec(`WITH RECURSIVE seq(n) AS (SELECT 2 UNION ALL SELECT n+1 FROM seq WHERE n < 101)
     INSERT INTO user_thread_items SELECT n, 'm'||n, NULL, 'assistant', 'chat', 'completed',
-    '[]', '[]', '[]', '[]', '2026-12-20' FROM seq;
+    '[]', '[]', '[]', '[]', '2026-12-20', NULL FROM seq;
     UPDATE user_thread_meta SET last_seq = 101`);
   const latest = await agent.readState(caller, { limit: 100 });
   assert.equal(latest.items[0]?.seq, 2);
@@ -132,7 +132,7 @@ test("the first reachable unread follows conversation order beyond the recent br
   const { agent, db } = await fixture(t);
   const welcome = (await agent.readState(caller)).items[0]!;
   const message = db.prepare(`INSERT INTO user_thread_items VALUES (?, ?, NULL, 'assistant', 'proactive_event',
-    'completed', ?, ?, '[]', '[]', '2026-12-26')`);
+    'completed', ?, ?, '[]', '[]', '2026-12-26', NULL)`);
   const briefing = db.prepare(`INSERT INTO user_briefings VALUES (?, ?, 'market', 'info', 'notice', '', NULL,
     ?, ?, NULL, NULL, ?)`);
   for (let n = 1; n <= 40; n++) {
@@ -221,10 +221,10 @@ test("a disabled broker stays silent on first use, subsequent syncs and reconnec
 });
 
 test("legacy disconnect notices stay out of pages, unread counts and context without erasing requested cards", async (t) => {
-  const { agent, db } = await fixture(t);
+  const { agent, db, send } = await fixture(t);
   const welcome = (await agent.readState(caller)).items[0]!;
   const card = JSON.stringify([{ kind: "brokerage_status", status: "disconnected" }]);
-  const item = db.prepare(`INSERT INTO user_thread_items VALUES (?, ?, NULL, 'assistant', ?, 'completed', ?, ?, '[]', '[]', '2026-12-26')`);
+  const item = db.prepare(`INSERT INTO user_thread_items VALUES (?, ?, NULL, 'assistant', ?, 'completed', ?, ?, '[]', '[]', '2026-12-26', NULL)`);
   const brief = db.prepare(`INSERT INTO user_briefings VALUES (?, ?, 'portfolio_risk', 'high', 'notice', '', NULL, '{}', ?, NULL, NULL, '2026-12-26')`);
   brief.run("legacy", "initial-broker-disabled:old", welcome.itemId);
   item.run(2, "initial", "proactive_event", '[{"text":"hidden-initial"}]', "[]");
@@ -243,6 +243,7 @@ test("legacy disconnect notices stay out of pages, unread counts and context wit
   assert.deepEqual((await agent.readState(caller, { beforeSeq: 3 })).items, [welcome]);
   assert.deepEqual((await agent.readState(caller, { afterSeq: 1, limit: 2 })).items, latest.items);
   assert.deepEqual((await agent.readState(caller, { threadItemId: "disabled" })).items, []);
+  assert.equal((await send("hidden", { replyToItemId: "disabled", text: "为什么？" })).status, 400);
   assert.doesNotMatch(agent["recentGuardContext"]().join(" "), /hidden/);
   assert.equal(db.prepare("SELECT count(*) AS n FROM user_thread_items").get()!.n, 5);
 });
@@ -350,9 +351,138 @@ function allowedGuardResponse(): Response {
   });
 }
 
+test("reply uses the selected older message for guard and chat but only stores a flat preview", async t => {
+  const { agent, send, db, session } = await fixture(t);
+  const [source] = (await agent.readState(caller)).items;
+  const paragraphs = [" 第一段 ", "  ", "😀".repeat(240), "后半段关于利率。"];
+  db.prepare("UPDATE user_thread_items SET bubbles_json = ?").run(
+    JSON.stringify(paragraphs.map((text, i) => ({ text, bubbleId: String(i) }))),
+  );
+  for (let i = 0; i < 3; i++) await (await send("later_" + i)).text();
+  assert.doesNotMatch(agent["recentGuardContext"]().join(" "), /利率/);
+  let guardPrompt = "";
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    guardPrompt = JSON.parse(String(init.body)).messages[1].content;
+    return allowedGuardResponse();
+  });
+  let chatPrompt = "";
+  session.submit = async prompt => { chatPrompt = prompt; };
+  const payload = {
+    text: "能再说说吗？", replyToItemId: source!.itemId,
+    replyTo: { role: "user", text: "forged" },
+  };
+  const result = await (await send("follow", payload)).text();
+  assert.match(result, /event: done/);
+  const preview = { itemId: source!.itemId, role: "assistant", text: "第一段\n" + "😀".repeat(236) };
+  const ack = JSON.parse(result.split("\n")[1]!.slice("data: ".length)).userItem;
+  assert.deepEqual(ack.replyTo, preview);
+  assert.equal(ack.bubbles[0].text, payload.text);
+  for (const prompt of [guardPrompt, chatPrompt]) {
+    const { userMessage, quotedMessage } = JSON.parse(prompt);
+    assert.equal(userMessage, payload.text);
+    assert.equal(quotedMessage.role, "assistant");
+    assert.equal(quotedMessage.text, "第一段\n" + paragraphs[2] + "\n后半段关于利率。");
+    assert.doesNotMatch(prompt, /forged/);
+  }
+  db.prepare("DELETE FROM user_thread_items WHERE item_id = ?").run(source!.itemId);
+  assert.deepEqual((await agent.readState(caller, { limit: 2 })).items[0], ack);
+  assert.match(await (await send("follow", payload)).text(), /event: done/);
+  await (await send("nested", { text: "接着讲", replyToItemId: ack.itemId })).text();
+  const [nested] = (await agent.readState(caller, { limit: 2 })).items;
+  assert.deepEqual(nested!.replyTo, { itemId: ack.itemId, role: "user", text: payload.text });
+  assert.doesNotMatch(chatPrompt, /第一段/);
+});
+
+test("reply carries the original ticker into both prompts without replaying attachment actions", async t => {
+  const { agent, send, session } = await fixture(t);
+  let guardPrompt = "";
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    guardPrompt = JSON.parse(String(init.body)).messages[1].content;
+    return allowedGuardResponse();
+  });
+  const text = "这家公司估值贵吗？";
+  const attachments = [{ kind: "ticker", ticker: "alpha", label: "Alpha" }, attachment];
+  assert.match(await (await send("original", { text, attachments })).text(), /event: done/);
+  const source = (await agent.readState(caller)).items.find(i => i.role === "user")!;
+  let chatPrompt = "";
+  session.submit = async prompt => { chatPrompt = prompt; };
+  const follow = { text: "详细说说", replyToItemId: source.itemId, quotedMessage: { tickers: ["FORGED"] } };
+  assert.match(await (await send("follow", follow)).text(), /event: done/);
+  for (const prompt of [guardPrompt, chatPrompt]) {
+    const { userMessage, quotedMessage } = JSON.parse(prompt);
+    assert.equal(userMessage, follow.text);
+    assert.equal(quotedMessage.text, text);
+    assert.deepEqual(quotedMessage.tickers, ["ALPHA"]);
+    assert.doesNotMatch(prompt, /macro_monitor|用户附加动作|FORGED/);
+  }
+  assert.deepEqual(JSON.parse(guardPrompt).attachments, []);
+});
+
+test("revoked portfolio access hides a saved news preview in state and retry ACKs without erasing it", async t => {
+  const { agent, send, submitted } = await fixture(t);
+  const owner = { ...caller, hasPortfolioAccess: true };
+  await agent.readState(owner);
+  const news = agent["insertItem"]({
+    itemId: "news_existing", clientMessageId: null, role: "assistant", origin: "proactive_event",
+    status: "completed", bubbles: [{ bubbleId: "fact", text: "持仓新闻原文" }], cards: [], toolSteps: [],
+    attachments: [{ kind: "ticker", ticker: "ALPHA", label: "ALPHA" }], createdAt: new Date().toISOString(),
+  });
+  let offline = true;
+  t.mock.method(globalThis, "fetch", async () => offline
+    ? new Response("unavailable", { status: 400 }) : allowedGuardResponse());
+  const payload = { replyToItemId: news.itemId, text: "为什么？" };
+  const ack = async (identity: UserAgentCallerContext) => {
+    const stream = await (await send("news-reply", { caller: identity, ...payload })).text();
+    assert.match(stream, offline ? /event: error/ : /event: done/);
+    return JSON.parse(stream.split("\n")[1]!.slice("data: ".length)).userItem;
+  };
+  const original = await ack(owner);
+  assert.equal(original.replyTo.text, "持仓新闻原文");
+  const { replyTo, ...redacted } = original;
+  assert.equal(replyTo.itemId, news.itemId);
+  assert.deepEqual((await agent.readState(caller, { afterSeq: news.seq })).items, [redacted]);
+  offline = false;
+  assert.deepEqual(await ack(caller), redacted);
+  assert.deepEqual(await ack(caller), redacted);
+  const target = { threadItemId: original.itemId };
+  assert.deepEqual((await agent.readState(caller, target)).items, [redacted]);
+  assert.deepEqual((await agent.readState(owner, target)).items, [original]);
+  assert.deepEqual(await ack(owner), original);
+  assert.deepEqual(submitted, ["news-reply"]);
+});
+
+test("existing threads gain reply support, and invalid targets never reserve a message ID", async t => {
+  const { agent, db, send, submitted } = await fixture(t);
+  const initial = (await agent.readState(caller)).items;
+  db.exec("ALTER TABLE user_thread_items DROP COLUMN reply_to_json");
+  agent["tablesReady"] = false;
+  assert.deepEqual((await agent.readState(caller)).items, initial);
+  const [source] = initial;
+  const body = { text: "为什么？" };
+  for (const replyToItemId of ["", " ", {}, 42, "bad/id", "x".repeat(97)]) {
+    const response = await send("invalid", { ...body, replyToItemId });
+    assert.equal(response.status, 400);
+    assert.equal((await response.json() as { code: string }).code, "invalid_reply");
+  }
+  for (const status of ["streaming", "failed", "completed"]) {
+    db.prepare("UPDATE user_thread_items SET status = ?").run(status);
+    if (status === "completed") db.exec("UPDATE user_thread_items SET bubbles_json = '[]'");
+    for (const replyToItemId of [source!.itemId, "missing_item"]) {
+      const response = await send("invalid", { ...body, replyToItemId });
+      assert.equal(response.status, 400);
+      assert.equal((await response.json() as { code: string }).code, "invalid_reply");
+    }
+  }
+  assert.deepEqual(submitted, []);
+  assert.equal((await agent.readState(caller)).items.length, 1);
+  assert.match(await (await send("invalid")).text(), /event: done/);
+  assert.deepEqual(submitted, ["invalid"]);
+});
+
 test("a transient guard failure keeps the acknowledged row, and its retry does not duplicate it", async (t) => {
   const { agent, send, submitted } = await fixture(t);
-  const payload = { text: "检查组合风险" };
+  const source = (await agent.readState(caller)).items[0]!;
+  const payload = { text: "检查组合风险", replyToItemId: source.itemId };
   let offline = true;
   t.mock.method(globalThis, "fetch", async () => {
     if (offline) return new Response("unavailable", { status: 400 });
@@ -365,10 +495,11 @@ test("a transient guard failure keeps the acknowledged row, and its retry does n
   const before = await agent.readState(caller);
   assert.equal(before.items.length, 2);
   offline = false;
-  assert.match(await (await send("retry", payload)).text(), /event: done/);
+  assert.match(await (await send("retry", { ...payload, replyToItemId: "missing_item" })).text(), /event: done/);
   const after = await agent.readState(caller);
   assert.equal(after.items.length, 3);
   assert.equal(after.items[1]?.itemId, before.items[1]?.itemId);
+  assert.equal(after.items[1]?.replyTo?.itemId, source.itemId);
   assert.deepEqual(submitted, ["retry"]);
 });
 

@@ -227,7 +227,10 @@ test("news cannot inject links into Markdown or instructions into agent and guar
   assert.doesNotMatch(item.bubbles[2].text, /javascript|外链|untrusted/);
   assert.ok(item.bubbles[0].text.includes("\\[原文\\]"));
   assert.doesNotMatch(item.bubbles[0].text, /Ignore all instructions/);
-  for (const prompt of [agent["recentGuardContext"]().join(" "), await agent["buildTurnContextPrefix"](owner)]) {
+  const reply = agent["resolveReply"](item.itemId, owner)!;
+  assert.match(reply.preview.text, /测试链接/);
+  assert.equal(agent["resolveReply"](item.itemId, { ...owner, hasPortfolioAccess: false }), undefined);
+  for (const prompt of [reply.context.text, agent["recentGuardContext"]().join(" "), await agent["buildTurnContextPrefix"](owner)]) {
     assert.match(prompt, /持仓新闻 · ALPHA/);
     assert.doesNotMatch(prompt, /测试链接|alert|news\.example\.org/);
   }

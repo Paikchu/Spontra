@@ -351,7 +351,7 @@ async function handleAgentRoute(input: {
       }
       const raw = await input.request.text();
       if (raw.length > 32_768) return json({ error: "消息体过大。" }, 400);
-      let body: { clientMessageId?: unknown; text?: unknown; attachments?: unknown };
+      let body: { clientMessageId?: unknown; text?: unknown; attachments?: unknown; replyToItemId?: unknown };
       try {
         body = JSON.parse(raw) as typeof body;
       } catch {
@@ -359,7 +359,6 @@ async function handleAgentRoute(input: {
       }
       const parsed = parseUserChatMessage(body);
       if ("error" in parsed) return json(parsed, 400);
-      const { text, attachments } = parsed;
       const clientMessageId =
         typeof body.clientMessageId === "string" && body.clientMessageId.trim()
           ? body.clientMessageId.trim().slice(0, 96)
@@ -368,7 +367,7 @@ async function handleAgentRoute(input: {
       const doReq = new Request("https://user-agent.internal/messages", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ caller, clientMessageId, text, attachments, supportsMacroSignalCard, supportsCompanionV1 }),
+        body: JSON.stringify({ caller, clientMessageId, ...parsed, supportsMacroSignalCard, supportsCompanionV1 }),
       });
       return stub.fetch(doReq);
     }

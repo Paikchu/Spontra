@@ -428,12 +428,15 @@ export type UserThreadItem = {
   role: "user" | "assistant";
   origin: "chat" | "proactive_event" | "guard_blocked";
   status: "streaming" | "completed" | "failed";
+  replyTo?: UserThreadReply;
   bubbles: UserAgentBubble[];
   cards: UserAgentCard[];
   toolSteps: UserToolStepSummary[];
   attachments: UserChatAttachment[];
   createdAt: string;
 };
+
+export type UserThreadReply = Pick<UserThreadItem, "itemId" | "role"> & { text: string };
 
 export type UserAgentStateOptions = {
   threadItemId?: string;
