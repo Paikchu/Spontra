@@ -226,6 +226,19 @@ test("independent reviewer is metered, completeness and final inputs are compuls
   assert.equal(retried.requests, 2);
   assert.ok(caps[1]! > caps[0]!);
   assert.equal(readMeterStatus(sql, "cut", opts.skill.maxTokens).spent, 201 + caps[0]!);
+  let attempt = 0;
+  const incomplete = await reviewValuation({ ...opts, runId: "incomplete" }, async () =>
+    ({ checks: ++attempt === 1 ? checks.slice(0, 4) : checks }));
+  assert.equal(incomplete.requests, 2);
+  assert.equal(incomplete.status, "reviewed");
+  const refusal = await reviewValuation({ ...opts, runId: "partial-refusal" }, async () =>
+    ({ checks: [{ ...checks[0]!, pass: false }] }));
+  assert.equal(refusal.requests, 1);
+  await assert.rejects(approveDraft(draft, refusal));
+  const stillMissing = await reviewValuation({ ...opts, runId: "short" }, async () =>
+    ({ checks: checks.slice(0, 3) }));
+  assert.equal(stillMissing.requests, 2);
+  await assert.rejects(approveDraft(draft, stillMissing));
   assert.equal(parseChecks({ checks: checks.slice(0, 4) }), null);
   assert.equal(parseChecks({ checks: [checks[0], ...checks.slice(0, 4)] }), null);
   const declined = await reviewValuation(opts, async () => ({

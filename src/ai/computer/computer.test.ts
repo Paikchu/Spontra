@@ -197,6 +197,8 @@ test("enterprise inversion keeps share and currency scales, reprices every row a
   const proceeds = 35 * 50;
   const secondary = reverseMultiple({ ...inputs, price: 50, shares: [...inputs.shares,35], cash: [...inputs.cash,proceeds] });
   assert.equal(secondary.numerator, cases[0].numerator);
+  const participating = reverseMultiple({ ...inputs, price: 123.45, shares: [500, 25.238275] });
+  assert.match(participating.markdown, /123\.45 × 股数 525\.238275 = 股权价值/);
   assert.throws(() => reverseMultiple({ ...inputs, price: 100, debt: [9183, "1389" as unknown as number] }), /non-negative numbers/);
   assert.throws(() => reverseMultiple({ ...inputs, price: 100, cash: [-4122, 62] }), /non-negative numbers/);
 });

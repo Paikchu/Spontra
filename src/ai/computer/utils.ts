@@ -148,8 +148,11 @@ export function reverseMultiple(input: {
   });
   const breakEven = numerator / reference;
   const label = basis === "enterprise" ? "企业价值" : basis === "equity" ? "股权价值" : "每股价格";
-  const bridge = basis === "perShare" ? `每股价格 ${num(price)} ${unit}`
-    : `股价 ${num(price)} × 股数 ${num(shares)} = 股权价值 ${num(equity)} ${unit}`
+  // A fractional share count in millions can encode thousands of shares.
+  // Keep enough digits on both sides of the multiplication to reproduce it.
+  const operand = (x: number) => x.toLocaleString("zh-CN", { maximumFractionDigits: 10 });
+  const bridge = basis === "perShare" ? `每股价格 ${operand(price)} ${unit}`
+    : `股价 ${operand(price)} × 股数 ${operand(shares)} = 股权价值 ${num(equity)} ${unit}`
       + (basis === "enterprise" ? `，加净债务等调整 ${num(adjustment)} ${unit}，企业价值为 ${num(numerator)} ${unit}` : "");
   const min = rows.reduce((a, b) => a.required < b.required ? a : b);
   const max = rows.reduce((a, b) => a.required > b.required ? a : b);
