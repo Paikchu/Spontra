@@ -80,7 +80,7 @@ export async function readYahooDailyBars(
   range: DailyHistoryRange = "6mo",
 ): Promise<LiveMarketDaily | null> {
   const symbol = yahooSymbol(ticker.trim().toUpperCase());
-  const url = yahooChartUrl(symbol, { range, interval: "1d" });
+  const url = yahooChartUrl(symbol, { range, interval: "1d", includePrePost: "false" });
   let body: unknown;
   try {
     const response = await fetcher(url.href, { headers: YAHOO_HEADERS, signal: AbortSignal.timeout(8000) });
@@ -108,7 +108,17 @@ export async function readYahooDailyBars(
     formatter = new Intl.DateTimeFormat("en-CA", { timeZone: "UTC", year: "numeric", month: "2-digit", day: "2-digit" });
   }
 
+  const nowSec = Math.floor(now.getTime() / 1000);
+  const regularEnd = record(record(meta.currentTradingPeriod).regular).end;
+  const today = formatter.format(now);
+  // After the close the provider may already be describing the next session.
+  const partial = (date: string) => date === today
+    && (!positive(regularEnd) || (regularEnd > nowSec && formatter.format(new Date(regularEnd * 1000)) === date));
+  const regPrice = positive(meta.regularMarketPrice) ? quotedPrice(meta.regularMarketPrice, meta.priceHint) : null;
+  const liveDate = positive(meta.regularMarketTime) && meta.regularMarketTime <= nowSec
+    ? formatter.format(new Date(meta.regularMarketTime * 1000)) : null;
   const byDate = new Map<string, DailyPriceBar>();
+  let liveIndex = -1;
   for (let i = 0; i < times.length; i++) {
     const t = times[i];
     if (!positive(t) || t * 1000 > now.getTime() || !positive(closes[i])) continue;
@@ -117,6 +127,7 @@ export async function readYahooDailyBars(
     const h = positive(highs[i]) ? quotedPrice(highs[i], meta.priceHint) : Math.max(o, c);
     const l = positive(lows[i]) ? quotedPrice(lows[i], meta.priceHint) : Math.min(o, c);
     const date = formatter.format(new Date(t * 1000));
+    if (date === liveDate) liveIndex = i;
     byDate.set(date, {
       time: date,
       open: o,
@@ -127,14 +138,16 @@ export async function readYahooDailyBars(
     });
   }
 
-  const regPrice = positive(meta.regularMarketPrice) ? quotedPrice(meta.regularMarketPrice, meta.priceHint) : null;
-  const regTime = positive(meta.regularMarketTime) ? meta.regularMarketTime : null;
-  if (regPrice != null && regTime != null && regTime * 1000 <= now.getTime()) {
-    const liveDate = formatter.format(new Date(regTime * 1000));
+  if (regPrice != null && liveDate) {
     const existing = byDate.get(liveDate);
     const dayOpen = existing?.open ?? (positive(meta.regularMarketOpen) ? meta.regularMarketOpen : regPrice);
-    const dayHigh = Math.max(existing?.high ?? regPrice, positive(meta.regularMarketDayHigh) ? meta.regularMarketDayHigh : regPrice, dayOpen, regPrice);
-    const dayLow = Math.min(existing?.low ?? regPrice, positive(meta.regularMarketDayLow) ? meta.regularMarketDayLow : regPrice, dayOpen, regPrice);
+    // The quote summary rounds some sub-cent extremes. A completed daily bar
+    // should not change when today's session becomes yesterday's history.
+    const live = partial(liveDate);
+    const high = (live || !positive(highs[liveIndex])) && positive(meta.regularMarketDayHigh) ? meta.regularMarketDayHigh : regPrice;
+    const low = (live || !positive(lows[liveIndex])) && positive(meta.regularMarketDayLow) ? meta.regularMarketDayLow : regPrice;
+    const dayHigh = Math.max(existing?.high ?? regPrice, high, dayOpen, regPrice);
+    const dayLow = Math.min(existing?.low ?? regPrice, low, dayOpen, regPrice);
     byDate.set(liveDate, {
       time: liveDate, open: dayOpen, high: dayHigh, low: dayLow, close: regPrice,
       volume: existing?.volume ?? shareVolume(meta.regularMarketVolume),
@@ -148,12 +161,8 @@ export async function readYahooDailyBars(
   const raw52Low = positive(meta.fiftyTwoWeekLow) ? meta.fiftyTwoWeekLow : null;
   const raw52High = positive(meta.fiftyTwoWeekHigh) ? meta.fiftyTwoWeekHigh : null;
   const has52Week = raw52Low != null && raw52High != null && raw52High > raw52Low;
-  const nowSec = Math.floor(now.getTime() / 1000);
   const marketState = sessionStateOf(meta, nowSec);
-  const regularEnd = record(record(meta.currentTradingPeriod).regular).end;
-  // After the close, the provider can already be quoting the next trading period.
-  const lastBarIsPartial = last.time === formatter.format(now)
-    && (!positive(regularEnd) || (regularEnd > nowSec && formatter.format(new Date(regularEnd * 1000)) === last.time));
+  const lastBarIsPartial = partial(last.time);
 
   return {
     schemaVersion: "market-daily.v1",

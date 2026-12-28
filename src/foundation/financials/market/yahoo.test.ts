@@ -84,3 +84,22 @@ test("do not discard yesterday's close during today's open session or label anot
   assert.equal(nextSession?.lastBarIsPartial, false);
   assert.equal(await readYahooDailyBars("WRONG", async () => market(), at(end)), null);
 });
+
+test("closed OHLC uses the precise trading bar, retaining quotes only for live or missing extremes", async () => {
+  const load = (complete: boolean) => async () => {
+    const body = await market({ regularMarketPrice: 12, regularMarketDayHigh: 13.127, regularMarketDayLow: 10.012, priceHint: 2 }).json() as {
+      chart: { result: [{ indicators: { quote: [{ high: Array<number | null>; low: Array<number | null> }] } }] }
+    };
+    const data = body.chart.result[0].indicators.quote[0];
+    data.high[1] = complete ? 13.1265 : null;
+    data.low[1] = complete ? 10.0125 : null;
+    return Response.json(body);
+  };
+  const range = async (complete: boolean, time: number) => {
+    const bar = (await readYahooDailyBars("EXAMPLE", load(complete), at(time)))!.bars.at(-1)!;
+    return [bar.high, bar.low];
+  };
+  assert.deepEqual(await range(true, end), [13.1265, 10.0125]);
+  assert.deepEqual(await range(true, start + 360), [13.127, 10.012]);
+  assert.deepEqual(await range(false, end), [13.127, 10.012]);
+});
