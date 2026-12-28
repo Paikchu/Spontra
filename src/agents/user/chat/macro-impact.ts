@@ -332,17 +332,6 @@ function adaptBriefingCategoryForLegacy(category: UserBriefingItem["category"]):
   return category;
 }
 
-export function adaptUserAgentStateForLegacyClient(state: UserAgentStateResponse): UserAgentStateResponse {
-  return {
-    ...state,
-    items: state.items.map((item) => ({
-      ...item,
-      cards: item.cards.map(adaptUserAgentCardForLegacyClient),
-    })),
-    briefings: adaptUserBriefingsForLegacyClient(state.briefings),
-  };
-}
-
 export function adaptUserAgentStateForClient(
   state: UserAgentStateResponse,
   options: { supportsMacroSignalCard: boolean; supportsPrivateResearch: boolean; supportsCompanionV1: boolean },
@@ -371,31 +360,6 @@ export function adaptUserAgentStateForClient(
       ? {}
       : { investmentProfile: undefined, reportingPolicy: undefined, watchlistItems: undefined }),
   };
-}
-
-export function adaptUserAgentSseEventForLegacyClient(event: UserAgentSseEvent): UserAgentSseEvent {
-  if (event.type === "card") {
-    return { ...event, card: adaptUserAgentCardForLegacyClient(event.card) };
-  }
-  if (event.type === "done" || event.type === "guard_blocked") {
-    return {
-      ...event,
-      assistantItem: {
-        ...event.assistantItem,
-        cards: event.assistantItem.cards.map(adaptUserAgentCardForLegacyClient),
-      },
-    };
-  }
-  if (event.type === "error" && event.assistantItem) {
-    return {
-      ...event,
-      assistantItem: {
-        ...event.assistantItem,
-        cards: event.assistantItem.cards.map(adaptUserAgentCardForLegacyClient),
-      },
-    };
-  }
-  return event;
 }
 
 export function adaptUserAgentSseEventForClient(

@@ -20,8 +20,8 @@ import {
 import type { UserAgentCard, UserAgentStateResponse, UserProactiveEventInput } from "./contract.ts";
 import { dispatchMacroSignalEvents } from "./events.ts";
 import {
-  adaptUserAgentSseEventForLegacyClient,
-  adaptUserAgentStateForLegacyClient,
+  adaptUserAgentSseEventForClient,
+  adaptUserAgentStateForClient,
   adaptUserBriefingsForLegacyClient,
   buildMacroSignalDedupKeys,
   buildMacroGuardrailDelivery,
@@ -769,7 +769,11 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
       syncedAt: "2026-11-12T00:00:00Z",
     };
 
-    const adapted = adaptUserAgentStateForLegacyClient(state);
+    const adapted = adaptUserAgentStateForClient(state, {
+      supportsMacroSignalCard: false,
+      supportsPrivateResearch: false,
+      supportsCompanionV1: false,
+    });
     assert.equal(adapted.items[0]?.cards[0]?.kind, "report_link");
     assert.deepEqual(adapted.items[0]?.bubbles, delivered.bubbles);
     assert.equal(adapted.briefings[0]?.target.kind, "market_report");
@@ -777,11 +781,19 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
       assert.equal(adapted.briefings[0].target.researchKind, "macro");
     }
 
-    const adaptedSse = adaptUserAgentSseEventForLegacyClient({
-      type: "card",
-      operationId: "op1",
-      card: delivered.card,
-    });
+    const adaptedSse = adaptUserAgentSseEventForClient(
+      {
+        type: "card",
+        operationId: "op1",
+        card: delivered.card,
+      },
+      {
+        supportsMacroSignalCard: false,
+        supportsCompanionV1: false,
+      },
+    );
+    assert.notEqual(adaptedSse, null);
+    assert.ok(adaptedSse);
     assert.equal(adaptedSse.type, "card");
     if (adaptedSse.type === "card") {
       assert.equal(adaptedSse.card.kind, "report_link");
@@ -879,59 +891,66 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
     assert.equal(gr3m[0]?.newlyBreached, true);
     assert.equal(gr3m[0]?.observedValue, -70);
 
-    const adaptedState = adaptUserAgentStateForLegacyClient({
-      schemaVersion: "user-agent-state.v1",
-      userId: "u1",
-      displayName: "U1",
-      hasPortfolioAccess: false,
-      lastSeq: 1,
-      activeOperationId: null,
-      items: [
-        {
-          seq: 1,
-          itemId: "i1",
-          clientMessageId: null,
-          role: "assistant",
-          origin: "proactive_event",
-          status: "completed",
-          bubbles: [],
-          cards: [
-            {
-              kind: "report_link",
-              cardId: "rl1",
-              badge: "宏观",
-              title: "利差预警",
-              summary: "摘要",
-              ticker: null,
-              publishedAt: "2026-11-12",
-              target: { kind: "macro_stage", focusTab: "yield_curve", seriesId: "macro_us_curve_10y_2y", signalId: "sig1" },
-            },
-          ],
-          toolSteps: [],
-          attachments: [],
-          createdAt: "2026-11-12T00:00:00Z",
-        },
-      ],
-      briefings: [
-        {
-          briefingId: "b1",
-          eventKey: "e1",
-          category: "macro_signal",
-          severity: "high",
-          title: "曲线倒挂",
-          summary: "摘要",
-          ticker: null,
-          target: { kind: "macro_stage", focusTab: "yield_curve", seriesId: null, signalId: "sig1" },
-          threadItemId: "i1",
-          readAt: null,
-          dismissedAt: null,
-          createdAt: "2026-11-12T00:00:00Z",
-        },
-      ],
-      unreadBriefingsCount: 1,
-      guardrails: [],
-      syncedAt: "2026-11-12T00:00:00Z",
-    });
+    const adaptedState = adaptUserAgentStateForClient(
+      {
+        schemaVersion: "user-agent-state.v1",
+        userId: "u1",
+        displayName: "U1",
+        hasPortfolioAccess: false,
+        lastSeq: 1,
+        activeOperationId: null,
+        items: [
+          {
+            seq: 1,
+            itemId: "i1",
+            clientMessageId: null,
+            role: "assistant",
+            origin: "proactive_event",
+            status: "completed",
+            bubbles: [],
+            cards: [
+              {
+                kind: "report_link",
+                cardId: "rl1",
+                badge: "宏观",
+                title: "利差预警",
+                summary: "摘要",
+                ticker: null,
+                publishedAt: "2026-11-12",
+                target: { kind: "macro_stage", focusTab: "yield_curve", seriesId: "macro_us_curve_10y_2y", signalId: "sig1" },
+              },
+            ],
+            toolSteps: [],
+            attachments: [],
+            createdAt: "2026-11-12T00:00:00Z",
+          },
+        ],
+        briefings: [
+          {
+            briefingId: "b1",
+            eventKey: "e1",
+            category: "macro_signal",
+            severity: "high",
+            title: "曲线倒挂",
+            summary: "摘要",
+            ticker: null,
+            target: { kind: "macro_stage", focusTab: "yield_curve", seriesId: null, signalId: "sig1" },
+            threadItemId: "i1",
+            readAt: null,
+            dismissedAt: null,
+            createdAt: "2026-11-12T00:00:00Z",
+          },
+        ],
+        unreadBriefingsCount: 1,
+        guardrails: [],
+        syncedAt: "2026-11-12T00:00:00Z",
+      },
+      {
+        supportsMacroSignalCard: false,
+        supportsPrivateResearch: false,
+        supportsCompanionV1: false,
+      },
+    );
     const adaptedCard = adaptedState.items[0]!.cards[0]!;
     assert.equal(adaptedCard.kind, "report_link");
     assert.equal(adaptedCard.target.kind, "market_report");
