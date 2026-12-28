@@ -122,7 +122,7 @@ function SidebarProvider({
   const Comp = asChild ? Slot.Root : "div"
 
   return (
-    <SidebarContext.Provider value={contextValue}>
+    <SidebarContext value={contextValue}>
       <TooltipProvider delayDuration={0}>
         <Comp
           data-slot="sidebar-wrapper"
@@ -142,7 +142,7 @@ function SidebarProvider({
           {children}
         </Comp>
       </TooltipProvider>
-    </SidebarContext.Provider>
+    </SidebarContext>
   )
 }
 
