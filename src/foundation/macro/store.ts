@@ -1,3 +1,4 @@
+import { parseJson } from "../storage/d1-support.ts";
 import { MACRO_SERIES_CATALOG, macroSeriesById } from "./catalog.ts";
 import type { ComputedSeriesMetrics } from "./compute.ts";
 import type {
@@ -98,15 +99,6 @@ export function defaultMacroHarnessConfig(): MacroHarnessConfig {
       researchedErp: null,
     },
   };
-}
-
-function parseJson<T>(raw: string | null | undefined, fallback: T): T {
-  if (!raw) return fallback;
-  try {
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
 }
 
 export async function readMacroHarnessConfig(db: D1Database): Promise<MacroHarnessConfig> {

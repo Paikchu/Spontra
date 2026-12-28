@@ -36,6 +36,7 @@ import {
   reserveRequest,
 } from "../../ai/pi/request-budget.ts";
 import { sha256 } from "../../lib/sha256.ts";
+import { parseJson } from "../../foundation/storage/d1-support.ts";
 import { within } from "../../ai/pi/within.ts";
 import { listStoredProviders, resolveModelTarget } from "../../ai/providers/index.ts";
 import { aiUsageFromMetrics, recordAiUsage } from "../../ai/runs/usage.ts";
@@ -102,11 +103,6 @@ const POLL_WAIT_MS = 20_000;
 const MAX_RESEARCH_TURNS = 80;
 const usesJournal = (skill?: string) => skill === "expectations" || skill === "valuation" || skill === "news";
 const REPORT_PATH = `${WORKSPACE_OUT}/report.md`;
-
-function parseJson<T>(raw: string | null | undefined, fallback: T): T {
-  if (!raw) return fallback;
-  try { return JSON.parse(raw) as T; } catch { return fallback; }
-}
 
 export class ResearchAgent extends Agent<Env> {
   readonly registry = createRegistry();

@@ -11,10 +11,14 @@ export type D1Like = {
   batch?(statements: D1ResultStatement[]): Promise<unknown[]>;
 };
 
-export function parseJson<T>(value: string): T | null {
+export function parseJson<T>(value: string | null | undefined): T | null;
+export function parseJson<T>(value: string | null | undefined, fallback: T): T;
+export function parseJson<T>(value: string | null | undefined, ...rest: [] | [fallback: T]): T | null {
+  const fallback = rest.length > 0 ? (rest[0] as T) : null;
+  if (!value) return fallback;
   try {
     return JSON.parse(value) as T;
   } catch {
-    return null;
+    return fallback;
   }
 }
