@@ -152,6 +152,7 @@ export async function quarterlyCapital(
   env: DisclosureArchiveEnv,
   ticker: string,
   capital: PublicCapitalStructure | null | undefined,
+  availableAudits?: StoredAudit[],
 ): Promise<PublicCapitalStructure | null> {
   if (!capital || capital.ticker !== ticker) return null;
   if (!capital.quarters.some(q => !q.cashFlow)) return capital;
@@ -159,7 +160,7 @@ export async function quarterlyCapital(
 
   const first = quarters[0]!.periodEnd;
   const since = new Date(Date.parse(first) - 180 * 86400000).toISOString().slice(0,10);
-  const audits = await readStoredAudits(env.DB, ticker, since);
+  const audits = availableAudits ?? await readStoredAudits(env.DB, ticker, since);
   const issuer = quarters.flatMap(q => [q.balanceSheet?.source.url, q.yearToDate?.sources[0]?.url])
     .map(url => url && edgarArchiveCik(url)).find(Boolean);
   if (!issuer) return capital;
@@ -167,7 +168,7 @@ export async function quarterlyCapital(
   const columns = new Map<string, {direct: CashFlowStatement | null; ytd: CashFlowStatement | null}>();
   for (const audit of audits) {
     const { form, reportDate: end, documentUrl: url, accessionNumber: accession, filedAt } = audit.source;
-    if (!/^(?:10-[QK]|20-F|40-F)(?:\/A)?$/i.test(form) || edgarArchiveCik(url) !== issuer ||
+    if (audit.ticker !== ticker || audit.source.ticker !== ticker || !/^(?:10-[QK]|20-F|40-F)(?:\/A)?$/i.test(form) || edgarArchiveCik(url) !== issuer ||
         columns.has(end) || !audit.statementsKey) continue;
     const quarter = quarters.find(q => q.periodEnd === end);
     const origin = quarter?.yearToDate?.sources[0] ?? quarter?.balanceSheet?.source;

@@ -8,7 +8,7 @@ import { historyFromSnapshot, mergeHistory } from '../runtime/history.ts';
 import { cacheKeyPrefixRange, D1CacheStore } from '../../storage/sec-cache.ts';
 import { isReleaseQuarter, readReleaseSnapshot, type ReleaseSnapshot } from '../fundamentals/release.ts';
 import { assembleCapital } from './capital-history.ts';
-import { initialCapital, withCashDetails } from './quarterly-statements.ts';
+import { initialCapital, quarterlyCapital, withCashDetails } from './quarterly-statements.ts';
 import { readStoredAudits, type DisclosureArchiveEnv, type StoredAudit } from './disclosure-audit.ts';
 import { extractDisclosedQuarters, readReportedFacts, SEC_FLOW_PARSER_VERSION, type DocumentSource } from './parser.ts';
 import { fiscalFourthQuarters, priorPresentationOnly, priorYearsUnchanged, reviewedCurrentPair } from './period-review.ts';
@@ -20,7 +20,7 @@ import { storedCalculation } from './calculation.ts';
 import { daysBetween } from "../../../lib/dates.ts";
 
 export const REPORT_QUARTERS_VERSION = `report-quarters.v3:${SEC_FLOW_PARSER_VERSION}`;
-export const REPORT_SELECTION_VERSION = 'report-selection.v3';
+export const REPORT_SELECTION_VERSION = 'report-selection.v4';
 const quartersPrefix = (ticker: string) => `sec:report-quarters:v1:${ticker}:`;
 const snapshotKey = (ticker: string) => `sec:map-derived:v1:${ticker}`;
 
@@ -268,9 +268,13 @@ export async function deriveCompany(env: DisclosureArchiveEnv, ticker: string, b
   const gap = { ...(unarchived.length ? { unarchived } : {}), ...(oversized.length ? { oversized } : {}) };
   if (previous?.payload.inputs === inputs) return { spent, built: false, pending, ...gap };
   const reports = readReportHistory({ ...flow, quarters: [...byPeriod.values()] }, ticker) ?? flow;
+  // Resolve quarterly vs trailing-year columns before sealing the shared
+  // research snapshot. The Admin screen and the agents use the same cash flows.
+  const initial = await initialCapital(env, reports, audits, capital);
+  const quarterly = await quarterlyCapital(env, ticker, initial, audits);
   const snapshot: MapDerived = {
     ticker, flowKey: flowKey(flow), inputs, builtAt: new Date().toISOString(),
-    reports, capital: withCashDetails(await initialCapital(env, reports, audits, capital)), ...(release ? { release } : {}),
+    reports, capital: withCashDetails(quarterly), ...(release ? { release } : {}),
     pendingFilings: pending,
   };
   await env.DB.batch([

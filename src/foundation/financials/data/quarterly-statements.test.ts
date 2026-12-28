@@ -153,3 +153,25 @@ test("incomparable line items stay in an explicit residual and cannot be attribu
   assert.equal(comparableCashLines(result, { ...current, total: "-45" }, prior).lines, null);
   assert.equal(comparableCashLines(result, current, { ...prior, lines: [line("old", "-22")] }).lines, null);
 });
+
+test("a shared snapshot recovers the single quarter without using a trailing year as year-to-date", async () => {
+  const ticker = "TEST", accession = "0000000011-26-000028", documentId = "b".repeat(64);
+  const url = secArchiveDocumentUrl(secArchiveRoot(11, accession), "interim.htm");
+  const origin = { ...source, url, accession };
+  const src = { ticker, accessionNumber: accession, documentUrl: url, form: source.form, filedAt: source.filedAt, reportDate: end };
+  const audit = { ticker, source: src, documentId, statementsKey: "quarter", statements: { version: STATEMENTS_VERSION } } as StoredAudit;
+  const doc = { ...statement([["2025-10-01", 186], ["2026-01-01", 112], ["2026-07-01", 42]]), source: src, status: "extracted" };
+  const env = {
+    DB: { prepare: () => ({ bind: () => ({ first: async () => ({ payload: JSON.stringify(audit) }) }) }) },
+    SEC_FILINGS: { get: async () => ({ text: async () => JSON.stringify(doc) }) },
+  } as unknown as DisclosureArchiveEnv;
+  const rolling = extractCashFlow(doc as FinancialStatements, origin)!;
+  assert.equal(rolling.periodStart, "2025-10-01");
+  const capital: PublicCapitalStructure = { ticker, schemaVersion: "capital-structure.v1",
+    quarters: [{ periodEnd: end, yearToDate: rolling, cashFlow: null, balanceSheet: null }] };
+  const q = (await quarterlyCapital(env, ticker, capital, [audit]))!.quarters[0]!;
+  assert.equal(q.cashFlow?.operating.total, "42");
+  assert.equal(q.yearToDate?.operating.total, "112");
+  assert.equal(capital.quarters[0]?.cashFlow, null);
+  assert.equal((await quarterlyCapital(env, ticker, capital, [{ ...audit, ticker: "OTHER" }]))?.quarters[0]?.cashFlow, null);
+});
