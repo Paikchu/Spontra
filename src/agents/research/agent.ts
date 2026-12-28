@@ -63,7 +63,7 @@ import { newsArticleFingerprint } from "./news-contract.ts";
 import { readNewsResult, saveNewsFinding } from "./store/news.ts";
 import { VALUATION_PATH } from "./skills/valuation/index.ts";
 import { draftHash as valuationDigest, prepareDraft, type ReviewedModel } from "./skills/valuation/model.ts";
-import { approveDraft, reviewLimit, reviewValuation, type ValuationReview } from "./skills/valuation/review.ts";
+import { approveDraft, nextValuationRound, reviewLimit, reviewValuation, type ValuationReview } from "./skills/valuation/review.ts";
 import { renderValuation } from "./skills/valuation/report.ts";
 import { getResearchSkill, skillTools } from "./skills/registry.ts";
 import { researchToolGuide } from "./tools/guide.ts";
@@ -119,6 +119,7 @@ export class ResearchAgent extends Agent<Env> {
   private finishing = false;
   private committing = false;
   private lastModelError: string | null = null;
+  private pendingValuationReview?: Promise<string | null>;
   private cachedPrepared: PreparedSkillContext | null = null;
   private cachedHostModules: ResearchHostModules | null = null;
   private cachedReading: ReadingPass | undefined;
@@ -528,7 +529,10 @@ export class ResearchAgent extends Agent<Env> {
               return { kind: "continue" as const, continue: "请继续阅读下一部分必读原文并记录简洁中文笔记。" };
             }
             if (skill.skillId === "valuation") {
-              const feedback = await this.challengeValuation(row, skill);
+              // Replayed yields in a live object join the outstanding review.
+              this.pendingValuationReview ??= this.challengeValuation(row, skill)
+                .finally(() => { this.pendingValuationReview = undefined; });
+              const feedback = await this.pendingValuationReview;
               const remaining = readMeterStatus(this.db(), row.run_id, skill.maxTokens);
               return feedback && !this.readState()?.stopped && remaining.spent < skill.maxTokens
                 ? { kind: "continue" as const, continue: feedback }
@@ -665,23 +669,24 @@ export class ResearchAgent extends Agent<Env> {
       prepared = await this.valuationDraft(row);
     } catch (error) {
       if (String(error).includes("估值资料不足")) return null;
-      const repairs = (await this.ctx.storage.get<number>("valuation-repairs")) ?? 0;
-      if (repairs >= 3) return null;
-      await this.ctx.storage.put("valuation-repairs", repairs + 1);
+      const missing = String(error).includes("尚未提交 valuation.json");
+      const countKey = missing ? "valuation-missing" : "valuation-repairs";
+      const repairs = (await this.ctx.storage.get<number>(countKey)) ?? 0;
+      if (repairs >= (missing ? 2 : 3)) return null;
+      await this.ctx.storage.put(countKey, repairs + 1);
       if (this.analysisEnv.DB) await appendResearchStep(this.analysisEnv.DB, {
         runId: row.run_id, phase: "write", stepType: "tool_activity",
         summary: "估值输入校验，第 " + (repairs + 1) + " 次修订：" + String(error).slice(0, 280),
       }).catch(() => undefined);
-      return (
-        "请用 edit 或 exec 局部修正 /workspace/out/valuation.json，保留已核实的字段。按 template.json 的字段分组补齐 assumptions，每组不超过五项。不得编造原文。" + String(error).slice(0, 600)
-      );
+      if (missing) return "尚未写入文件。请直接用 exec 读取 template.json，补全并写入 /workspace/out/valuation.json。若必要资料缺失，写入 /workspace/out/missing.txt。";
+      return "请用 edit 或 exec 局部修正 /workspace/out/valuation.json，保留已核实的字段。每组 assumptions 用 1 至 5 项字段和 1 至 4 条原文证据，模板中的 watch 必须保留。" + String(error).slice(0, 600);
     }
     const digest = await valuationDigest(prepared.draft);
     const key = "valuation-review";
     const round = await this.ctx.storage.transaction(async (tx) => {
       const prior = await tx.get<ValuationReview>(key);
-      if (prior && (prior.digest === digest || prior.round >= reviewLimit)) return null;
-      const next = (prior?.round ?? 0) + 1;
+      const next = nextValuationRound(prior, digest);
+      if (!next) return null;
       await tx.put<ValuationReview>(key, {
         digest,
         round: next,
@@ -707,7 +712,7 @@ export class ResearchAgent extends Agent<Env> {
     const current = this.readState();
     if (!current || current.stopped || current.status !== "running") return null;
     await this.ctx.storage.put(key, result);
-    const problems = result.checks.filter((c) => !c.pass).map((c) => c.reason);
+    const problems = result.checks.filter((c) => !c.pass).map((c) => c.key + "：" + c.reason);
     const summary =
       result.status === "reviewed"
         ? "估值独立审查第 " + round + " 轮，" + problems.length + " 项待修正"
@@ -733,7 +738,7 @@ export class ResearchAgent extends Agent<Env> {
       });
     }
     return problems.length && round < reviewLimit
-      ? "独立审查有异议，请根据现有证据修正 valuation.json。若无法证明就说明缺口。" + problems.join("。")
+      ? "对照原文逐项核实以下异议，用 exec 局部修正 valuation.json。保留已核实内容，复核受影响的计算。若异议与披露或程序口径矛盾，用原文和计算澄清。无法证明则删除断言或说明缺口。\n" + problems.join("\n")
       : null;
   }
 

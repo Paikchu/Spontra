@@ -24,7 +24,7 @@ export type FrozenSnapshot = {
   /** Completed daily sessions, oldest first, denominated in quote.currency. */
   closes: ChartClose[];
   quote: {
-    symbol: string; price: number; day: string; currency: string; url: string; closedAt?: string;
+    symbol: string; price: number; day: string; currency: string; url: string; closedAt?: string; simulated?: boolean;
     low: number; high: number; count: number; startDay: string;
   } | null;
   financials: string;
@@ -192,7 +192,7 @@ export async function closingPrices(ticker: string, now: Date, fetcher: typeof f
   return {
     closes,
     quote: {
-      symbol, price: latest.close, day: latest.date, currency: chart.currency, url: chart.url,
+      symbol, price: latest.close, day: latest.date, currency: chart.currency, url: chart.url, simulated: false,
       ...(chart.closedAt ? {closedAt:chart.closedAt} : {}),
       low: Math.min(...values), high: Math.max(...values), count: recent.length, startDay: recent[0]!.date,
     },

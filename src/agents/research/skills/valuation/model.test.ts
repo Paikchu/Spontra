@@ -7,7 +7,7 @@ import { buildDefaultSkillConfig } from "../../store/skills.ts";
 import { valuationSkill } from "./index.ts";
 import { checkLabels, draftHash, prepareDraft, type Draft, type Proposal } from "./model.ts";
 import { sampleInputs } from "./test-fixture.ts";
-import { approveDraft, reviewValuation, parseChecks } from "./review.ts";
+import { approveDraft, nextValuationRound, reviewLimit, reviewValuation, parseChecks } from "./review.ts";
 import { renderValuation } from "./report.ts";
 import { decodeModel, encodeModel, isReviewedModel } from "./publication.ts";
 import { trailingYear } from "./snapshot.ts";
@@ -61,6 +61,7 @@ test("recover only the sealed basis. The author cannot see the prior price or es
   assert.ok(result.workspaceFiles.find((f) => f.path === "/workspace/in/business.json"));
   assert.doesNotMatch(JSON.stringify(result.workspaceFiles) + result.contextSummary, /never-mount|9876|market\.json/);
   assert.match(result.contextSummary, /客户续约保持稳定/);
+  assert.match(result.contextSummary, /2 · 仅限 watch/);
   await assert.rejects(prepare(null));
   await assert.rejects(prepare(content.replace("DEMO", "OTHER")));
 });
@@ -135,8 +136,24 @@ test("fixed peer evidence defines empirical quartiles, independent check and ver
   await assert.rejects(compile(data));
 });
 
+test("a cold wake can finish an interrupted review but cannot publish, retry a verdict or exceed the limit", async () => {
+  const draft = await compile(inputs());
+  const digest = await draftHash(draft);
+  const interrupted = { digest, round: 1, status: "started" as const, checks: [], tokens: 0, requests: 0, reviewedAt: "" };
+  assert.equal(nextValuationRound(undefined, digest), 1);
+  assert.equal(nextValuationRound(interrupted, digest), 2);
+  await assert.rejects(approveDraft(draft, interrupted), /审查中断/);
+  assert.equal(nextValuationRound({ ...interrupted, round: reviewLimit }, digest), null);
+  assert.equal(nextValuationRound({ ...interrupted, status: "budget" }, "changed"), null);
+  const verdict = { ...interrupted, status: "reviewed" as const, checks };
+  assert.equal(nextValuationRound(verdict, digest), null);
+  assert.equal(nextValuationRound(verdict, "changed"), 2);
+});
+
 test("independent reviewer is metered, completeness and final inputs are compulsory", async (t) => {
   const fixture = inputs();
+  fixture.documents.push({ id: "financials", title: "单季", text: "periodEnd,revenue\n2026-09-30,250" });
+  fixture.documents.push({ id: "ref-1", title: "无关材料", text: "unrelated-private-text" });
   fixture.proposal.analysis = [{ id: "margin", driver: 1, reason: "检验续约折扣对利润的影响" }];
   const draft = await compile(fixture);
   const db = new DatabaseSync(":memory:");
@@ -163,6 +180,8 @@ test("independent reviewer is metered, completeness and final inputs are compuls
     assert.equal(stage, "valuation-challenge");
     assert.match(JSON.stringify(payload), /Common shares outstanding/);
     assert.match(JSON.stringify(payload), /营业利润率与每股估值/);
+    assert.match(JSON.stringify(payload), /2026-09-30,250/);
+    assert.doesNotMatch(JSON.stringify(payload), /unrelated-private-text/);
     tuning!.onMetrics!({
       usage: { prompt_tokens: 90, completion_tokens: 21, prompt_tokens_details: { cached_tokens: 30 } },
     });

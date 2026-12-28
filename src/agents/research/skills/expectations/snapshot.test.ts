@@ -138,6 +138,7 @@ test("only completed exchange sessions count, newest twenty closes and exact sev
   assert.equal(quote.low, prices.at(-21));
   assert.equal(quote.high, prices.at(-2));
   assert.equal(quote.price, prices.at(-2));
+  assert.equal(quote.simulated, false);
   assert.equal(quote.day, "2026-12-08");
   assert.equal(new URL(quote.url).searchParams.get("range"), "3mo");
   assert.equal(new URL(quote.url).searchParams.get("interval"), "1d");

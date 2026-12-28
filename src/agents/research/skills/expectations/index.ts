@@ -7,7 +7,9 @@ import { captureSnapshot, type FrozenSnapshot } from "./snapshot.ts";
 function priceContext(snapshot: FrozenSnapshot): string {
   const q = snapshot.quote;
   if (!q) return "未取得最近的收盘价，请优先查找带日期、币种和来源的报价。";
+  if (q.simulated) return `模拟报价（${q.day}）${q.price} ${q.currency}，无真实成交记录。`;
   return [
+    q.simulated === false ? `Yahoo Finance 已收盘日线，共 ${snapshot.closes.length} 个交易日。` : "",
     `最近收盘价（${q.day}）${q.price} ${q.currency}。`,
     `${q.startDay} 到 ${q.day} 共 ${q.count} 个交易日，收盘价区间 ${q.low}–${q.high} ${q.currency}。`,
   ].join("");
@@ -37,7 +39,7 @@ export const expectationsSkill: ResearchSkillDefinition = {
     if (snapshot.ticker !== ticker) throw new Error("本次研究快照与公司不匹配");
     const { name, currency, asOf, quote, closes, filings, financials, prior, context } = snapshot;
     const initialSources: ResearchSourceRead[] = [];
-    if (quote) initialSources.push({
+    if (quote && !quote.simulated) initialSources.push({
       sourceType: "web", title: `${ticker} 历史收盘价（截至 ${quote.day}）`, url: quote.url, readAt: asOf,
     });
     if (financials.trim().includes("\n")) initialSources.push({

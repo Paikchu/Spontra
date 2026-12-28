@@ -48,6 +48,16 @@ test("planning and writing both start with price, history and prior research ava
   assert.match(buildFallbackPlan("expectations", "DEMO", defaults.defaultObjective).items[0]!.goal, /收盘价/);
 });
 
+test("historical closes and simulated single quotes keep distinct provenance on recovery", async () => {
+  const real = await prepare({ ...base, quote: { ...base.quote!, simulated: false } });
+  assert.match(real.contextSummary, /Yahoo Finance 已收盘日线，共 3 个交易日/);
+  assert.doesNotMatch(real.contextSummary, /模拟/);
+  const example = await prepare({ ...base, quote: { ...base.quote!, simulated: true }, closes: [] });
+  assert.match(example.contextSummary, /模拟报价/);
+  assert.doesNotMatch(example.contextSummary, /收盘价区间/);
+  assert.equal(example.initialSources.some(s => s.sourceType === "web"), false);
+});
+
 test("missing prices leave a research question, not an artificial price or a blocked task", async () => {
   const prepared = await prepare({ ...base, quote: null, closes: [], prior: null });
   assert.match(prepared.contextSummary, /查找带日期/);
