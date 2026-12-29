@@ -1,6 +1,7 @@
 import { resolveSecurityCandidate } from "../../lib/catalog/issuer-directory.ts";
 import { readYahooChart, yahooChartUrl, yahooSymbol } from "../financials/market/yahoo.ts";
 import { normalizeTicker } from "../financials/runtime/policy.ts";
+import { parseJson } from "../storage/d1-support.ts";
 import type {
   CoverageTier,
   DecisionFramework,
@@ -44,15 +45,6 @@ type InvestmentProfileRow = {
   updated_at: string;
 };
 
-function safeJson<T>(raw: string | null | undefined, fallback: T): T {
-  if (!raw) return fallback;
-  try {
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
-}
-
 function rowToInvestmentProfile(row: InvestmentProfileRow | null | undefined, profileId: string): UserInvestmentProfile {
   if (!row) return defaultInvestmentProfile(profileId);
   return {
@@ -60,12 +52,12 @@ function rowToInvestmentProfile(row: InvestmentProfileRow | null | undefined, pr
     onboardingStatus: row.onboarding_status,
     onboardingStep: row.onboarding_step,
     primaryStyle: row.primary_style,
-    secondaryStyles: safeJson(row.secondary_styles_json, []),
+    secondaryStyles: parseJson(row.secondary_styles_json, []),
     holdingHorizon: row.holding_horizon,
     riskTolerance: row.risk_tolerance,
     maxDrawdownPct: row.max_drawdown_pct ?? null,
-    decisionFramework: safeJson<DecisionFramework>(row.decision_framework_json, {}),
-    reportingPrefs: safeJson<ReportingPreferences>(row.reporting_prefs_json, {}),
+    decisionFramework: parseJson<DecisionFramework>(row.decision_framework_json, {}),
+    reportingPrefs: parseJson<ReportingPreferences>(row.reporting_prefs_json, {}),
     timezone: normalizeTimezone(row.timezone),
     profileVersion: Number(row.profile_version ?? 1),
     createdAt: row.created_at,

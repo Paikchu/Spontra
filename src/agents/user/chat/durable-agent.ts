@@ -45,6 +45,7 @@ import { sha256 } from "../../../lib/sha256.ts";
 import { isFreshNews } from "../../research/news-contract.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import type { MacroValuationPack } from "../../../foundation/macro/index.ts";
+import { parseJson } from "../../../foundation/storage/d1-support.ts";
 import type { PortfolioDashboardResponse } from "../portfolio-risk/index.ts";
 import { newsSubscriber } from "../portfolio-risk/news-personalization.ts";
 import type { PortfolioNewsItem } from "../portfolio-risk/contract.ts";
@@ -239,23 +240,14 @@ const SSE_HEADERS = {
   "x-content-type-options": "nosniff",
 };
 
-function parseJsonSafe<T>(raw: string | null | undefined, fallback: T): T {
-  if (!raw) return fallback;
-  try {
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
-}
-
 function contextForItem(row: ThreadItemRow, limit: number): string {
   // Keep externally sourced text and links out of both model prompts.
   if (row.item_id.startsWith("news_")) {
-    const tickers = parseJsonSafe<UserChatAttachment[]>(row.attachments_json, [])
+    const tickers = parseJson<UserChatAttachment[]>(row.attachments_json, [])
       .map(a => a.ticker).filter(ticker => ticker && /^[A-Z0-9.-]{1,16}$/.test(ticker));
     return `持仓新闻 · ${tickers.join("、")}。需要细节时请重新检索公开来源。`;
   }
-  return parseJsonSafe<UserAgentBubble[]>(row.bubbles_json, []).map(b => b.text).join(" ").slice(0, limit);
+  return parseJson<UserAgentBubble[]>(row.bubbles_json, []).map(b => b.text).join(" ").slice(0, limit);
 }
 
 function canQuoteItem(itemId: string, caller?: UserAgentCallerContext): boolean {
@@ -581,8 +573,8 @@ export class UserAgent extends Agent<Env> {
   }
 
   private rowToItem(row: ThreadItemRow, caller?: UserAgentCallerContext): UserThreadItem {
-    const rawBubbles = parseJsonSafe<UserAgentBubble[]>(row.bubbles_json, []);
-    const replyTo = parseJsonSafe<UserThreadReply | null>(row.reply_to_json, null);
+    const rawBubbles = parseJson<UserAgentBubble[]>(row.bubbles_json, []);
+    const replyTo = parseJson<UserThreadReply | null>(row.reply_to_json, null);
     const bubbles =
       row.role === "assistant" &&
       rawBubbles.length === 1 &&
@@ -598,9 +590,9 @@ export class UserAgent extends Agent<Env> {
       status: row.status,
       ...(replyTo && canQuoteItem(replyTo.itemId, caller) ? { replyTo } : {}),
       bubbles,
-      cards: parseJsonSafe<UserAgentCard[]>(row.cards_json, []),
-      toolSteps: parseJsonSafe<UserToolStepSummary[]>(row.tool_steps_json, []),
-      attachments: parseJsonSafe<UserChatAttachment[]>(row.attachments_json, []),
+      cards: parseJson<UserAgentCard[]>(row.cards_json, []),
+      toolSteps: parseJson<UserToolStepSummary[]>(row.tool_steps_json, []),
+      attachments: parseJson<UserChatAttachment[]>(row.attachments_json, []),
       createdAt: row.created_at,
     };
   }
@@ -659,7 +651,7 @@ export class UserAgent extends Agent<Env> {
     // Older initial risk notices pointed at the generic first greeting. Never treat
     // seeing that message as reading a risk notice, even on a legacy client.
     const missingRiskMessage = row.thread_seq == null && row.event_key.startsWith("initial-diagnosis:");
-    const target = parseJsonSafe<UserBriefingTarget>(row.target_json, { kind: "portfolio" });
+    const target = parseJson<UserBriefingTarget>(row.target_json, { kind: "portfolio" });
     const linked = !!row.thread_item_id || target?.kind === "thread_item";
     return {
       briefingId: row.briefing_id,
@@ -896,7 +888,7 @@ ${macroContextBlock}${proactiveBlock}
     const getRun = () => (this.currentTurnOpId ? this.activeRuns.get(this.currentTurnOpId) : undefined);
     const readUserHash = () => this.cachedUserHash ?? "anonymous";
     const readHasPortfolioAccess = () => Boolean(this.readMeta()?.has_portfolio_access);
-    const readWatchlist = () => parseJsonSafe<string[]>(this.readMeta()?.watchlist_json, []);
+    const readWatchlist = () => parseJson<string[]>(this.readMeta()?.watchlist_json, []);
     const readOperationId = () => this.currentTurnOpId ?? `op_${Date.now()}`;
     const readCallerIdentity = () => {
       const meta = this.readMeta();
@@ -1342,7 +1334,7 @@ ${macroContextBlock}${proactiveBlock}
             userId: m.user_sub,
             email: m.email,
             displayName: m.display_name,
-            watchlist: parseJsonSafe<string[]>(m.watchlist_json, []),
+            watchlist: parseJson<string[]>(m.watchlist_json, []),
             hasPortfolioAccess: Boolean(m.has_portfolio_access),
           }
         : undefined;
@@ -2054,7 +2046,7 @@ ${macroContextBlock}${proactiveBlock}
       userId: meta.user_sub,
       email: meta.email,
       displayName: meta.display_name,
-      watchlist: parseJsonSafe<string[]>(meta.watchlist_json, []),
+      watchlist: parseJson<string[]>(meta.watchlist_json, []),
       hasPortfolioAccess: Boolean(meta.has_portfolio_access),
     };
     const { profile, policy } = await readInvestmentProfileAndPolicy(this.analysisEnv.DB, caller.userId);
