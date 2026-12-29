@@ -17,6 +17,11 @@ export type FilingCardHighlight = {
   sourceIds?: string[];
 };
 
+export type FilingReportCard = {
+  overallSignal: FilingOverallSignal | null;
+  highlights: FilingCardHighlight[];
+};
+
 export type SecSummaryBullet = {
   label: string;
   detail: string;

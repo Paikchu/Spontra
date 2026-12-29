@@ -9,7 +9,7 @@ export const EVENT_TYPES = [
   "map.derived", "extract.published", "filings.indexed", "fundamentals.updated",
   "task.version_changed",
   "transcript.stored", "events.published",
-  "research.published", "news.researched", "valuation.review_requested",
+  "research.published", "earnings.card.requested", "news.researched", "valuation.review_requested",
   "presentation.unresolved",
   "feature.settings",
 ] as const;
@@ -39,6 +39,7 @@ export type EventDetail = {
   fiscalQuarter?: number;
   provider?: string;
   publicationId?: string;
+  contentSha256?: string;
   skillId?: "earnings" | "business" | "expectations" | "valuation";
   subjectKey?: string;
   versionNumber?: number;
@@ -133,7 +134,7 @@ export const SOURCES: Record<string, readonly EventType[]> = {
   "admin": ["company.added", "collection.requested", "maintenance.requested", "presentation.unresolved", "feature.settings"],
   "invocation": ["task.version_changed"],
   "filing-material-store": ["filing.material.requested"],
-  "research-agent": ["research.published", "news.researched"],
+  "research-agent": ["research.published", "earnings.card.requested", "news.researched"],
   "valuation-calendar": ["valuation.review_requested"],
 };
 

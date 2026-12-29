@@ -20,6 +20,7 @@ export function publishedResearchFixture(t: TestContext) {
     INSERT INTO app_profile_watchlist VALUES ('reader','ALPHA','2026-12-01');
   `);
   sql.exec(readFileSync(new URL("../../../migrations/0089_research_agent_v2.sql", import.meta.url), "utf8"));
+  sql.exec(readFileSync(new URL("../../../migrations/0103_earnings_report_cards.sql", import.meta.url), "utf8"));
   const bodies = new Map<string, string>();
   function seed(skill: ResearchSkillId, ticker: string, version = 1) {
     const accession = skill === "earnings" ? "0000000001-26-000001" : null;

@@ -153,6 +153,7 @@ export type TocEntry = {
 };
 
 export type ResearchPublicationSummary = {
+  reportCard?: import("../../foundation/sec-filings/report-contract.ts").FilingReportCard;
   publicationId: string;
   subjectKey: string;
   skillId: ResearchSkillId;

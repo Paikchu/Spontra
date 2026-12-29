@@ -13,7 +13,7 @@ import { runFinancialMaintenanceTick } from "../api/admin/financial-maintenance-
 import { collectComplete, collectNewFilings } from "../foundation/financials/data/collect.ts";
 import { companyPolicyEnvironment } from "../foundation/financials/data/company-policy.ts";
 import { refreshStaleProjections } from "../foundation/financials/data/disclosure-audit.ts";
-import { archivingReader, edgarListings } from "../foundation/sec-archive";
+import { archivingReader, edgarListings } from "../foundation/sec-archive/index.ts";
 import { HISTORY_VERSION, runHistoryStep } from "../foundation/financials/data/history.ts";
 import { SEC_FLOW_PARSER_VERSION } from "../foundation/financials/data/parser.ts";
 import { discoverDataIssuer, readReleaseQuarter, readSecDocumentBatch } from "../foundation/financials/data/provider.ts";

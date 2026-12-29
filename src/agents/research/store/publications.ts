@@ -15,6 +15,7 @@ import { valuationDriversSchema, type ValuationDrivers } from "../skills/busines
 
 import { decodeModel, encodeModel, isReviewedModel, lineageInsert } from "../skills/valuation/publication.ts";
 import type { ReviewedModel } from "../skills/valuation/model.ts";
+import { earningsCards } from "./earnings-cards.ts";
 
 type PublicationRow = {
   publication_id: string;
@@ -237,6 +238,10 @@ export async function publishMarkdownReport(
         publishedAt,
         publishedAt,
       ),
+    // Request scoring for this exact Markdown edition. It can be retried without replaying research.published.
+    ...(input.skillId === "earnings" && input.accessionNumber ? [outboxStatement(db, {
+      type: "earnings.card.requested", ticker: input.ticker, detail: { publicationId, contentSha256 },
+    }, publishedAt)] : []),
     outboxStatement(
       db,
       {
@@ -337,7 +342,12 @@ export async function listPublishedResearch(
     )
     .bind(...binds)
     .all<PublicationRow>();
-  return res.results.map(rowToSummary);
+  const cards = await earningsCards(db, res.results.filter(row => row.skill_id === "earnings").map(row => row.publication_id));
+  return res.results.map(row => {
+    const summary = rowToSummary(row);
+    const card = cards.get(row.publication_id);
+    return card ? { ...summary, reportCard: card } : summary;
+  });
 }
 
 export async function readPublishedResearch(
@@ -453,6 +463,10 @@ async function loadPublication(
   }));
 
   const summary = rowToSummary(row);
+  if (requested === "detail" && row.skill_id === "earnings") {
+    const card = (await earningsCards(db, [row.publication_id])).get(row.publication_id);
+    if (card) summary.reportCard = card;
+  }
   let valuation: ReviewedModel | null = null;
   if (row.skill_id === "valuation") {
     const base = row.body_r2_key.slice(0, -3) + "/";

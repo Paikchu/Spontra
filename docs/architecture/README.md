@@ -9,6 +9,11 @@
 3. [任务订阅](../../src/pipeline/registry.ts) 决定哪些变化值得检查。[自动研究](../../src/pipeline/research-tasks.ts) 再检查资料、正在进行的任务和已完成的输入指纹。仅部署任务新版本不会让所有公司重新生成报告。
 4. 研究通过校验后，公开接口 `GET /api/business/v2/research` 返回报告列表，`GET /api/business/v2/research/{id}` 返回详情。公司动态、行情和宏观仍走 [v1 的对应路径](../../src/interface/http/public-gateway.ts)。旧的 `/api/business/v1/research` 返回暂停状态。
 5. 发布事件还经 [队列消费者](../../src/pipeline/consumer.ts) 送到[订阅筛选](../../src/agents/user/chat/events.ts)。简报分发失败会记录错误，不会撤回报告。读者可以直接通过报告接口查看新版本。
+6. ResearchAgent 发布财报时，同一事务还会写入一条独立的 `earnings.card.requested` 消息。[评分任务](../../src/agents/research/store/earnings-cards.ts) 按发布编号和正文 SHA-256 读取原文，使用财报技能的模型生成[七档基本面判断和 2 至 4 条要点](../../src/agents/research/skills/earnings/card.ts)。每条要点保留所引行号，校验通过后才写入 `research_earnings_cards`，并只更新该公司的 `filings` 缓存版本。失败时原报告仍可阅读。
+
+动态接口在每份申报顶层返回 `overallSignal` 和 `highlights`，研究报告接口按版本返回 `reportCard`。向上或向下的 1 至 3 个箭头表示基本面变化的方向和强度。中性为 `null`，仍有要点。没有评分时省略这些字段。评分不预测股价。
+
+补评时向 [D1 补评语句](../../scripts/backfill-earnings-cards.sql) 绑定一个 JSON 数组字符串，每项只需指定已核对的 `publicationId` 和 `contentSha256`。已评分、已有排队请求、已换版和正文不符的记录会跳过。补评不创建研究任务，也不触发估值或订阅通知。可按 `ai_usage.run_id = 'card:' || publication_id` 核对用量，按 `research_earnings_cards.last_error` 查看失败原因。
 
 | 资源 | 主要内容 | 实现 |
 | --- | --- | --- |

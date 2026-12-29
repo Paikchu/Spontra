@@ -3,7 +3,7 @@ import { D1SecRepository } from "../../foundation/sec-filings/index.ts";
 import { launchResearchRun } from "../../agents/research/index.ts";
 import { aiIsEnabled } from "../../foundation/financials/runtime/policy.ts";
 import { discoverDataIssuer, readReleaseQuarter, readSecDocumentBatch, type SecReader } from "../../foundation/financials/data/provider.ts";
-import { archivingReader } from "../../foundation/sec-archive";
+import { archivingReader } from "../../foundation/sec-archive/index.ts";
 import { collectComplete } from "../../foundation/financials/data/collect.ts";
 import { republishStoredFinancials } from "../../foundation/financials/data/republish.ts";
 import { readCompletePublicationForTicker } from "../../foundation/financials/data/publication.ts";

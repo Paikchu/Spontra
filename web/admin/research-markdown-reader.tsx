@@ -7,6 +7,7 @@ import type { ResearchPublicationDetail } from "@/src/agents/research/contract";
 import { Button } from "@/web/shared/ui/button";
 import { fmtDateTime } from "./admin-utils";
 import { skillLabels } from "./research-skill-options";
+import { EarningsHighlights, EarningsSignal } from "./earnings-card";
 
 function safeExternalUrl(raw: string): string {
   const trimmed = raw.trim();
@@ -112,6 +113,7 @@ export function ResearchMarkdownReader({
                 <span className="font-semibold text-foreground">{publication.ticker}</span>
                 <span aria-hidden="true">·</span>
                 <span>{skillLabel}</span>
+                <EarningsSignal signal={publication.reportCard?.overallSignal} />
                 {publication.skillId === "earnings" && publication.accessionNumber && (
                   <>
                     <span aria-hidden="true">·</span>
@@ -164,6 +166,7 @@ export function ResearchMarkdownReader({
             )}
           </div>
         </div>
+        <EarningsHighlights points={publication.reportCard?.highlights} />
       </header>
 
       {!compact && publication.toc.length > 0 && (

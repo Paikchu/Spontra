@@ -1,3 +1,4 @@
+import { earningsCards } from "../../../agents/research/index.ts";
 import {
   D1SecRepository,
   isEarningsFiling,
@@ -60,6 +61,10 @@ export async function getPublicFilingDigests(
     ]);
 
     const pubByAccession = new Map(pubs.map((p) => [p.accession_number, p]));
+    const cards = await earningsCards(database, page.filings.flatMap(f => {
+      const pub = pubByAccession.get(f.accessionNumber);
+      return pub && isEarningsFiling(f) ? [pub.publication_id] : [];
+    }));
     const filings: PublicSecFiling[] = page.filings.map((f) => {
       const pub = pubByAccession.get(f.accessionNumber);
       const edgarUrl = f.indexUrl || secArchiveDocumentUrl(secArchiveRoot(f.cikNumber, f.accessionNumber), `${f.accessionNumber}-index.html`);
@@ -79,6 +84,7 @@ export async function getPublicFilingDigests(
         publicationId: pub?.publication_id ?? null,
         publicationTitle: pub?.title ?? null,
         publicationSummary: pub?.summary ?? null,
+        ...(pub && cards.get(pub.publication_id)),
         publishedAt: pub?.published_at ?? null,
         edgarUrl,
         documentUrl: f.documentUrl,
@@ -135,6 +141,8 @@ export async function getPublicFilingDetail(
       : Promise.resolve(null),
   ]);
   if (!filing) return null;
+  const card = pub && isEarningsFiling(filing)
+    ? (await earningsCards(database, [pub.publication_id])).get(pub.publication_id) : undefined;
   const edgarUrl = filing.indexUrl || secArchiveDocumentUrl(secArchiveRoot(filing.cikNumber, filing.accessionNumber), `${filing.accessionNumber}-index.html`);
   return {
     apiSchemaVersion: ANALYSIS_API_SCHEMA_VERSION,
@@ -158,6 +166,7 @@ export async function getPublicFilingDetail(
       publicationId: pub?.publication_id ?? null,
       publicationTitle: pub?.title ?? null,
       publicationSummary: pub?.summary ?? null,
+      ...card,
       publishedAt: pub?.published_at ?? null,
       edgarUrl,
       documentUrl: filing.documentUrl,

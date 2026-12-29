@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft2, ArrowRight2, Play, Refresh } from "reicon-react";
 import type { ResearchPublicationDetail, ResearchRunRecord } from "@/src/agents/research/contract";
 import type { PublicSecFiling } from "@/src/foundation/sec-filings/filings-contract";
@@ -6,6 +6,7 @@ import { Button } from "@/web/shared/ui/button";
 import { adminApi } from "./admin-api";
 import { fmtDateTime, isAdminUnauthorized } from "./admin-utils";
 import { ResearchMarkdownReader } from "./research-markdown-reader";
+import { EarningsHighlights, EarningsSignal } from "./earnings-card";
 
 export function AppStream({
   ticker,
@@ -28,45 +29,55 @@ export function AppStream({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
+  const listRequest = useRef<AbortController | null>(null);
+  const articleRequest = useRef<AbortController | null>(null);
+
   const loadFilings = useCallback(async () => {
+    listRequest.current?.abort();
+    const request = new AbortController();
+    listRequest.current = request;
     setLoading(true);
     setError("");
     try {
-      const res = await fetch(`/api/business/v1/companies/${encodeURIComponent(ticker)}/filings`, { cache: "no-store" });
+      const res = await fetch(`/api/business/v1/companies/${encodeURIComponent(ticker)}/filings`, { cache: "no-store", signal: request.signal });
       if (!res.ok) throw new Error(`读取申报列表失败（HTTP ${res.status}）`);
       const body = (await res.json()) as { filings?: { filings?: PublicSecFiling[] } | null };
       const list = body.filings?.filings ?? [];
+      if (request.signal.aborted) return;
       setFilings(list);
       setSelectedAccession((prev) => {
         if (prev && list.some((f) => f.accessionNumber === prev)) return prev;
         return list.find((f) => f.publicationId)?.accessionNumber ?? list[0]?.accessionNumber ?? null;
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (!request.signal.aborted) setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (!request.signal.aborted) setLoading(false);
     }
   }, [ticker]);
 
   const loadPublication = useCallback(async (pubId: string | null, version?: number) => {
-    if (!pubId) { setPublication(null); return; }
+    articleRequest.current?.abort();
+    if (!pubId) { setPublication(null); setLoadingPub(false); return; }
+    const request = new AbortController();
+    articleRequest.current = request;
     setLoadingPub(true);
     try {
       const qs = version ? `?version=${version}` : "";
-      const res = await fetch(`/api/business/v2/research/${encodeURIComponent(pubId)}${qs}`, { cache: "no-store" });
-      if (!res.ok) { setPublication(null); return; }
-      setPublication((await res.json()) as ResearchPublicationDetail);
+      const res = await fetch(`/api/business/v2/research/${encodeURIComponent(pubId)}${qs}`, { cache: "no-store", signal: request.signal });
+      const detail = res.ok ? (await res.json()) as ResearchPublicationDetail : null;
+      if (!request.signal.aborted) setPublication(detail);
     } catch {
-      setPublication(null);
+      if (!request.signal.aborted) setPublication(null);
     } finally {
-      setLoadingPub(false);
+      if (!request.signal.aborted) setLoadingPub(false);
     }
   }, []);
 
   useEffect(() => {
     let active = true;
     const t = window.setTimeout(() => { if (active) void loadFilings(); }, 0);
-    return () => { active = false; window.clearTimeout(t); };
+    return () => { active = false; window.clearTimeout(t); listRequest.current?.abort(); };
   }, [loadFilings, refreshKey]);
 
   const selectedFiling = filings.find((f) => f.accessionNumber === selectedAccession) ?? null;
@@ -75,7 +86,7 @@ export function AppStream({
     let active = true;
     const pubId = selectedFiling?.publicationId ?? null;
     const t = window.setTimeout(() => { if (active) void loadPublication(pubId); }, 0);
-    return () => { active = false; window.clearTimeout(t); };
+    return () => { active = false; window.clearTimeout(t); articleRequest.current?.abort(); };
   }, [selectedFiling?.publicationId, loadPublication]);
 
   async function handleRerun(accessionNumber: string) {
@@ -96,6 +107,14 @@ export function AppStream({
     }
   }
 
+  // A background score can arrive after the article. A refresh may fill its card,
+  // but must never attach the current card to a past version in the reader.
+  const article = publication && publication.ticker === ticker && publication.accessionNumber === selectedFiling?.accessionNumber
+    ? publication : null;
+  const refreshedCard = article?.isCurrent && article.publicationId === selectedFiling?.publicationId
+    && selectedFiling.reportVersion === `v${article.versionNumber}`
+    && selectedFiling.highlights?.length && selectedFiling.overallSignal !== undefined
+    ? { overallSignal: selectedFiling.overallSignal, highlights: selectedFiling.highlights } : undefined;
   const showMobileDetail = mobilePane === "detail" && Boolean(selectedFiling);
 
   return (
@@ -155,7 +174,10 @@ export function AppStream({
               }}
             >
               <div className="flex w-full items-center justify-between gap-2">
-                <span className="text-[13px] font-semibold text-foreground">{f.form}</span>
+                <span className="flex items-center gap-2 text-[13px] font-semibold text-foreground">
+                  {f.form}
+                  <EarningsSignal signal={f.overallSignal} />
+                </span>
                 <span className="flex items-center gap-1.5">
                   <span className={`ra-badge ${f.publicationId ? "" : "opacity-65"}`} data-status={f.publicationId ? "reviewed" : ""}>
                     {f.publicationId ? `已分析 ${f.reportVersion ?? ""}` : "未分析"}
@@ -164,6 +186,7 @@ export function AppStream({
                 </span>
               </div>
               <div className="line-clamp-2 text-[13px] leading-snug text-foreground/90">{f.publicationTitle || f.description || f.form}</div>
+              <EarningsHighlights points={f.highlights} compact />
               <div className="text-xs text-muted-foreground tabular-nums">披露 {f.filingDate} · 报告期 {f.reportDate || "--"}</div>
             </button>
           ))}
@@ -178,7 +201,7 @@ export function AppStream({
               <span className="ra-skeleton-block h-3.5 w-full max-w-xl" />
               <span className="ra-skeleton-block h-3.5 w-4/5 max-w-lg" />
             </div>
-          ) : publication ? (
+          ) : article ? (
             <div className="flex flex-col gap-4">
               <div className="flex justify-end">
                 <Button type="button" size="sm" variant="outline" disabled={running} onClick={() => void handleRerun(selectedFiling.accessionNumber)}>
@@ -187,8 +210,8 @@ export function AppStream({
                 </Button>
               </div>
               <ResearchMarkdownReader
-                publication={publication}
-                onSelectVersion={(v) => void loadPublication(publication.publicationId, v)}
+                publication={refreshedCard && !article.reportCard ? { ...article, reportCard: refreshedCard } : article}
+                onSelectVersion={(v) => void loadPublication(article.publicationId, v)}
                 onOpenRun={onOpenRun}
               />
             </div>

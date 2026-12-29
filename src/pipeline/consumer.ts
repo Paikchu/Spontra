@@ -17,12 +17,56 @@ export async function pipelineEntry(env: AnalysisEnv): Promise<void> {
 
 const backoff = (attempts: number) => Math.min(900, 60 * 2 ** Math.max(0, attempts - 1));
 
+type CardRequest = { item: Message<unknown>; ticker: string; publicationId: string; contentSha256: string };
+
+async function processCardRequests(env: AnalysisEnv, requests: CardRequest[]) {
+  const { scorePublishedEarnings } = await import("../agents/research/index.ts");
+  const until = Date.now() + 4 * 60_000;
+  async function next() {
+    for (let request = requests.shift(); request; request = requests.shift()) {
+      const { item, ticker, publicationId } = request;
+      if (Date.now() > until) {
+        item.retry({ delaySeconds: 30 });
+        continue;
+      }
+      try {
+        const result = await scorePublishedEarnings(env, request);
+        if (result === "busy") item.retry({ delaySeconds: 180 });
+        else item.ack();
+        console.log(JSON.stringify({ event: "earnings-card", ticker, publicationId, result }));
+      } catch (error) {
+        console.error(JSON.stringify({ event: "earnings-card", ticker, publicationId, error: errorText(error) }));
+        item.retry({ delaySeconds: backoff(item.attempts) });
+      }
+    }
+  }
+  await Promise.all([next(), next()]);
+}
+
 export async function handlePipelineQueue(batch: MessageBatch<unknown>, env: AnalysisEnv): Promise<void> {
   await pipelineEntry(env);
   if (batch.queue === EVENTS_QUEUE_NAME) {
-    const events = batch.messages.map((m) => readEventMessage(m.body)).filter((e): e is EventMessage => e !== null);
-    if (events.length < batch.messages.length) {
-      console.error(JSON.stringify({ event: "pipeline-route", dropped: batch.messages.length - events.length }));
+    const events: EventMessage[] = [];
+    const cards: CardRequest[] = [];
+    const normal: Message<unknown>[] = [];
+    for (const item of batch.messages) {
+      const event = readEventMessage(item.body);
+      if (!event) { item.ack(); continue; }
+      if (event.type === "earnings.card.requested") {
+        const { publicationId, contentSha256 } = event.detail ?? {};
+        if (publicationId && contentSha256) cards.push({ item, ticker: event.ticker, publicationId, contentSha256 });
+        else item.ack();
+      } else {
+        events.push(event);
+        normal.push(item);
+      }
+    }
+    const dropped = batch.messages.length - events.length - cards.length;
+    if (dropped) console.error(JSON.stringify({ event: "pipeline-route", dropped }));
+    // Card work never enters task routing or UserAgent fanout, including on retries.
+    if (!events.length) {
+      if (cards.length) await processCardRequests(env, cards);
+      return;
     }
     try {
       const result = await routeEvents(env, events);
@@ -46,11 +90,12 @@ export async function handlePipelineQueue(batch: MessageBatch<unknown>, env: Ana
       } catch (fanoutError) {
         console.error(JSON.stringify({ event: "user-agent-research-fanout", error: errorText(fanoutError) }));
       }
-      batch.ackAll();
+      for (const item of normal) item.ack();
     } catch (error) {
       console.error(JSON.stringify({ event: "pipeline-route", error: errorText(error) }));
-      batch.retryAll({ delaySeconds: 10 });
+      for (const item of normal) item.retry({ delaySeconds: 10 });
     }
+    if (cards.length) await processCardRequests(env, cards);
     return;
   }
   if (batch.queue === TASKS_QUEUE_NAME) {

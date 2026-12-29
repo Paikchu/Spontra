@@ -3,7 +3,7 @@ import { effectiveProviderFor, modelFor, reasoningFor } from "../ai/config.ts";
 import { readReportedFacts } from "../foundation/financials/data/parser.ts";
 import { degraded, judgementStatement, judgeStructure, presentationProfile, type JudgeModel } from "../foundation/financials/data/presentation.ts";
 import { readFilingDocuments } from "../foundation/financials/data/provider.ts";
-import { archivingReader } from "../foundation/sec-archive";
+import { archivingReader } from "../foundation/sec-archive/index.ts";
 import { readCompletePublicationForTicker } from "../foundation/financials/data/publication.ts";
 import { SecModelOutputError } from "../ai/model-stream.ts";
 import { callWorkerSecModel, type AnalysisEnv } from "../operations.ts";

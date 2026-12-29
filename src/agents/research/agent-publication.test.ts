@@ -174,6 +174,12 @@ test("earnings research retains its direct Markdown publication path without a r
   assert.equal(f.state().status, "completed");
   assert.equal(f.count("research_publications"), 1);
   assert.equal(f.files.size, 1);
+  const request = f.sql.prepare("SELECT detail FROM pipeline_outbox WHERE type='earnings.card.requested'").get();
+  const edition = f.sql.prepare("SELECT publication_id, content_sha256 FROM research_publications").get()!;
+  assert.deepEqual(JSON.parse(String(request?.detail)), {
+    publicationId: edition.publication_id, contentSha256: edition.content_sha256,
+  });
+  assert.equal(f.count("pipeline_outbox"), 2);
 });
 
 test("business recovery cannot publish a cited but unreviewed draft under an edited prompt", async t => {
