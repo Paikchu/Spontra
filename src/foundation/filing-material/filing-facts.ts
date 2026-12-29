@@ -16,14 +16,5 @@ export function headingPeriod(heading: string): { end: string | null; months: nu
   return { end, months };
 }
 
-const SCALES: Array<[number, string]> = [[1e9, "bn"], [1e6, "m"], [1e3, "k"]];
-export function factText(row: Pick<FilingFactRow, "value" | "unit">): string {
-  if (row.unit === "percent") return `${row.value}%`;
-  if (row.unit === "ratio") return String(row.value);
-  const abs = Math.abs(row.value);
-  const scale = SCALES.find(([s]) => abs >= s);
-  const number = scale ? `${(row.value / scale[0]).toFixed(abs / scale[0] >= 100 ? 1 : 2)}${scale[1]}` : String(row.value);
-  return row.unit === "USD" ? `$${number}` : `${number} ${row.unit}`;
-}
 export const periodText = (row: Pick<FilingFactRow, "periodEnd" | "periodMonths">) => !row.periodEnd ? "period not stated"
   : row.periodMonths === 0 ? `at ${row.periodEnd}` : row.periodMonths === null ? `ending ${row.periodEnd}` : `${row.periodMonths} months to ${row.periodEnd}`;
