@@ -139,6 +139,83 @@ describe("company cross-run research memory", () => {
     }
   });
 
+  it("preserves authentic content dates when watchSignals or sources are updated later", async () => {
+    const { db, sql } = makeCacheD1();
+    try {
+      await recordCompanyResearchMemory(db, {
+        ticker: "DEMO",
+        skillId: "business",
+        runId: "r-oct",
+        publicationId: "p-oct",
+        title: "十月业务报告",
+        dataAsOf: "2026-10-01",
+        sourcesRead: [{ title: "十月官网定价", sourceType: "web", url: "https://example.org/pricing", readAt: "2026-10-01T00:00:00Z" }],
+        valuationDrivers: {
+          ticker: "DEMO",
+          asOf: "2026-10-01",
+          drivers: [
+            {
+              line: "核心软件",
+              variable: "growth",
+              hypothesis: "大客户扩张",
+              indicator: "十月披露的试点客户数",
+              reviewAt: "2026 Q4",
+              direction: "up",
+              sourceIds: ["d1"],
+              evidence: "十月原文",
+            },
+          ],
+        } as never,
+      });
+
+      await recordCompanyResearchMemory(db, {
+        ticker: "DEMO",
+        skillId: "business",
+        runId: "r-dec",
+        publicationId: "p-dec",
+        title: "十二月业务更新",
+        dataAsOf: "2026-12-01",
+        sourcesRead: [{ title: "十二月新定价页", sourceType: "web", url: "https://example.org/pricing", readAt: "2026-12-01T00:00:00Z" }],
+        valuationDrivers: {
+          ticker: "DEMO",
+          asOf: "2026-12-01",
+          drivers: [
+            {
+              line: "核心软件",
+              variable: "growth",
+              hypothesis: "大客户扩张",
+              indicator: "十二月才披露的年度续费指标",
+              reviewAt: "2027 Q2",
+              direction: "up",
+              sourceIds: ["d2"],
+              evidence: "十二月原文",
+            },
+          ],
+        } as never,
+      });
+
+      const oct = await readCompanyResearchMemory(db, "DEMO", "2026-10-15");
+      assert.ok(oct);
+      assert.equal(oct.watchSignals.length, 1);
+      assert.equal(oct.watchSignals[0]?.indicator, "十月披露的试点客户数");
+      assert.equal(oct.watchSignals[0]?.reviewAt, "2026 Q4");
+      assert.equal(oct.watchSignals[0]?.dataAsOf, "2026-10-01");
+      assert.equal(oct.verifiedSources.length, 1);
+      assert.equal(oct.verifiedSources[0]?.title, "十月官网定价");
+
+      const dec = await readCompanyResearchMemory(db, "DEMO", "2026-12-15");
+      assert.ok(dec);
+      assert.equal(dec.watchSignals.length, 1);
+      assert.equal(dec.watchSignals[0]?.indicator, "十二月才披露的年度续费指标");
+      assert.equal(dec.watchSignals[0]?.reviewAt, "2027 Q2");
+      assert.equal(dec.watchSignals[0]?.dataAsOf, "2026-12-01");
+      assert.equal(dec.verifiedSources.length, 1);
+      assert.equal(dec.verifiedSources[0]?.title, "十二月新定价页");
+    } finally {
+      sql.close();
+    }
+  });
+
   it("degrades gracefully when DB is missing or sec_cache does not exist", async () => {
     assert.equal(await readCompanyResearchMemory(undefined, "DEMO", "2026-12-01"), null);
     const brokenDb = {

@@ -79,7 +79,55 @@ export function ensureResearchTables(sql: SqlStorage): void {
     stopped INTEGER NOT NULL DEFAULT 0,
     updated_at INTEGER NOT NULL
   )`);
+  sql.exec(`CREATE TABLE IF NOT EXISTS research_review_accounting (
+    accounting_key TEXT PRIMARY KEY,
+    applied_at INTEGER NOT NULL
+  )`);
   initializeRequestMeter(sql);
+}
+
+export function applyReviewAccountingOnce(opts: {
+  sql: SqlStorage;
+  transactionSync?: <T>(fn: () => T) => T;
+  accountingKey: string;
+  requests: number;
+  tokens: number;
+  progressSummary: string;
+  now?: number;
+}): { applied: boolean; modelCalls: number; tokensUsed: number } {
+  const ts = opts.now ?? Date.now();
+  const run = () => {
+    opts.sql.exec(`CREATE TABLE IF NOT EXISTS research_review_accounting (
+      accounting_key TEXT PRIMARY KEY,
+      applied_at INTEGER NOT NULL
+    )`);
+    const inserted = opts.sql
+      .exec<{ accounting_key: string }>(
+        "INSERT OR IGNORE INTO research_review_accounting (accounting_key, applied_at) VALUES (?, ?) RETURNING accounting_key",
+        opts.accountingKey,
+        ts,
+      )
+      .toArray();
+    const applied = inserted.length > 0;
+    if (applied) {
+      opts.sql.exec(
+        "UPDATE research_state SET model_calls = model_calls + ?, tokens_used = tokens_used + ?, progress_summary = ?, updated_at = ? WHERE k = 1",
+        opts.requests,
+        opts.tokens,
+        opts.progressSummary,
+        ts,
+      );
+    }
+    const totals = opts.sql
+      .exec<{ model_calls: number; tokens_used: number }>("SELECT model_calls, tokens_used FROM research_state WHERE k = 1")
+      .toArray()[0];
+    return {
+      applied,
+      modelCalls: Number(totals?.model_calls ?? 0),
+      tokensUsed: Number(totals?.tokens_used ?? 0),
+    };
+  };
+  return opts.transactionSync ? opts.transactionSync(run) : run();
 }
 
 export function readResearchState(sql: SqlStorage): StateRow | undefined {

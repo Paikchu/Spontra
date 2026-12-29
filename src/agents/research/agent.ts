@@ -152,7 +152,9 @@ export class ResearchAgent extends Agent<Env> {
       },
     });
 
-    this.workspaceTools = createResearchPiTools(this.workspace);
+    this.workspaceTools = createResearchPiTools(this.workspace, {
+      isReadOnlyConversation: (conversationId) => !this.isRootConversation(this.readState(), conversationId),
+    });
     this.subagentExtension = createResearchSubagentExtension({
       getDisallowedTools: () => this.workspaceTools.filter((tool) => MUTATING_WORKSPACE_TOOLS.has(tool.name)),
     });

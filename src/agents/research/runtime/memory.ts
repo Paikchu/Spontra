@@ -7,6 +7,7 @@ const MAX_VERIFIED_SOURCES = 20;
 const MAX_OPEN_QUESTIONS = 12;
 const MAX_WATCH_SIGNALS = 12;
 const MAX_RECENT_RUNS = 5;
+const HISTORY_MULTIPLIER = 3;
 
 export type MemorySourceEntry = {
   title: string;
@@ -112,10 +113,26 @@ export async function readCompanyResearchMemory(
   const raw = await readRawMemory(db, ticker);
   if (!raw) return null;
 
-  const recentRuns = raw.recentRuns.filter((run) => isOnOrBefore(run.dataAsOf, asOf));
-  const verifiedSources = raw.verifiedSources.filter((src) => isOnOrBefore(src.dataAsOf, asOf));
-  const openQuestions = raw.openQuestions.filter((item) => isOnOrBefore(item.dataAsOf, asOf));
-  const watchSignals = raw.watchSignals.filter((sig) => isOnOrBefore(sig.dataAsOf, asOf));
+  const recentRuns = dedupeLatestVisible(
+    raw.recentRuns.filter((run) => isOnOrBefore(run.dataAsOf, asOf)),
+    (run) => run.runId,
+    MAX_RECENT_RUNS,
+  );
+  const verifiedSources = dedupeLatestVisible(
+    raw.verifiedSources.filter((src) => isOnOrBefore(src.dataAsOf, asOf)),
+    (src) => src.url || src.title,
+    MAX_VERIFIED_SOURCES,
+  );
+  const openQuestions = dedupeLatestVisible(
+    raw.openQuestions.filter((item) => isOnOrBefore(item.dataAsOf, asOf)),
+    (item) => item.question,
+    MAX_OPEN_QUESTIONS,
+  );
+  const watchSignals = dedupeLatestVisible(
+    raw.watchSignals.filter((sig) => isOnOrBefore(sig.dataAsOf, asOf)),
+    (sig) => `${sig.variable}:${sig.hypothesis}`,
+    MAX_WATCH_SIGNALS,
+  );
   // Suppress businessLines whenever their snapshot date is newer than asOf (with legacy fallback).
   const hasVisibleBusinessRun = raw.recentRuns.some(
     (run) => run.skillId === "business" && isOnOrBefore(run.dataAsOf, asOf),
@@ -141,24 +158,44 @@ export async function readCompanyResearchMemory(
   };
 }
 
-function dedupeKeepEarliestDate<T extends { dataAsOf: string }>(
+function dedupeExactContent<T extends { dataAsOf: string }>(
   items: T[],
-  keyOf: (item: T) => string,
+  contentKeyOf: (item: T) => string,
   limit: number,
 ): T[] {
-  const byKey = new Map<string, T>();
+  const byContent = new Map<string, T>();
   for (const item of items) {
-    const key = keyOf(item);
+    const key = contentKeyOf(item);
     if (!key) continue;
-    const prev = byKey.get(key);
+    const prev = byContent.get(key);
     if (!prev) {
-      byKey.set(key, item);
+      byContent.set(key, item);
       continue;
     }
     const earliest = !prev.dataAsOf || (item.dataAsOf && asOfDay(item.dataAsOf) < asOfDay(prev.dataAsOf))
       ? item.dataAsOf
       : prev.dataAsOf;
-    byKey.set(key, { ...item, dataAsOf: earliest });
+    // Content is identical, so keeping the earliest observation date stays point-in-time accurate.
+    byContent.set(key, { ...prev, dataAsOf: earliest });
+  }
+  return [...byContent.values()]
+    .sort((a, b) => asOfDay(a.dataAsOf).localeCompare(asOfDay(b.dataAsOf)))
+    .slice(-limit);
+}
+
+function dedupeLatestVisible<T extends { dataAsOf: string }>(
+  items: T[],
+  logicalKeyOf: (item: T) => string,
+  limit: number,
+): T[] {
+  const byKey = new Map<string, T>();
+  for (const item of items) {
+    const key = logicalKeyOf(item);
+    if (!key) continue;
+    const prev = byKey.get(key);
+    if (!prev || asOfDay(item.dataAsOf) >= asOfDay(prev.dataAsOf)) {
+      byKey.set(key, item);
+    }
   }
   return [...byKey.values()].slice(-limit);
 }
@@ -226,22 +263,22 @@ export async function recordCompanyResearchMemory(
         : current.businessLinesAsOf
           ? { businessLinesAsOf: current.businessLinesAsOf }
           : {}),
-      verifiedSources: dedupeKeepEarliestDate(
+      verifiedSources: dedupeExactContent(
         [...current.verifiedSources, ...newSources],
-        (src) => src.url || src.title,
-        MAX_VERIFIED_SOURCES,
+        (src) => `${src.sourceType}\0${src.url ?? ""}\0${src.title}`,
+        MAX_VERIFIED_SOURCES * HISTORY_MULTIPLIER,
       ),
-      openQuestions: dedupeKeepEarliestDate(
+      openQuestions: dedupeExactContent(
         [...current.openQuestions, ...newQuestions],
-        (item) => item.question,
-        MAX_OPEN_QUESTIONS,
+        (item) => `${item.skillId}\0${item.question}`,
+        MAX_OPEN_QUESTIONS * HISTORY_MULTIPLIER,
       ),
-      watchSignals: dedupeKeepEarliestDate(
+      watchSignals: dedupeExactContent(
         [...current.watchSignals, ...newWatchSignals],
-        (sig) => `${sig.variable}:${sig.hypothesis}`,
-        MAX_WATCH_SIGNALS,
+        (sig) => `${sig.variable}\0${sig.hypothesis}\0${sig.indicator}\0${sig.reviewAt}`,
+        MAX_WATCH_SIGNALS * HISTORY_MULTIPLIER,
       ),
-      recentRuns: dedupeKeepEarliestDate(
+      recentRuns: dedupeExactContent(
         [
           ...current.recentRuns,
           {
@@ -253,8 +290,8 @@ export async function recordCompanyResearchMemory(
             publishedAt: input.publishedAt ?? now,
           },
         ],
-        (run) => run.runId,
-        MAX_RECENT_RUNS,
+        (run) => `${run.runId}\0${run.publicationId}\0${run.skillId}\0${run.title}`,
+        MAX_RECENT_RUNS * HISTORY_MULTIPLIER,
       ),
     };
 

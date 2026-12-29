@@ -27,7 +27,7 @@ import {
   type ValuationReview,
 } from "../skills/valuation/review.ts";
 import { appendResearchStep, syncResearchRunProjection } from "../store/runs.ts";
-import { parseJson, type StateRow } from "./state-store.ts";
+import { applyReviewAccountingOnce, parseJson, type StateRow } from "./state-store.ts";
 
 export type ReviewTaskInput = { runId: string };
 
@@ -63,6 +63,7 @@ type StorageLike = {
   get<T>(key: string): Promise<T | undefined>;
   put<T>(key: string, value: T): Promise<void>;
   transaction<T>(fn: (tx: { get<V>(key: string): Promise<V | undefined>; put<V>(key: string, value: V): Promise<void> }) => Promise<T>): Promise<T>;
+  transactionSync?: <T>(fn: () => T) => T;
 };
 
 export type ReviewTasksHost = {
@@ -400,39 +401,41 @@ export function createResearchReviewTasks(host: ReviewTasksHost) {
           }),
         );
 
-        const calls = current.model_calls + review.requests;
-        const tokens = current.tokens_used + review.tokens;
-        host.db().exec(
-          "UPDATE research_state SET model_calls = ?, tokens_used = ?, progress_summary = ?, updated_at = ? WHERE k = 1",
-          calls,
-          tokens,
-          summary,
-          Date.now(),
-        );
+        const storage = host.storage();
+        const accounting = applyReviewAccountingOnce({
+          sql: host.db(),
+          transactionSync: storage.transactionSync?.bind(storage),
+          accountingKey: `business:${task.id}:${cp.round}`,
+          requests: review.requests,
+          tokens: review.tokens,
+          progressSummary: summary,
+        });
         host.onStateChanged?.(host.readState());
 
         const envDb = host.env().DB;
         if (envDb) {
           await syncResearchRunProjection(envDb, current.run_id, {
             progressSummary: summary,
-            modelCalls: calls,
-            tokensUsed: tokens,
+            modelCalls: accounting.modelCalls,
+            tokensUsed: accounting.tokensUsed,
           }).catch(() => undefined);
-          await appendResearchStep(envDb, {
-            runId: current.run_id,
-            phase: "write",
-            stepType: "tool_activity",
-            summary,
-            detail: {
-              round: cp.round,
-              draftHash: cp.draftHash,
-              status: review.status,
-              requests: review.requests,
-              tokens: review.tokens,
-              decisions: review.decisions?.map((d) => [d.id, d.line, d.verdict, d.sourceIds]),
-              challenges: review.challenges.slice(0, 8),
-            },
-          }).catch(() => undefined);
+          if (accounting.applied) {
+            await appendResearchStep(envDb, {
+              runId: current.run_id,
+              phase: "write",
+              stepType: "tool_activity",
+              summary,
+              detail: {
+                round: cp.round,
+                draftHash: cp.draftHash,
+                status: review.status,
+                requests: review.requests,
+                tokens: review.tokens,
+                decisions: review.decisions?.map((d) => [d.id, d.line, d.verdict, d.sourceIds]),
+                challenges: review.challenges.slice(0, 8),
+              },
+            }).catch(() => undefined);
+          }
         }
 
         const budget = readMeterStatus(host.db(), current.run_id, skill.maxTokens);
@@ -464,7 +467,7 @@ export function createResearchReviewTasks(host: ReviewTasksHost) {
     version: 1,
     initial: () => ({ phase: "review" }),
     phases: {
-      review: async (_task, runtime, context) => {
+      review: async (task, runtime, context) => {
         const row = host.readState();
         if (!row || row.stopped === 1 || row.status !== "running") {
           await runtime.commit(() => ({ status: "terminal", outcome: { status: "completed", result: {} } }), context);
@@ -527,31 +530,32 @@ export function createResearchReviewTasks(host: ReviewTasksHost) {
             : result.status === "budget"
               ? "估值审查预算不足"
               : "估值审查未返回完整判定";
-        const calls = current.model_calls + result.requests;
-        const tokens = current.tokens_used + result.tokens;
-        host.db().exec(
-          "UPDATE research_state SET model_calls = ?, tokens_used = ?, progress_summary = ?, updated_at = ? WHERE k = 1",
-          calls,
-          tokens,
-          summary,
-          Date.now(),
-        );
+        const accounting = applyReviewAccountingOnce({
+          sql: host.db(),
+          transactionSync: storage.transactionSync?.bind(storage),
+          accountingKey: `valuation:${task.id}:${round}`,
+          requests: result.requests,
+          tokens: result.tokens,
+          progressSummary: summary,
+        });
         host.onStateChanged?.(host.readState());
 
         const db = host.env().DB;
         if (db) {
           await syncResearchRunProjection(db, row.run_id, {
             progressSummary: summary,
-            modelCalls: calls,
-            tokensUsed: tokens,
+            modelCalls: accounting.modelCalls,
+            tokensUsed: accounting.tokensUsed,
           }).catch(() => undefined);
-          await appendResearchStep(db, {
-            runId: row.run_id,
-            phase: "write",
-            stepType: "tool_activity",
-            summary,
-            detail: result,
-          }).catch(() => undefined);
+          if (accounting.applied) {
+            await appendResearchStep(db, {
+              runId: row.run_id,
+              phase: "write",
+              stepType: "tool_activity",
+              summary,
+              detail: result,
+            }).catch(() => undefined);
+          }
         }
 
         const remaining = readMeterStatus(host.db(), row.run_id, skill.maxTokens);

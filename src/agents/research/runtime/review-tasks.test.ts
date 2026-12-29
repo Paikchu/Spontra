@@ -5,14 +5,13 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai";
 import { fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { createRegistry, defineExtension, Harness, MemoryStorage } from "@earendil-works/pi-durable";
-import { initializeRequestMeter } from "../../../ai/pi/request-budget.ts";
 import { buildDefaultSkillConfig } from "../store/skills.ts";
 import { sampleInputs } from "../skills/valuation/test-fixture.ts";
 import { draftHash, prepareDraft } from "../skills/valuation/model.ts";
 import { createResearchReviewTasks } from "./review-tasks.ts";
-import type { StateRow } from "./state-store.ts";
+import { ensureResearchTables, readResearchState, type StateRow } from "./state-store.ts";
 
-function makeMemoryStorage() {
+function makeMemoryStorage(db?: DatabaseSync) {
   const kv = new Map<string, unknown>();
   return {
     kv,
@@ -23,6 +22,21 @@ function makeMemoryStorage() {
         get: async <V>(k: string) => kv.get(k) as V | undefined,
         put: async <V>(k: string, v: V) => { kv.set(k, structuredClone(v)); },
       }),
+    ...(db
+      ? {
+          transactionSync: <T>(fn: () => T): T => {
+            db.exec("BEGIN");
+            try {
+              const out = fn();
+              db.exec("COMMIT");
+              return out;
+            } catch (err) {
+              db.exec("ROLLBACK");
+              throw err;
+            }
+          },
+        }
+      : {}),
   };
 }
 
@@ -34,14 +48,29 @@ function makeMeterSql() {
       return { toArray: () => rows };
     },
   } as unknown as SqlStorage;
-  initializeRequestMeter(sql);
+  ensureResearchTables(sql);
   return { db, sql };
+}
+
+function seedState(sql: SqlStorage, row: StateRow) {
+  sql.exec(
+    `INSERT INTO research_state (
+      k, run_id, spec_json, skill_json, status, plan_json, plan_revision, followup_round,
+      progress_summary, sources_json, web_state_json, reading_json, guardrail_json,
+      data_as_of, session_id, conversation_id, operation_id, model_calls, tokens_used,
+      searches_used, execution_started_at, stopped, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    row.k, row.run_id, row.spec_json, row.skill_json, row.status, row.plan_json, row.plan_revision,
+    row.followup_round, row.progress_summary, row.sources_json, row.web_state_json, row.reading_json,
+    row.guardrail_json, row.data_as_of, row.session_id, row.conversation_id, row.operation_id,
+    row.model_calls, row.tokens_used, row.searches_used, row.execution_started_at, row.stopped, row.updated_at,
+  );
 }
 
 describe("durable review tasks", () => {
   it("checkpoints BusinessReviewTask across batches and completes with structured continuation feedback", async () => {
     const { db, sql } = makeMeterSql();
-    const store = makeMemoryStorage();
+    const store = makeMemoryStorage(db);
     try {
       const skill = buildDefaultSkillConfig({} as never, "business");
       const docs = [{ id: "d1", url: "https://demo.test/price", title: "价格说明", text: "试行月费按月收取。" }];
@@ -49,7 +78,7 @@ describe("durable review tasks", () => {
         { length: 13 },
         (_, i) => `第${i + 1}条规定按月收取试用费。[说明](https://demo.test/price)`,
       ).join("\n");
-      let row: StateRow = {
+      seedState(sql, {
         k: 1,
         run_id: "r_biz",
         spec_json: JSON.stringify({ runId: "r_biz", skillId: "business", ticker: "DEMO" }),
@@ -73,20 +102,12 @@ describe("durable review tasks", () => {
         execution_started_at: Date.now(),
         stopped: 0,
         updated_at: Date.now(),
-      };
+      });
       const seenBatches: number[] = [];
       const { BusinessReviewTask } = createResearchReviewTasks({
         env: () => ({} as never),
-        readState: () => row,
-        db: () => ({
-          exec(query: string, ...args: SQLInputValue[]) {
-            if (query.startsWith("UPDATE research_state SET model_calls")) {
-              row = { ...row, model_calls: Number(args[0]), tokens_used: Number(args[1]), progress_summary: String(args[2]) };
-              return { toArray: () => [] };
-            }
-            return sql.exec(query, ...args);
-          },
-        } as unknown as SqlStorage),
+        readState: () => readResearchState(sql),
+        db: () => sql,
         storage: () => store,
         readReportDraft: async () => draft,
         researchMaterials: async () => ({ docs, entries: [] }),
@@ -131,8 +152,8 @@ describe("durable review tasks", () => {
         assert.deepEqual([...seenBatches].sort((a, b) => a - b), [0, 1, 2, 3, 4]);
         assert.equal(typeof (settled.state.outcome.result as { continue?: string }).continue, "string");
         assert.match((settled.state.outcome.result as { continue: string }).continue, /需补充试行期/);
-        assert.equal(row.model_calls, 5);
-        assert.equal(row.tokens_used, 250);
+        assert.equal(readResearchState(sql)?.model_calls, 5);
+        assert.equal(readResearchState(sql)?.tokens_used, 250);
       } finally {
         await harness.close(BACKGROUND_CONTEXT);
       }
@@ -143,12 +164,12 @@ describe("durable review tasks", () => {
 
   it("ValuationReviewTask skips duplicate review calls when draft digest is unchanged", async () => {
     const { db, sql } = makeMeterSql();
-    const store = makeMemoryStorage();
+    const store = makeMemoryStorage(db);
     try {
       const skill = buildDefaultSkillConfig({} as never, "valuation");
       const { proposal, basis, documents: docs } = sampleInputs("2026-09-30", "2026-10-15");
       const draft = await prepareDraft(proposal, basis, docs, null);
-      const row: StateRow = {
+      seedState(sql, {
         k: 1,
         run_id: "r_val",
         spec_json: JSON.stringify({ runId: "r_val", skillId: "valuation", ticker: "DEMO" }),
@@ -172,21 +193,12 @@ describe("durable review tasks", () => {
         execution_started_at: Date.now(),
         stopped: 0,
         updated_at: Date.now(),
-      };
+      });
       let calls = 0;
-      let valRow = row;
       const { ValuationReviewTask } = createResearchReviewTasks({
         env: () => ({} as never),
-        readState: () => valRow,
-        db: () => ({
-          exec(query: string, ...args: SQLInputValue[]) {
-            if (query.startsWith("UPDATE research_state SET model_calls")) {
-              valRow = { ...valRow, model_calls: Number(args[0]), tokens_used: Number(args[1]), progress_summary: String(args[2]) };
-              return { toArray: () => [] };
-            }
-            return sql.exec(query, ...args);
-          },
-        } as unknown as SqlStorage),
+        readState: () => readResearchState(sql),
+        db: () => sql,
         storage: () => store,
         readReportDraft: async () => "",
         researchMaterials: async () => ({ docs, entries: [] }),
@@ -238,6 +250,99 @@ describe("durable review tasks", () => {
       } finally {
         await harness.close(BACKGROUND_CONTEXT);
       }
+    } finally {
+      db.close();
+    }
+  });
+
+  it("applies review finalization accounting and step logging once when finalize replays", async () => {
+    const { db, sql } = makeMeterSql();
+    const store = makeMemoryStorage(db);
+    try {
+      const skill = buildDefaultSkillConfig({} as never, "business");
+      seedState(sql, {
+        k: 1,
+        run_id: "r_replay",
+        spec_json: JSON.stringify({ runId: "r_replay", skillId: "business", ticker: "DEMO" }),
+        skill_json: JSON.stringify(skill),
+        status: "running",
+        plan_json: null,
+        plan_revision: 1,
+        followup_round: 0,
+        progress_summary: null,
+        sources_json: "[]",
+        web_state_json: JSON.stringify({ used: { searches: 0, webReads: 0 }, hits: [], fetched: {} }),
+        reading_json: null,
+        guardrail_json: null,
+        data_as_of: "2026-12-01",
+        session_id: "1",
+        conversation_id: "1",
+        operation_id: "op",
+        model_calls: 0,
+        tokens_used: 0,
+        searches_used: 0,
+        execution_started_at: Date.now(),
+        stopped: 0,
+        updated_at: Date.now(),
+      });
+
+      let stepInserts = 0;
+      const fakeD1 = {
+        prepare(query: string) {
+          return {
+            bind: () => ({
+              first: async () => ({ next_seq: 1 }),
+              run: async () => {
+                if (/INSERT\s+(?:OR\s+REPLACE\s+)?INTO\s+research_steps/i.test(query)) stepInserts += 1;
+                return { meta: { changes: 1 } };
+              },
+            }),
+          };
+        },
+      } as unknown as D1Database;
+
+      const { BusinessReviewTask } = createResearchReviewTasks({
+        env: () => ({ DB: fakeD1 } as never),
+        readState: () => readResearchState(sql),
+        db: () => sql,
+        storage: () => store,
+        readReportDraft: async () => "草稿正文",
+        researchMaterials: async () => ({ docs: [], entries: [] }),
+        valuationDraft: async () => { throw new Error("unused"); },
+      });
+
+      const task = {
+        id: 42,
+        state: {
+          checkpoint: {
+            phase: "finalize" as const,
+            round: 1,
+            draftHash: "h1",
+            expectedChecks: 0,
+            failure: "budget" as const,
+            decisions: [],
+            challenges: [],
+            requests: 2,
+            tokens: 100,
+          },
+        },
+      };
+      const runtime = {
+        commit: async () => undefined,
+      };
+      const finalize = BusinessReviewTask.definition.phases.finalize as unknown as (
+        t: typeof task,
+        r: typeof runtime,
+        c: unknown,
+      ) => Promise<void>;
+
+      await finalize(task, runtime, BACKGROUND_CONTEXT);
+      await finalize(task, runtime, BACKGROUND_CONTEXT);
+
+      const finalState = readResearchState(sql);
+      assert.equal(finalState?.model_calls, 2);
+      assert.equal(finalState?.tokens_used, 100);
+      assert.equal(stepInserts, 1);
     } finally {
       db.close();
     }
