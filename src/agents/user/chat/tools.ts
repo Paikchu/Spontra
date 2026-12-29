@@ -256,7 +256,7 @@ const webSearchArgs = z.object({
 });
 
 const webFetchArgs = z.object({
-  url: z.string().url().describe("Public HTTPS URL from web_search results."),
+  url: z.url().describe("Public HTTPS URL from web_search results."),
 });
 
 const presentOnboardingArgs = z.object({
