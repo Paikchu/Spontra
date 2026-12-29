@@ -154,6 +154,21 @@ struct CompanyStreamTests {
         #expect(after.map(\.publicationId) == ["published"])
     }
 
+    @Test func ordinaryNoticeStaysVisibleAndUsesThePublishedAnalysis() throws {
+        let raw = #"{"id":"001","form":"8-K","filedAt":"2026-12-29","items":["1.05"],"analysisStatus":"pending"}"#
+        let pending = try JSONDecoder().decode(CompanyEventDTO.self, from: Data(raw.utf8))
+        let initial = SpontraStore.buildStreamBlocks(filings: [], events: [pending], companyName: "Example").flatMap(\.items)
+        #expect(initial.first?.title == "重大网络安全事件 · 分析中")
+        #expect(initial.first?.category == .notices)
+        let json = #"{"id":"001","form":"8-K","filedAt":"2026-12-29","analysisStatus":"ready","summary":{"headline":"测试环境遭入侵","analystView":"披露事实及经营影响"}}"#
+        let ready = try JSONDecoder().decode(CompanyEventDTO.self, from: Data(json.utf8))
+        let items = SpontraStore.buildStreamBlocks(filings: [], events: [ready], companyName: "Example").flatMap(\.items)
+        #expect(items.count == 1)
+        #expect(items.first?.id == initial.first?.id)
+        #expect(items.first?.detailBody == "披露事实及经营影响")
+        #expect(items.first?.embeddedNotice == true)
+    }
+
     @Test func checksResumeAfterCooldownAndImmediatelyOnFailure() throws {
         let store = storeWith([try filing("recent", publication: "pub-a")])
         let checked = try #require(store.lastRevisionCheckByTicker["TEST"])

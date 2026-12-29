@@ -1,3 +1,4 @@
+import { emit } from "../../pipeline/outbox.ts";
 import type { TaskImplementation, TaskOutcome } from "../../pipeline/tasks.ts";
 import { listFilingMaterials, prepareFilingMaterial } from "./index.ts";
 import { MATERIAL_PREPARATION_VERSION } from "./store.ts";
@@ -11,6 +12,9 @@ export const MATERIAL_TASKS = {
       if (!states.length) return { status: "done", detail: { waiting: 0 } };
       const first = states.find(state => state.status === "preparing") ?? states.at(-1)!;
       const result = await prepareFilingMaterial(env, first.filing, { causeId });
+      if (result.status === "blocked" && first.status !== "blocked") {
+        await emit(env, [{ type: "events.published", ticker, causeId }]);
+      }
       const remaining = states.length - Number(result.status === "ready");
       const otherPending = states.some(state => state !== first && state.status === "preparing");
       return remaining ? { status: "later", afterMs: result.status === "blocked" && !otherPending ? 15 * 60_000 : 1000, detail: result }

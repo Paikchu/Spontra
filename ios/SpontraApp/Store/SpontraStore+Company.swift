@@ -322,10 +322,9 @@ extension SpontraStore {
         }
 
         for e in events where !seenAccessions.contains(e.id) {
-            if let insider = e.insider {
+            if let insider = e.insider, (insider.sold?.shares ?? 0) > 0 || (insider.bought?.shares ?? 0) > 0 {
                 let soldShares = insider.sold?.shares ?? 0
                 let boughtShares = insider.bought?.shares ?? 0
-                guard soldShares > 0 || boughtShares > 0 else { continue }
 
                 let isSell = soldShares >= boughtShares
                 let actionWord = isSell ? "卖出" : "买入"
@@ -357,10 +356,13 @@ extension SpontraStore {
                     detailParts.append("交易计划：依据 Rule 10b5-1 预设交易计划执行。")
                 }
 
+                if let analysis = e.summary?.analystView.trimmedNonEmpty {
+                    detailParts.append(analysis)
+                }
                 entries.append(CompanyStreamItem(
                     id: "event-\(e.id)",
                     kind: isSell ? .insiderSale : .insiderPurchase,
-                    accessionNumber: nil,
+                    accessionNumber: e.id,
                     category: .management,
                     title: "\(insider.ownerName) \(actionWord)",
                     disclosure: StreamDisclosure(
@@ -369,32 +371,36 @@ extension SpontraStore {
                     ),
                     quarterHeading: quarter,
                     detailBody: detailParts.joined(separator: "\n\n"),
-                    edgarUrl: e.edgarUrl
+                    edgarUrl: e.edgarUrl, embeddedNotice: true
                 ))
             } else {
                 let matchingFiling = filingsByAccession[e.id]
-                let headline = e.summary?.headline.trimmedNonEmpty ?? matchingFiling?.headline.trimmedNonEmpty
-                guard let headline else { continue }
+                let security = e.items?.contains("1.05") == true
+                let fallback = security ? "重大网络安全事件" : e.form + " 申报"
+                let name = e.summary?.headline.trimmedNonEmpty ?? matchingFiling?.headline.trimmedNonEmpty
+                    ?? e.title.trimmedNonEmpty ?? fallback
+                let status = e.analysisStatus == "pending" ? " · 分析中" : (e.analysisStatus == "unavailable" ? " · 解读暂不可用" : "")
+                let headline = name + status
 
                 seenAccessions.insert(e.id)
-                let isMgmt = e.eventClass == "executive"
-                let classWord = eventClassLabel(e.eventClass)
+                let isMgmt = e.eventClass == "executive" || e.eventClass == "insider"
+                let classWord = security ? "网络安全" : eventClassLabel(e.eventClass)
                 let quarter = inferQuarterHeading(from: e.eventDate ?? e.filedAt)
 
                 let detailBody: String
                 if let view = e.summary?.analystView.trimmedNonEmpty {
                     detailBody = view
-                } else if let matchingFiling {
-                    detailBody = buildFilingDetailBody(matchingFiling)
+                } else if let view = matchingFiling?.analystView.trimmedNonEmpty {
+                    detailBody = view
                 } else {
-                    detailBody = headline
+                    detailBody = e.analysisStatus == "pending" ? "已收到这份申报，解读完成后会在这里更新。" : "已收录这份申报，暂时没有可用的中文解读。"
                 }
 
                 entries.append(CompanyStreamItem(
                     id: "event-\(e.id)",
                     kind: isMgmt ? .executive : .other,
                     accessionNumber: e.id,
-                    category: isMgmt ? .management : .reports,
+                    category: isMgmt ? .management : (e.financial == true || e.eventClass == "earnings" ? .reports : .notices),
                     title: headline,
                     disclosure: StreamDisclosure(
                         filedAt: e.filedAt, acceptedAt: e.acceptedAt ?? matchingFiling?.acceptedAt, accession: e.id,
@@ -403,7 +409,8 @@ extension SpontraStore {
                     quarterHeading: quarter,
                     detailBody: detailBody,
                     edgarUrl: e.edgarUrl ?? matchingFiling?.edgarUrl,
-                    expectsLongReport: (matchingFiling?.expectsLongReport ?? false) || detailBody.count >= FilingDetailAPIResponse.longReportCharThreshold
+                    expectsLongReport: (matchingFiling?.expectsLongReport ?? false) || detailBody.count >= FilingDetailAPIResponse.longReportCharThreshold,
+                    embeddedNotice: true
                 ))
             }
         }

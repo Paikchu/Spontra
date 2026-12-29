@@ -182,7 +182,9 @@ const worker = {
   },
 
   async scheduled(_controller: ScheduledController, env: AnalysisEnv) {
-    await import("./agents/user/chat/macro-owner-test.ts")
+    // Use the scheduled slot, not wall time after a delayed invocation.
+    const activityOnly = Math.floor(_controller.scheduledTime / 60_000) % 10 !== 0;
+    if (!activityOnly) await import("./agents/user/chat/macro-owner-test.ts")
       .then(({ runScheduledOwnerCheck }) => runScheduledOwnerCheck(env))
       .catch(() => console.error(JSON.stringify({ event: "macro-owner-check-unavailable" })));
     const [
@@ -197,10 +199,20 @@ const worker = {
       import("./pipeline/outbox.ts"),
     ]);
     env = await companyPolicyEnvironment(env);
+    if (activityOnly) {
+      try {
+        const updates = await runSecDiscovery(env, new Date(), fetch, { activityOnly: true });
+        console.log(JSON.stringify({ event: "sec-activity-discovery", ...updates }));
+      } finally {
+        await flushOutbox(env);
+      }
+      return;
+    }
     await pipelineEntry(env);
     try {
       console.log(JSON.stringify({ event: "sec-discovery", ...await runSecDiscovery(env) }));
     } finally {
+      await flushOutbox(env).catch(error => logScheduledFailure("sec-outbox", error));
       await refreshMacroAndNotifySubscribers(env).catch(error => logScheduledFailure("macro-telemetry", error));
       await refreshPortfolioAndNotifyOwner(env).catch(error => logScheduledFailure("portfolio-cache", error));
       await import("./pipeline/valuation.ts").then(({refreshValuationData})=>refreshValuationData(env))

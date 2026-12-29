@@ -56,7 +56,9 @@ export type EventSummary = {
 export type CompanyEvent = {
   id: string;
   ticker: string;
-  form: EventForm;
+  form: string;
+  analysisStatus?: "pending" | "ready" | "unavailable";
+  financial?: boolean;
   filedAt: string;
   acceptedAt?: string;
   eventDate: string;

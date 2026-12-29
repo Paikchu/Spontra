@@ -297,12 +297,16 @@ struct CompanyEventDTO: Decodable, Sendable {
     let acceptedAt: String?
     let eventDate: String?
     let eventClass: String?
+    let title: String?
+    let analysisStatus: String?
+    let financial: Bool?
+    let items: [String]?
     let edgarUrl: String?
     let summary: EventSummaryDTO?
     let insider: InsiderTransactionDTO?
 
     enum CodingKeys: String, CodingKey {
-        case id, form, filedAt, acceptedAt, eventDate
+        case id, form, filedAt, acceptedAt, eventDate, title, analysisStatus, financial, items
         case eventClass = "class"
         case edgarUrl, summary, insider
     }
@@ -330,12 +334,13 @@ struct InsiderAggregateDTO: Decodable, Sendable {
 }
 
 enum StreamFilterCategory: String, CaseIterable, Identifiable {
-    case reports, management
+    case reports, notices, management
     var id: String { rawValue }
 
     var label: String {
         switch self {
         case .reports: "财报"
+        case .notices: "公告"
         case .management: "管理层动态"
         }
     }
@@ -403,6 +408,7 @@ struct CompanyStreamItem: Identifiable, Hashable, Sendable {
     var fallbackHeadline: String? = nil
     var filingForm: String? = nil
     var filingTopic: String? = nil
+    var embeddedNotice = false
 }
 
 enum CompanyStreamBlock: Identifiable, Hashable, Sendable {

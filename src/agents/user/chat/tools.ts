@@ -705,7 +705,8 @@ async function readCompanyResearch(ctx: UserAgentToolContext, args: z.output<typ
           recent: (events.events.events ?? []).slice(0, 8).map((ev) => ({
             date: ev.eventDate,
             form: ev.form,
-            title: ev.title ?? ev.description,
+            title: ev.summary?.headline ?? ev.title ?? ev.description,
+            accessionNumber: ev.id, filedAt: ev.filedAt, url: ev.documentUrl, status: ev.analysisStatus,
             summary: ev.summary,
           })),
         }

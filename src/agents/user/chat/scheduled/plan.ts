@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { BUSINESS_FILING_FORMS } from "../../../../foundation/sec-filings/sec/sec.ts";
 import { macroSeriesById } from "../../../../foundation/macro/catalog.ts";
 import { zonedDateParts, zonedTimeToUtc } from "../../../../foundation/user-profile/policy.ts";
 
@@ -18,7 +17,7 @@ const source = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("sec"),
     ticker,
-    forms: z.array(z.enum(BUSINESS_FILING_FORMS)).min(1).max(BUSINESS_FILING_FORMS.length).optional(),
+    forms: z.array(z.string().trim().regex(/^[A-Z0-9][A-Z0-9 .()\/-]{0,63}$/)).min(1).max(64).optional(),
   }),
   z.strictObject({
     kind: z.literal("price"), ticker, operator,

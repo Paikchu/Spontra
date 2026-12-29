@@ -16,7 +16,7 @@ Spontra 把上市公司的公开资料整理成中文研究报告。登录后，
 | --- | --- | --- |
 | 管理后台 | [Web](web/admin/business-view-admin.tsx) · [网关](src/api/admin/gateway.ts) | 发起研究、确认计划、维护公司数据和模型设置 |
 | iOS | [客户端](ios/README.md) · [公开 API](src/interface/http/public-gateway.ts) · [账户 API](src/interface/http/profile-router.ts) | 查报告与公司动态，登录后使用个人会话和持仓功能 |
-| 定时任务与队列 | [发现申报](src/pipeline/discovery.ts) · [事件订阅](src/pipeline/registry.ts) · [消费者](src/pipeline/consumer.ts) | 按配置每 10 分钟调度，按事件安排后续任务 |
+| 定时任务与队列 | [发现申报](src/pipeline/discovery.ts) · [事件订阅](src/pipeline/registry.ts) · [消费者](src/pipeline/consumer.ts) | 已启用分析的公司每 2 分钟检查 SEC，其余任务每 10 分钟调度 |
 | 数据与模型 | [数据源](src/foundation) · [模型路由](src/ai/providers/index.ts) · [绑定配置](wrangler.jsonc) | 管理 SEC、财务、宏观、券商数据，以及模型、队列和存储连接 |
 
 ## 研究助手

@@ -7,7 +7,7 @@ struct CompanyStreamStageView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private static let longReportDetent: PresentationDetent = .fraction(0.8)
 
-    @State private var enabledCategories: Set<StreamFilterCategory> = [.reports, .management]
+    @State private var enabledCategories: Set<StreamFilterCategory> = Set(StreamFilterCategory.allCases)
     @State private var selectedItem: CompanyStreamItem?
     @State private var selectedEarningsItem: CompanyStreamItem?
     @State private var initialSheetDetail: FilingDetailAPIResponse?
@@ -131,6 +131,11 @@ struct CompanyStreamStageView: View {
         .task(id: activeStreamTicker) {
             guard let ticker = activeStreamTicker else { return }
             await store.loadCompanyBundle(ticker: ticker, force: false)
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                guard activeStreamTicker == ticker else { return }
+                await store.loadCompanyBundle(ticker: ticker, force: false)
+            }
         }
         .onChange(of: enabledCategories) { _, categories in
             guard categories == [.reports], !store.hasCachedData(.filings), let ticker = activeStreamTicker else { return }
@@ -176,7 +181,11 @@ struct CompanyStreamStageView: View {
             )
             .environment(store)
         }
-        .onChange(of: store.currentStreamBlocks.count) { _, _ in
+        .onChange(of: store.currentStreamBlocks) { _, blocks in
+            if let selected = selectedItem, selected.embeddedNotice,
+               let updated = blocks.flatMap(\.items).first(where: { $0.disclosure.accession == selected.disclosure.accession }) {
+                selectedItem = updated
+            }
             openPendingFilingIfNeeded()
             openArticleIfRequested()
         }
@@ -455,7 +464,7 @@ private struct FilingReportBodyView: View {
         }
         .task(id: item.id) {
             detail = initialDetail
-            if item.publicationId != nil {
+            if item.publicationId != nil || item.embeddedNotice {
                 isLoadingArticle = false
                 return
             }

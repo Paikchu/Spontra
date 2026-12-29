@@ -4,7 +4,8 @@
 
 ## 一份报告从哪里来
 
-1. [Worker](../../src/worker.ts) 的定时入口依次处理队列准备、SEC 发现、宏观更新、持仓预热和待发事件。10 分钟是调度间隔，各数据源仍有自己的更新条件。后台也可以通过 [研究管理接口](../../src/api/admin/research.ts) 手动发起研究。
+1. [Worker](../../src/worker.ts) 的定时入口依次处理队列准备、SEC 发现、宏观更新、持仓预热和待发事件。已开启分析的公司每 2 分钟检查 SEC，其余任务保留 10 分钟的调度间隔。后台也可以通过 [研究管理接口](../../src/api/admin/research.ts) 手动发起研究。
+   新申报先按公司和申报编号写入 `sec_activity`，动态页先显示待分析状态。财报使用现有研究流程，自动分析失败且无已发布版本时，下次完整检查会安排基本解读。其他表单由[公告解读任务](../../src/pipeline/sec-activity.ts)读取归档正文，校验引文后发布。长文节选或存在未读取的附件时，正文会注明范围。首次启用补录过去 48 小时内的普通申报，不发送历史提醒。UserAgent 按申报编号引用同一份解读。
 2. [SEC 归档层](../../src/foundation/sec-archive/index.ts) 统一接入 EDGAR。[事件写入器](../../src/pipeline/outbox.ts) 从 D1 的 `pipeline_outbox` 发送到 `PIPELINE_EVENTS`。[路由器](../../src/pipeline/router.ts) 按公司、任务和开关筛选并合并请求，再交给 `PIPELINE_TASKS` 执行。超过重试上限的消息进入 `spontra-pipeline-dlq`，消费者记录错误并确认消息。
 3. [任务订阅](../../src/pipeline/registry.ts) 决定哪些变化值得检查。[自动研究](../../src/pipeline/research-tasks.ts) 再检查资料、正在进行的任务和已完成的输入指纹。仅部署任务新版本不会让所有公司重新生成报告。
 4. 研究通过校验后，公开接口 `GET /api/business/v2/research` 返回报告列表，`GET /api/business/v2/research/{id}` 返回详情。公司动态、行情和宏观仍走 [v1 的对应路径](../../src/interface/http/public-gateway.ts)。旧的 `/api/business/v1/research` 返回暂停状态。

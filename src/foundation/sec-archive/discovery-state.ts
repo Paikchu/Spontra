@@ -22,6 +22,7 @@ export type DiscoveredFiling = {
 export type DiscoveryState = {
   cik: string;
   accessions: string[];
+  activityV1?: boolean;
   baselinePending?: boolean;
   checkedAt: string;
   collectable?: string[];
