@@ -5,12 +5,22 @@ options:
     iOS: "18.0"
   xcodeVersion: "16.0"
 
+packages:
+  A2UI:
+    url: https://github.com/a2ui-project/a2ui.git
+    revision: bce719f454de76b5d2c9108f2eb76b180088e9ce # v0.14.0+swift
+
 targets:
   SpontraApp:
     type: application
     platform: iOS
     sources:
       - path: SpontraApp
+    dependencies:
+      - package: A2UI
+        product: A2UISwiftCore
+      - package: A2UI
+        product: BasicCatalog
     entitlements:
       path: SpontraApp/SpontraApp.entitlements
       properties:

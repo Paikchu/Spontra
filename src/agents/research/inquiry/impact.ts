@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { InquirySource, InquiryFinding } from "./contract.ts";
+import type { InquirySource, InquiryFinding, ImpactPreview } from "./contract.ts";
 
 const label = (max: number) => z.string().trim().min(1).max(max).refine(s => !/https?:\/\/|<[^>]+>|\[\[BUBBLE\]\]/i.test(s));
 const reference = z.number().int().positive().nullable();
@@ -17,6 +17,22 @@ export const impactSchema = z.object({
 });
 export type ImpactSpec = z.infer<typeof impactSchema>;
 export type Impact = ImpactSpec & { base: number; stress: number; change: number; changePct: number | null };
+// Only a single changed assumption can be named without hiding other drivers.
+export function previewImpact(impact: Impact): ImpactPreview {
+  const { target, horizon, metric, unit, base, stress } = impact;
+  const preview: ImpactPreview = { target, horizon, metric, unit, base, stress };
+  const changes = impact.inputs.filter(input => input.base !== input.stress);
+  if (changes.length === 1) {
+    const input = changes[0]!;
+    preview.driver = { label: input.label, unit: input.unit, base: input.base, stress: input.stress };
+    if (impact.inputs.length === 2) {
+      const fixed = impact.inputs.find(i => i.base === i.stress)!;
+      preview.fixed = { label: fixed.label, unit: fixed.unit, value: fixed.base };
+    }
+  }
+  return preview;
+}
+
 type Observation = { value: number; ref: number | null };
 
 // A small arithmetic grammar, never code execution. Only unit conversions and

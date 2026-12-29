@@ -18,6 +18,8 @@ const finding = z.object({
   heading: plain(60), analysis: plain(650), refs: z.array(z.number().int().positive()).min(1).max(12).transform(refs => [...new Set(refs)]),
 });
 const reportSchema = z.object({
+  // Optional layout is never a reason to reject an otherwise verified report.
+  visual: z.array(z.strictObject({component:z.string().max(20),source:z.string().max(4)})).max(2).optional().catch(undefined),
   title: plain(80), summary: plain(240), findings: z.array(finding).min(2).max(6),
   counterpoint: finding, unknowns: plain(380), watch: plain(380), impact: impactSchema,
 });

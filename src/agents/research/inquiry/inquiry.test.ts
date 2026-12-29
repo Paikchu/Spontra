@@ -6,6 +6,7 @@ import { SecModelOutputError } from "../../../ai/model-stream.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import { assembleInquiry, writeInquiry, reviewIssues, reviewQuestions } from "./analyze.ts";
 import type { InquiryRequest } from "./contract.ts";
+import { calculateImpact, previewImpact } from "./impact.ts";
 import { privateInquiry } from "./state.ts";
 
 const request: InquiryRequest = {
@@ -31,6 +32,19 @@ const draft = {
 };
 
 const checks = { summary:"conditional", finding1:"supported", finding2:"supported", counterpoint:"conditional", impact:"conditional", watch:"conditional" };
+test("chat impact keeps only the computed outcome and an unambiguous single driver", () => {
+  const preview = previewImpact(calculateImpact(impact, sources).impact);
+  assert.deepEqual(preview, {
+    target: "样本商户", horizon: "一个月", metric: "收入", unit: "元", base: 500, stress: 450,
+    driver: { label: "销量", unit: "件", base: 100, stress: 90 },
+    fixed: { label: "单价", unit: "元/件", value: 5 },
+  });
+  const multi = { ...impact, inputs: [impact.inputs[0], { ...impact.inputs[1], stress: 4 }] };
+  assert.deepEqual(previewImpact(calculateImpact(multi, sources).impact), {
+    target: "样本商户", horizon: "一个月", metric: "收入", unit: "元", base: 500, stress: 360,
+  });
+});
+
 test("approval cannot bypass an unchecked or contradicted section", () => {
   const questions = reviewQuestions(assembleInquiry(request,evidence,draft));
   assert.deepEqual(reviewIssues({ approved:true, issues:[], checks },questions),[]);
@@ -90,8 +104,7 @@ test("private research survives a cold start, refuses other owners, and expires 
   assert.equal(cold.report(request.owner), null);
 });
 
-test("revenue effects use exact source values, separate assumptions and recompute both cases", async () => {
-  const { calculateImpact } = await import("./impact.ts");
+test("revenue effects use exact source values, separate assumptions and recompute both cases", () => {
   const observed = [{ ...sources[0]!, text: "Sales were 1,000 units, five dollars each." }];
   const input = { ...impact, inputs: [{ ...impact.inputs[0], base: 1000, baseRef: 1 }, impact.inputs[1]] };
   const result = calculateImpact(input,observed);
@@ -109,8 +122,7 @@ test("revenue effects use exact source values, separate assumptions and recomput
   }
 });
 
-test("a margin stress uses percentage points and never divides by a zero baseline", async () => {
-  const { calculateImpact } = await import("./impact.ts");
+test("a margin stress uses percentage points and never divides by a zero baseline", () => {
   const spec = { ...impact, metric: "毛利率", formula: "(a-b)/a*100", unit: "%",
     inputs:[{...impact.inputs[0], base:100, stress:80},{...impact.inputs[1], base:100, stress:100}] };
   const { impact: computed, finding } = calculateImpact(spec,sources);

@@ -7,8 +7,12 @@ import {
   type MacroYieldCurveAnalysis,
 } from "../../../foundation/macro/index.ts";
 import { analyzeMacroPortfolio, type MacroPortfolioContext } from "./macro-portfolio.ts";
+import { chatSurface, insightSurface } from "./a2ui.ts";
+import { visualSurface } from "./visual-spec.ts";
+import { researchSurface } from "./visual-layout.ts";
 import type {
   MacroSignalCard,
+  RebalanceSimCard,
   UserRiskGuardrail,
   ReportLinkCard,
   UserAgentBubble,
@@ -286,7 +290,29 @@ export function adaptBriefingTargetForLegacyClient(
   };
 }
 
+// Old iOS decoders require two fields even when no caption is displayed.
+// Filter stored copy on replay as well as when delivering a new chart.
+function projectVisualCard(card: RebalanceSimCard | ReportLinkCard, legacy: boolean) {
+  const result = { ...card };
+  if (result.kind==="report_link") { delete result.visualPlan; delete result.composition; }
+  if (legacy) result.summary = "";
+  else delete result.summary;
+  if (result.kind === "rebalance_sim") {
+    const simulation = { ...result.simulation };
+    if (legacy) simulation.appliedSummary = [];
+    else delete simulation.appliedSummary;
+    simulation.actions = simulation.actions.map(({ ticker, action, value, positionId }) => ({
+      ticker, action, value, positionId,
+    }));
+    result.simulation = simulation;
+  }
+  return result;
+}
+
 export function adaptUserAgentCardForLegacyClient(card: UserAgentCard): UserAgentCard {
+  if (card.kind === "rebalance_sim" || (card.kind === "report_link" && card.target.kind === "private_research")) {
+    return projectVisualCard(card, true);
+  }
   if (card.kind === "report_link") {
     const adaptedTarget = adaptBriefingTargetForLegacyClient(card.target, card.title);
     return adaptedTarget === card.target ? card : { ...card, target: adaptedTarget };
@@ -332,23 +358,71 @@ function adaptBriefingCategoryForLegacy(category: UserBriefingItem["category"]):
   return category;
 }
 
+type ChatCapabilities = {
+  supportsMacroSignalCard: boolean;
+  supportsPrivateResearch: boolean;
+  supportsCompanionV1: boolean;
+  supportsA2UI: boolean;
+  supportsCharts?: boolean;
+  supportsComposition?: boolean;
+};
+
+function clientCards(
+  cards: UserAgentCard[], options: ChatCapabilities, hasPortfolioAccess: boolean, completedChat: boolean,
+): UserAgentCard[] {
+  const visible: UserAgentCard[] = [];
+  let canPresent = completedChat && options.supportsA2UI;
+  for (const card of cards) {
+    if (card.kind === "composition") {
+      const snapshot=card.snapshot;
+      if (!canPresent || !options.supportsComposition || !snapshot || (snapshot.requiresPortfolio && !hasPortfolioAccess)) continue;
+      const ui=visualSurface(card.cardId,snapshot);
+      if (ui) {
+        visible.push({kind:card.kind,cardId:card.cardId,requiresPortfolio:snapshot.requiresPortfolio,ui});
+        canPresent=false;
+      }
+      continue;
+    }
+    if (card.kind === "insight") {
+      const snapshot = card.snapshot;
+      if (!canPresent || !options.supportsCharts || !snapshot ||
+          (["allocation","stress","limits"].includes(snapshot.intent) && !hasPortfolioAccess)) continue;
+      const ui = insightSurface(card.cardId, snapshot);
+      if (ui) {
+        visible.push({ kind: card.kind, cardId: card.cardId, ui });
+        canPresent = false;
+      }
+      continue;
+    }
+    if (!options.supportsCompanionV1 && COMPANION_CARD_KINDS.has(card.kind)) continue;
+    const privateReport = card.kind === "report_link" && card.target.kind === "private_research";
+    if (privateReport && !options.supportsPrivateResearch) continue;
+    if (card.kind === "rebalance_sim" && !hasPortfolioAccess) continue;
+    if (privateReport || card.kind === "rebalance_sim") {
+      const composed = privateReport && options.supportsComposition && card.visualPlan !== undefined;
+      const ui = canPresent && !composed ? chatSurface(card) : undefined;
+      const result = { ...projectVisualCard(card, !options.supportsCharts), ui };
+      if (canPresent && composed && result.kind==="report_link" && card.kind==="report_link") {
+        result.composition=researchSurface(card);
+        if (result.composition) canPresent=false;
+      }
+      if (!ui && result.kind === "report_link") delete result.impactPreview;
+      if (ui) canPresent = false;
+      visible.push(result);
+    } else {
+      visible.push(options.supportsMacroSignalCard ? card : adaptUserAgentCardForLegacyClient(card));
+    }
+  }
+  return visible;
+}
+
 export function adaptUserAgentStateForClient(
   state: UserAgentStateResponse,
-  options: { supportsMacroSignalCard: boolean; supportsPrivateResearch: boolean; supportsCompanionV1: boolean },
+  options: ChatCapabilities,
 ): UserAgentStateResponse {
   const items = state.items.map((item) => ({
     ...item,
-    cards: item.cards
-      .filter((c) => {
-        if (!options.supportsPrivateResearch && c.kind === "report_link" && c.target.kind === "private_research") {
-          return false;
-        }
-        if (!options.supportsCompanionV1 && COMPANION_CARD_KINDS.has(c.kind)) {
-          return false;
-        }
-        return true;
-      })
-      .map((c) => (options.supportsMacroSignalCard ? c : adaptUserAgentCardForLegacyClient(c))),
+    cards: clientCards(item.cards, options, state.hasPortfolioAccess, item.origin === "chat" && item.status === "completed"),
   }));
   const briefings = (options.supportsMacroSignalCard ? state.briefings : adaptUserBriefingsForLegacyClient(state.briefings))
     .map((b) => (options.supportsCompanionV1 ? b : { ...b, category: adaptBriefingCategoryForLegacy(b.category) }));
@@ -364,21 +438,17 @@ export function adaptUserAgentStateForClient(
 
 export function adaptUserAgentSseEventForClient(
   event: UserAgentSseEvent,
-  options: { supportsMacroSignalCard: boolean; supportsCompanionV1: boolean },
+  options: ChatCapabilities & { hasPortfolioAccess: boolean },
 ): UserAgentSseEvent | null {
   if (!options.supportsCompanionV1 && event.type === "system_sync") return null;
-  if (!options.supportsCompanionV1 && event.type === "card" && COMPANION_CARD_KINDS.has(event.card.kind)) return null;
-  const filterCards = (cards: UserAgentCard[]) =>
-    (options.supportsCompanionV1 ? cards : cards.filter((c) => !COMPANION_CARD_KINDS.has(c.kind)))
-      .map((c) => (options.supportsMacroSignalCard ? c : adaptUserAgentCardForLegacyClient(c)));
   if (event.type === "card") {
-    return { ...event, card: options.supportsMacroSignalCard ? event.card : adaptUserAgentCardForLegacyClient(event.card) };
+    const [card] = clientCards([event.card], options, options.hasPortfolioAccess, true);
+    return card ? { ...event, card } : null;
   }
-  if (event.type === "done" || event.type === "guard_blocked") {
-    return { ...event, assistantItem: { ...event.assistantItem, cards: filterCards(event.assistantItem.cards) } };
-  }
-  if (event.type === "error" && event.assistantItem) {
-    return { ...event, assistantItem: { ...event.assistantItem, cards: filterCards(event.assistantItem.cards) } };
+  if ("assistantItem" in event && event.assistantItem) {
+    const item = event.assistantItem;
+    const cards = clientCards(item.cards, options, options.hasPortfolioAccess, event.type === "done");
+    return { ...event, assistantItem: { ...item, cards } };
   }
   return event;
 }

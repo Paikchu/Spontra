@@ -297,10 +297,14 @@ async function handleAgentRoute(input: {
   if (input.ctx) input.ctx.waitUntil(registerPromise);
   else await registerPromise;
 
-  const clientCaps = (input.request.headers.get("x-spontra-agent-capabilities") ?? "").toLowerCase();
+  const clientCaps = (input.request.headers.get("x-spontra-agent-capabilities") ?? "").toLowerCase().split(/[,\s]+/);
   const supportsMacroSignalCard = clientCaps.includes("macro_signal");
   const supportsPrivateResearch = clientCaps.includes("private_research");
   const supportsCompanionV1 = clientCaps.includes("companion_v1");
+  const supportsA2UI = clientCaps.includes("a2ui_v1");
+  const supportsCharts = supportsA2UI && clientCaps.includes("a2ui_charts_v1");
+  const supportsComposition = supportsA2UI && clientCaps.includes("a2ui_compose_v1");
+  const capabilities = { supportsMacroSignalCard, supportsPrivateResearch, supportsCompanionV1, supportsA2UI, supportsCharts, supportsComposition };
 
   try {
     if (input.isAgentState) {
@@ -321,11 +325,7 @@ async function handleAgentRoute(input: {
       }
       const state = await stub.readState(caller, threadItemId ? { threadItemId }
         : beforeSeq === undefined ? { afterSeq, limit } : { beforeSeq, limit });
-      return json(adaptUserAgentStateForClient(state, {
-        supportsMacroSignalCard,
-        supportsPrivateResearch,
-        supportsCompanionV1,
-      }));
+      return json(adaptUserAgentStateForClient(state, capabilities));
     }
 
     if (input.isAgentMessages) {
@@ -352,7 +352,7 @@ async function handleAgentRoute(input: {
       const doReq = new Request("https://user-agent.internal/messages", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ caller, clientMessageId, ...parsed, supportsMacroSignalCard, supportsCompanionV1 }),
+        body: JSON.stringify({ caller, clientMessageId, ...parsed, ...capabilities }),
       });
       return stub.fetch(doReq);
     }
@@ -431,7 +431,8 @@ async function handleAgentRoute(input: {
           note: typeof rec.note === "string" ? rec.note.slice(0, 120) : null,
         });
       }
-      return json(await stub.simulateRebalanceRpc(caller, actions));
+      const result = await stub.simulateRebalanceRpc(caller, actions);
+      return json(supportsCharts ? result : { ...result, appliedSummary: [] });
     }
 
     return json({ error: "Not found" }, 404);

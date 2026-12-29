@@ -7,3 +7,32 @@ Spontra 的原生 iOS 客户端，位于 `Spontra` 单仓的 `ios/` 目录。打
 Web 与 API 后端在同一仓库根目录维护：
 - **Cloudflare Workers Builds**：监听仓库根目录并排除 `ios/*`，负责后端与 Web 自动构建部署。
 - **Xcode Cloud**：归档 `ios/SpontraApp.xcodeproj`（监听 `main` 分支的 `ios/` 目录变更），并分发到 TestFlight 的「Spontra 内部测试」组。
+
+## 只读图表的本地验收
+
+SpontraApp 的消息列表和输入框使用 SwiftUI。新图表在只读的 WKWebView 中使用 A2UI React 和项目的 shadcn/ui 组件。应用随包提供离线文件，Xcode 构建不依赖网络上的前端资源。已有 SwiftUI 图表记录仍由固定版本的 Swift SDK 校验。首次构建时可在 Xcode 检查并允许依赖的 A2UISchemaGeneratorPlugin。
+
+Xcode Cloud 通过 `ci_scripts/ci_post_clone.sh` 仅信任已审核版本的 A2UISchemaGeneratorPlugin。升级 Swift SDK 时需检查生成器和插件代码，并同步更新 `project.yml`、Xcode 工程、`Package.resolved` 和脚本内的提交指纹。
+
+1. 在仓库根目录运行 `npm ci` 和 `npm run test:chat-research -- --serve-a2ui`。模拟服务只监听 127.0.0.1:8789，使用隔离的 Miniflare、模拟资料和可复现的模型回复。
+2. 使用独立的 Debug 安装，设置启动环境变量 SPONTRA_PROFILE_ORIGIN=http://127.0.0.1:8789 和 SPONTRA_DEBUG_BEARER=local-simulator-only。不要加 -agentPreview，它会绕过本地 Agent。可用 -agentAutoSend 加一条完整问题，在聊天框自动提交一次。
+3. 查看下面的问题，验证流式更新、深色模式和重新打开后的显示。用 Ctrl+C 停止服务。重启会创建全新的数据库，使用全新的测试安装避免串用本地缓存。
+
+检查卡顿时，可以在同一次本地 Debug 启动中重复传入 `-agentAutoSend`，每个参数后跟一条完整问题。应用等上一条回答完成再发送下一条。连续录制整个过程，确认正文先显示、图表就绪后展开，滚回历史时不抢滚动位置。另做一次不带自动提问参数的冷启动，确认最后一条消息无需触摸即可出现。
+
+| 用模拟服务发送的问题 | 固定测试回复对应的布局 |
+| --- | --- |
+| 对比 DEMO 和 PEER 最近八个季度的毛利率走势，再列最近四季的准确数字。 | 双折线，随后补四行明细 |
+| 先列 DEMO 和 PEER 最近四季的毛利率明细，再比较最近八季的差距。 | 先表格，再显示差值柱状图 |
+| 我的持仓和现金是怎么分布的？ | 份额能核对为百分之百才可选环形图 |
+| 比较一下不同压力情景下的组合损失。 | 有正负方向的柱条和明细 |
+| 过去三个月美债十年期收益率怎么变的？ | 面积图和首尾读数 |
+| DEMO 减仓 25% 后风险怎么变？ | 调仓前后对比和压力情景 |
+| 零售行业的提价能力是否可持续？ | 下一次同步后显示深研简报、图表和独立报告入口 |
+| 只用文字总结我的持仓分布。 | 只显示文字 |
+
+要验证本机推理，可先启动支持流式响应和工具调用的 OpenAI 兼容服务，在启动模拟服务时设置 SPONTRA_A2UI_LOCAL_PORT 和 SPONTRA_A2UI_LOCAL_MODEL。范围判断、聊天和布局请求会发往对应的 127.0.0.1 端口。此选项只在本地模拟模式生效，不转发任何凭据。研究证据和深研模型仍用预设样本。测试空头与负现金可以使用 SPONTRA_DEMO_LEVERAGED=1。
+
+### 更新离线资源
+
+修改 ChatVisuals、共享组件或数据协议后，在根目录运行 `npm run build:chat-ui`。提交源码时一并保留 SpontraApp/Resources/ChatVisuals.deflate。`npm run check:chat-ui` 会检查类型和资源是否与源码一致。`npm run test:chat-research` 验证后端、实际读数、重放和旧客户端。ComposedSurfaceTests 验证离线资源、增量替换和异常消息。详见[架构说明](../docs/architecture/chat-visuals.md)。

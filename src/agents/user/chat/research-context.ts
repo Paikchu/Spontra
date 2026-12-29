@@ -2,7 +2,7 @@ import type { Message } from "@earendil-works/pi-ai";
 
 const transientTools = new Set([
   "read_sec_filing", "read_company_research", "read_research_report", "web_search", "web_fetch",
-  "read_macro_monitor", "manage_scheduled_task",
+  "get_portfolio_snapshot", "read_macro_monitor", "manage_scheduled_task",
 ]);
 
 // Only a receipt enters Pi history (including compaction). Restore the actual

@@ -103,7 +103,7 @@ enum PortfolioFetchResult: Sendable {
 
 @MainActor
 final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationContextProviding {
-    private static let agentCapabilities = "macro_signal,private_research,companion_v1"
+    private static let agentCapabilities = "macro_signal,private_research,companion_v1,a2ui_v1,a2ui_charts_v1,a2ui_compose_v1"
     private static let origin: URL = {
         let fallback = URL(string: "https://account.businessview.info")!
         #if DEBUG

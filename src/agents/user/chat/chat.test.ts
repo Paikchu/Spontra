@@ -5,8 +5,11 @@ import { OPENROUTER_BASE_URL, type StoredProvider } from "../../../ai/providers/
 import type { AnalysisEnv } from "../../../operations.ts";
 import type { MacroValuationPack } from "../../../foundation/macro/index.ts";
 import type { PortfolioRiskSnapshot } from "../portfolio-risk/index.ts";
-import { splitIntoDotsBubbles } from "./bubbles.ts";
-import { evaluateFinancialDomainGuard, sanitizeUserChatAttachments } from "./guard.ts";
+import { splitIntoDotsBubbles, visualAnswerText } from "./bubbles.ts";
+import { evaluateFinancialDomainGuard, sanitizeUserChatAttachments, wantsRebalanceCard } from "./guard.ts";
+import { chatSurface } from "./a2ui.ts";
+import type { RebalanceSimCard, ReportLinkCard } from "./contract.ts";
+import { adaptUserAgentSseEventForClient } from "./macro-impact.ts";
 import {
   evaluateMacroGuardrails,
   evaluateRiskGuardrails,
@@ -170,7 +173,83 @@ describe("user/chat Dots bubbles", () => {
   });
 });
 
+describe("read-only chat surfaces", () => {
+  it("keeps ordinary citations but never displays partial or complete model-generated images", () => {
+    const citation = "年报见[原文](https://www.sec.gov/)。";
+    for (const image of ["![比较图](https://invalid.example/chart?data=1)", '<img src="https://invalid.example/p">']) {
+      for (let i = 0; i <= image.length; i++) {
+        assert.equal(visualAnswerText(citation + "\n" + image.slice(0, i), true), citation);
+      }
+      assert.equal(visualAnswerText(citation + image + "\n下一段。"), citation + "\n下一段。");
+      assert.equal(visualAnswerText(citation + "\n" + image.slice(0, -1)), citation);
+    }
+  });
+
+  it("requires an explicit scenario and honors text-only requests over a quick action", () => {
+    const guard = { allowed: true, category: "portfolio_risk", reason: "" };
+    const shortcut = [{ kind: "rebalance_request" as const, label: "调仓推演" }];
+    assert.equal(wantsRebalanceCard(guard, "什么是仓位？", []), false);
+    assert.equal(wantsRebalanceCard(guard, "", shortcut), true);
+    assert.equal(wantsRebalanceCard({ ...guard, rebalancePreview: true }, "不要卡片，文字即可。", shortcut), false);
+  });
+
+  it("binds only a verified private report with a measurement and keeps old links intact", () => {
+    const reportId = "pr_" + "f".repeat(32);
+    const card: ReportLinkCard = {
+      kind: "report_link", cardId: reportId, target: { kind: "private_research", reportId },
+      title: "样本", summary: "已核对 2 处原文", badge: "深度研究", ticker: null, publishedAt: null,
+    };
+    assert.equal(chatSurface(card), undefined);
+    const measured: ReportLinkCard = { ...card, impactPreview: {
+      target: "样本企业", horizon: "下一年", metric: "毛利率", unit: "%", base: 0, stress: -12,
+    } };
+    const ui = chatSurface(measured)!.createSurface;
+    assert.deepEqual(ui.dataModel, {
+      title: card.title, target: "样本企业", horizon: "下一年",
+      metric: "毛利率", unit: "%", base: "0", stress: "-12",
+    });
+    assert.deepEqual(ui.components, [
+      { id: "root", component: "Column", children: Object.keys(ui.dataModel) },
+      ...Object.keys(ui.dataModel).map(id => ({ id, component: "Text", text: { "@path": "/" + id } })),
+    ]);
+    assert.equal(chatSurface({ ...measured, cardId: "other" }), undefined);
+    assert.equal(chatSurface({ ...measured, target: { kind: "portfolio" } }), undefined);
+  });
+
+  it("omits a missing stress scenario, rejects nonfinite metrics and gates replay on current access", () => {
+    const sim = simulatePortfolioRebalance(sampleSnapshot(), [{ ticker: "BETA", action: "trim_pct", value: 40 }]);
+    const card: RebalanceSimCard = { kind: "rebalance_sim", cardId: "sim_test", title: "试算", summary: "",
+      editable: true, simulation: { ...sim, stressComparison: [] } };
+    const ui = chatSurface(card)!.createSurface;
+    assert.deepEqual(Object.keys(ui.dataModel), ["title","top1WeightPct","cashWeightPct","netExposure","leverageRatio"]);
+    const event = { type: "card" as const, operationId: "test", card };
+    const capabilities = { supportsMacroSignalCard: true, supportsPrivateResearch: true,
+      supportsCompanionV1: true, supportsA2UI: true, hasPortfolioAccess: false };
+    assert.equal(adaptUserAgentSseEventForClient(event, capabilities), null);
+    const old = { ...card, summary: "旧摘要", simulation: { ...card.simulation, appliedSummary: ["旧说明"] } };
+    const replay = adaptUserAgentSseEventForClient({ ...event, card: old }, {
+      ...capabilities, supportsCharts: true, hasPortfolioAccess: true,
+    });
+    assert.ok(replay?.type === "card" && replay.card.kind === "rebalance_sim");
+    assert.ok(!("summary" in replay.card) && !("appliedSummary" in replay.card.simulation));
+    assert.deepEqual(old.simulation.appliedSummary, ["旧说明"]);
+    card.simulation.after.netExposure = NaN;
+    assert.equal(chatSurface(card), undefined);
+  });
+});
+
 describe("user/chat simulator and guardrails", () => {
+  it("recomputes a missing stress baseline from the original snapshot instead of reporting zero", () => {
+    const snapshot = sampleSnapshot();
+    snapshot.stressTests = [];
+    const result = simulatePortfolioRebalance(snapshot, [{ ticker: "BETA", action: "trim_pct", value: 40 }]);
+    const row = result.stressComparison.find(s => s.scenarioId === "market_pullback_15")!;
+    assert.equal(row.beforeDrawdownPct, -17.4);
+    assert.equal(row.beforePnl, -17_400);
+    assert.equal(row.deltaPnl, row.afterPnl - row.beforePnl);
+    assert.deepEqual(snapshot.stressTests, []);
+  });
+
   it("reduces exposure, concentration, and stress drawdown when trimming a heavy position", () => {
     const snap = sampleSnapshot();
     const sim = simulatePortfolioRebalance(snap, [{ ticker: "BETA", action: "trim_pct", value: 40 }]);
@@ -541,6 +620,60 @@ describe("user/chat provider routing and financial guard", () => {
     }
     assert.equal((await classify("不要深度研究，" + question)).research, undefined);
     assert.equal((await classify(question, {}, true)).research, undefined);
+  });
+
+  it("passes the current table through the financial guard without granting permission or leaking prior data", async () => {
+    for (const [text, allowed] of [
+      ["对比客户成本\n客户组,服务成本(元)\n甲,7\n乙,12", true],
+      ["对比用时\n选手,秒\n甲,7\n乙,12", false],
+    ] as const) {
+      let calls = 0;
+      const result = await evaluateFinancialDomainGuard({
+        env: { DEEPSEEK_API_KEY: "test-official" } as AnalysisEnv, text,
+        recentContext:["an earlier private answer"],
+        fetcher: async (_url, init) => {
+          const payload = JSON.parse(JSON.parse(String(init?.body)).messages[1].content);
+          assert.deepEqual(payload.recentContext, []);
+          assert.equal(payload.numericTable.rows, 2);
+          assert.equal(payload.userMessage, text);
+          calls++;
+          return sseJsonResponse({allowed, category: allowed ? "equity" : "off_topic", visual:true});
+        },
+      });
+      assert.equal(calls,1);
+      assert.equal(result.allowed,allowed);
+      assert.equal(result.visual,allowed ? true : undefined);
+    }
+  });
+
+  it("looks up a published price range without scheduling research, but honors explicit requests to verify it", async () => {
+    const classify = (text: string) => evaluateFinancialDomainGuard({
+      env: { DEEPSEEK_API_KEY: "test-official" } as AnalysisEnv, text,
+      fetcher: async () => sseJsonResponse({
+        allowed: true, category: "equity", visual: true,
+        research: { scope: "company", topic: "Compare TEST closing price with its valuation estimates" },
+      }),
+    });
+    const lookup = await classify("How does TEST’s closing price compare with the bear, base and bull estimates?");
+    assert.equal(lookup.visual, true);
+    assert.equal(lookup.research, undefined);
+    const verify = await classify("请独立验证 TEST 估值区间与股价的差距是否合理。");
+    assert.equal(verify.research?.scope, "company");
+  });
+
+  it("a chart request cannot be diverted into an unrelated research job by a dual guard verdict", async () => {
+    const classify = (text: string) => evaluateFinancialDomainGuard({
+      env: { DEEPSEEK_API_KEY: "test-official" } as AnalysisEnv, text,
+      fetcher: async () => sseJsonResponse({
+        allowed: true, category: "equity", visual: true,
+        research: { scope: "company", topic: "Compare quarterly operating margins" },
+      }),
+    });
+    const question = "比较甲乙两家企业过去八季的营业利润率走势，列出最近四季的明细。";
+    const lookup = await classify(question);
+    assert.equal(lookup.research, undefined);
+    assert.equal(lookup.visual, true);
+    assert.equal((await classify(question + "请独立验证这个差距的原因。")).research?.scope,"company");
   });
 
   it("does not delegate an invented cutoff and keeps an explicitly requested historical period", async () => {

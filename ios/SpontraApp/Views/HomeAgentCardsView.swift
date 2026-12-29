@@ -1,14 +1,59 @@
 import SwiftUI
 
 struct HomeAgentCardView: View {
+    @Environment(SpontraStore.self) private var store
     let card: UserAgentCardDTO
     let onExpand: () -> Void
     let onPromptFollowUp: (String) -> Void
 
     var body: some View {
         switch card {
+        case .composition(_, let restricted, let ui):
+            if let ui, !restricted || store.agentHasPortfolioAccess {
+                ComposedCardView(surface: ui)
+            }
+        case .reportLink(let report) where report.composition != nil:
+            if let preview = ComposedSurface(id: "viz_" + report.cardId, message: report.composition) {
+                VStack(alignment: .leading, spacing: 6) {
+                    AdaptiveRow(spacing: 8, verticalSpacing: 4, horizontalAlignment: .center) {
+                        Text(report.title).font(DesignTokens.Typography.sectionTitle)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button { store.openBriefingTarget(report.target) } label: {
+                            HStack(spacing: 3) {
+                                Text("完整报告").font(DesignTokens.Typography.ctaLabel)
+                                Image(systemName: "chevron.right").font(DesignTokens.Typography.badge)
+                            }.frame(minHeight: 44)
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundStyle(DesignTokens.Colors.techBlue)
+                        .buttonStyle(LiquidGlassPressStyle())
+                        .accessibilityIdentifier("research.overview")
+                    }
+                    ComposedCardView(surface: preview)
+                }
+            } else { original }
+        case .insight:
+            surface
+        case .rebalanceSim(let value) where value.ui != nil:
+            surface
+        case .reportLink(let value) where value.ui != nil:
+            surface
+        default:
+            original
+        }
+    }
+
+    private var surface: some View {
+        ChatSurfaceHost(session: ChatSurfaceSession(card)) { original }
+    }
+
+    @ViewBuilder
+    private var original: some View {
+        switch card {
+        case .insight, .composition:
+            EmptyView()
         case .rebalanceSim(let simCard):
-            RebalanceSimCardView(card: simCard, onPromptFollowUp: onPromptFollowUp)
+            RebalanceSummaryCard(card: simCard)
         case .guardrailProposal(let proposal):
             GuardrailProposalCardView(card: proposal)
         case .reportLink(let report):
@@ -42,219 +87,40 @@ struct HomeAgentCardView: View {
     }
 }
 
-private struct RebalanceSimCardView: View {
-    @Environment(SpontraStore.self) private var store
-    let card: RebalanceSimCardDTO
-    let onPromptFollowUp: (String) -> Void
-
-    @State private var activeSimulation: RebalanceSimulationResultDTO?
-    @State private var adjustedTrimPct: Double?
-    @State private var isSimulating = false
-
-    private var simulation: RebalanceSimulationResultDTO {
-        activeSimulation ?? card.simulation
-    }
-
-    private var primaryTrimAction: RebalanceActionInputDTO? {
-        simulation.actions.first(where: { $0.action == "trim_pct" || $0.action == "add_pct" })
-    }
+private struct ChatSurfaceHost<Fallback: View>: View {
+    @StateObject var session: ChatSurfaceSession
+    @ViewBuilder let fallback: () -> Fallback
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: "slider.horizontal.below.square.and.square.filled")
-                    .font(DesignTokens.Typography.cardTitle)
-                    .foregroundStyle(DesignTokens.Colors.techCyan)
-
-                Text(card.title)
-                    .font(DesignTokens.Typography.cardTitle)
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-
-                Spacer(minLength: 4)
-
-                if isSimulating {
-                    ProgressView().controlSize(.mini)
-                } else {
-                    Text("只读推演")
-                        .font(DesignTokens.Typography.badge)
-                        .foregroundStyle(DesignTokens.Colors.techCyan)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(DesignTokens.Colors.techCyan.opacity(0.14), in: Capsule())
-                }
-            }
-
-            if !card.summary.isEmpty {
-                Text(card.summary)
-                    .font(DesignTokens.Typography.bodyCompact)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                metricDeltaCell(
-                    title: "最大单票权重",
-                    before: FinanceFormat.pct(simulation.before.top1WeightPct),
-                    after: FinanceFormat.pct(simulation.after.top1WeightPct),
-                    improved: simulation.after.top1WeightPct <= simulation.before.top1WeightPct
-                )
-                metricDeltaCell(
-                    title: "现金占比",
-                    before: FinanceFormat.pct(simulation.before.cashWeightPct),
-                    after: FinanceFormat.pct(simulation.after.cashWeightPct),
-                    improved: simulation.after.cashWeightPct >= simulation.before.cashWeightPct
-                )
-                metricDeltaCell(
-                    title: "净敞口",
-                    before: FinanceFormat.compactMoney(simulation.before.netExposure, currency: simulation.baseCurrency, compactThousands: true),
-                    after: FinanceFormat.compactMoney(simulation.after.netExposure, currency: simulation.baseCurrency, compactThousands: true),
-                    improved: abs(simulation.after.netExposure) <= abs(simulation.before.netExposure)
-                )
-                metricDeltaCell(
-                    title: "杠杆倍数",
-                    before: String(format: "%.2fx", simulation.before.leverageRatio),
-                    after: String(format: "%.2fx", simulation.after.leverageRatio),
-                    improved: simulation.after.leverageRatio <= simulation.before.leverageRatio
-                )
-            }
-
-            if !simulation.stressComparison.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("压力测试回撤对比")
-                        .font(DesignTokens.Typography.badge)
-                        .foregroundStyle(DesignTokens.Colors.textTertiary)
-
-                    ForEach(simulation.stressComparison.prefix(2)) { row in
-                        HStack(spacing: 6) {
-                            Text(row.label)
-                                .font(DesignTokens.Typography.meta)
-                                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                                .lineLimit(1)
-                            Spacer(minLength: 6)
-                            Text("\(FinanceFormat.signedPct(row.beforeDrawdownPct)) → \(FinanceFormat.signedPct(row.afterDrawdownPct))")
-                                .font(DesignTokens.Typography.tickerCompact)
-                                .foregroundStyle(
-                                    row.deltaPnl >= 0
-                                        ? DesignTokens.Colors.financialUp
-                                        : DesignTokens.Colors.financialDown
-                                )
-                        }
-                    }
-                }
-                .padding(10)
-                .background(DesignTokens.Colors.elevated.opacity(0.65), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
-
-            if card.editable, let firstAction = primaryTrimAction {
-                let currentPct = adjustedTrimPct ?? firstAction.value
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("\(firstAction.ticker) \(firstAction.action == "trim_pct" ? "减仓" : "加仓")比例")
-                            .font(DesignTokens.Typography.metaEmphasis)
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        Spacer()
-                        Text("\(Int(round(currentPct)))%")
-                            .font(DesignTokens.Typography.tickerCompact)
-                            .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    }
-                    HStack(spacing: 8) {
-                        ForEach([15.0, 25.0, 40.0, 50.0], id: \.self) { step in
-                            let selected = abs(currentPct - step) < 0.5
-                            Button {
-                                rerunWithPct(step, baseAction: firstAction)
-                            } label: {
-                                Text("\(Int(step))%")
-                                    .font((selected ? DesignTokens.Typography.pillLabelSelected : DesignTokens.Typography.pillLabel).monospacedDigit())
-                                    .foregroundStyle(selected ? .white : DesignTokens.Colors.textPrimary)
-                                    .frame(maxWidth: .infinity)
-                                    .frame(minHeight: 34)
-                                    .background(
-                                        selected ? DesignTokens.Colors.techBlue : DesignTokens.Colors.elevated,
-                                        in: Capsule()
-                                    )
-                                    .frame(minHeight: 44)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(selected ? .isSelected : [])
-                            .disabled(isSimulating)
-                        }
-                    }
-                }
-            }
-
-            Button {
-                DesignTokens.lightImpact()
-                let detail = simulation.appliedSummary.joined(separator: "、")
-                onPromptFollowUp("基于「\(detail)」的推演结果，帮我细化分批执行的价格区间与触发条件。")
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "sparkles")
-                        .font(DesignTokens.Typography.metaEmphasis)
-                        .foregroundStyle(DesignTokens.Colors.techCyan)
-                    Text("细化分批执行计划")
-                        .font(DesignTokens.Typography.ctaLabel)
-                }
-                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: 44)
-                .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            }
-            .buttonStyle(LiquidGlassPressStyle())
+        switch session.visual {
+        case .insight(let chart):
+            InsightCardView(chart: chart)
+        case .research(let report, let preview):
+            ResearchSurfaceCard(card: report, impact: preview)
+        case .rebalance(let sim, let scenario):
+            RebalanceSurfaceCard(card: sim, scenario: scenario)
+        case nil: fallback()
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Read-only fallback for history without a compatible or valid surface.
+private struct RebalanceSummaryCard: View {
+    let card: RebalanceSimCardDTO
+
+    var body: some View {
+        let result = card.simulation
+        VStack(alignment: .leading, spacing: 10) {
+            Text(card.title).font(DesignTokens.Typography.cardTitle)
+            LabeledContent("最大单票权重", value: "\(FinanceFormat.pct(result.before.top1WeightPct)) → \(FinanceFormat.pct(result.after.top1WeightPct))")
+            LabeledContent("现金占比", value: "\(FinanceFormat.pct(result.before.cashWeightPct)) → \(FinanceFormat.pct(result.after.cashWeightPct))")
+            LabeledContent("净敞口", value: "\(FinanceFormat.compactMoney(result.before.netExposure, currency: result.baseCurrency)) → \(FinanceFormat.compactMoney(result.after.netExposure, currency: result.baseCurrency))")
+            LabeledContent("杠杆倍数", value: String(format: "%.2f× → %.2f×", result.before.leverageRatio, result.after.leverageRatio))
+        }
+        .font(DesignTokens.Typography.bodyCompactNumeric)
+        .foregroundStyle(DesignTokens.Colors.textPrimary)
+        .padding(DesignTokens.Layout.cardSpacing)
         .cardSurface(lineWidth: 0.75)
-    }
-
-    private func rerunWithPct(_ pct: Double, baseAction: RebalanceActionInputDTO) {
-        adjustedTrimPct = pct
-        isSimulating = true
-        let updatedActions = simulation.actions.map { act in
-            if act.id == baseAction.id {
-                return RebalanceActionInputDTO(
-                    ticker: act.ticker,
-                    positionId: act.positionId,
-                    action: act.action,
-                    value: pct,
-                    note: act.note
-                )
-            }
-            return act
-        }
-        Task {
-            defer { isSimulating = false }
-            if let next = await store.simulateRebalance(actions: updatedActions) {
-                withAnimation(.easeOut(duration: 0.2)) {
-                    activeSimulation = next
-                }
-                DesignTokens.selectionTick()
-            }
-        }
-    }
-
-    private func metricDeltaCell(title: String, before: String, after: String, improved: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title)
-                .font(DesignTokens.Typography.micro)
-                .foregroundStyle(DesignTokens.Colors.textTertiary)
-            HStack(spacing: 4) {
-                Text(before)
-                    .font(DesignTokens.Typography.metaNumeric)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                Image(systemName: "arrow.right")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(DesignTokens.Colors.textTertiary)
-                Text(after)
-                    .font(DesignTokens.Typography.compactValue)
-                    .foregroundStyle(improved ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialShift)
-            }
-            .lineLimit(1)
-            .minimumScaleFactor(0.85)
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DesignTokens.Colors.elevated.opacity(0.55), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 

@@ -3,15 +3,17 @@ import { test } from "node:test";
 import { publishedResearchFixture } from "../../../interface/services/research.test-fixture.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import type { UserAgentCard, UserRiskGuardrail } from "./contract.ts";
-import { buildUserAgentTools } from "./tools.ts";
+import { TurnVisuals } from "./visual-layout.ts";
+import { buildUserAgentTools, type UserAgentToolContext } from "./tools.ts";
 
-function chatWithoutPortfolio(env = {} as AnalysisEnv) {
+function chatWithoutPortfolio(env = {} as AnalysisEnv, display: Pick<UserAgentToolContext, "visuals" | "textOnly"> = {}) {
   const rules = new Map<string, UserRiskGuardrail>();
   const cards: UserAgentCard[] = [];
   const progress: string[] = [];
   let portfolioReads = 0;
   const tools = buildUserAgentTools({
     env,
+    ...display,
     userHash: "local-user",
     hasPortfolioAccess: false,
     watchlist: ["TEST"],
@@ -31,8 +33,66 @@ function chatWithoutPortfolio(env = {} as AnalysisEnv) {
     assert.ok(tool, name);
     return JSON.parse(await tool.execute(input));
   }
-  return { run, cards, progress, rules, portfolioReads: () => portfolioReads };
+  return { tools, run, cards, progress, rules, portfolioReads: () => portfolioReads };
 }
+
+test("portfolio pagination is optional in the model-facing tool schema, matching its zero default", () => {
+  const { tools } = chatWithoutPortfolio();
+  const schema = tools.find(t => t.name === "get_portfolio_snapshot")!.parameters;
+  const required = Array.isArray(schema.required) ? schema.required : [];
+  assert.equal(required.includes("positionOffset"), false);
+  assert.equal((schema.properties as Record<string, { default?: number }>).positionOffset?.default, 0);
+});
+
+test("macro history can discover an exact ID after a miss without fabricating a data series", async () => {
+  const sample = { enabled: 1, status: "ok", latest_date: "2026-10-01" };
+  const rows = [
+    { ...sample, series_id: "macro_us_ust_10y", title_zh: "美债 10 年期收益率" },
+    { ...sample, series_id: "macro_us_unemployment_rate", title_zh: "美国失业率" },
+    { ...sample, series_id: "macro_us_ust_2y", enabled: 0 },
+    { ...sample, series_id: "macro_us_ust_5y", status: "error" },
+    { ...sample, series_id: "unknown_id", title_zh: "not in the catalog" },
+  ];
+  const env = { DB: { prepare(sql: string) {
+    assert.match(sql, /FROM macro_series/);
+    return { all: async () => ({ results: rows }) };
+  } } } as unknown as AnalysisEnv;
+  const visuals = new TurnVisuals("季度变化", async () => ({}));
+  const chat = chatWithoutPortfolio(env, { visuals });
+  for (const seriesId of [undefined, "macro_us_treasury_10y"]) {
+    const response = await chat.run("read_macro_monitor", { focus: "series", seriesId, range: "3m" });
+    assert.equal(response.available, false);
+    assert.equal(response.reason, seriesId ? "unknown_series" : "series_id_required");
+    assert.deepEqual(response.series, {
+      macro_us_ust_10y: "美债 10 年期收益率",
+      macro_us_unemployment_rate: "美国失业率",
+    });
+    assert.equal(visuals.available, false);
+  }
+  assert.deepEqual(chat.cards, []);
+});
+
+test("the rebalance tool accepts actions without asking the model for captions", () => {
+  const { tools } = chatWithoutPortfolio();
+  const schema = tools.find(t => t.name === "simulate_position_change")!.parameters;
+  assert.doesNotMatch(JSON.stringify(schema), /"summary"|"note"|"appliedSummary"/);
+});
+
+test("a report attachment cannot replace a requested curve or a text-only answer", async () => {
+  const link = { kind: "company_stream", ticker: "TEST", badge: "公司", title: "近期动态" };
+  const visuals=new TurnVisuals("对比",async()=>({}));
+  visuals.add({requiresPortfolio:false,data:{title:"收益率",key:"期限",axis:"ordered",columns:[{name:"收益率",unit:"%"}],
+    rows:[{label:"1年",values:[3]},{label:"2年",values:[4]}]}});
+  for (const display of [{ visuals }, { textOnly: true }]) {
+    const chat = chatWithoutPortfolio(undefined, display);
+    const result = await chat.run("attach_report_card", { ...link, summary: "不应出现" });
+    assert.equal(result.attached, false);
+    assert.deepEqual(chat.cards, []);
+  }
+  const chat = chatWithoutPortfolio();
+  assert.equal((await chat.run("attach_report_card", link)).attached, true);
+  assert.equal(chat.cards[0]?.kind, "report_link");
+});
 
 test("an unlinked account cannot load positions or simulate trades, even on forced refresh", async () => {
   const chat = chatWithoutPortfolio();
@@ -66,6 +126,21 @@ test("a macro rule proposal is inert, apply and delete change only the personal 
   assert.equal(deleted.removed, true);
   assert.equal(chat.rules.size, 0);
   assert.equal(chat.portfolioReads(), 0);
+});
+
+test("visual requests can inspect guardrails but cannot mutate preferences or open an action flow", async () => {
+  const chat = chatWithoutPortfolio(undefined, { visuals: new TurnVisuals("比较", async () => ({})) });
+  const tool = "manage_risk_guardrails";
+  const rule = { kind: "macro_hy_oas_above", threshold: 450 };
+  assert.deepEqual((await chat.run(tool, { operation: "list" })).guardrails, []);
+  for (const operation of ["apply", "propose", "delete"]) {
+    assert.match((await chat.run(tool, { ...rule, operation, ruleId: "id" })).error, /仅允许读取/);
+  }
+  for (const name of ["manage_watchlist", "save_investment_profile", "present_onboarding_choices", "prompt_brokerage_connection", "manage_scheduled_task"]) {
+    assert.match((await chat.run(name, {})).error, /仅允许读取/);
+  }
+  assert.equal(chat.rules.size, 0);
+  assert.deepEqual(chat.cards, []);
 });
 
 test("only supported destinations can create new report cards", async t => {

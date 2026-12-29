@@ -32,12 +32,16 @@ final class HomeChatScroll {
     private var readingNewMessage = false
     private var phase: ScrollPhase = .idle
     @ObservationIgnored private var viewport: ChatViewport?
+    @ObservationIgnored private var hasShownEnd = false
     private(set) var following = true
     private(set) var showsJumpToBottom = false
 
     var resizeAnchor: UnitPoint? { following && !readingNewMessage ? .bottom : nil }
 
     var isDragging: Bool { phase == .interacting || phase == .decelerating || phase == .tracking }
+
+    // The marker appearing, not an estimated zero gap, confirms first alignment.
+    func endAppeared() { hasShownEnd = true }
 
     func cancel() {
         movement?.cancel()
@@ -78,7 +82,7 @@ final class HomeChatScroll {
         updateJumpToBottomVisibility(for: new)
         guard following, !isDragging, !readingNewMessage, new.needsAlignment(after: old) else { return }
         let resizing = old?.height != new.height
-        let initial = old == nil || (old?.content ?? 0) < 45
+        let initial = !hasShownEnd || old == nil || (old?.content ?? 0) < 45
         // 输入框本身已逐帧改变高度，列表随每一帧对齐，避免叠加第二段滚动动画。
         let inputFrame = resizing && abs((old?.height ?? 0) - new.height) < 120
         let animation: Animation? = initial || reduceMotion || inputFrame ? nil :

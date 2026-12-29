@@ -472,9 +472,7 @@ extension SpontraStore {
                     case .bubbleDone(let index, let bubble):
                         self.setStreamingBubble(bubble, index: index)
                     case .card(let card):
-                        if !self.streamingCards.contains(where: { $0.id == card.id }) {
-                            self.streamingCards.append(card)
-                        }
+                        self.streamingCards.acceptStreamingCard(card)
                     case .systemSync(let scopes, let profile):
                         if let profile {
                             self.account.applySyncedProfile(profile)

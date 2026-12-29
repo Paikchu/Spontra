@@ -1,4 +1,5 @@
 import type { AnalysisEnv } from "../../../operations.ts";
+import { previewImpact } from "./impact.ts";
 import { analyzeInquiry } from "./analyze.ts";
 import { INQUIRY_ID, INQUIRY_TIMEOUT, type InquiryRequest, type InquiryReport, type InquiryStatus } from "./contract.ts";
 
@@ -54,11 +55,12 @@ export function privateInquiry(sql: SqlStorage) {
       }
       sql.exec("UPDATE inquiry SET attempts=attempts+1 WHERE k=1");
       try {
-        const report = await analyzeInquiry(env, JSON.parse(row.request), row.plan ? JSON.parse(row.plan) : undefined,
+        const {visual, ...report} = await analyzeInquiry(env, JSON.parse(row.request), row.plan ? JSON.parse(row.plan) : undefined,
           checkpoint => sql.exec("UPDATE inquiry SET plan=? WHERE k=1 AND result IS NULL", JSON.stringify(checkpoint)), sql);
         if (status(owner)?.status !== "pending") return;
         const { title, summary, asOf } = report;
-        finish({ status: "completed", title, summary, asOf, sourceCount: report.sources.length }, report);
+        const impactPreview = report.impact && previewImpact(report.impact);
+        finish({ status: "completed", title, summary, asOf, impactPreview, visual:visual??[] }, report);
       } catch (e) {
         const reason = e instanceof Error && e.message === "INQUIRY_NO_EVIDENCE" ? "可用的 SEC 原文不足以交叉验证，暂时无法得出可靠结论。"
           : e instanceof Error && e.message === "INQUIRY_UNSUPPORTED" ? "报告未通过引文和结论核对，暂不展示未经证实的分析。"

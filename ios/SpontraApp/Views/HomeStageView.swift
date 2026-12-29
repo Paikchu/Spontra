@@ -24,6 +24,7 @@ struct HomeStageView<Header: View>: View {
     @State private var scrolling = HomeChatScroll()
     @State private var sendRevision = 0
     @State private var lastSequence: Int?
+    @State private var visualPages = ChatVisualPages()
 
     private func resumeConversation() {
         replySelection = nil
@@ -63,6 +64,32 @@ struct HomeStageView<Header: View>: View {
                         replySelection = nil
                     }
             }
+        }
+        .background {
+            if store.account.isSignedIn {
+                ChatVisualStandby(pages: visualPages)
+                    .frame(height: 220)
+                    .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .environment(visualPages)
+        .task(id: scenePhase == .active ? store.streamingClientMessageId : nil) {
+            if scenePhase != .active {
+                visualPages.discard()
+            } else if store.streamingClientMessageId != nil {
+                // Allow the send animation to settle before starting WebKit.
+                // A card arriving sooner can still load immediately on demand.
+                do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+                await visualPages.prepare()
+            } else if visualPages.hasSpare {
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                visualPages.discard()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            visualPages.discard()
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if store.account.isSignedIn {
@@ -131,6 +158,7 @@ struct HomeStageView<Header: View>: View {
             cancelJump()
             scrolling.cancel()
             scrolling = HomeChatScroll()
+            visualPages.discard()
             lastSequence = nil
             pendingSheetJump = nil
         }
@@ -146,6 +174,7 @@ struct HomeStageView<Header: View>: View {
             replySelection = nil
             cancelJump()
             scrolling.cancel()
+            visualPages.discard()
         }
     }
 
@@ -420,6 +449,7 @@ struct HomeStageView<Header: View>: View {
                     }
 
                     Color.clear
+                        .onAppear { scrolling.endAppeared() }
                         .frame(height: 24)
                         .id(HomeChatScroll.end)
                 }
@@ -451,7 +481,8 @@ struct HomeStageView<Header: View>: View {
                 }
             }
             .animation(DesignTokens.Motion.resolved(DesignTokens.Motion.snappySpring, reduceMotion: reduceMotion), value: scrolling.showsJumpToBottom)
-            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            // On first layout the stack only knows estimated row heights.
+            // HomeChatScroll locates the actual end marker without animation.
             .defaultScrollAnchor(incoming.isEmpty ? scrolling.resizeAnchor : nil, for: .sizeChanges)
             // 流式文字换行仍由聊天滚动动画接管，避免每行都瞬间跳到底部。
             .transaction(value: store.streamingBubbles) { transaction in
@@ -764,16 +795,29 @@ struct HomeStageView<Header: View>: View {
     #if DEBUG
     private func runAgentPreviewScript() async {
         let args = ProcessInfo.processInfo.arguments
-        guard SpontraAccount.isAgentPreview else { return }
+        guard SpontraAccount.isAgentPreview || SpontraAccount.isLocalChartDemo else { return }
         if args.contains("-agentFocusComposer") {
             try? await Task.sleep(for: .seconds(1.5))
             isComposerFocused = true
         }
-        if let idx = args.firstIndex(of: "-agentAutoSend"), idx + 1 < args.count {
-            try? await Task.sleep(for: .seconds(3))
-            store.homeChatDraft.text = args[idx + 1]
-            try? await Task.sleep(for: .milliseconds(600))
+        // Exercise successive turns in one local app session. Never replace a
+        // draft the tester has begun editing or send after leaving the screen.
+        let prompts = args.indices.compactMap { index in
+            args[index] == "-agentAutoSend" && index + 1 < args.count ? args[index + 1] : nil
+        }
+        let draft = store.homeChatDraft
+        let generation = store.account.sessionGeneration
+        for (index, prompt) in prompts.enumerated() {
+            do { try await Task.sleep(for: .seconds(index == 0 ? 3 : 1.5)) } catch { return }
+            guard !Task.isCancelled, store.account.sessionGeneration == generation,
+                  draft.replyTo == nil, !draft.hasPayload, !store.isAgentStreaming else { return }
+            draft.text = prompt
+            do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
+            guard draft.replyTo == nil, draft.text == prompt, draft.attachments.isEmpty,
+                  store.account.sessionGeneration == generation else { return }
             submitDraft()
+            guard SpontraAccount.isLocalChartDemo, let turn = store.activeAgentStreamTask else { return }
+            await turn.value
         }
     }
     #endif

@@ -21,6 +21,8 @@ final class SpontraAccount: PushAccount {
     var pushEmail: String? { isSignedIn ? profile?.email : nil }
     #if DEBUG
     static let isAgentPreview = ProcessInfo.processInfo.arguments.contains("-agentPreview")
+    static let isLocalChartDemo = ProcessInfo.processInfo.environment["SPONTRA_PROFILE_ORIGIN"] == "http://127.0.0.1:8789"
+        && ProcessInfo.processInfo.environment["SPONTRA_DEBUG_BEARER"] == "local-simulator-only"
     #endif
     var isBusy: Bool { isMutating || isReloading }
     var watchlist: [String] { profile?.watchlist ?? [] }

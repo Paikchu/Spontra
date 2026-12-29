@@ -1021,11 +1021,7 @@ export function computePortfolioStressAttribution(
   return { result, positions };
 }
 
-export function computeStressTests(input: {
-  positions: PortfolioPosition[];
-  exposure: ExposureBreakdown;
-  margin: MarginBufferStatus;
-}): StressTestResult[] {
+export function computeStressTests(input: StressInput): StressTestResult[] {
   return [
     simulatePortfolioScenario(input, "market_pullback_15"),
     simulatePortfolioScenario(input, "growth_tech_25"),

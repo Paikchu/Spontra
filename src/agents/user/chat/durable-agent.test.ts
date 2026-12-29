@@ -3,6 +3,7 @@ import * as modules from "node:module";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { after, test, type TestContext } from "node:test";
 import { parseUserChatMessage } from "./guard.ts";
+import { ensureInquiryLinks } from "./inquiry.ts";
 import { registerUserAgentSubscriber } from "./events.ts";
 import type { UserAgentCallerContext } from "./durable-agent.ts";
 
@@ -74,6 +75,16 @@ async function fixture(t: TestContext, dashboard?: unknown) {
     }));
   return { agent, db, send, session, aborted, submitted };
 }
+
+test("existing private inquiries survive the idempotent text preference migration", async t => {
+  const { agent, db } = await fixture(t);
+  db.exec("CREATE TABLE user_inquiries(id TEXT PRIMARY KEY, topic TEXT NOT NULL, requested_at INTEGER NOT NULL)");
+  db.exec("INSERT INTO user_inquiries VALUES('pr_legacy','测试',42)");
+  const sql = agent["db"]();
+  ensureInquiryLinks(sql);
+  const row = db.prepare("SELECT * FROM user_inquiries").get();
+  assert.deepEqual({ ...row }, { id: "pr_legacy", topic: "测试", requested_at: 42, text_only: 0 });
+});
 
 test("idle polls skip metadata writes without delaying permission changes or subscriber heartbeats", async (t) => {
   const { agent, db } = await fixture(t);

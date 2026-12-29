@@ -129,6 +129,14 @@
 - [执行检查](../../src/agents/user/chat/scheduled/check.ts)前后核对定时器编号。默认持续跟踪只在出现变化时通知，可要求每次汇报、首次命中即停或指定截止时间。遇到数据源错误，分别延迟 5 分钟、15 分钟重试，仍失败则暂停并说明。任务进度、简报和会话消息同一事务写入，推送失败不回滚。错过多次检查时只查当前情况。
 - `npm run test:chat-research` 包含[定时任务验收](../../scripts/acceptance/scheduled-tasks.mjs)，在本地运行真实的 UserAgent 和定时器，远程模型及网页使用固定样本。加上 `-- --scheduled-calendar` 会再等到下一个完整分钟，核对实例从内存移除后的唤醒、报价检查、次日调度和取消。`npm run test:agents` 覆盖时间换算、故障重试、数据校验、撤销和并发去重。
 
+### 聊天中的只读图表
+
+[金融范围检查](../../src/agents/user/chat/guard.ts)判断请求是否属于金融主题、是否需要深研、是否适合配图。它不再根据业务场景指定控件。单个数字、定义、只要文字等请求省略图表。
+
+[数值表](../../src/agents/user/chat/visual-tables.ts)和[工具数据](../../src/agents/user/chat/chart-data.ts)提供可核对的列、单位和行。模型从本轮有数据的候选项里选择零到两个互补组件，服务端按[只读目录](../../src/agents/user/chat/visual-spec.ts)校验，计算差值并绑定观测值。分次读取同一指标时，先按期间与单位对齐，再选择布局。利差、估值、调仓等比较使用各自的工具获取数据，共享同一套布局选择机制。
+
+[消息适配](../../src/agents/user/chat/macro-impact.ts)核对授权和客户端能力。iOS 的新目录使用本地打包的 [shadcn/ui 与 A2UI React](../../ios/ChatVisuals/index.tsx)，旧记录仍支持 SwiftUI。详见[消息与组件约束](chat-visuals.md)和[本地验收说明](../../ios/README.md#只读图表的本地验收)。
+
 ### 私有深度研究
 
 - [分流](../../src/agents/user/chat/guard.ts)使用既有金融检查模型。单个数字、定义、明确要求简答、组合操作或具体的报告追问保留普通问答。争议性行业判断和需要多期材料的公司分析可返回研究范围和简短问题。分流依据是核实问题所需的工作量。模型可能误判，不能保证每次相同。

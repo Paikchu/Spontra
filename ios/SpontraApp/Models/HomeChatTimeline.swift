@@ -78,7 +78,7 @@ struct HomeChatTimeline {
             }
             for card in item.cards {
                 rows.append(.agentCard(
-                    id: uniqueId("card_\(card.id)", fallback: "card_\(itemId)_\(card.id)"),
+                    id: uniqueId("card_\(key)_\(card.id)", fallback: "card_\(itemId)_\(card.id)"),
                     card: card,
                     isLive: false
                 ))
@@ -153,7 +153,7 @@ struct HomeChatTimeline {
                 timeline.rows.append(.agentMessage(id: unique, paragraphs: paragraphs))
             }
             for card in streamingCards {
-                let id = "card_\(card.id)"
+                let id = "card_\(key)_\(card.id)"
                 timeline.rows.append(.agentCard(
                     id: rowIDs.contains(id) ? "stream_card_\(card.id)" : id, card: card, isLive: true
                 ))

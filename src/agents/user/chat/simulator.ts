@@ -190,7 +190,6 @@ export function simulatePortfolioRebalance(
   let cashTotal = snapshot.exposure.cashTotal;
   let marginDebt = snapshot.margin?.marginDebt ?? 0;
   const hasMarginAccount = snapshot.margin ? snapshot.margin.basis !== "cash_only" : false;
-  const appliedSummary: string[] = [];
 
   const beforeWeightByTicker = new Map<string, number>();
   for (const u of snapshot.exposure.underlyingExposures) {
@@ -217,21 +216,18 @@ export function simulatePortfolioRebalance(
       for (const pos of matched) {
         totalDeltaBase += scalePosition(pos, 0);
       }
-      appliedSummary.push(`平仓 ${ticker}（释放/变动 ${round2(-totalDeltaBase)} ${snapshot.baseCurrency}）`);
     } else if (action.action === "trim_pct") {
       const pct = Math.min(100, Math.max(0, action.value));
       const factor = 1 - pct / 100;
       for (const pos of matched) {
         totalDeltaBase += scalePosition(pos, factor);
       }
-      appliedSummary.push(`减仓 ${ticker} ${round2(pct)}%（变动 ${round2(totalDeltaBase)} ${snapshot.baseCurrency}）`);
     } else if (action.action === "add_pct") {
       const pct = Math.min(500, Math.max(0, action.value));
       const factor = 1 + pct / 100;
       for (const pos of matched) {
         totalDeltaBase += scalePosition(pos, factor);
       }
-      appliedSummary.push(`加仓 ${ticker} +${round2(pct)}%（变动 +${round2(totalDeltaBase)} ${snapshot.baseCurrency}）`);
     } else if (action.action === "set_target_weight_pct") {
       const targetPct = Math.min(100, Math.max(0, action.value));
       const targetValue = (targetPct / 100) * denom;
@@ -269,7 +265,6 @@ export function simulatePortfolioRebalance(
         );
         totalDeltaBase = round2(targetValue);
       }
-      appliedSummary.push(`将 ${ticker} 目标权重调整至 ${round2(targetPct)}%`);
     } else if (action.action === "delta_amount") {
       const delta = round2(action.value);
       const currentValue = matched.reduce((sum, p) => sum + p.estimatedBaseMarketValue, 0);
@@ -316,9 +311,6 @@ export function simulatePortfolioRebalance(
         );
         totalDeltaBase = nextDelta;
       }
-      appliedSummary.push(
-        `${delta >= 0 ? "增持" : "减持"} ${ticker} ${delta >= 0 ? "+" : ""}${round2(delta)} ${snapshot.baseCurrency}`,
-      );
     }
 
     if (totalDeltaBase < 0) {
@@ -368,14 +360,21 @@ export function simulatePortfolioRebalance(
     margin: afterMargin,
   });
 
-  const beforeStressMap = new Map(snapshot.stressTests.map((s) => [s.scenarioId, s]));
+  // Older snapshots may predate a scenario. Rebuild missing baselines from
+  // those same positions instead of displaying a fabricated zero drawdown.
+  const beforeStressMap = new Map((snapshot.stressTests ?? []).map(s => [s.scenarioId, s]));
+  if (afterStress.some(s => !beforeStressMap.has(s.scenarioId))) {
+    for (const row of computeStressTests(snapshot)) {
+      if (!beforeStressMap.has(row.scenarioId)) beforeStressMap.set(row.scenarioId, row);
+    }
+  }
   const baselineComparisons: RebalanceStressComparison[] = afterStress.map((afterItem) => {
-    const beforeItem = beforeStressMap.get(afterItem.scenarioId);
-    const beforePnl = beforeItem?.estimatedPnl ?? 0;
+    const beforeItem = beforeStressMap.get(afterItem.scenarioId)!;
+    const beforePnl = beforeItem.estimatedPnl;
     return {
       scenarioId: afterItem.scenarioId,
       label: afterItem.label,
-      beforeDrawdownPct: round2(beforeItem?.estimatedDrawdownPct ?? 0),
+      beforeDrawdownPct: round2(beforeItem.estimatedDrawdownPct),
       afterDrawdownPct: round2(afterItem.estimatedDrawdownPct),
       beforePnl: round2(beforePnl),
       afterPnl: round2(afterItem.estimatedPnl),
@@ -439,7 +438,6 @@ export function simulatePortfolioRebalance(
   return {
     baseCurrency: snapshot.baseCurrency,
     actions: [...actions],
-    appliedSummary,
     tickerDeltas,
     before: toMetricsSnapshot(snapshot.exposure, snapshot.margin),
     after: toMetricsSnapshot(afterExposure, afterMargin),

@@ -780,6 +780,7 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
     const adapted = adaptUserAgentStateForClient(state, {
       supportsMacroSignalCard: false,
       supportsPrivateResearch: false,
+      supportsA2UI: false,
       supportsCompanionV1: false,
     });
     assert.equal(adapted.items[0]?.cards[0]?.kind, "report_link");
@@ -798,6 +799,7 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
       {
         supportsMacroSignalCard: false,
         supportsCompanionV1: false,
+        supportsPrivateResearch: false, supportsA2UI: false, hasPortfolioAccess: false,
       },
     );
     assert.notEqual(adaptedSse, null);
@@ -956,6 +958,7 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
       {
         supportsMacroSignalCard: false,
         supportsPrivateResearch: false,
+        supportsA2UI: false,
         supportsCompanionV1: false,
       },
     );

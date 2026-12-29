@@ -243,7 +243,6 @@ struct RebalanceActionInputDTO: Codable, Equatable, Sendable, Identifiable {
     let positionId: String?
     let action: String
     let value: Double
-    let note: String?
 
     var id: String { "\(ticker):\(positionId ?? ""):\(action):\(value)" }
 }
@@ -268,16 +267,15 @@ struct RebalanceStressComparisonDTO: Codable, Equatable, Sendable, Identifiable 
 struct RebalanceSimulationResultDTO: Codable, Equatable, Sendable {
     let baseCurrency: String
     let actions: [RebalanceActionInputDTO]
-    let appliedSummary: [String]
     let before: RebalanceMetricsSnapshotDTO
     let after: RebalanceMetricsSnapshotDTO
     let stressComparison: [RebalanceStressComparisonDTO]
 }
 
 struct RebalanceSimCardDTO: Codable, Equatable, Sendable {
+    var ui: ChatSurfaceMessage? = nil
     let cardId: String
     let title: String
-    let summary: String
     let simulation: RebalanceSimulationResultDTO
     let editable: Bool
 }
@@ -383,6 +381,9 @@ struct PrivateResearchReport: Decodable, Sendable, Identifiable {
 }
 
 struct ReportLinkCardDTO: Codable, Equatable, Sendable {
+    var composition: ChatSurfaceMessage? = nil
+    var impactPreview: ImpactPreview? = nil
+    var ui: ChatSurfaceMessage? = nil
     let cardId: String
     let badge: String
     let title: String
@@ -390,6 +391,29 @@ struct ReportLinkCardDTO: Codable, Equatable, Sendable {
     let ticker: String?
     let publishedAt: String?
     let target: UserBriefingTargetDTO
+}
+
+// A malformed optional chart must never make the private report or the timeline unreadable.
+extension ReportLinkCardDTO {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        cardId = try c.decode(String.self, forKey: .cardId)
+        badge = try c.decode(String.self, forKey: .badge)
+        title = try c.decode(String.self, forKey: .title)
+        ticker = try c.decodeIfPresent(String.self, forKey: .ticker)
+        publishedAt = try c.decodeIfPresent(String.self, forKey: .publishedAt)
+        target = try c.decode(UserBriefingTargetDTO.self, forKey: .target)
+        if case .privateResearch(let id) = target {
+            summary = ""
+            if cardId == id {
+                composition = try? c.decode(ChatSurfaceMessage.self, forKey: .composition)
+                impactPreview = try? c.decode(ImpactPreview.self, forKey: .impactPreview)
+                ui = try? c.decode(ChatSurfaceMessage.self, forKey: .ui)
+            }
+        } else {
+            summary = try c.decode(String.self, forKey: .summary)
+        }
+    }
 }
 
 struct BrokerageStatusCardDTO: Codable, Equatable, Sendable {
@@ -634,6 +658,8 @@ struct CatalogSearchHitDTO: Codable, Equatable, Sendable, Identifiable {
 }
 
 enum UserAgentCardDTO: Codable, Equatable, Sendable, Identifiable {
+    case composition(cardId: String, requiresPortfolio: Bool, ui: ComposedSurface?)
+    case insight(cardId: String, ui: ChatSurfaceMessage?)
     case rebalanceSim(RebalanceSimCardDTO)
     case guardrailProposal(GuardrailProposalCardDTO)
     case reportLink(ReportLinkCardDTO)
@@ -648,6 +674,8 @@ enum UserAgentCardDTO: Codable, Equatable, Sendable, Identifiable {
 
     var id: String {
         switch self {
+        case .composition(let id, _, _): id
+        case .insight(let id, _): id
         case .rebalanceSim(let c): c.cardId
         case .guardrailProposal(let c): c.cardId
         case .reportLink(let c): c.cardId
@@ -662,12 +690,20 @@ enum UserAgentCardDTO: Codable, Equatable, Sendable, Identifiable {
         }
     }
 
-    private enum CodingKeys: String, CodingKey { case kind, cardId, title }
+    private enum CodingKeys: String, CodingKey { case kind, cardId, title, ui, requiresPortfolio }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let kind = try c.decode(String.self, forKey: .kind)
         switch kind {
+        case "composition":
+            let id = (try? c.decode(String.self, forKey: .cardId)) ?? ""
+            let restricted = try? c.decode(Bool.self, forKey: .requiresPortfolio)
+            let wire = try? c.decode(ChatSurfaceMessage.self, forKey: .ui)
+            self = .composition(cardId: id, requiresPortfolio: restricted ?? true,
+                                ui: restricted == nil ? nil : ComposedSurface(id: id, message: wire))
+        case "insight":
+            self = .insight(cardId: try c.decode(String.self, forKey: .cardId), ui: try? c.decode(ChatSurfaceMessage.self, forKey: .ui))
         case "rebalance_sim":
             self = .rebalanceSim(try RebalanceSimCardDTO(from: decoder))
         case "guardrail_proposal":
@@ -698,6 +734,15 @@ enum UserAgentCardDTO: Codable, Equatable, Sendable, Identifiable {
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         switch self {
+        case .composition(let cardID, let restricted, let ui):
+            try c.encode("composition", forKey: .kind)
+            try c.encode(cardID, forKey: .cardId)
+            try c.encode(restricted, forKey: .requiresPortfolio)
+            try c.encodeIfPresent(ui?.message, forKey: .ui)
+        case .insight(let cardID, let ui):
+            try c.encode("insight", forKey: .kind)
+            try c.encode(cardID, forKey: .cardId)
+            try c.encodeIfPresent(ui, forKey: .ui)
         case .rebalanceSim(let card):
             try c.encode("rebalance_sim", forKey: .kind)
             try card.encode(to: encoder)
@@ -892,7 +937,7 @@ enum AgentPreviewFixtures {
     static var initialItems: [UserThreadItemDTO] {
         if let report = research {
             let link = ReportLinkCardDTO(cardId: report.id, badge: "深度研究", title: report.title,
-                                         summary: "已核对 \(report.sources.count) 处原文", ticker: nil,
+                                         summary: "", ticker: nil,
                                          publishedAt: report.asOf, target: .privateResearch(reportId: report.id))
             return [
                 UserThreadItemDTO(seq: 1, itemId: "prompt", clientMessageId: "preview", role: "user", status: "completed",

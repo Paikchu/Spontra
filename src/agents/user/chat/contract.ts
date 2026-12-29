@@ -1,4 +1,5 @@
 import type { ResearchSkillId } from "../../research/contract.ts";
+import { PUBLIC_SITE_ORIGIN } from "../../../lib/site.ts";
 import type { MarginBufferStatus, PortfolioNewsItem } from "../portfolio-risk/contract.ts";
 import type {
   MacroSignal,
@@ -234,18 +235,36 @@ export type RebalanceStressComparison = {
 export type RebalanceSimulationResult = {
   baseCurrency: string;
   actions: RebalanceActionInput[];
-  appliedSummary: string[];
+  appliedSummary?: string[]; // Empty array for older iOS decoders only.
   tickerDeltas: RebalanceTickerWeightDelta[];
   before: RebalanceMetricsSnapshot;
   after: RebalanceMetricsSnapshot;
   stressComparison: RebalanceStressComparison[];
 };
 
+export const CHAT_CATALOG_ID = `${PUBLIC_SITE_ORIGIN}/a2ui/chat/v1.json`;
+
+export type ChatComponent =
+  | { id: "root"; component: "Column"; children: string[] }
+  | { id: string; component: "Text"; text: { "@path": string } };
+
+export type ChatSurface = {
+  version: "1.0";
+  createSurface: {
+    surfaceId: string;
+    catalogId: typeof CHAT_CATALOG_ID;
+    sendDataModel: false;
+    components: ChatComponent[];
+    dataModel: Record<string, string>;
+  };
+};
+
 export type RebalanceSimCard = {
   kind: "rebalance_sim";
+  ui?: ChatSurface;
   cardId: string;
   title: string;
-  summary: string;
+  summary?: string; // Empty string for older iOS decoders only.
   simulation: RebalanceSimulationResult;
   editable: boolean;
 };
@@ -262,10 +281,14 @@ export type GuardrailProposalCard = {
 
 export type ReportLinkCard = {
   kind: "report_link";
+  impactPreview?: import("../../research/reader.ts").ImpactPreview;
+  visualPlan?: {component:string;source:string}[];
+  composition?: import("./visual-spec.ts").VisualSurface;
+  ui?: ChatSurface;
   cardId: string;
   badge: string;
   title: string;
-  summary: string;
+  summary?: string;
   ticker: string | null;
   publishedAt: string | null;
   target: UserBriefingTarget;
@@ -415,7 +438,59 @@ export type ProactiveSignalCard = {
   target: UserBriefingTarget;
 };
 
+// Only used for reading already persisted v1 charts.
+type LegacyChartKind = "allocation" | "stress" | "limits" | "trend" | "curve" | "valuation";
+
+export type WeightEntry = { label: string; weight: number };
+export type ChartWidget =
+  | { component: "AllocationRing" | "ExposureBars"; data: { rows: WeightEntry[] } }
+  | { component: "StressBars"; data: { currency: string; rows: { label: string; pct: number; amount: number }[] } }
+  | { component: "LimitGauge"; data: { label: string; direction: "floor" | "ceiling"; value: number; limit: number } }
+  | { component: "TrendLine"; data: { unit: string; points: { date: string; value: number }[] } }
+  | { component: "YieldCurve"; data: { points: { tenor: string; value: number }[] } }
+  | { component: "ValuationBand"; data: { currency: string; price: number; bear: number; base: number; bull: number } }
+  | { component: "MetricPair"; data: { title?: string; leftLabel: string; leftValue: string; rightLabel: string; rightValue: string } };
+
+export type ChartSnapshot = {
+  intent: LegacyChartKind;
+  title: string;
+  asOf: string;
+  widgets: ChartWidget[];
+  // Evidence for the current answer, never a visible chart component.
+  stale?: boolean;
+  truncated?: boolean;
+  includesOptions?: boolean;
+  sourceName?: string;
+  observationCount?: number;
+  valuationMethod?: string;
+};
+
+export const CHART_CATALOG_ID = `${PUBLIC_SITE_ORIGIN}/a2ui/charts/v1.json`;
+export type ChartSurface = {
+  version: "1.0";
+  createSurface: {
+    surfaceId: string;
+    catalogId: typeof CHART_CATALOG_ID;
+    sendDataModel: false;
+    components: (ChatComponent | { id: string; component: ChartWidget["component"]; data: { "@path": string } })[];
+    dataModel: Record<string, string | ChartWidget["data"]>;
+  };
+};
+
+// The DO stores the snapshot only. The transport emits the projected surface only.
+export type InsightCard = { kind: "insight"; cardId: string } & (
+  | { snapshot: ChartSnapshot; ui?: never }
+  | { ui: ChartSurface; snapshot?: never }
+);
+
+export type CompositionCard = { kind: "composition"; cardId: string } & (
+  | { snapshot: import("./visual-spec.ts").VisualSnapshot; ui?: never }
+  | { ui: import("./visual-spec.ts").VisualSurface; requiresPortfolio:boolean; snapshot?: never }
+);
+
 export type UserAgentCard =
+  | CompositionCard
+  | InsightCard
   | RebalanceSimCard
   | GuardrailProposalCard
   | ReportLinkCard
@@ -471,6 +546,8 @@ export type UserAgentStateResponse = {
 
 export type GuardVerdict = {
   taskAction?: import("./scheduled/plan.ts").TaskCommand["operation"];
+  visual?: boolean;
+  rebalancePreview?: boolean;
   research?: import("../../research/index.ts").ResearchBrief;
   allowed: boolean;
   category: string;

@@ -8,6 +8,8 @@ import {
   MACRO_SERIES_CATALOG,
   hydrateMacroSignalsFromSnapshot,
   hydrateMacroValuationPack,
+  listMacroSeriesRows,
+  macroSeriesById,
   readLatestMacroSnapshotRecord,
   readMacroSeriesChartDetail,
 } from "../../../foundation/macro/index.ts";
@@ -21,6 +23,7 @@ import {
   normalizeSymbolTicker,
   readPortfolioDashboard,
   type PortfolioDashboardResponse,
+  type PortfolioPosition,
 } from "../portfolio-risk/index.ts";
 import { resolveDeepSeekSearchKey } from "../../../ai/web-search/research-search.ts";
 import { createDeepSeekWebProvider } from "../../../ai/web-search/deepseek.ts";
@@ -58,6 +61,10 @@ import {
   type WatchlistSyncCard,
   type WatchlistSyncCardItem,
 } from "./contract.ts";
+import { portfolioData, rateData, seriesData, valuationData } from "./chart-data.ts";
+import type { TurnVisuals } from "./visual-layout.ts";
+import { quarterlyData } from "./visual-tables.ts";
+import { FUNDAMENTAL_METRIC_LABEL_ZH } from "../../../foundation/financials/fundamental-metric-catalog.ts";
 import { buildPersonalizedMacroSignalDelivery } from "./macro-impact.ts";
 import { taskCommand, TaskInputError, type TaskCommand } from "./scheduled/plan.ts";
 import {
@@ -80,6 +87,9 @@ export type UserAgentToolContext = {
   deleteGuardrail(ruleId: string): boolean;
   manageScheduledTask?(input: TaskCommand, signal?: AbortSignal): Promise<unknown>;
   emitCard(card: UserAgentCard): void;
+  readonly visuals?: TurnVisuals;
+  readonly visualReadOnly?: boolean;
+  readonly textOnly?: boolean;
   emitSystemSync?: (scopes: Array<"watchlist" | "investment_profile" | "guardrails" | "profile">, profile?: UserProfileBundle) => void;
   syncWatchlistMeta?: (watchlist: string[]) => void;
   onProfileUpdated?: (bundle: UserProfileBundle) => Promise<void>;
@@ -95,6 +105,13 @@ export type UserAgentToolDef = {
   executionMode: "parallel" | "sequential";
   execute(args: unknown, signal?: AbortSignal): Promise<string>;
 };
+
+// The model's tool selection is narrower on a visualization turn. Repeat the
+// check at execution time, especially for tools that mix reads and writes.
+export const visualReadTools: ReadonlySet<string> = new Set([
+  "get_portfolio_snapshot", "read_company_research", "read_sec_filing", "read_research_report",
+  "read_macro_monitor", "manage_risk_guardrails", "simulate_position_change", "web_search", "web_fetch",
+]);
 
 const TOOL_RESULT_CHARS = 14_000;
 
@@ -115,7 +132,7 @@ function wrapUntrustedWebContent(text: string): string {
 }
 
 function zodParameters(schema: z.ZodType): Record<string, unknown> {
-  const jsonSchema = z.toJSONSchema(schema, { target: "draft-2020-12" }) as Record<string, unknown>;
+  const jsonSchema = z.toJSONSchema(schema, { target: "draft-2020-12", io: "input" }) as Record<string, unknown>;
   delete jsonSchema.$schema;
   return jsonSchema;
 }
@@ -133,7 +150,13 @@ function reportOutline(publication: ResearchPublicationSummary) {
   return { publicationId, subjectKey, skillId, title, summary, toc, dataAsOf, publishedAt, versionNumber };
 }
 
+const metricKeys=Object.keys(FUNDAMENTAL_METRIC_LABEL_ZH) as (keyof typeof FUNDAMENTAL_METRIC_LABEL_ZH)[];
 const readCompanyArgs = z.object({
+  metrics:z.array(z.enum(metricKeys)).min(1).max(3).optional()
+    .describe("Read quarterly financial data, e.g. gross_margin, operating_margin or total_revenue. Replaces the default report list."),
+  compareWith:z.array(z.string().min(1).max(16)).max(2).optional()
+    .describe("Other tickers for the same quarterly metrics. Request all companies together."),
+  quarters:z.number().int().min(1).max(12).optional().describe("Number of quarters, default 8."),
   ticker: z.string().min(1).max(16).describe("Stock ticker symbol (e.g., uppercase US ticker)."),
   sections: z
     .array(z.enum(companySections))
@@ -192,7 +215,7 @@ const readMacroMonitorArgs = z.object({
     .min(1)
     .max(80)
     .optional()
-    .describe("Optional macro seriesId (e.g. 'macro_us_curve_10y_2y', 'macro_us_curve_10y_3m', 'macro_us_hy_oas') to fetch historical points."),
+    .describe("Exact series ID for historical data. If unknown, use focus=series without a seriesId to discover the available IDs, then request the matching series."),
   range: z.enum(["1m", "3m", "1y", "3y"]).optional().describe("Time range when seriesId is provided (default '3m')."),
   emitCard: z
     .boolean()
@@ -213,7 +236,6 @@ const manageGuardrailArgs = z.object({
 
 const simulateArgs = z.object({
   title: z.string().max(80).optional().describe("Short card title, e.g. '减仓 20% 风险推演'."),
-  summary: z.string().max(260).optional().describe("1-2 sentence takeaway on what this rebalance improves."),
   actions: z
     .array(
       z.object({
@@ -221,7 +243,6 @@ const simulateArgs = z.object({
         positionId: z.string().nullable().optional(),
         action: z.enum(REBALANCE_ACTION_TYPES),
         value: z.number(),
-        note: z.string().max(120).nullable().optional(),
       }),
     )
     .min(1)
@@ -238,7 +259,7 @@ const attachReportArgs = z.object({
   form: z.string().max(24).nullable().optional(),
   badge: z.string().max(32),
   title: z.string().max(120),
-  summary: z.string().max(260),
+  summary: z.string().max(260).optional(),
   publishedAt: z.string().max(64).nullable().optional(),
 });
 
@@ -313,6 +334,18 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
       async execute(rawArgs, signal) {
         ctx.onToolProgress(name, label, "running");
         try {
+          if (ctx.visualReadOnly || ctx.visuals) {
+            if (name === "attach_report_card") {
+              ctx.onToolProgress(name, label, "done");
+              return JSON.stringify({ attached: false });
+            }
+            if (!visualReadTools.has(name) || (name === "manage_risk_guardrails" &&
+                (rawArgs as { operation?: unknown } | null)?.operation !== "list")) {
+              const message = "图表分析仅允许读取数据和试算。";
+              ctx.onToolProgress(name, label, "error", message);
+              return JSON.stringify({ error: message });
+            }
+          }
           const args = schema.parse(spec.allowEmptyArgs ? rawArgs ?? {} : rawArgs);
           const output = await spec.run(ctx, args, signal);
           ctx.onToolProgress(name, label, "done");
@@ -342,7 +375,7 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
     tool({
       name: "read_company_research",
       label: "正在查阅站内个股研报与动态…",
-      description: "Read published company valuations, market expectations, business and earnings report outlines and recent SEC events for a ticker. Only compare a price when valuationStatus is ready and a comparison is provided.",
+      description: "Read quarterly financial metrics and compare tickers using metrics and compareWith, or read published valuations, market expectations, report outlines and SEC events. Only compare a price when valuationStatus is ready and a comparison is provided.",
       schema: readCompanyArgs,
       run: readCompanyResearch,
       replay: "safe",
@@ -404,7 +437,7 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
     tool({
       name: "simulate_position_change",
       label: "正在运行调仓前后敞口与压测推演…",
-      description: "Deterministically simulate proposed position adjustments (trim_pct, add_pct, set_target_weight_pct, delta_amount, close_position) on the user's real portfolio snapshot and emit an interactive Rebalance Simulation card comparing before/after exposure, concentration, margin buffer, and stress-test drawdowns.",
+      description: "Deterministically simulate proposed position adjustments (trim_pct, add_pct, set_target_weight_pct, delta_amount, close_position) on the user's real portfolio snapshot and compare before/after exposure, concentration, margin buffer, and stress-test drawdowns.",
       schema: simulateArgs,
       run: simulatePositionChange,
       replay: "unsafe",
@@ -534,6 +567,11 @@ async function getPortfolioSnapshot(ctx: UserAgentToolContext, args: z.output<ty
     ...evaluateRiskGuardrails(dashboard.snapshot, guardrails),
     ...evaluateMacroGuardrails(macroPack, guardrails),
   ];
+  if (ctx.visuals && ctx.hasPortfolioAccess && !args.positionOffset && !args.includeOrdersAndTransactions) {
+    for (const data of portfolioData(dashboard,guardrails,evaluations)) {
+      ctx.visuals.add({data,requiresPortfolio:true});
+    }
+  }
   const offset = args.positionOffset;
   const total = dashboard.snapshot?.positions.length ?? 0;
   const result = {
@@ -617,9 +655,20 @@ async function readCompanyResearch(ctx: UserAgentToolContext, args: z.output<typ
   if (!ctx.env.DB) return JSON.stringify({ error: "D1 database unavailable" });
   const ticker = normalizeTicker(args.ticker);
   if (!ticker) return JSON.stringify({ error: "Invalid ticker" });
-  const sections = new Set(args.sections ?? companySections);
+  const sections = new Set(args.sections ?? (args.metrics ? [] : companySections));
   const db = ctx.env.DB;
 
+  const symbols = [ticker, ...(args.compareWith??[]).map(t=>normalizeTicker(t))];
+  if (symbols.some(t=>!t) || new Set(symbols).size!==symbols.length || (args.compareWith?.length && !args.metrics)) {
+    return JSON.stringify({error:"请指定有效且不同的标的和需要对比的季度指标。"});
+  }
+  let financials;
+  if (args.metrics) {
+    const {tables,results}=await quarterlyData(db,symbols as string[],[...new Set(args.metrics)],args.quarters??8);
+    for (const data of tables) ctx.visuals?.add({data,requiresPortfolio:false});
+    financials=results;
+    if (!sections.size) return trimJsonResult({ticker,financials});
+  }
   const latest = async (skillId: "business" | "expectations") => {
     if (!sections.has(skillId)) return null;
     const [publication] = await listResearchPublications(db, { skillId, ticker, limit: 1 }).catch(() => []);
@@ -635,8 +684,12 @@ async function readCompanyResearch(ctx: UserAgentToolContext, args: z.output<typ
     sections.has("valuation") ? getResearchPublication(ctx.env, "valuation:" + ticker).catch(() => null) : null,
   ]);
 
+  if (ctx.visuals && valuation?.ticker===ticker) {
+    for(const data of valuationData(valuation)) ctx.visuals.add({data,requiresPortfolio:false});
+  }
+
   return trimJsonResult({
-    ticker,
+    ticker,financials,
     valuation: valuation?.valuationView ? {
       ...reportOutline(valuation), currency:valuation.valuationView.currency,
       prices:valuation.valuationView.prices,comparison:valuation.valuationView.comparison,
@@ -685,6 +738,18 @@ async function readMacroMonitor(ctx: UserAgentToolContext, args: z.output<typeof
   }
   if (!ctx.env.DB) return JSON.stringify({ error: "D1 database unavailable" });
   const db = ctx.env.DB;
+  // Return the live catalog only when needed. A guessed ID must not look
+  // like a successful lookup or quietly select a different indicator.
+  if (args.focus === "series" && (!args.seriesId || !macroSeriesById(args.seriesId))) {
+    const rows = await listMacroSeriesRows(db);
+    const choices = rows.filter(s => s.enabled && s.status === "ok" && s.latestDate && macroSeriesById(s.seriesId));
+    return trimJsonResult({
+      available: false,
+      reason: args.seriesId ? "unknown_series" : "series_id_required",
+      series: Object.fromEntries(choices.map(s => [s.seriesId, s.titleZh])),
+      next: "请用与问题对应的准确编号重新查询原时间范围。没有匹配项时说明缺失，不用其他指标代替。",
+    });
+  }
   const [macroSnap, seriesDetail] = await Promise.all([
     readLatestMacroSnapshotRecord(db).catch(() => null),
     args.seriesId
@@ -693,6 +758,9 @@ async function readMacroMonitor(ctx: UserAgentToolContext, args: z.output<typeof
   ]);
   if (!macroSnap) {
     return JSON.stringify({ available: false, reason: "宏观硬数据账本暂未完成同步。" });
+  }
+  if (args.focus === "series" && (!seriesDetail?.series.enabled || !seriesDetail.points.length)) {
+    return JSON.stringify({ available: false, seriesId: args.seriesId, reason: "no_observations" });
   }
 
   const hydrated = hydrateMacroSignalsFromSnapshot({
@@ -722,7 +790,31 @@ async function readMacroMonitor(ctx: UserAgentToolContext, args: z.output<typeof
     (args.emitCard !== false && focusAllowsAutoCard && (isHighPriorityTarget || isWatchOnFocusedMonitor));
 
   let emittedCardId: string | null = null;
-  if (shouldEmit && targetSignal) {
+  if (ctx.visuals && seriesDetail) {
+    const data=seriesData(seriesDetail);
+    if (data) {
+      const {series,points,stats}=seriesDetail;
+      ctx.visuals.add({
+        data, requiresPortfolio: false,
+        window: { range: args.range ?? "3m", frequency: series.frequency, observations: points.length },
+      });
+      if (args.focus === "series") {
+        const first=points[0]!,last=points.at(-1)!;
+        return JSON.stringify({ available:true,seriesId:series.seriesId,title:series.titleZh,unit:series.unit,
+          asOf:series.latestDate,first,last,changeInUnits:Number((last.value-first.value).toPrecision(10)),
+          stats,count:points.length,observations:data.rows,sourceName:series.sourceName });
+      }
+    }
+  }
+  if (ctx.visuals && args.focus==="yield_curve") {
+    const curve=rateData(macroSnap.valuationPack);
+    if(curve) {
+      ctx.visuals.add({data:curve.data,requiresPortfolio:false});
+      return JSON.stringify({available:true,asOf:macroSnap.asOf,yields:macroSnap.valuationPack.discountAnchors.yieldCurve,
+        spreads:curve.spreads,status:curveAnalysis?.status});
+    }
+  }
+  if (!ctx.textOnly && !ctx.visuals && shouldEmit && targetSignal) {
     const dashboard = ctx.hasPortfolioAccess ? await ctx.getCachedPortfolio() : null;
     const delivery = buildPersonalizedMacroSignalDelivery({
       signal: targetSignal,
@@ -798,6 +890,9 @@ async function manageRiskGuardrails(ctx: UserAgentToolContext, args: z.output<ty
       ...evaluateRiskGuardrails(dashboard?.snapshot ?? null, rules),
       ...evaluateMacroGuardrails(macroSnap?.valuationPack ?? null, rules),
     ];
+    if(ctx.hasPortfolioAccess && ctx.visuals) {
+      for(const data of portfolioData(dashboard,rules,evals,true)) ctx.visuals.add({data,requiresPortfolio:true});
+    }
     return trimJsonResult({ guardrails: rules, evaluations: evals });
   }
   if (args.operation === "delete") {
@@ -880,6 +975,18 @@ async function manageRiskGuardrails(ctx: UserAgentToolContext, args: z.output<ty
   return JSON.stringify({ applied: true, guardrail: rule, evaluation });
 }
 
+function canSimulate(action: RebalanceActionInput, positions: PortfolioPosition[]) {
+  const { ticker, value, positionId } = action;
+  if (!ticker) return false;
+  if (action.action === "trim_pct" && (value <= 0 || value > 100)) return false;
+  if (action.action === "add_pct" && (value <= 0 || value > 500)) return false;
+  if (action.action === "set_target_weight_pct" && (value < 0 || value > 100)) return false;
+  // Only absolute amounts and target weights can introduce a new holding.
+  if (!positionId && (action.action === "delta_amount" || action.action === "set_target_weight_pct")) return true;
+  return positions.some(p => !p.cashEquivalent && (!positionId || p.positionId === positionId)
+    && (p.ticker === ticker || p.optionDetails?.underlyingTicker === ticker));
+}
+
 async function simulatePositionChange(ctx: UserAgentToolContext, args: z.output<typeof simulateArgs>) {
   if (!ctx.hasPortfolioAccess) {
     return JSON.stringify({ error: "当前账号未接入真实持仓，无法基于实盘快照进行调仓推演。" });
@@ -893,14 +1000,19 @@ async function simulatePositionChange(ctx: UserAgentToolContext, args: z.output<
     positionId: a.positionId ?? null,
     action: a.action,
     value: a.value,
-    note: a.note ?? null,
   }));
-  const simulation = simulatePortfolioRebalance(dashboard.snapshot, actions, dashboard.marketContext);
+  const snapshot = dashboard.snapshot;
+  if (snapshot.status !== "ready" || !actions.every(a => canSimulate(a, snapshot.positions))) {
+    return JSON.stringify({ error: "调仓参数无效或找不到对应持仓，请先核对快照。" });
+  }
+  const simulation = simulatePortfolioRebalance(snapshot, actions, dashboard.marketContext);
+  if (!simulation.tickerDeltas.some(d => d.deltaAmountBase !== 0)) {
+    return JSON.stringify({ error: "本次调整未改变持仓市值。" });
+  }
   const card: RebalanceSimCard = {
     kind: "rebalance_sim",
     cardId: `sim_${crypto.randomUUID().slice(0, 8)}`,
     title: args.title?.trim() || "调仓前后风控推演",
-    summary: args.summary?.trim() || simulation.appliedSummary.join("；"),
     simulation,
     editable: true,
   };
@@ -909,6 +1021,7 @@ async function simulatePositionChange(ctx: UserAgentToolContext, args: z.output<
 }
 
 async function attachReportCard(ctx: UserAgentToolContext, args: z.output<typeof attachReportArgs>) {
+  if (ctx.textOnly || ctx.visuals?.available) return JSON.stringify({ attached: false });
   const ticker = args.kind === "research_publication"
     ? normalizeTicker(args.ticker)
     : args.ticker ? normalizeSymbolTicker(args.ticker) : null;
@@ -947,7 +1060,7 @@ async function attachReportCard(ctx: UserAgentToolContext, args: z.output<typeof
     badge: target.kind === "research_publication" && target.skillId === "expectations" ? "市场预期"
       : target.kind === "research_publication" && target.skillId === "valuation" ? "公司估值" : args.badge,
     title: args.title,
-    summary: args.summary,
+    summary: args.summary ?? "",
     ticker,
     publishedAt: args.publishedAt ?? null,
     target,
