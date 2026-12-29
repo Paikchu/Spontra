@@ -103,7 +103,8 @@ final class SpontraAccount: PushAccount {
     }
 
     func reload(userInitiated: Bool = false) async {
-        guard isSignedIn else { return }
+        // 写入会带回完整的账号快照，避免同时发出的读取请求随后覆盖新值。
+        guard isSignedIn, !isMutating else { return }
         #if DEBUG
         if Self.isAgentPreview { return }
         #endif
@@ -170,25 +171,31 @@ final class SpontraAccount: PushAccount {
     }
 
     @discardableResult
-    func updateInvestmentProfile(_ patch: InvestmentProfilePatchDTO) async -> Bool {
+    func updateInvestmentProfile(_ patch: InvestmentProfilePatchDTO, for profileID: String?) async -> Bool {
+        let editingSession = sessionGeneration
         if let reload = inFlightReload {
             await reload.value
+        }
+        guard isSignedIn, sessionGeneration == editingSession, profile?.investmentProfile?.profileId == profileID else {
+            return false
         }
         return await performMutation { generation in
             let updated = try await withAuthorizedSession { session in
                 try await client.updateInvestmentProfile(session: session, patch: patch)
             }
-            guard generation == sessionGeneration else { return }
+            try checkSession(generation)
             updateProfile(updated)
         }
     }
 
-    func toggle(_ ticker: String) async {
+    func setWatched(_ adding: Bool, ticker: String) async {
+        let expectedSession = sessionGeneration
         if let reload = inFlightReload {
             await reload.value
         }
+        guard sessionGeneration == expectedSession, isSignedIn else { return }
         await performMutation { generation in
-            let method = watchlist.contains(ticker) ? "DELETE" : "PUT"
+            let method = adding ? "PUT" : "DELETE"
             let updated = try await withAuthorizedSession { session in
                 try await client.profile(session: session, method: method, ticker: ticker)
             }
@@ -337,31 +344,15 @@ final class SpontraAccount: PushAccount {
         }) ?? false
     }
 
-    func updateAgentBriefing(
-        briefingId: String,
-        read: Bool = true,
-        dismiss: Bool = false
-    ) async throws -> UserAgentBriefingsResponseDTO {
+    func markAgentBriefingRead(briefingId: String) async throws -> UserAgentBriefingsResponseDTO {
         try await withAuthorizedSession { session in
-            try await client.updateAgentBriefing(session: session, briefingId: briefingId, read: read, dismiss: dismiss)
-        }
-    }
-
-    func markAllAgentBriefingsRead() async throws -> UserAgentBriefingsResponseDTO {
-        try await withAuthorizedSession { session in
-            try await client.markAllAgentBriefingsRead(session: session)
+            try await client.markAgentBriefingRead(session: session, briefingId: briefingId)
         }
     }
 
     func upsertAgentGuardrail(_ input: UserRiskGuardrailInputDTO) async throws -> UserAgentGuardrailsResponseDTO {
         try await withAuthorizedSession { session in
             try await client.upsertAgentGuardrail(session: session, input: input)
-        }
-    }
-
-    func deleteAgentGuardrail(ruleId: String) async throws -> UserAgentGuardrailsResponseDTO {
-        try await withAuthorizedSession { session in
-            try await client.deleteAgentGuardrail(session: session, ruleId: ruleId)
         }
     }
 

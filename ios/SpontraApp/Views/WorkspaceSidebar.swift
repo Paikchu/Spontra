@@ -1,11 +1,19 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+@MainActor
+private extension Text {
+    func sidebarTickerFont() -> some View {
+        scaledFont(size: 17, relativeTo: .callout, weight: .semibold, monospacedDigit: true)
+    }
+}
+
 struct WorkspaceSidebar: View {
     @Environment(SpontraStore.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pullDownOffset: CGFloat = 0
     @State private var draggingTicker: String?
+    @State private var removalTicker: String?
 
     var isDocked = false
     var topSafeAreaInset: CGFloat = 0
@@ -68,6 +76,7 @@ struct WorkspaceSidebar: View {
                     if !isOpen {
                         pullDownOffset = 0
                         draggingTicker = nil
+                        removalTicker = nil
                     }
                 }
         }
@@ -225,9 +234,8 @@ struct WorkspaceSidebar: View {
         let brokerBadge = store.displayPortfolioDashboard?.brokerDisconnectionLabel
         let showsFallbackPortfolioRow = !hasHero && (brokerBadge != nil || (!store.portfolioSyncFailed && store.portfolioError == nil))
         let slotShift: CGFloat = hasHero ? 1.15 : 0
-        let macroSlot: CGFloat = slotShift + 1.0
-        let portfolioSlot: CGFloat = macroSlot + 1.0
-        let tabsSlot: CGFloat = (showsFallbackPortfolioRow ? portfolioSlot : macroSlot) + 1.1
+        let portfolioSlot: CGFloat = slotShift + 1
+        let tabsSlot: CGFloat = (showsFallbackPortfolioRow ? portfolioSlot : slotShift) + 1.1
         let items = store.sidebarCompanies
         let list = store.sidebarListSelection ?? SidebarCompanyList.preferred(for: items)
         let positions = SidebarPositions(
@@ -248,23 +256,13 @@ struct WorkspaceSidebar: View {
                     primaryEntryRow(
                         icon: Image(.spontraOutline),
                         title: "Spontra",
-                        unreadCount: store.homeHeaderBadgeCount,
-                        hasBreach: store.breachedGuardrailsCount > 0,
+                        usesTickerFont: true,
+                        unreadCount: store.unreadConversationShortcut?.count ?? 0,
                         isSelected: store.activeDestination == .home,
                         stretchSlot: slotShift
                     ) {
                         DesignTokens.selectionTick()
                         store.selectDestination(.home)
-                    }
-
-                    primaryEntryRow(
-                        icon: Image(systemName: "globe.asia.australia"),
-                        title: "宏观",
-                        isSelected: store.activeDestination == .macro,
-                        stretchSlot: macroSlot
-                    ) {
-                        DesignTokens.selectionTick()
-                        store.selectDestination(.macro)
                     }
 
                     if showsFallbackPortfolioRow {
@@ -279,11 +277,11 @@ struct WorkspaceSidebar: View {
                             store.selectDestination(.portfolio)
                         }
                     }
-
                 }
 
                 SidebarCompanyTabs(selection: list, isDocked: isDocked) { newList in
                     draggingTicker = nil
+                    removalTicker = nil
                     store.sidebarListSelection = newList
                 }
                 .padding(.horizontal, contentLeadingInset)
@@ -298,6 +296,14 @@ struct WorkspaceSidebar: View {
         }
         .scrollIndicators(.hidden)
         .scrollBounceBehavior(.always, axes: .vertical)
+        .onScrollPhaseChange { _, phase in
+            if phase == .interacting { removalTicker = nil }
+        }
+        .onChange(of: list) { _, _ in removalTicker = nil }
+        .onChange(of: store.account.sessionGeneration) { _, _ in removalTicker = nil }
+        .onChange(of: store.companyLookupSheet) { _, _ in removalTicker = nil }
+        .onChange(of: store.activeDestination) { _, _ in removalTicker = nil }
+        .onChange(of: store.account.watchlist) { _, _ in removalTicker = nil }
         .modifier(SidebarScrollEdgeEffectHiddenModifier())
         .coordinateSpace(name: Self.scrollCoordinateSpace)
         .onScrollGeometryChange(for: CGFloat.self) { geo in
@@ -479,6 +485,11 @@ struct WorkspaceSidebar: View {
         let position = list == .holdings ? positions.byTicker[normalizedTicker] : nil
 
         let row = sidebarRow(isSelected: isSelected, minHeight: isDocked ? 46 : 50, stretchSlot: stretchSlot) {
+            if removalTicker == normalizedTicker {
+                removalTicker = nil
+                return
+            }
+            removalTicker = nil
             DesignTokens.selectionTick()
             store.selectCompany(company.ticker)
         } label: {
@@ -486,7 +497,7 @@ struct WorkspaceSidebar: View {
                 CompanyLogoView(ticker: company.ticker, size: isDocked ? 22 : 25, cornerRadius: 7)
                 AdaptiveRow(spacing: 7, verticalSpacing: 2, horizontalAlignment: .center, forceVertical: isDocked) {
                     Text(company.ticker)
-                        .scaledFont(size: 17, relativeTo: .callout, weight: .semibold, monospacedDigit: true)
+                        .sidebarTickerFont()
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
@@ -508,62 +519,91 @@ struct WorkspaceSidebar: View {
                 ?? "\(company.ticker) \(company.displayName)"
         )
         .accessibilityAction(named: item.isWatched ? "移出自选" : "加入自选") {
-            store.toggleWatchlist(company.ticker)
-        }
-        .contextMenu {
-            Button {
-                store.askAgent(
-                    prompt: "帮我梳理 \(company.ticker)（\(company.displayName)）的最新财报重点、估值位置与风险。",
-                    attachments: [.init(kind: "ticker", ticker: company.ticker, label: company.ticker)]
-                )
-            } label: {
-                Label("让 Spontra 解读 \(company.ticker)", systemImage: "sparkles")
-            }
-
-            Button {
-                store.toggleWatchlist(company.ticker)
-            } label: {
-                Label(
-                    item.isWatched ? "移出自选" : "加入自选",
-                    systemImage: item.isWatched ? "star.slash" : "star"
-                )
-            }
+            store.setWatched(!item.isWatched, ticker: normalizedTicker)
         }
 
-        if list == .holdings {
-            row
-        } else {
-            row
-                .onDrag {
-                    DesignTokens.lightImpact()
-                    draggingTicker = normalizedTicker
-                    return NSItemProvider(object: company.ticker as NSString)
-                } preview: {
-                    HStack(spacing: 10) {
-                        CompanyLogoView(ticker: company.ticker, size: isDocked ? 22 : 25, cornerRadius: 7)
-                        Text(company.ticker)
-                            .scaledFont(size: 17, relativeTo: .callout, weight: .semibold, monospacedDigit: true)
-                            .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        Text(company.displayName)
-                            .font(isDocked ? DesignTokens.Typography.meta : DesignTokens.Typography.bodyCompact)
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                            .lineLimit(1)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(
-                        DesignTokens.Colors.elevated,
-                        in: RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius, style: .continuous)
+        let rowWithMenu = row
+            .contextMenu {
+                Button {
+                    store.askAgent(
+                        prompt: "帮我梳理 \(company.ticker)（\(company.displayName)）的最新财报重点、估值位置与风险。",
+                        attachments: [.init(kind: "ticker", ticker: company.ticker, label: company.ticker)]
+                    )
+                } label: {
+                    Label("让 Spontra 解读 \(company.ticker)", systemImage: "sparkles")
+                }
+
+                Button {
+                    store.toggleWatchlist(company.ticker)
+                } label: {
+                    Label(
+                        item.isWatched ? "移出自选" : "加入自选",
+                        systemImage: item.isWatched ? "star.slash" : "star"
                     )
                 }
-                .onDrop(
-                    of: [.plainText],
-                    delegate: SidebarCompanyDropDelegate(
-                        targetTicker: normalizedTicker,
-                        draggingTicker: $draggingTicker,
-                        store: store
-                    )
+            }
+
+        if list == .holdings {
+            rowWithMenu
+        } else {
+            HStack(spacing: 0) {
+                row
+                    .accessibilityIdentifier("sidebar-watchlist-\(normalizedTicker)")
+                    .accessibilityHint("长按显示删除按钮，拖动调整顺序")
+                    .onDrag {
+                        removalTicker = normalizedTicker
+                        draggingTicker = normalizedTicker
+                        return NSItemProvider(object: company.ticker as NSString)
+                    } preview: {
+                        HStack(spacing: 10) {
+                            CompanyLogoView(ticker: company.ticker, size: isDocked ? 22 : 25, cornerRadius: 7)
+                            Text(company.ticker)
+                                .sidebarTickerFont()
+                                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                            Text(company.displayName)
+                                .font(isDocked ? DesignTokens.Typography.meta : DesignTokens.Typography.bodyCompact)
+                                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(
+                            DesignTokens.Colors.elevated,
+                            in: RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius, style: .continuous)
+                        )
+                    }
+
+                if removalTicker == normalizedTicker {
+                    Button(role: .destructive) {
+                        removalTicker = nil
+                        store.setWatched(false, ticker: normalizedTicker)
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(Color.red)
+                            .frame(width: 36, height: 36)
+                            .background(Color.red.opacity(0.12), in: Circle())
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(store.account.isBusy)
+                    .padding(.trailing, outerHorizontalInset + 4)
+                    .accessibilityLabel("将 \(normalizedTicker) 移出自选")
+                    .accessibilityIdentifier("sidebar-remove-\(normalizedTicker)")
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                }
+            }
+            .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: removalTicker == normalizedTicker)
+            .onDrop(
+                of: [.plainText],
+                delegate: SidebarCompanyDropDelegate(
+                    targetTicker: normalizedTicker,
+                    draggingTicker: $draggingTicker,
+                    removalTicker: $removalTicker,
+                    store: store
                 )
+            )
         }
     }
 
@@ -581,9 +621,9 @@ struct WorkspaceSidebar: View {
     private func primaryEntryRow(
         icon: Image,
         title: String,
+        usesTickerFont: Bool = false,
         brokerBadge: String? = nil,
         unreadCount: Int = 0,
-        hasBreach: Bool = false,
         isSelected: Bool,
         stretchSlot: CGFloat,
         action: @escaping () -> Void
@@ -596,12 +636,17 @@ struct WorkspaceSidebar: View {
                     .frame(width: 26, height: 26, alignment: .center)
                     .accessibilityHidden(true)
 
-                Text(title)
-                    .scaledFont(size: isDocked ? 18 : 21, relativeTo: .title3, weight: .semibold)
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.72)
-                    .frame(maxWidth: unreadCount > 0 ? .infinity : nil, alignment: .leading)
+                Group {
+                    if usesTickerFont {
+                        Text(title).sidebarTickerFont()
+                    } else {
+                        Text(title).scaledFont(size: isDocked ? 18 : 21, relativeTo: .title3, weight: .semibold)
+                    }
+                }
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .frame(maxWidth: unreadCount > 0 ? .infinity : nil, alignment: .leading)
 
                 if let brokerBadge {
                     brokerDisconnectionBadge(brokerBadge)
@@ -613,10 +658,7 @@ struct WorkspaceSidebar: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 6)
                         .frame(minWidth: 20, minHeight: 20)
-                        .background(
-                            hasBreach ? DesignTokens.Colors.financialDown : DesignTokens.Colors.techBlue,
-                            in: Capsule()
-                        )
+                        .background(DesignTokens.Colors.techBlue, in: Capsule())
                         .fixedSize()
                 }
             }
@@ -738,6 +780,7 @@ private struct SidebarRowScrollEffect: ViewModifier {
 private struct SidebarCompanyDropDelegate: DropDelegate {
     let targetTicker: String
     @Binding var draggingTicker: String?
+    @Binding var removalTicker: String?
     let store: SpontraStore
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
@@ -746,6 +789,7 @@ private struct SidebarCompanyDropDelegate: DropDelegate {
 
     func dropEntered(info: DropInfo) {
         guard let draggingTicker, draggingTicker != targetTicker else { return }
+        removalTicker = nil
         withAnimation(.snappy(duration: 0.25)) {
             store.moveWatchedCompany(draggingTicker, onto: targetTicker)
         }
@@ -951,7 +995,7 @@ struct MenuBottomFloatingBar: View {
                 HStack(spacing: 8) {
                     ProfileAvatar(profile: store.account.profile, size: 28)
                     if !isCompact {
-                        Text(store.account.profile?.name ?? (store.account.isSignedIn ? "已登录" : "个人资料"))
+                        Text(store.account.profile?.name ?? (store.account.isSignedIn ? "已登录" : "设置"))
                             .font(DesignTokens.Typography.ctaLabel)
                             .lineLimit(1)
                     }
@@ -962,7 +1006,7 @@ struct MenuBottomFloatingBar: View {
                 .liquidGlass(Capsule())
             }
             .buttonStyle(LiquidGlassPressStyle())
-            .accessibilityLabel("个人资料")
+            .accessibilityLabel("设置")
             .accessibilityIdentifier("account-profile")
 
             Spacer(minLength: 0)
@@ -980,7 +1024,7 @@ struct MenuBottomFloatingBar: View {
                     .liquidGlass(Circle(), tint: DesignTokens.Colors.techBlue)
             }
             .buttonStyle(LiquidGlassPressStyle())
-            .accessibilityLabel("添加个股")
+            .accessibilityLabel("添加自选股")
             .accessibilityIdentifier("sidebar-add-stock")
         }
     }
@@ -1149,7 +1193,7 @@ struct TickerWatchlistManagerSheet: View {
                 searchBar
             }
             .background(DesignTokens.Colors.canvas.ignoresSafeArea())
-            .navigationTitle(mode == .search ? "搜索公司" : "添加个股")
+            .navigationTitle(mode == .search ? "搜索公司" : "添加自选股")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

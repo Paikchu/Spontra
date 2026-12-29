@@ -48,6 +48,12 @@ enum UserBriefingTargetDTO: Codable, Equatable, Sendable {
     case portfolio
     case threadItem(threadItemId: String)
 
+    // 保留服务端及旧缓存的 macro_stage 元数据。宏观分析直接在对话和预警卡中阅读。
+    var hasDetailDestination: Bool {
+        if case .macroStage = self { return false }
+        return true
+    }
+
     private enum CodingKeys: String, CodingKey {
         case kind, publicationId, skillId, ticker, filingKey, accessionNumber, researchKind, reportId, focusTab, seriesId, signalId, threadItemId
     }
@@ -172,7 +178,7 @@ struct UserBriefingItemDTO: Codable, Equatable, Sendable, Identifiable {
         return .portfolioNews
     }
 
-    // target 是简报详情的入口（如宏观页），对话定位使用独立的消息 ID。旧缓存只有 target。
+    // 对话定位使用独立的消息 ID。旧缓存只有 target。
     var conversationItemId: String? {
         if let id = threadItemId?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty {
             return id
@@ -573,6 +579,7 @@ struct ReportingPreferencesDTO: Codable, Equatable, Sendable {
 }
 
 struct DecisionFrameworkDTO: Codable, Equatable, Sendable {
+    var styleText: String?
     var hurdleRatePct: Double?
     var marginOfSafetyPct: Double?
     var sbcTreatment: String?
@@ -609,14 +616,12 @@ struct DerivedReportingPolicyDTO: Codable, Equatable, Sendable {
 }
 
 struct InvestmentProfilePatchDTO: Encodable, Sendable {
-    var onboardingStatus: String?
-    var onboardingStep: String?
-    var primaryStyle: String?
-    var holdingHorizon: String?
-    var riskTolerance: String?
-    var maxDrawdownPct: Double?
-    var reportingPrefs: ReportingPreferencesDTO?
-    var timezone: String?
+    static let maximumLength = 2_000
+    let decisionFramework: DecisionFrameworkDTO
+
+    init(styleText: String) {
+        decisionFramework = .init(styleText: styleText)
+    }
 }
 
 struct CatalogSearchHitDTO: Codable, Equatable, Sendable, Identifiable {

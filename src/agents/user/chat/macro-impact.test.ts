@@ -661,6 +661,14 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
       }
     }
 
+    // Signal cards stay in chat, but the agent must not link users to the retired iOS destination.
+    const attach = tools.find((t) => t.name === "attach_report_card")!;
+    const obsolete = JSON.parse(await attach.execute({
+      kind: "macro_stage", badge: "宏观", title: "利差", summary: "查看数据",
+    }));
+    assert.ok(obsolete.error);
+    assert.equal(emittedCards.length, 1);
+
     const getPortfolio = tools.find((t) => t.name === "get_portfolio_snapshot")!;
     const portfolioJson = JSON.parse(await getPortfolio.execute({}));
     assert.equal(portfolioJson.guardrails[0].evaluation.nextState, "breached");

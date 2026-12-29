@@ -40,39 +40,30 @@ struct AgentSyncWindow {
     }
 }
 
-/// 用户操作即时反映到界面，按顺序提交。每次应答后在服务器快照上重放尚未确认的操作。
+/// 仅确认实际看到的消息。请求串行提交，每次应答后在服务器快照上重放待确认的已读回执。
 struct AgentBriefingChanges {
-    enum Action: Equatable {
-        case read(String)
-        case dismiss(String)
-        case readAll
+    struct Read {
+        let id: String
+        let time: String
 
-        func applying(to items: [UserBriefingItemDTO], at time: String) -> [UserBriefingItemDTO] {
-            switch self {
-            case .dismiss(let id):
-                return items.filter { $0.id != id }
-            case .read, .readAll:
-                return items.map { item in
-                    guard item.isUnread else { return item }
-                    if case .read(let id) = self, item.id != id { return item }
-                    var updated = item
-                    updated.readAt = time
-                    return updated
-                }
-            }
+        func applying(to items: [UserBriefingItemDTO]) -> [UserBriefingItemDTO] {
+            guard let index = items.firstIndex(where: { $0.id == id && $0.isUnread }) else { return items }
+            var updated = items
+            updated[index].readAt = time
+            return updated
         }
     }
 
-    private var queue: [(action: Action, time: String)] = []
+    private var queue: [Read] = []
     private(set) var confirmed: [UserBriefingItemDTO]?
     private(set) var revision = 0
-    var next: Action? { queue.first?.action }
+    var nextID: String? { queue.first?.id }
 
-    mutating func enqueue(_ action: Action, current: [UserBriefingItemDTO], at time: String) -> [UserBriefingItemDTO] {
+    mutating func enqueue(_ read: Read, current: [UserBriefingItemDTO]) -> [UserBriefingItemDTO] {
         if queue.isEmpty { confirmed = current }
-        queue.append((action, time))
+        queue.append(read)
         revision += 1
-        return action.applying(to: current, at: time)
+        return read.applying(to: current)
     }
 
     /// nil 表示请求失败，只回滚失败动作，不清除后续乐观变更。
@@ -82,7 +73,7 @@ struct AgentBriefingChanges {
         revision += 1
         let base = response ?? confirmed ?? []
         confirmed = queue.isEmpty ? nil : base
-        return queue.reduce(base) { $1.action.applying(to: $0, at: $1.time) }
+        return queue.reduce(base) { $1.applying(to: $0) }
     }
 
     func acceptsSnapshot(startedAt version: Int) -> Bool {

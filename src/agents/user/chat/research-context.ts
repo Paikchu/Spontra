@@ -30,3 +30,16 @@ export class TurnResearchContext {
     });
   }
 }
+
+// 仅在发送给模型时附上当轮的投资风格。避免旧版文字留在 Pi 历史中，修改或清空后仍反复带回。
+export function withInvestmentStyle(messages: Message[], style: string): Message[] {
+  const index = messages.findLastIndex((message) => message.role === "user");
+  const user = messages[index];
+  if (!user || user.role !== "user") return messages;
+  const data = JSON.stringify({ investmentStyle: style }).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e");
+  const prefix = data + "\n\n";
+  const content = typeof user.content === "string"
+    ? prefix + user.content
+    : [{ type: "text" as const, text: prefix }, ...user.content];
+  return messages.with(index, { ...user, content });
+}

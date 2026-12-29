@@ -12,6 +12,23 @@ struct SpontraProfile: Codable, Equatable, Sendable {
     var investmentProfile: UserInvestmentProfileDTO? = nil
     var reportingPolicy: DerivedReportingPolicyDTO? = nil
 
+    var investmentStyleText: String {
+        guard let profile = investmentProfile else { return "" }
+        // 空字符串表示本人主动清空。仅将已确认的旧版资料转为可编辑的文字。
+        if let text = profile.decisionFramework.styleText { return text }
+        guard profile.onboardingStatus == "completed", let policy = reportingPolicy else { return "" }
+        let horizons = ["short_days_weeks": "数天到数周", "swing_weeks_months": "数周到数月",
+                        "medium_1_3y": "1 到 3 年", "long_3y_plus": "3 年以上"]
+        let risks = ["conservative": "保守", "moderate": "均衡", "aggressive": "进取"]
+        var parts = ["我偏好\(policy.styleLabelZh)"]
+        if let horizon = horizons[profile.holdingHorizon] { parts.append("通常持有\(horizon)") }
+        if let risk = risks[profile.riskTolerance] { parts.append("风险偏好为\(risk)") }
+        if let value = profile.maxDrawdownPct { parts.append("可接受的最大回撤是 \(value.formatted())%") }
+        if let value = profile.decisionFramework.hurdleRatePct { parts.append("最低回报要求为 \(value.formatted())%") }
+        if let value = profile.decisionFramework.marginOfSafetyPct { parts.append("希望保留 \(value.formatted())% 的安全边际") }
+        return parts.joined(separator: "，") + "。"
+    }
+
     var name: String {
         displayName.isEmpty ? String(email.prefix(while: { $0 != "@" })) : displayName
     }
@@ -253,14 +270,18 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         session: ProfileSession,
         patch: InvestmentProfilePatchDTO
     ) async throws -> SpontraProfile {
-        try await authenticatedJSON(
+        let updated: SpontraProfile = try await authenticatedJSON(
             session: session,
             method: "PATCH",
             subpath: "investment-profile",
             body: patch,
             timeout: 15,
-            decodeContext: "投资画像设置"
+            decodeContext: "投资风格"
         )
+        guard updated.investmentProfile?.decisionFramework.styleText == patch.decisionFramework.styleText else {
+            throw ProfileLoginError.invalidResponse
+        }
+        return updated
     }
 
     func fetchAgentState(
@@ -426,30 +447,15 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         return result.aborted && result.operationId == operationId
     }
 
-    func updateAgentBriefing(
-        session: ProfileSession,
-        briefingId: String,
-        read: Bool = true,
-        dismiss: Bool = false
-    ) async throws -> UserAgentBriefingsResponseDTO {
+    func markAgentBriefingRead(session: ProfileSession, briefingId: String) async throws -> UserAgentBriefingsResponseDTO {
         try await authenticatedJSON(
             session: session,
             method: "PATCH",
             subpath: "agent/briefings",
             pathComponents: [briefingId],
-            body: ["read": read, "dismiss": dismiss],
+            body: ["read": true],
             timeout: 15,
-            decodeContext: "离线简报数据"
-        )
-    }
-
-    func markAllAgentBriefingsRead(session: ProfileSession) async throws -> UserAgentBriefingsResponseDTO {
-        try await authenticatedJSON(
-            session: session,
-            method: "POST",
-            subpath: "agent/briefings/read-all",
-            timeout: 15,
-            decodeContext: "离线简报数据"
+            decodeContext: "消息已读状态"
         )
     }
 
@@ -463,20 +469,6 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
             subpath: "agent/guardrails",
             body: input,
             timeout: 20,
-            decodeContext: "风控红线数据"
-        )
-    }
-
-    func deleteAgentGuardrail(
-        session: ProfileSession,
-        ruleId: String
-    ) async throws -> UserAgentGuardrailsResponseDTO {
-        try await authenticatedJSON(
-            session: session,
-            method: "DELETE",
-            subpath: "agent/guardrails",
-            pathComponents: [ruleId],
-            timeout: 15,
             decodeContext: "风控红线数据"
         )
     }

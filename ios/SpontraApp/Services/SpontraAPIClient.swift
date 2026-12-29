@@ -60,18 +60,6 @@ actor SpontraAPIClient {
         return res.value.items
     }
 
-    func fetchMacroStage() async throws -> (value: MacroStageResponseDTO, data: Data) {
-        try await request("/api/business/v1/macro/stage?lang=\(locale)")
-    }
-
-    func fetchMacroSeries(
-        seriesId: String,
-        range: MacroSeriesRange = .m3
-    ) async throws -> (value: MacroSeriesDetailResponseDTO, data: Data) {
-        let encodedId = seriesId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? seriesId
-        return try await request("/api/business/v1/macro/series/\(encodedId)?range=\(range.rawValue)")
-    }
-
     func fetchResearchPublications(
         skill: String? = nil,
         ticker: String? = nil,

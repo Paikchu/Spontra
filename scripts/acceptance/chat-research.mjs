@@ -44,6 +44,8 @@ const calls = [];
 let direct = false;
 let turns = 0;
 let reportId;
+const styleEdits = ["我看重自由现金流，单股不超过 15%。", "我优先考虑股息覆盖率，不使用杠杆。", ""];
+let currentStyle;
 const observers = [];
 const records = [];
 const endpoint = "https://openrouter.ai/api/v1/chat/completions";
@@ -93,6 +95,12 @@ async function outbound(req) {
   console.log("request", step);
   if (direct && step === "chat") {
     const last = body.messages.at(-1);
+    const chatRequest = JSON.stringify(body.messages);
+    for (const style of styleEdits.filter(Boolean)) {
+      assert.equal(chatRequest.split(style).length - 1, style === currentStyle ? 1 : 0,
+        "Only the current investment style should reach each model call");
+    }
+    assert.ok(!system.includes(currentStyle || styleEdits[0]), "User preferences must stay out of system instructions");
     const hasText = JSON.stringify(body.messages).includes("subject to delivery.");
     const turn = ++turns;
     assert.ok(body.tools.some(t=>t.function.name==="read_sec_filing"));
@@ -155,10 +163,9 @@ try {
   const statements = [
     migration("0089_research_agent_v2").split("DROP TABLE")[0],
     migration("0023_ai_usage"),migration("0081_user_agent_subscribers"),migration("0071_macro_telemetry"),
+    migration("0068_app_profiles"),migration("0094_macro_push_devices"),migration("0100_user_companion_system"),
     `ALTER TABLE ai_usage ADD COLUMN user_hash TEXT;
      ALTER TABLE ai_usage ADD COLUMN conversation_id TEXT;
-     CREATE TABLE app_profiles(id,display_name);
-     CREATE TABLE app_profile_watchlist(profile_id,ticker,added_at);
      CREATE TABLE ai_tool_settings(tool,provider_id,model,effort);
      CREATE TABLE ai_providers(provider_id,display_name,base_url,api_key,default_analysis_model,default_reasoning_model,supported_efforts,default_effort,effort_source,provider_routing,is_active,enabled,sort_order,updated_at);
      CREATE TABLE sec_cache(cache_key PRIMARY KEY,payload,fetched_at);
@@ -267,6 +274,13 @@ try {
     direct = true;
     reportId = card.target.reportId;
     for (const [i,text] of ["查一条 SEC 原文", "上一份报告的第一条证据是什么？", "我上次的偏好是什么？"].entries()) {
+      currentStyle = styleEdits[i];
+      const saved = await mf.dispatchFetch("https://account.invalid/api/profile/v1/investment-profile", {
+        method: "PATCH", headers: { "cf-access-jwt-assertion": token("demo"), "content-type": "application/json" },
+        body: JSON.stringify({ decisionFramework: { styleText: currentStyle } }),
+      });
+      assert.equal(saved.status, 200);
+      assert.equal((await saved.json()).investmentProfile.decisionFramework.styleText, currentStyle);
       const follow = await (await request("messages","demo",{clientMessageId:"next"+i,text})).text();
       assert.match(follow,/event: done/);
       assert.ok(!follow.includes("subject to delivery."));

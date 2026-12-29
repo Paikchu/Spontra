@@ -12,8 +12,6 @@ struct HomeStageView<Header: View>: View {
     @State private var pendingSheetJump: UserBriefingItemDTO?
     @State private var jump: ConversationJump?
     @State private var visibleJumpRow: String?
-    @State private var unavailableBriefingId: String?
-    @State private var dismissedOnboardingBanner = false
 
     @State private var verifiedNewsID: UUID?
 
@@ -86,20 +84,10 @@ struct HomeStageView<Header: View>: View {
         .onChange(of: store.agentHasPortfolioAccess) { _, allowed in
             if !allowed, store.homeChatDraft.replyTo?.requiresPortfolioAccess == true { store.homeChatDraft.replyTo = nil }
         }
-        .sheet(item: $bindableStore.homeSheet, onDismiss: finishSheetDismissal) { sheet in
-            Group {
-                switch sheet {
-                case .scheduledTasks:
-                    HomeScheduledTasksView { pendingSheetJump = $0 }
-                case .briefings:
-                    HomeBriefingSheetView(unavailableBriefingId: unavailableBriefingId) { item in
-                        pendingSheetJump = item
-                    }
-                    .presentationDetents([.medium, .large])
-                }
-            }
-            .environment(store)
-            .presentationDragIndicator(.visible)
+        .sheet(item: $bindableStore.homeSheet, onDismiss: finishSheetDismissal) { _ in
+            HomeScheduledTasksView { pendingSheetJump = $0 }
+                .environment(store)
+                .presentationDragIndicator(.visible)
         }
         .task {
             if store.account.isSignedIn {
@@ -145,7 +133,6 @@ struct HomeStageView<Header: View>: View {
             scrolling = HomeChatScroll()
             lastSequence = nil
             pendingSheetJump = nil
-            unavailableBriefingId = nil
         }
         .onChange(of: store.shouldFocusHomeComposer, initial: true) { _, shouldFocus in
             guard shouldFocus, store.account.isSignedIn else { return }
@@ -197,7 +184,7 @@ struct HomeStageView<Header: View>: View {
                             Text("Spontra 专属金融 Agent")
                                 .font(DesignTokens.Typography.cardTitle)
                                 .foregroundStyle(DesignTokens.Colors.textPrimary)
-                            Text("受邀账号登录后解锁持久对话、离线简报与只读持仓风控")
+                            Text("受邀账号登录后可保存对话、查看持仓风险和接收提醒")
                                 .font(DesignTokens.Typography.bodyCompact)
                                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                         }
@@ -213,7 +200,7 @@ struct HomeStageView<Header: View>: View {
                         capabilityRow(
                             icon: "waveform.path.ecg",
                             tint: DesignTokens.Colors.techCyan,
-                            title: "宏观雷达与利差预警",
+                            title: "宏观分析与利差预警",
                             subtitle: "八大宏观支柱、美债曲线倒挂与美联储净流动性跟踪"
                         )
                         capabilityRow(
@@ -242,12 +229,12 @@ struct HomeStageView<Header: View>: View {
 
                         Button {
                             DesignTokens.selectionTick()
-                            store.selectDestination(.macro)
+                            store.companyLookupSheet = .search
                         } label: {
                             HStack(spacing: 6) {
-                                Image(systemName: "globe.asia.australia")
+                                Image(systemName: "magnifyingglass")
                                     .font(DesignTokens.Typography.bodyCompactEmphasis)
-                                Text("先浏览公开宏观与公司研究")
+                                Text("浏览公开公司研究")
                                     .font(DesignTokens.Typography.ctaLabel)
                             }
                             .foregroundStyle(DesignTokens.Colors.textPrimary)
@@ -296,7 +283,6 @@ struct HomeStageView<Header: View>: View {
     // MARK: - 跳到首条未读消息
 
     private func finishSheetDismissal() {
-        unavailableBriefingId = nil
         defer { pendingSheetJump = nil }
         guard let pendingSheetJump, store.account.isSignedIn, store.briefingAnalysis == nil,
               store.requestedConversationJump == nil, jump?.notification == nil else { return }
@@ -317,10 +303,7 @@ struct HomeStageView<Header: View>: View {
 
     @ViewBuilder
     private func unreadShortcut(isLoading: Bool) -> some View {
-        if let shortcut = HomeUnread.shortcut(
-            in: store.agentBriefings, items: store.agentItems,
-            lastSeq: store.agentLastSeq, after: store.dismissedUnreadBatch
-        ) {
+        if let shortcut = store.unreadConversationShortcut {
             UnreadMessageButton(count: shortcut.count, isLoading: isLoading,
                                 risk: shortcut.first.isRiskBriefing ? shortcut.first : nil) {
                 guard jump == nil, shortcut.request.stillAvailable(in: store.agentBriefings) else { return }
@@ -353,13 +336,7 @@ struct HomeStageView<Header: View>: View {
     private func handleUnavailableJump(_ request: ConversationJump) {
         guard jump == request, store.account.isSignedIn else { return }
         cancelJump()
-        if request.isQuote {
-            store.showToast("暂时找不到原消息", icon: "exclamationmark.circle")
-            return
-        }
-        unavailableBriefingId = request.briefingId
-            ?? store.agentBriefings.first(where: { $0.conversationItemId == request.itemId })?.id
-        store.homeSheet = .briefings
+        store.showToast("暂时找不到原消息", icon: "exclamationmark.circle")
     }
 
     private func finishJump(_ request: ConversationJump) {
@@ -371,7 +348,7 @@ struct HomeStageView<Header: View>: View {
             return
         }
         guard let briefing = request.briefingToMarkRead(in: store.unreadAgentBriefings) else { return }
-        store.markBriefingRead(briefing)
+        store.submitBriefingRead(briefing.id)
     }
 
     // MARK: - 对话流与贴底跟随
@@ -483,11 +460,6 @@ struct HomeStageView<Header: View>: View {
             .homeTopBar {
                 VStack(spacing: 0) {
                     header
-                    if !dismissedOnboardingBanner,
-                       let profile = store.account.profile?.investmentProfile,
-                       profile.onboardingStatus == "not_started" {
-                        onboardingBanner
-                    }
                     unreadShortcut(isLoading: jump?.isQuote == false && targetRow == nil)
                 }
             }
@@ -520,8 +492,8 @@ struct HomeStageView<Header: View>: View {
                 store.requestedConversationJump = nil
                 beginJump(request)
             }
-            .onChange(of: store.homeSheet) { _, sheet in
-                if sheet != nil {
+            .onChange(of: store.companyLookupSheet != nil || store.homeSheet != nil) { _, isPresented in
+                if isPresented {
                     isComposerFocused = false
                     cancelJump()
                 }
@@ -575,61 +547,17 @@ struct HomeStageView<Header: View>: View {
             }
             .task(id: scenePhase == .active && !store.isMenuOpen ? visibleJumpRow : nil) {
                 guard scenePhase == .active, !store.isMenuOpen, let jump, let targetRow, visibleJumpRow == targetRow,
-                      store.briefingAnalysis == nil, store.homeSheet == nil else { return }
+                      store.briefingAnalysis == nil, store.homeSheet == nil, store.companyLookupSheet == nil else { return }
                 // 到达时立即收起本批提示。已读回执仍需正文持续可见，且只确认这一条。
                 if let batch = jump.unreadBatch, !unrelatedWelcome(jump) {
                     store.dismissedUnreadBatch = batch
                 }
                 try? await Task.sleep(for: .milliseconds(jump.isQuote ? 950 : 500))
                 guard !Task.isCancelled, visibleJumpRow == targetRow, !store.isMenuOpen,
-                      store.briefingAnalysis == nil, store.homeSheet == nil else { return }
+                      store.briefingAnalysis == nil, store.homeSheet == nil, store.companyLookupSheet == nil else { return }
                 finishJump(jump)
             }
         }
-    }
-
-    private var onboardingBanner: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "sparkles")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(DesignTokens.Colors.techBlue)
-            Text("花 1 分钟定制你的投资体系与主动提醒")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                .lineLimit(1)
-            Spacer(minLength: 4)
-            Button("开始设置") {
-                dismissedOnboardingBanner = true
-                DesignTokens.lightImpact()
-                if store.sendAgentMessage(
-                    text: "帮我构建我的个人投资体系画像并配置主动提醒",
-                    attachments: [UserChatAttachmentDTO(kind: "onboarding_choice", ticker: nil, label: "start_onboarding")]
-                ) {
-                    resumeConversation()
-                }
-            }
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(DesignTokens.Colors.techBlue)
-            Button {
-                dismissedOnboardingBanner = true
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.textTertiary)
-                    .frame(width: 24, height: 24)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("稍后再说")
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(DesignTokens.Colors.techBlue.opacity(0.24), lineWidth: 0.75)
-        }
-        .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
-        .padding(.top, 4)
     }
 
     private func shouldShowStarterPrompts(for timeline: HomeChatTimeline) -> Bool {

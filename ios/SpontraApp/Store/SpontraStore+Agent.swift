@@ -616,12 +616,6 @@ extension SpontraStore {
         #endif
     }
 
-    func markBriefingRead(_ briefing: UserBriefingItemDTO, dismiss: Bool = false) {
-        guard let item = agentBriefings.first(where: { $0.id == briefing.id }),
-              dismiss || item.isUnread else { return }
-        submitBriefingChange(dismiss ? .dismiss(item.id) : .read(item.id))
-    }
-
     func openNotification(_ push: MacroPushRoute) {
         guard account.isSignedIn, account.macroPush.accepts(push, account: account) else { return }
         guard let route = prepareBriefing(push.topic, threadItemId: push.threadItemId, briefingId: push.briefingId) else { return }
@@ -672,7 +666,7 @@ extension SpontraStore {
         guard isCurrentNewsAccount(route),
               let item = agentItems.first(where: { $0.itemId == route.threadItemId }), route.matches(item),
               route.canMarkRead(agentBriefings.first { $0.id == route.briefingId }) else { return }
-        submitBriefingChange(.read(route.briefingId))
+        submitBriefingRead(route.briefingId)
     }
 
     func isCurrentAnalysis(_ route: BriefingAnalysisRoute) -> Bool {
@@ -684,24 +678,19 @@ extension SpontraStore {
     func markAnalysisVisible(_ route: BriefingAnalysisRoute) {
         guard isCurrentAnalysis(route),
               route.canMarkRead(agentBriefings.first { $0.id == route.briefingId }) else { return }
-        submitBriefingChange(.read(route.briefingId))
+        submitBriefingRead(route.briefingId)
     }
 
-    func markAllBriefingsRead() {
-        guard !unreadAgentBriefings.isEmpty else { return }
-        submitBriefingChange(.readAll)
-    }
-
-    private func submitBriefingChange(_ action: AgentBriefingChanges.Action) {
+    func submitBriefingRead(_ id: String) {
         guard account.isSignedIn else { return }
-        let now = FinanceFormat.isoNow()
+        let read = AgentBriefingChanges.Read(id: id, time: FinanceFormat.isoNow())
         #if DEBUG
         if SpontraAccount.isAgentPreview {
-            agentBriefings = action.applying(to: agentBriefings, at: now)
+            agentBriefings = read.applying(to: agentBriefings)
             return
         }
         #endif
-        agentBriefings = briefingChanges.enqueue(action, current: agentBriefings, at: now)
+        agentBriefings = briefingChanges.enqueue(read, current: agentBriefings)
         guard briefingWriter == nil else { return }
         let generation = account.sessionGeneration
         briefingWriter = Task { @MainActor [weak self] in
@@ -709,15 +698,9 @@ extension SpontraStore {
             defer {
                 if !Task.isCancelled { self.briefingWriter = nil }
             }
-            while let change = self.briefingChanges.next {
+            while let id = self.briefingChanges.nextID {
                 guard !Task.isCancelled, self.account.sessionGeneration == generation else { return }
-                let response: UserAgentBriefingsResponseDTO?
-                switch change {
-                case .read(let id), .dismiss(let id):
-                    response = try? await self.account.updateAgentBriefing(briefingId: id, dismiss: change == .dismiss(id))
-                case .readAll:
-                    response = try? await self.account.markAllAgentBriefingsRead()
-                }
+                let response = try? await self.account.markAgentBriefingRead(briefingId: id)
                 guard !Task.isCancelled, self.account.sessionGeneration == generation else { return }
                 self.agentBriefings = self.briefingChanges.finish(
                     response: response?.briefings.filter { !$0.isBrokerDisconnectionNotice }
@@ -739,18 +722,6 @@ extension SpontraStore {
         } catch {
             agentError = error.localizedDescription
             return false
-        }
-    }
-
-    func deleteGuardrail(_ ruleId: String) async {
-        guard account.isSignedIn else { return }
-        do {
-            let res = try await account.deleteAgentGuardrail(ruleId: ruleId)
-            agentGuardrails = res.guardrails
-            persistAgentStateToDisk()
-            DesignTokens.lightImpact()
-        } catch {
-            agentError = error.localizedDescription
         }
     }
 
@@ -832,12 +803,8 @@ extension SpontraStore {
         case .marketReport:
             homeSheet = nil
             archivedReportAlertMessage = "该历史报告已清理，当前版本仅展示新版中文 Markdown 研究报告。"
-        case .macroStage(_, let seriesId, _):
-            homeSheet = nil
-            selectDestination(.macro)
-            if let seriesId, !seriesId.isEmpty {
-                Task { await loadMacroSeries(seriesId: seriesId) }
-            }
+        case .macroStage:
+            return
         case .portfolio:
             homeSheet = nil
             selectDestination(.portfolio)

@@ -398,27 +398,29 @@ private struct ReportLinkCardView: View {
                 Text(card.summary)
                     .font(DesignTokens.Typography.bodyCompact)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .lineLimit(3)
+                    .lineLimit(card.target.hasDetailDestination ? 3 : nil)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            Button {
-                DesignTokens.selectionTick()
-                store.openBriefingTarget(card.target)
-            } label: {
-                HStack(spacing: 6) {
-                    Text("查看完整分析报告")
-                        .font(DesignTokens.Typography.ctaLabel)
-                    Image(systemName: "arrow.right")
-                        .font(DesignTokens.Typography.metaEmphasis)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+            if card.target.hasDetailDestination {
+                Button {
+                    DesignTokens.selectionTick()
+                    store.openBriefingTarget(card.target)
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("查看完整分析报告")
+                            .font(DesignTokens.Typography.ctaLabel)
+                        Image(systemName: "arrow.right")
+                            .font(DesignTokens.Typography.metaEmphasis)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    }
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 44)
+                    .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
-                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: 44)
-                .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .buttonStyle(LiquidGlassPressStyle())
             }
-            .buttonStyle(LiquidGlassPressStyle())
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -612,7 +614,6 @@ struct BriefingAnalysisDetailView: View {
 }
 
 private struct MacroSignalCardView: View {
-    @Environment(SpontraStore.self) private var store
     let card: MacroSignalCardDTO
     var isDetail = false
     let onExpand: () -> Void
@@ -723,25 +724,6 @@ private struct MacroSignalCardView: View {
                     }
                 }
             }
-
-            Button {
-                DesignTokens.selectionTick()
-                if isDetail { store.briefingAnalysis = nil }
-                store.openBriefingTarget(card.target)
-            } label: {
-                HStack(spacing: 6) {
-                    Text("查看宏观数据")
-                        .font(DesignTokens.Typography.ctaLabel)
-                    Image(systemName: "arrow.right")
-                        .font(DesignTokens.Typography.metaEmphasis)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                }
-                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: 44)
-                .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            }
-            .buttonStyle(LiquidGlassPressStyle())
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1216,17 +1198,19 @@ private struct ProactiveSignalCardView: View {
                     }
                     .buttonStyle(.plain)
                 }
-                Button {
-                    store.openBriefingTarget(card.target)
-                } label: {
-                    Text(card.actionLabel ?? "查看详情")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 36)
-                        .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                if card.target.hasDetailDestination {
+                    Button {
+                        store.openBriefingTarget(card.target)
+                    } label: {
+                        Text(card.actionLabel ?? "查看详情")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 36)
+                            .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
             Text("仅作只读研究与风控提醒，不构成投资建议。")
                 .font(.caption2)

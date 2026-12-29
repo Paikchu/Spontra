@@ -11,8 +11,6 @@
 		064680B55C68590F6760173C /* SpontraApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F24B8423BE05BC47D504C86 /* SpontraApp.swift */; };
 		0C52FF903072688C49A2848B /* UserScheduledTaskDTO.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA8EAEFE45A14B9AEDD586B6 /* UserScheduledTaskDTO.swift */; };
 		0EE920720E56E40C26932840 /* HomeAgentCardsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A2D2C6D41492FA1E5E9CCF9 /* HomeAgentCardsView.swift */; };
-		0EF94E06A1BFB4412DBC5E8A /* MacroStageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0923A455A973906E048972E /* MacroStageView.swift */; };
-		0F7578167B2A4BD259A95E89 /* HomeBriefingSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71E83E92C159CF835C84F51B /* HomeBriefingSheetView.swift */; };
 		1131A2ADE1428B4D01AC691E /* MacroPushSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = E68E1C4FC74F601425F354F2 /* MacroPushSettings.swift */; };
 		170A733696F68091B2A6F93A /* TechnicalVolumeProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24D39D68A9413F2081EC2B57 /* TechnicalVolumeProfile.swift */; };
 		1FDE083F698C0BB0BAEAA62E /* SpontraProfileClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD9E9B79F7D1A130AB65FEFF /* SpontraProfileClient.swift */; };
@@ -30,6 +28,8 @@
 		55DAD4E43BC4726F3AC31D9A /* PortfolioStageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB501443025BFD193FC810FC /* PortfolioStageView.swift */; };
 		569106271EED21734941BEED /* SpontraStore+Company.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2398351BEA14699153276DB /* SpontraStore+Company.swift */; };
 		57D2C8C7EBA4C5F6B03AB007 /* CompanyStreamStageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A754458B114953833B10775 /* CompanyStreamStageView.swift */; };
+		5E86B5F4EC4637EC6CB41714 /* InvestmentProfileEditorSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F45C4EBBA2D387DB3A77BE3A /* InvestmentProfileEditorSheet.swift */; };
+		67FE58D602DC834FD93D28E6 /* InvestmentSettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F957A89C06CBE88F0B60303D /* InvestmentSettingsTests.swift */; };
 		6955A341D6AC510E00703695 /* UserAgentModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 889FA6AAA47E582D5BB8FD2C /* UserAgentModels.swift */; };
 		6B8C25F3B184E02E5B0B041C /* CompanyValuationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14CAD0E810CEB049E385BD61 /* CompanyValuationTests.swift */; };
 		776BD68A194A49E5873CB050 /* TechnicalStageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E42B44F06F63660E25AC489A /* TechnicalStageView.swift */; };
@@ -54,7 +54,6 @@
 		BA2B647AB3C37EBD98FC0D64 /* HomeUnreadTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5555DD5EB3A145F2F77C2E24 /* HomeUnreadTests.swift */; };
 		BB8363B3940841D21BD59050 /* CompanyActivityRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADD6908ADAD43103176B0B1C /* CompanyActivityRow.swift */; };
 		BF7EC95152CEDCB358D38560 /* TechnicalPriceChart.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65A3344D4352F282E50D0E8E /* TechnicalPriceChart.swift */; };
-		C2DEBCD973545CF9039A4775 /* MacroSeriesDetailSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = E84788A959C7B9D27359B79D /* MacroSeriesDetailSheet.swift */; };
 		C811E108A721259F2339E965 /* SpontraAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64B92BE548CE28BA803779A6 /* SpontraAccount.swift */; };
 		C9FC22DC9DA9D3E8E99CF633 /* NetworkMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0C5BEFC6BC8D0AA80F7886 /* NetworkMonitor.swift */; };
 		CFDFC1C7260A6CD4B86BA836 /* AgentSendTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66F432FF160B202479A389A3 /* AgentSendTests.swift */; };
@@ -105,7 +104,6 @@
 		6AD277583A89F9BE3719CE23 /* ValuationStageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ValuationStageView.swift; sourceTree = "<group>"; };
 		6D9DDBA6773F5A10B2B38C80 /* AccountProfileSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountProfileSheet.swift; sourceTree = "<group>"; };
 		700BE8AF578AF4F162D0E222 /* AgentSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSyncTests.swift; sourceTree = "<group>"; };
-		71E83E92C159CF835C84F51B /* HomeBriefingSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeBriefingSheetView.swift; sourceTree = "<group>"; };
 		736797A27961EE77095CC094 /* TechnicalAnalysis.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TechnicalAnalysis.swift; sourceTree = "<group>"; };
 		75A1B601C4B6F11DA8896522 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		77B4853A08D18E4A89E1AA80 /* LocalDiskCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalDiskCache.swift; sourceTree = "<group>"; };
@@ -130,13 +128,13 @@
 		DB501443025BFD193FC810FC /* PortfolioStageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortfolioStageView.swift; sourceTree = "<group>"; };
 		DD9E9B79F7D1A130AB65FEFF /* SpontraProfileClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpontraProfileClient.swift; sourceTree = "<group>"; };
 		DFBD7DB60F27F6754716E705 /* ValuationCharts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ValuationCharts.swift; sourceTree = "<group>"; };
-		E0923A455A973906E048972E /* MacroStageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacroStageView.swift; sourceTree = "<group>"; };
 		E42B44F06F63660E25AC489A /* TechnicalStageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TechnicalStageView.swift; sourceTree = "<group>"; };
 		E68E1C4FC74F601425F354F2 /* MacroPushSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacroPushSettings.swift; sourceTree = "<group>"; };
-		E84788A959C7B9D27359B79D /* MacroSeriesDetailSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacroSeriesDetailSheet.swift; sourceTree = "<group>"; };
 		EE7AB532EEB7C15CAEE8ED64 /* RootWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootWorkspaceView.swift; sourceTree = "<group>"; };
 		F21BEB92134741AC890029D2 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		F260A06A1173310E98FD0E21 /* StockListAndIconTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StockListAndIconTests.swift; sourceTree = "<group>"; };
+		F45C4EBBA2D387DB3A77BE3A /* InvestmentProfileEditorSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InvestmentProfileEditorSheet.swift; sourceTree = "<group>"; };
+		F957A89C06CBE88F0B60303D /* InvestmentSettingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InvestmentSettingsTests.swift; sourceTree = "<group>"; };
 		FFD8E70B3A407D23919BE453 /* CompanyBusinessMapStageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanyBusinessMapStageView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -164,6 +162,7 @@
 				1F6C83E78765FAEDD028B3F8 /* CompanyStreamTests.swift */,
 				14CAD0E810CEB049E385BD61 /* CompanyValuationTests.swift */,
 				5555DD5EB3A145F2F77C2E24 /* HomeUnreadTests.swift */,
+				F957A89C06CBE88F0B60303D /* InvestmentSettingsTests.swift */,
 				F260A06A1173310E98FD0E21 /* StockListAndIconTests.swift */,
 				C2269FA6CD1B121080B36E00 /* TechnicalAnalysisTests.swift */,
 			);
@@ -178,14 +177,12 @@
 				FFD8E70B3A407D23919BE453 /* CompanyBusinessMapStageView.swift */,
 				2A754458B114953833B10775 /* CompanyStreamStageView.swift */,
 				2A2D2C6D41492FA1E5E9CCF9 /* HomeAgentCardsView.swift */,
-				71E83E92C159CF835C84F51B /* HomeBriefingSheetView.swift */,
 				5A6C861852E235D75B1FDF54 /* HomeChatReply.swift */,
 				6778DC70B5AC053E31E3B185 /* HomeChatScroll.swift */,
 				41D1C49A38AC5A9BF5E8ED61 /* HomeMessageComposer.swift */,
 				884ECE886F7D6917A78016A6 /* HomeScheduledTasksView.swift */,
 				0A73C22A9AFB865461666003 /* HomeStageView.swift */,
-				E84788A959C7B9D27359B79D /* MacroSeriesDetailSheet.swift */,
-				E0923A455A973906E048972E /* MacroStageView.swift */,
+				F45C4EBBA2D387DB3A77BE3A /* InvestmentProfileEditorSheet.swift */,
 				DB501443025BFD193FC810FC /* PortfolioStageView.swift */,
 				50B558EEFDC1DF953EA398E9 /* PrivateResearchView.swift */,
 				BDB521552810D34FC22853B2 /* ResearchMarkdownView.swift */,
@@ -380,17 +377,15 @@
 				443D2A4C7B510D96CC2E1059 /* CompanyValuationModels.swift in Sources */,
 				87E9DAE9FCF5B81A32AF8FA0 /* DesignTokens.swift in Sources */,
 				0EE920720E56E40C26932840 /* HomeAgentCardsView.swift in Sources */,
-				0F7578167B2A4BD259A95E89 /* HomeBriefingSheetView.swift in Sources */,
 				55D17D673047685BA558FB5F /* HomeChatReply.swift in Sources */,
 				E3F9CA6FC91391FB087B210C /* HomeChatScroll.swift in Sources */,
 				E06AAFB496E28BB24BDAB063 /* HomeChatTimeline.swift in Sources */,
 				EBBCFA2C4EE85722411A3E22 /* HomeMessageComposer.swift in Sources */,
 				2BE75DCD34430DB52D9E5EEB /* HomeScheduledTasksView.swift in Sources */,
 				4B243252287CECADE2B397BE /* HomeStageView.swift in Sources */,
+				5E86B5F4EC4637EC6CB41714 /* InvestmentProfileEditorSheet.swift in Sources */,
 				F25D5416A26D737888DBCEB0 /* LocalDiskCache.swift in Sources */,
 				1131A2ADE1428B4D01AC691E /* MacroPushSettings.swift in Sources */,
-				C2DEBCD973545CF9039A4775 /* MacroSeriesDetailSheet.swift in Sources */,
-				0EF94E06A1BFB4412DBC5E8A /* MacroStageView.swift in Sources */,
 				C9FC22DC9DA9D3E8E99CF633 /* NetworkMonitor.swift in Sources */,
 				E4BAE9B7309FDBCC73A09430 /* PortfolioModels.swift in Sources */,
 				55DAD4E43BC4726F3AC31D9A /* PortfolioStageView.swift in Sources */,
@@ -431,6 +426,7 @@
 				8EE87028764CD63D85581842 /* CompanyStreamTests.swift in Sources */,
 				6B8C25F3B184E02E5B0B041C /* CompanyValuationTests.swift in Sources */,
 				BA2B647AB3C37EBD98FC0D64 /* HomeUnreadTests.swift in Sources */,
+				67FE58D602DC834FD93D28E6 /* InvestmentSettingsTests.swift in Sources */,
 				8150867AE9252DC68479BAE1 /* StockListAndIconTests.swift in Sources */,
 				4500724D29E8C7A819B1F306 /* TechnicalAnalysisTests.swift in Sources */,
 			);

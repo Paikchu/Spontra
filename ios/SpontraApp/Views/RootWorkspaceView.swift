@@ -121,8 +121,6 @@ struct RootWorkspaceView: View {
                     .keyboardShortcut("1", modifiers: .command)
                 Button("") { store.selectDestination(.portfolio) }
                     .keyboardShortcut("2", modifiers: .command)
-                Button("") { store.selectDestination(.macro) }
-                    .keyboardShortcut("3", modifiers: .command)
                 Button("") { store.companyLookupSheet = .search }
                     .keyboardShortcut("k", modifiers: .command)
             }
@@ -256,8 +254,6 @@ struct RootWorkspaceView: View {
                     HomeStageView(header: topFloatingHeader(docked: docked))
                 case .portfolio:
                     PortfolioStageView()
-                case .macro:
-                    MacroStageView()
                 case .company:
                     TabView(selection: companySubView) {
                         if store.isCoveredCompany(store.selectedTicker) {
@@ -339,7 +335,6 @@ struct RootWorkspaceView: View {
     }
 
     private func topFloatingHeader(docked: Bool) -> some View {
-        let isHome = store.activeDestination == .home
         let isCompany = store.activeDestination == .company
         let currentTicker = store.selectedTicker
         let isCovered = store.isCoveredCompany(currentTicker)
@@ -425,80 +420,19 @@ struct RootWorkspaceView: View {
                 }
 
             case .portfolio:
-                pageHeaderButton(title: "持仓", symbolName: nil, docked: docked)
-
-            case .macro:
-                pageHeaderButton(title: "宏观", symbolName: "globe.asia.australia.fill", docked: docked)
+                portfolioHeaderButton(docked: docked)
             }
 
             Spacer()
 
-            if isHome {
+            if isCompany {
                 Button {
-                    DesignTokens.selectionTick()
-                    if store.account.isSignedIn {
-                        store.homeSheet = .briefings
-                    } else {
-                        store.companyLookupSheet = .profile
-                    }
-                } label: {
-                    let badge = store.homeHeaderBadgeCount
-                    ZStack(alignment: .topTrailing) {
-                        Image(systemName: badge > 0 ? "bell.badge" : "bell")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(
-                                badge > 0
-                                    ? DesignTokens.Colors.techCyan
-                                    : DesignTokens.Colors.textPrimary
-                            )
-                            .frame(
-                                width: DesignTokens.Layout.floatingButtonSize,
-                                height: DesignTokens.Layout.floatingButtonSize
-                            )
-                            .liquidGlass(Circle())
-
-                        if badge > 0 {
-                            Text(badge > 9 ? "9+" : "\(badge)")
-                                .font(DesignTokens.Typography.badgeNumeric)
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 5)
-                                .frame(minWidth: 18, minHeight: 18)
-                                .background(
-                                    store.breachedGuardrailsCount > 0
-                                        ? DesignTokens.Colors.financialDown
-                                        : DesignTokens.Colors.techBlue,
-                                    in: Capsule()
-                                )
-                                .offset(x: 2, y: -2)
-                        }
-                    }
-                }
-                .buttonStyle(LiquidGlassPressStyle())
-                .accessibilityLabel(store.homeHeaderBadgeCount > 0 ? "离线简报与风控红线，\(store.homeHeaderBadgeCount) 项待关注" : "离线简报与风控红线")
-            } else if store.activeDestination == .portfolio {
-                Color.clear
-                    .frame(
-                        width: DesignTokens.Layout.floatingButtonSize,
-                        height: DesignTokens.Layout.floatingButtonSize
-                    )
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            } else {
-                Button {
-                    if isCompany {
-                        store.toggleWatchlist(currentTicker)
-                    } else {
-                        store.companyLookupSheet = .search
-                    }
+                    store.toggleWatchlist(currentTicker)
                 } label: {
                     let starred = store.isWatched(currentTicker)
-                    Image(systemName: isCompany ? (starred ? "star.fill" : "star") : "magnifyingglass")
+                    Image(systemName: starred ? "star.fill" : "star")
                         .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(
-                            isCompany && starred
-                                ? DesignTokens.Colors.techCyan
-                                : DesignTokens.Colors.textPrimary
-                        )
+                        .foregroundStyle(starred ? DesignTokens.Colors.techCyan : DesignTokens.Colors.textPrimary)
                         .frame(
                             width: DesignTokens.Layout.floatingButtonSize,
                             height: DesignTokens.Layout.floatingButtonSize
@@ -506,8 +440,16 @@ struct RootWorkspaceView: View {
                         .liquidGlass(Circle())
                 }
                 .buttonStyle(LiquidGlassPressStyle())
-                .disabled(isCompany && store.account.isBusy)
-                .accessibilityLabel(isCompany ? store.watchlistActionLabel(ticker: currentTicker, name: store.selectedCompany?.displayName ?? currentTicker) : "搜索公司")
+                .disabled(store.account.isBusy)
+                .accessibilityLabel(store.watchlistActionLabel(ticker: currentTicker, name: store.selectedCompany?.displayName ?? currentTicker))
+            } else {
+                Color.clear
+                    .frame(
+                        width: DesignTokens.Layout.floatingButtonSize,
+                        height: DesignTokens.Layout.floatingButtonSize
+                    )
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
         }
         .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
@@ -557,11 +499,6 @@ struct RootWorkspaceView: View {
                     .fill(DesignTokens.Colors.techCyan)
                     .frame(width: 6, height: 6)
                     .accessibilityHidden(true)
-            } else if store.breachedGuardrailsCount > 0 {
-                Circle()
-                    .fill(DesignTokens.Colors.financialDown)
-                    .frame(width: 6, height: 6)
-                    .accessibilityHidden(true)
             }
         }
         .padding(.leading, 9)
@@ -590,43 +527,20 @@ struct RootWorkspaceView: View {
         .contentShape(Rectangle())
     }
 
-    private func pageHeaderButton(title: String, symbolName: String?, docked: Bool) -> some View {
+    private func portfolioHeaderButton(docked: Bool) -> some View {
         Button {
             toggleSidebar(docked: docked)
         } label: {
-            HStack(spacing: 8) {
-                if let symbolName {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: [
-                                        DesignTokens.Colors.techBlue,
-                                        DesignTokens.Colors.techCyan.opacity(0.85)
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                            .frame(width: 28, height: 28)
-
-                        Image(systemName: symbolName)
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.white)
-                    }
-                }
-
-                Text(title)
-                    .pageHeaderTitleStyle()
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 12)
-            .frame(height: DesignTokens.Layout.floatingButtonSize)
-            .contentShape(Rectangle())
+            Text("持仓")
+                .pageHeaderTitleStyle()
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .frame(height: DesignTokens.Layout.floatingButtonSize)
+                .contentShape(Rectangle())
         }
         .buttonStyle(LiquidGlassPressStyle())
-        .accessibilityLabel("当前页面：\(title)")
+        .accessibilityLabel("当前页面：持仓")
         .accessibilityHint("切换侧边栏")
     }
 

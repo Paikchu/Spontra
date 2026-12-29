@@ -6,7 +6,6 @@ import UIKit
 enum WorkspaceDestination: String, Identifiable {
     case home
     case portfolio
-    case macro
     case company
     var id: String { rawValue }
 }
@@ -99,7 +98,7 @@ enum CompanyLookupSheet: Identifiable {
 }
 
 enum HomeSheet: Identifiable {
-    case briefings, scheduledTasks
+    case scheduledTasks
 
     var id: Self { self }
 }
@@ -161,13 +160,6 @@ final class SpontraStore {
         return filtered
     }
 
-    var macroStage: MacroStageResponseDTO?
-    var macroSeriesByKey: [String: MacroSeriesDetailResponseDTO] = [:]
-    var isLoadingMacroStage: Bool = false
-    var macroStageError: String?
-    var loadingMacroSeriesKeys: Set<String> = []
-    var macroSeriesErrors: [String: String] = [:]
-
     static let portfolioCacheKey = "portfolio_dashboard_v1"
     static let agentStateCacheKey = "user_agent_state_v1"
 
@@ -221,13 +213,10 @@ final class SpontraStore {
         agentBriefings.filter { $0.isUnread && $0.dismissedAt == nil }
     }
 
-    var breachedGuardrailsCount: Int {
-        agentGuardrails.filter(\.isBreached).count
+    var unreadConversationShortcut: HomeUnread.Shortcut? {
+        HomeUnread.shortcut(in: agentBriefings, items: agentItems, lastSeq: agentLastSeq, after: dismissedUnreadBatch)
     }
 
-    var homeHeaderBadgeCount: Int {
-        unreadAgentBriefings.count + breachedGuardrailsCount
-    }
     var portfolioDashboard: PortfolioDashboardDTO?
     var isLoadingPortfolio: Bool = false
     var isRefreshingPortfolioInBackground: Bool = false
@@ -281,7 +270,6 @@ final class SpontraStore {
     private let themeKey = "spontra.ios.theme.v1"
     private let sidebarOrderKey = "spontra.ios.sidebarCompanyOrder.v1"
     private let homeCacheKey = "home_zh-CN"
-    let macroStageCacheKey = "macro_stage_zh-CN"
     let catalogRefreshTTL: TimeInterval = 5 * 60
     let marketDailyTTL: TimeInterval = 5 * 60
     let revisionCheckCooldown: TimeInterval = 60
@@ -330,7 +318,6 @@ final class SpontraStore {
     func clearPublicDiskCache() async {
         await diskCache.clearAll()
         filingDetailsByKey.removeAll()
-        macroSeriesByKey.removeAll()
         lastRevisionCheckByTicker.removeAll()
         showToast("已清理本地研究与行情缓存")
         DesignTokens.notifySuccess()
@@ -687,8 +674,6 @@ final class SpontraStore {
                 activeDestination = .home
             case "portfolio":
                 activeDestination = .portfolio
-            case "macro", "research":
-                activeDestination = .macro
             case "company", "valuation":
                 activeDestination = .company
             case "stream":
@@ -736,9 +721,12 @@ final class SpontraStore {
     #endif
 
     func toggleWatchlist(_ ticker: String) {
+        setWatched(!isWatched(ticker), ticker: ticker)
+    }
+
+    func setWatched(_ adding: Bool, ticker: String) {
         let normalized = ticker.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        guard !normalized.isEmpty else { return }
-        let adding = !isWatched(normalized)
+        guard !normalized.isEmpty, isWatched(normalized) != adding else { return }
         if adding && isExcludedFromStockLists(normalized) {
             return
         }
@@ -749,15 +737,19 @@ final class SpontraStore {
         let revealWatchlist = adding && companyLookupSheet == .manage
         let generation = account.sessionGeneration
         Task {
-            await account.toggle(normalized)
+            guard generation == account.sessionGeneration else { return }
+            await account.setWatched(adding, ticker: normalized)
             guard generation == account.sessionGeneration else { return }
             if revealWatchlist, account.error == nil, isWatched(normalized) {
                 sidebarListSelection = .watchlist
             }
-            if account.error != nil, companyLookupSheet == nil {
-                companyLookupSheet = .profile
+            if let error = account.error {
+                if companyLookupSheet == nil {
+                    showToast(error, icon: "exclamationmark.circle")
+                }
+            } else {
+                DesignTokens.lightImpact()
             }
-            if account.error == nil { DesignTokens.lightImpact() }
         }
     }
 
@@ -802,10 +794,6 @@ final class SpontraStore {
                 } else {
                     await loadMarketDaily(ticker: selectedTicker, force: false)
                 }
-            }
-        } else if destination == .macro {
-            Task {
-                await loadMacroStage(force: false)
             }
         } else if destination == .portfolio {
             Task {
@@ -1002,8 +990,6 @@ final class SpontraStore {
             } else {
                 await loadMarketDaily(ticker: selectedTicker, force: false)
             }
-        } else if activeDestination == .macro {
-            await loadMacroStage(force: false)
         } else if activeDestination == .portfolio {
             await loadPortfolio(force: false)
         }

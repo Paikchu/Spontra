@@ -229,16 +229,13 @@ const simulateArgs = z.object({
 });
 
 const attachReportArgs = z.object({
-  kind: z.enum(["research_publication", "filing", "company_stream", "macro_stage", "portfolio"]),
+  kind: z.enum(["research_publication", "filing", "company_stream", "portfolio"]),
   publicationId: z.string().max(160).optional(),
   skillId: z.enum(RESEARCH_REPORT_SKILL_IDS).optional(),
   ticker: z.string().max(16).nullable().optional(),
   filingKey: z.string().max(160).optional(),
   accessionNumber: z.string().max(40).nullable().optional(),
   form: z.string().max(24).nullable().optional(),
-  focusTab: z.string().max(40).nullable().optional(),
-  seriesId: z.string().max(80).nullable().optional(),
-  signalId: z.string().max(80).nullable().optional(),
   badge: z.string().max(32),
   title: z.string().max(120),
   summary: z.string().max(260),
@@ -416,7 +413,7 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
     tool({
       name: "attach_report_card",
       label: "正在挂载站内分析报告卡片…",
-      description: "Attach a link to a published research report, SEC filing, company activity, macro monitor or portfolio. For research_publication use the ticker and publicationId returned by read_company_research.",
+      description: "Attach a link to a published research report, SEC filing, company activity or portfolio. For research_publication use the ticker and publicationId returned by read_company_research.",
       schema: attachReportArgs,
       run: attachReportCard,
       replay: "unsafe",
@@ -941,13 +938,6 @@ async function attachReportCard(ctx: UserAgentToolContext, args: z.output<typeof
     };
   } else if (args.kind === "company_stream" && ticker) {
     target = { kind: "company_stream", ticker };
-  } else if (args.kind === "macro_stage") {
-    target = {
-      kind: "macro_stage",
-      focusTab: args.focusTab ?? null,
-      seriesId: args.seriesId ?? null,
-      signalId: args.signalId ?? null,
-    };
   } else {
     target = { kind: "portfolio" };
   }
@@ -1146,7 +1136,10 @@ async function saveInvestmentProfile(ctx: UserAgentToolContext, args: z.output<t
 
   return trimJsonResult({
     saved: true,
-    investmentProfile: bundle.investmentProfile,
+    investmentProfile: {
+      ...bundle.investmentProfile,
+      decisionFramework: { ...bundle.investmentProfile.decisionFramework, styleText: undefined },
+    },
     reportingPolicy: bundle.reportingPolicy,
   });
 }

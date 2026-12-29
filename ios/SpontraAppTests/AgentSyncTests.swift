@@ -34,7 +34,6 @@ struct AgentSyncTests {
                                           briefingId: push.briefingId, generation: 7, owner: "one")
         let briefing = newsBriefing()
         #expect(briefing.analysisTopic == push.topic)
-        #expect(briefing.categoryLabel == "持仓新闻")
         #expect(route.title == "持仓新闻分析")
         #expect(route.canMarkRead(nil))
         #expect(route.canMarkRead(briefing))
@@ -204,17 +203,18 @@ struct AgentSyncTests {
         #expect(!risk.isUnrelatedWelcome(nil))
     }
 
-    @Test func failedReadAllDoesNotUndoLaterSuccessfulDismiss() {
+    @Test func failedReadDoesNotUndoALaterReadOrAcceptAStaleSnapshot() {
         var edits = AgentBriefingChanges()
         let original = [notice(1), notice(2)]
         let revision = edits.revision
-        let read = edits.enqueue(.readAll, current: original, at: "time")
-        #expect(read.allSatisfy { !$0.isUnread })
+        let first = edits.enqueue(.init(id: "n1", time: "a"), current: original)
+        #expect(first.filter(\.isUnread) == [notice(2)])
         #expect(edits.confirmed == original)
-        _ = edits.enqueue(.dismiss("n1"), current: read, at: "time")
-        #expect(edits.finish(response: nil) == [notice(2)])
-        #expect(edits.next == .dismiss("n1"))
-        #expect(edits.finish(response: [notice(2)]) == [notice(2)])
+        _ = edits.enqueue(.init(id: "n2", time: "b"), current: first)
+        let rolledBack = edits.finish(response: nil)
+        #expect(rolledBack.filter(\.isUnread) == [notice(1)])
+        #expect(edits.nextID == "n2")
+        #expect(edits.finish(response: rolledBack) == rolledBack)
         #expect(!edits.acceptsSnapshot(startedAt: revision))
         #expect(edits.acceptsSnapshot(startedAt: edits.revision))
         #expect(edits.confirmed == nil)

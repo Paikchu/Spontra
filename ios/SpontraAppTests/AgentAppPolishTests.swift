@@ -32,7 +32,7 @@ struct AgentAppPolishTests {
 
     @Test func askAgentRoutesSignedOutUsersToProfileAndClearsModals() {
         let store = SpontraStore()
-        store.activeDestination = .macro
+        store.activeDestination = .portfolio
         store.isMenuOpen = true
         store.homeSheet = .scheduledTasks
         store.activeResearchPublicationId = "pub_1"
@@ -53,6 +53,26 @@ struct AgentAppPolishTests {
             #expect(store.homeChatDraft.attachments.count == 1)
             #expect(store.shouldFocusHomeComposer)
         }
+    }
+
+    @Test func macroAlertsRemainInChatWithoutAStandaloneWorkspacePage() throws {
+        #expect(WorkspaceDestination(rawValue: "macro") == nil)
+        let json = """
+        {"briefingId":"alert","category":"macro_signal","severity":"high","title":"利差","summary":"利差变化",
+         "target":{"kind":"macro_stage","seriesId":"curve","focusTab":"yield_curve","signalId":"signal"},
+         "threadItemId":"msg_curve","createdAt":"2026-12-29T09:00:00Z"}
+        """
+        let alert = try JSONDecoder().decode(UserBriefingItemDTO.self, from: Data(json.utf8))
+        #expect(!alert.target.hasDetailDestination)
+        #expect(alert.analysisTopic == .macroSignal)
+        #expect(alert.conversationItemId == "msg_curve")
+        #expect(UserBriefingTargetDTO.portfolio.hasDetailDestination)
+        #expect(UserBriefingTargetDTO.companyStream(ticker: "TEST").hasDetailDestination)
+        let store = SpontraStore()
+        store.openBriefingTarget(alert.target)
+        #expect(store.activeDestination == .home)
+        #expect(store.companyLookupSheet == nil)
+        #expect(store.requestedConversationJump == nil)
     }
 
     @Test func clearAgentStateResetsPersistentDraftAndFocusFlag() {
@@ -190,7 +210,7 @@ struct AgentAppPolishTests {
             return home.count == pixels.count && zip(home, pixels).allSatisfy { abs(Int($0) - Int($1)) <= 1 }
         }
 
-        #expect(try matchesHome(.macro))
+        #expect(try matchesHome(.portfolio))
         #expect(try matchesHome(.company))
         store.selectedTicker = "ORCL"
         #expect(try matchesHome(.company))

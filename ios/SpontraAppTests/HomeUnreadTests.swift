@@ -153,7 +153,7 @@ struct HomeUnreadTests {
         let initial = [other, first]
         let shortcut = try #require(HomeUnread.shortcut(in: initial, items: [], lastSeq: 70))
         let batch = try #require(shortcut.request.unreadBatch)
-        let read = AgentBriefingChanges.Action.read(first.id).applying(to: initial, at: "seen")
+        let read = AgentBriefingChanges.Read(id: first.id, time: "seen").applying(to: initial)
         #expect(read.filter(\.isUnread) == [other])
         #expect(HomeUnread.shortcut(in: read, items: [], after: batch) == nil)
         #expect(HomeUnread.shortcut(in: initial, items: [], after: batch) == nil)
@@ -218,15 +218,15 @@ struct HomeUnreadTests {
         #expect(merged.map(\.itemId) == ["old", "a-ack", "pending_b"])
     }
 
-    @Test func outstandingReadAndDismissRemainVisibleUntilConfirmed() {
+    @Test func pendingReadsSurviveEarlierResponsesUntilConfirmed() {
         var changes = AgentBriefingChanges()
         let local = [briefing("first"), briefing("second"), briefing("third")]
-        let first = changes.enqueue(.read("brf_first"), current: local, at: "a")
-        _ = changes.enqueue(.dismiss("brf_second"), current: first, at: "b")
+        let first = changes.enqueue(.init(id: "brf_first", time: "a"), current: local)
+        _ = changes.enqueue(.init(id: "brf_second", time: "b"), current: first)
         let afterRead = changes.finish(response: [briefing("first", read: true), briefing("second"), briefing("third")])
-        #expect(afterRead.map(\.id) == ["brf_first", "brf_third"])
-        let afterFailedDismiss = changes.finish(response: nil)
-        #expect(afterFailedDismiss.filter(\.isUnread).map(\.id) == ["brf_second", "brf_third"])
+        #expect(afterRead.filter(\.isUnread) == [briefing("third")])
+        let afterFailedRead = changes.finish(response: nil)
+        #expect(afterFailedRead.filter(\.isUnread).map(\.id) == ["brf_second", "brf_third"])
     }
 }
 
@@ -465,10 +465,12 @@ struct HomePushSettingsTests {
         let macro = try #require(route("macro_signal", "msg_1"))
         let wrong = try #require(route("portfolio_news", "news_1", "different"))
         #expect(!settings.enabled)
+        #expect(settings.status == nil)
         await settings.set(.portfolioNews, enabled: true, account: account)
         #expect(!settings.accepts(news, account: account))
         await account.receiveToken()
         #expect(settings.accepts(news, account: account))
+        #expect(settings.status == nil)
         #expect(!settings.accepts(macro, account: account))
         #expect(!settings.accepts(wrong, account: account))
         await settings.set(.macroSignal, enabled: true, account: account)
@@ -516,6 +518,7 @@ struct HomePushSettingsTests {
         account.allowed = false
         await settings.set(.portfolioNews, enabled: true, account: account)
         #expect(settings.denied && !settings.enabled && account.registrationCount == 0)
+        #expect(settings.status != nil)
         account.allowed = true
         await settings.set(.macroSignal, enabled: true, account: account)
         await settings.set(.portfolioNews, enabled: true, account: account)
@@ -523,6 +526,7 @@ struct HomePushSettingsTests {
         account.fail = true
         await account.receiveToken()
         #expect(settings.error != nil && account.requests == [[.portfolioNews]])
+        #expect(settings.status == settings.error)
         account.fail = false
         await settings.retry(account: account)
         #expect(settings.error == nil && account.requests == [[.portfolioNews], [.portfolioNews]])

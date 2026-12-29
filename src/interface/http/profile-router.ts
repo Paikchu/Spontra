@@ -158,7 +158,8 @@ export async function handleProfileRequest(
     try { body = JSON.parse(raw); } catch { return json({ error: "请求格式无效。" }, 400); }
     const parsed = userInvestmentProfilePatchSchema.safeParse(body);
     if (!parsed.success) return json({ error: "投资画像参数无效。" }, 400);
-    const bundle = await upsertUserInvestmentProfile(db, identity, parsed.data);
+    const bundle = await upsertUserInvestmentProfile(db, identity, parsed.data).catch(() => null);
+    if (!bundle) return json({ error: "投资风格暂时无法保存，请稍后重试。" }, 503);
     const caller: UserAgentCallerContext = {
       userId: identity.id,
       email: identity.email,

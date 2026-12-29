@@ -149,11 +149,11 @@ export async function upsertUserInvestmentProfile(
   patch: UserInvestmentProfilePatch,
   nowIso = new Date().toISOString(),
 ): Promise<UserProfileBundle> {
+  // 只有查无记录时才能用默认值创建画像。读取故障时直接终止，避免局部编辑覆盖其余偏好。
   const existingRow = await db
     .prepare("SELECT * FROM user_investment_profiles WHERE profile_id = ?")
     .bind(identity.id)
-    .first<InvestmentProfileRow>()
-    .catch(() => null);
+    .first<InvestmentProfileRow>();
   const base = rowToInvestmentProfile(existingRow, identity.id);
 
   const mergedDecision: DecisionFramework = {
