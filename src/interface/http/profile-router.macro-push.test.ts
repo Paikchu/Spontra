@@ -46,7 +46,7 @@ test("macro push registration requires profile identity and ignores body-supplie
   };
   const call = (method: string, data: unknown, token = credential) => handleProfileRequest(
     new Request("https://test.invalid/api/profile/v1/agent/macro-push", {
-      method, headers: { "cf-access-jwt-assertion": token }, body: JSON.stringify(data),
+      method, headers: { "cf-access-jwt-assertion": token, "content-type": "application/json" }, body: JSON.stringify(data),
     }), env,
   );
   assert.equal((await call("POST", body)).status, 405);

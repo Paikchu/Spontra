@@ -35,6 +35,23 @@ const VALID_GUARDRAIL_KINDS = new Set<string>(USER_RISK_GUARDRAIL_KINDS);
 
 const VALID_REBALANCE_ACTIONS = new Set<string>(REBALANCE_ACTION_TYPES);
 
+function isAllowedMutationOrigin(request: Request, url: URL): boolean {
+  const origin = request.headers.get("origin");
+  if (origin !== null && origin !== url.origin) return false;
+  const fetchSite = request.headers.get("sec-fetch-site");
+  if (fetchSite !== null) {
+    const normalized = fetchSite.trim().toLowerCase();
+    if (normalized !== "same-origin" && normalized !== "none") return false;
+  }
+  return true;
+}
+
+function isJsonContentType(value: string | null): boolean {
+  if (!value) return false;
+  const mediaType = value.split(";", 1)[0]?.trim().toLowerCase();
+  return mediaType === "application/json";
+}
+
 export async function handleProfileRequest(
   request: Request,
   env: InterfaceReadEnv,
@@ -94,6 +111,10 @@ export async function handleProfileRequest(
     return json({ error: "Method not allowed" }, 405);
   }
 
+  if (method !== "GET" && method !== "HEAD" && !isAllowedMutationOrigin(request, url)) {
+    return json({ error: "请求来源无效" }, 403);
+  }
+
   const teamDomain = env.ACCESS_TEAM_DOMAIN?.trim();
   const aud = env.PROFILE_ACCESS_AUD?.trim();
   const db = env.DB;
@@ -104,6 +125,19 @@ export async function handleProfileRequest(
   const { sub, email } = assertion.claims;
   if (typeof sub !== "string" || !sub || typeof email !== "string" || !email) {
     return json({ error: "An invited email account is required" }, 401);
+  }
+
+  const requiresJsonBody =
+    (pathname === root && method === "PATCH") ||
+    isInvestmentProfile ||
+    isMacroPush ||
+    isAgentMessages ||
+    isAgentAbort ||
+    (!isAgentBriefingsReadAll && Boolean(agentBriefingItem)) ||
+    isAgentGuardrails ||
+    isAgentSimulate;
+  if (requiresJsonBody && !isJsonContentType(request.headers.get("content-type"))) {
+    return json({ error: "仅支持 application/json 请求体。" }, 415);
   }
 
   const identity = { id: sub, email };
