@@ -17,7 +17,7 @@ export const SEC_TASKS = {
   },
 
   events: {
-    version: "events.v5-retry-unreadable",
+    version: "events.v6-archived-reports",
     async run(env, ticker, { now, causeId }): Promise<TaskOutcome> {
       if (env.EVENTS_ENABLED === "false") return { status: "done", detail: { skipped: "events disabled" } };
       const stored = await new D1SecRepository(env.DB!).getCache<unknown>(eventsCacheKey(ticker));

@@ -5,6 +5,8 @@ import { knownCik } from "../../../pipeline/identity.ts";
 import { outboxStatement } from "../../../pipeline/outbox.ts";
 import { D1SecRepository, filingIndexInsert } from "../sec/d1.ts";
 import { edgarListings } from "../../sec-archive/index.ts";
+import { disclosureAuditPrefix } from "../../financials/data/disclosure-audit.ts";
+import { cacheKeyPrefixRange } from "../../storage/sec-cache.ts";
 import { parseSecSubmissions, type SecFilingFeed } from "../sec/sec.ts";
 import { parseSecArchiveDocumentUrl, secArchiveDocumentUrl, secArchiveRoot } from "../../sec-archive/sec-sources.ts";
 import { form4XmlUrl, normalizeCik, parseForm4 } from "./form4.ts";
@@ -76,8 +78,38 @@ function sameIssuer(insider: Pick<InsiderTransaction, "issuerCik">, companyCik: 
 type Fetcher = typeof fetch;
 export const secAccessPaused = (error: unknown) => error instanceof Error && error.message === "SEC_ACCESS_PAUSED";
 
-async function indexFilings(db: D1Database, ticker: string, cik: string, submissions: unknown, at: string, causeId: string | null = null): Promise<number> {
-  const filings = parseSecSubmissions(submissions, { ticker, cik, cikNumber: Number(cik), name: ticker }, 40);
+async function indexFilings(db: D1Database, ticker: string, cik: string, submissions: unknown,
+  listings: ReturnType<typeof edgarListings>, at: string, causeId: string | null = null): Promise<number> {
+  // Frequent event filings must not push archived statements out of the
+  // issuer index. Only use EDGAR's primary document, never an exhibit URL.
+  const [first, last] = cacheKeyPrefixRange(disclosureAuditPrefix(ticker));
+  const unindexed = await db.prepare(`
+    SELECT DISTINCT json_extract(a.payload,'$.source.accessionNumber') accession,
+      json_extract(a.payload,'$.source.filedAt') filed
+    FROM sec_cache a WHERE a.cache_key>=? AND a.cache_key<?
+      AND json_extract(a.payload,'$.source.form') IN ('10-Q','10-K','20-F','40-F','10-Q/A','10-K/A','20-F/A','40-F/A')
+      AND json_extract(a.payload,'$.rawKey') IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM sec_filings f WHERE f.filing_id=json_extract(a.payload,'$.source.accessionNumber'))
+  `).bind(first, last).all<{ accession: string; filed: string }>();
+  const missing = new Map(unindexed.results.map(r => [r.accession, r.filed]));
+  const company = { ticker, cik, cikNumber: Number(cik), name: ticker };
+  const recent = parseSecSubmissions(submissions, company, Number.MAX_SAFE_INTEGER);
+  const filings = recent.filter((f, i) => missing.delete(f.accessionNumber) || i < 40);
+  for (const file of asArray(asRecord(asRecord(submissions)?.filings)?.files)) {
+    if (!missing.size) break;
+    const page = asRecord(file);
+    if (!page || typeof page.name !== "string") continue;
+    const from = String(page.filingFrom ?? ""), to = String(page.filingTo ?? "");
+    if (![...missing.values()].some(date => date >= from && date <= to)) continue;
+    try {
+      const columns = await listings.submissions(cik, page.name);
+      const older = parseSecSubmissions({ filings: { recent: columns } }, company, Number.MAX_SAFE_INTEGER);
+      for (const filing of older) if (missing.delete(filing.accessionNumber)) filings.push(filing);
+    } catch (error) {
+      if (secAccessPaused(error)) throw error;
+      console.warn("Historical SEC page unavailable", { ticker, page: page.name });
+    }
+  }
   if (!filings.length) return 0;
   const known = new Set((await db.prepare("SELECT accession_number a FROM sec_filings WHERE ticker = ? AND accession_number IN (SELECT value FROM json_each(?))")
     .bind(ticker, JSON.stringify(filings.map(f => f.accessionNumber))).all<{ a: string }>()).results.map(r => r.a));
@@ -114,7 +146,7 @@ export async function refreshCompanyEvents(
   if (listDue) {
     const submissions = await listings.submissions(cik);
     raw = parseEventSubmissions(submissions, cikNumber, now);
-    await indexFilings(db, ticker, cik, submissions, now.toISOString(), options.causeId ?? null);
+    await indexFilings(db, ticker, cik, submissions, listings, now.toISOString(), options.causeId ?? null);
     checkedAt = now.toISOString();
   } else {
     raw = publication!.events.map(e => ({

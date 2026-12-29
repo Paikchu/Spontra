@@ -336,3 +336,42 @@ test("a shared transcript update wakes only when a company can run, leaving othe
   assert.equal(sql.prepare("SELECT held_at FROM pipeline_due WHERE task='transcript'").get()?.held_at, null);
   assert.ok(sql.prepare("SELECT held_at FROM pipeline_due WHERE task='storage-sweep'").get()?.held_at);
 });
+
+test("event traffic cannot hide archived annual or quarterly filings beyond the recent page", async t => {
+  const sql = new DatabaseSync(":memory:");
+  t.after(() => sql.close());
+  const DB = migratedDatabase(sql);
+  const env = { DB, SEC_USER_AGENT: "discovery-test" };
+  const ticker = "TEST", cik = "0000000011", stamp = "2026-12-01T00:00:00Z";
+  const cache = new D1CacheStore(DB);
+  await cache.setCache("sec:filings:" + ticker, { company: { cik }, filings: [] }, stamp);
+  const id = (n: number) => cik + "-23-" + String(n).padStart(6, "0");
+  const row = (n: number, form: string, day: string) => ({
+    accessionNumber: id(n), primaryDocument: "report.htm", filingDate: day, reportDate: day, form,
+  });
+  const columns = (items: ReturnType<typeof row>[]) =>
+    Object.fromEntries(Object.keys(items[0]!).map(k => [k, items.map(x => x[k as keyof typeof x])]));
+  const quarter = row(41, "10-Q", "2023-09-30"), annual = row(42, "10-K", "2022-12-31");
+  const recent = columns([...Array.from({ length: 40 }, (_, i) => row(i+1, "8-K", "2023-11-01")), quarter]);
+  for (const r of [quarter, annual]) {
+    const source = { ticker, accessionNumber: r.accessionNumber, filedAt: r.filingDate, form: r.form, reportDate: r.reportDate,
+      documentUrl: secArchiveDocumentUrl(secArchiveRoot(Number(cik), r.accessionNumber), r.primaryDocument) };
+    await cache.setCache("sec:disclosure-audit:v1:" + ticker + ":" + r.accessionNumber, { ticker, source, rawKey: "raw" }, stamp);
+  }
+  const page = "CIK" + cik + "-submissions-001.json";
+  let reads = 0;
+  const get = async (request: RequestInfo | URL) => {
+    if (String(request).endsWith(page)) {
+      reads++;
+      return Response.json(columns([annual, row(43, "10-Q", "2022-09-30")]));
+    }
+    return Response.json({ cik, filings: { recent, files: [{ name: page, filingFrom: "2022-01-01", filingTo: "2022-12-31" }] } });
+  };
+  for (let i = 0; i < 2; i++) await refreshCompanyEvents(env, ticker, get, new Date(stamp), { forceList: true });
+  const pageRows = await new D1SecRepository(DB).listPublicFilings(ticker, null, 50);
+  assert.equal(pageRows.filings.length, 42);
+  assert.deepEqual(pageRows.filings.slice(-2).map(f => f.accessionNumber), [id(41), id(42)]);
+  assert.equal(reads, 1);
+  assert.equal(sql.prepare("SELECT count(*) n FROM pipeline_outbox WHERE type='filings.indexed'").get()?.n, 1);
+  assert.equal(sql.prepare("SELECT count(*) n FROM pipeline_outbox WHERE type='filing.discovered'").get()?.n, 0);
+});
