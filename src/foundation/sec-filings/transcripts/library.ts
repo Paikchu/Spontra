@@ -188,15 +188,16 @@ export async function syncTranscript(
   if (!scopeTickers.length) return { status: 'idle' };
   const stamp = now.toISOString();
   await seedTranscripts(env, now, scopeTickers);
-  // Older rules accepted news roundups as transcripts. Keep the old text for
+  // Older rules accepted roundups and partial calls. Keep the old text for
   // recovery, but take the mislabeled rows out of the ready set before retrying.
   const pauses = await scheduledAnalysisPauses(env.DB);
   const active = scopeTickers.filter(ticker => !pauses.pausedAt(ticker));
   if (active.length) {
-    const candidates = await env.DB.prepare(`SELECT id,updated_at,substr(content,1,10000) sample FROM company_transcripts
+    const candidates = await env.DB.prepare(`SELECT id,updated_at,content sample FROM company_transcripts
       WHERE ticker IN (SELECT value FROM json_each(?)) AND status='ready'
         AND source_url NOT LIKE 'https://www.alphavantage.co/%'
-        AND (length(content)<10000 OR lower(substr(content,1,4000)) LIKE '%earnings call highlights%')`)
+        AND (length(content)<10000 OR lower(substr(content,1,4000)) LIKE '%earnings call highlights%'
+          OR (instr(substr(content,4001),'? ')=0 AND instr(substr(content,4001),'?' || char(10))=0))`)
       .bind(JSON.stringify(active)).all<{ id: string; updated_at: string; sample: string }>();
     const stale = candidates.results.filter(r => isTranscriptExcerpt(r.sample));
     if (stale.length) await env.DB.batch(stale.map(r => env.DB!.prepare(`UPDATE company_transcripts

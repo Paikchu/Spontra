@@ -24,3 +24,13 @@ test("transcripts can use speaker turns or a formal conference call opening", ()
   assert.equal(validateWebTranscript(title.replace("Q3", "Q1") + dialogue, req), null);
   assert.equal(validateWebTranscript(title.replace("DEMO", "OTHER") + dialogue, req), null);
 });
+
+test("a long opening that promises Q&A and stops during prepared remarks is incomplete", () => {
+  const intro = "# DEMO Q3 2026 Earnings Call Transcript\nOperator: Welcome to the earnings call. " +
+    "A question-and-answer session will follow the formal presentation.\n";
+  const remarks = intro + ("Chief Financial Officer: Revenue increased during the period.\n").repeat(320);
+  assert.equal(validateWebTranscript(remarks, req), null);
+  assert.equal(validateWebTranscript(remarks + "\n[More](https://example.org/results?ref=footer)", req), null);
+  assert.ok(validateWebTranscript(remarks + "\nAnalyst: What changed?\nCEO: Orders increased.", req));
+  assert.ok(validateWebTranscript(remarks + "\nOperator: There are no questions. This concludes our call.", req));
+});

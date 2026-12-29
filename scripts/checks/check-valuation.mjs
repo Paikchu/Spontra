@@ -371,7 +371,12 @@ try {
       chart: {
         result: [
           {
-            meta: { symbol: ticker, currency: "USD", exchangeTimezoneName: "America/New_York" },
+            // The prior UTC date can still be today in New York. Supply
+            // the simulated session end so it is a verified close in both cases.
+            meta: {
+              symbol: ticker, currency: "USD", exchangeTimezoneName: "America/New_York",
+              currentTradingPeriod: { regular: { end: Date.parse(quoteDay + "T21:00:00Z") / 1000 } },
+            },
             timestamp: [Date.parse(quoteDay + "T17:00:00Z") / 1000],
             indicators: { quote: [{ close: [18.74] }] },
           },

@@ -235,6 +235,10 @@ test("transcript repair distinguishes legacy news recaps, respects paused ticker
   add.run("recap","TEST","2026-09-30","Q3 Earnings Call Highlights",at,at);
   add.run("transcript","TEST","2026-06-30","Full transcript. This concludes our conference call.",at,at);
   add.run("preview","TEST","2026-03-31","Operator: Welcome to the earnings conference call.",at,at);
+  const remarks = "Operator: The presentation will be followed by Q&A.\n" + "Prepared remarks. ".repeat(1100);
+  add.run("cutoff", "TEST", "2025-12-31", remarks, at, at);
+  add.run("full", "TEST", "2025-09-30", remarks + " This concludes our call.", at, at);
+  add.run("questions", "TEST", "2025-06-30", remarks + " How has pricing changed? Costs fell.", at, at);
   add.run("paused","OTHER","2026-09-30","Q3 Earnings Call Highlights",at,at);
   for (const ticker of ["TEST","OTHER"]) {
     const result = await syncTranscript(env as never, new Date(at), async () => assert.fail("no quota"), null, { ticker });
@@ -243,6 +247,9 @@ test("transcript repair distinguishes legacy news recaps, respects paused ticker
   const status = (id: string) => sql.prepare("SELECT status FROM company_transcripts WHERE id=?").get(id)?.status;
   assert.equal(status("recap"), "queued");
   assert.equal(status("preview"), "queued");
+  assert.equal(status("cutoff"), "queued");
+  assert.equal(status("full"), "ready");
+  assert.equal(status("questions"), "ready");
   assert.equal(status("transcript"), "ready");
   assert.equal(status("paused"), "ready");
 });

@@ -52,6 +52,7 @@ function scoreHit(hit: SearchHit, req: WebTranscriptRequest): number {
   if (/\btranscript\b/i.test(hit.title)) score += 4;
   if (/\btranscript\b|prepared[-_\s]?remarks|earnings[-_\s]?call/.test(hay)) score += 3;
   if (/q4cdn|investor\.|fool\.com|insidermonkey|roic\.ai|alphaspread|quartr|mlq\.ai|gurufocus|investing\.com|seekingalpha|marketscreener/.test(hay)) score += 2;
+  if (/(?:^|[./])(?:ir|investors?|investor[-_]relations)[./]/i.test(hit.url)) score += 5;
   if (hay.includes(req.ticker.toLowerCase())) score += 1.5;
   if (hay.includes(qTag) || hay.includes(`${ORDINALS[req.quarter - 1]!} quarter`)) score += 1.5;
   if (hay.includes(yr)) score += 1.5;
@@ -114,9 +115,14 @@ export function cleanWebTranscriptText(rawText: string): string {
 
 export function isTranscriptExcerpt(text: string) {
   if (RECAP.test(text.slice(0, 4000))) return true;
-  // A paywalled preview can include the operator and the entire introduction.
-  // For short calls, require evidence that the transcript reached the end.
-  return text.length < 10_000 && !/(?:concludes?|concluding|end of)[^\n.]{0,60}(?:call|conference|presentation|session)|(?:may|can) now disconnect|thank you for (?:attending|participating|joining us today)/i.test(text.slice(-1800));
+  const ended = /(?:concludes?|concluding|end of)[^\n.]{0,60}(?:call|conference|presentation|session)|(?:may|can) now disconnect|thank you for (?:attending|participating|joining us today)/i.test(text.slice(-1800));
+  if (ended) return false;
+  if (text.length < 10_000) return true;
+
+  // Some previews contain several speakers and thousands of words but
+  // never reach the Q&A announced in the opening. Ignore URL query strings.
+  const announced = /\b(?:question[-\s]and[-\s]answer|q\s*&\s*a)\b/i.test(text.slice(0, 4000));
+  return announced && !/\?(?:\s|$)|\b(?:first|next|final|last) question (?:comes |is )?from\b/i.test(text.slice(4000));
 }
 
 export function validateWebTranscript(rawText: string, req: WebTranscriptRequest): string | null {
@@ -206,7 +212,7 @@ export class WebTranscriptProvider {
         if (!validated) continue;
         return {
           title: `${req.ticker} Q${req.quarter} FY${req.fiscalYear} earnings call transcript`,
-          url: hit.url,
+          url: page.data.finalUrl ?? hit.url,
           text: validated,
         };
       } catch {

@@ -146,7 +146,7 @@ export const FINANCIAL_TASKS = {
   },
 
   transcript: {
-    version: "transcript.v4-complete",
+    version: "transcript.v5-dialogue",
     async run(env, _ticker, { now, causeId }): Promise<TaskOutcome> {
       const result = await syncTranscript(env, now, fetch, causeId);
       if (result.status === "disabled") return { status: "done", detail: result };
