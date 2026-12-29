@@ -9,6 +9,7 @@ export type ResearchCompactionSnapshot = {
   skillId: string;
   dataAsOf: string;
   objective: string;
+  steeringInstructions?: string[];
   remainingTokens?: number | null;
   remainingCalls?: number | null;
   plan?: ResearchPlan | null;
@@ -23,6 +24,13 @@ export type ResearchCompactionSnapshot = {
 
 const MAX_SUMMARY_CHARS = 4_000;
 const MAX_DIGEST_ITEMS = 8;
+
+// Keep complete corrections in chronological order, prioritizing the newest on overflow.
+export function appendSteeringInstruction(prior: string[], instruction: string): string[] {
+  const next = [...prior, instruction];
+  while (next.length > 1 && next.join("\n").length > 2_800) next.shift();
+  return next;
+}
 
 function extractRecentAssistantDigest(messages: readonly Message[]): string[] {
   const lines: string[] = [];
@@ -64,6 +72,10 @@ export function buildResearchCompactionSummary(
       ...(budgetBits.length ? [`- 预算：${budgetBits.join(" · ")}`] : []),
     ].join("\n"),
   );
+
+  if (snapshot.steeringInstructions?.length) {
+    sections.push(["## 管理员补充指令（按时间顺序，冲突时以最新为准）", ...snapshot.steeringInstructions].join("\n"));
+  }
 
   const plan = snapshot.plan;
   if (plan) {

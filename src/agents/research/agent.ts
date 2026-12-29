@@ -42,7 +42,7 @@ import type {
   ResearchSkillConfig,
   ResearchSourceRead,
 } from "./contract.ts";
-import { createResearchCompactionExtension } from "./extensions/compaction.ts";
+import { appendSteeringInstruction, createResearchCompactionExtension } from "./extensions/compaction.ts";
 import { createResearchGuardrailsExtension } from "./extensions/guardrails.ts";
 import type { InquiryRequest } from "./inquiry/contract.ts";
 import { privateInquiry } from "./inquiry/state.ts";
@@ -105,6 +105,7 @@ import {
 } from "./tools/index.ts";
 
 const POLL_WAIT_MS = 20_000;
+const STEERING_KEY = "research-steering";
 const MAX_STEER_LENGTH = 2_000;
 const MUTATING_WORKSPACE_TOOLS = new Set(["write", "edit", "delete"]);
 const COMPACTION_SETTINGS = {
@@ -127,6 +128,7 @@ export class ResearchAgent extends Agent<Env> {
   private compactions = 0;
   private lastModelError: string | null = null;
   private cachedPrepared: PreparedSkillContext | null = null;
+  private restoringExecution?: Promise<void>;
   private cachedHostModules: ResearchHostModules | null = null;
   private cachedReading: ReadingPass | undefined;
   private readonly subagentExtension: Extension;
@@ -420,11 +422,12 @@ export class ResearchAgent extends Agent<Env> {
           const spec = parseJson<ResearchRunLaunchSpec>(row.spec_json, {} as ResearchRunLaunchSpec);
           const skill = parseJson<ResearchSkillConfig>(row.skill_json, {} as ResearchSkillConfig);
           const meter = readMeterStatus(this.db(), row.run_id, skill.maxTokens);
-          const [filings, evidence, storedReview, foundOut] = await Promise.all([
+          const [filings, evidence, storedReview, foundOut, steeringInstructions] = await Promise.all([
             this.businessFilings(),
             this.ctx.storage.get<EvidenceEntry[]>("business-evidence"),
             this.ctx.storage.get<StoredReview>("business-review"),
             this.workspace.fs.find(WORKSPACE_OUT).catch(() => []),
+            this.ctx.storage.get<string[]>(STEERING_KEY),
           ]);
           const workspaceFiles = await Promise.all(
             foundOut
@@ -443,6 +446,7 @@ export class ResearchAgent extends Agent<Env> {
             skillId: spec.skillId,
             dataAsOf: row.data_as_of,
             objective: spec.objective,
+            steeringInstructions,
             remainingTokens: Math.max(0, skill.maxTokens - meter.spent),
             remainingCalls: meter.remainingCalls,
             plan: parseJson<ResearchPlan | null>(row.plan_json, null),
@@ -491,9 +495,9 @@ export class ResearchAgent extends Agent<Env> {
             }
 
             await this.rehydrateExecution();
+            this.db().exec("UPDATE research_state SET model_calls = model_calls + 1, updated_at = ? WHERE k = 1", Date.now());
             if (!this.isRootConversation(row, api.conversationId)) return undefined;
             if (skill.skillId === "news") {
-              this.db().exec("UPDATE research_state SET model_calls = model_calls + 1, updated_at = ? WHERE k = 1", Date.now());
               const { steer } = resolveBeforeRequestSteer({
                 row,
                 skill,
@@ -519,7 +523,7 @@ export class ResearchAgent extends Agent<Env> {
             }
             const progress = evaluateTurnProgress(guardrails, outDigest, turn, DEFAULT_GUARDRAIL_CONFIG);
             this.db().exec(
-              "UPDATE research_state SET guardrail_json = ?, model_calls = model_calls + 1, updated_at = ? WHERE k = 1",
+              "UPDATE research_state SET guardrail_json = ?, updated_at = ? WHERE k = 1",
               JSON.stringify(guardrails),
               Date.now(),
             );
@@ -771,6 +775,15 @@ export class ResearchAgent extends Agent<Env> {
   }
 
   private async rehydrateExecution(): Promise<void> {
+    // One agent owns one run. All conversations must share the web cache and pending read limits.
+    if (this.cachedHostModules) return;
+    this.restoringExecution ??= this.restoreExecution().finally(() => {
+      this.restoringExecution = undefined;
+    });
+    await this.restoringExecution;
+  }
+
+  private async restoreExecution(): Promise<void> {
     const row = this.readState();
     if (!row) return;
     const spec = parseJson<ResearchRunLaunchSpec>(row.spec_json, {} as ResearchRunLaunchSpec);
@@ -1128,6 +1141,10 @@ export class ResearchAgent extends Agent<Env> {
     } catch {
       return { ok: false, error: "当前研究已进入收尾或空闲阶段，无法注入补充指令。" };
     }
+    await this.ctx.storage.transaction(async (tx) => {
+      const prior = await tx.get<string[]>(STEERING_KEY);
+      await tx.put(STEERING_KEY, appendSteeringInstruction(prior ?? [], trimmed));
+    });
     const summary = `管理员运行中补充指令：${trimmed.slice(0, 120)}`;
     this.db().exec("UPDATE research_state SET progress_summary = ?, updated_at = ? WHERE k = 1", summary, Date.now());
     this.emitLiveState(this.readState());
