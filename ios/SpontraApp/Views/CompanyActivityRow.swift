@@ -204,6 +204,7 @@ struct CompanyActivityRow: View {
                             ActivityHighlight(point: point)
                         }
                     }
+                    .padding(.leading, ActivityLayout.contentInset)
                 } else if let headline = item.fallbackHeadline, headline != item.title {
                     Text(headline)
                         .font(DesignTokens.Typography.bodyCompact)
