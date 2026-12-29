@@ -323,8 +323,22 @@ struct HomeChatScrollTests {
         #expect(!opened.needsAlignment(after: closed))
         #expect(!multiline.needsAlignment(after: opened))
         #expect(!closed.needsAlignment(after: multiline))
-        let streamed = ChatViewport(geometry(height: 383, content: 848, offset: 277))
+        let streamed = ChatViewport(
+            geometry(height: 383, content: 848, offset: 277),
+            streamingBubbles: [UserAgentBubbleDTO(bubbleId: "1", text: "换行", emphasis: nil)]
+        )
         #expect(streamed.needsAlignment(after: opened))
+    }
+
+    @Test func estimatedHeightsCannotRestartScrollingForTheSameReply() {
+        let empty = ChatViewport(geometry(height: 697, content: 32, offset: -165))
+        var previous = ChatViewport(geometry(height: 697, offset: -37), lastRowID: "reply")
+        #expect(previous.needsAlignment(after: empty))
+        for height in [1040, 825, 623, 825, 1040, 825] {
+            let next = ChatViewport(geometry(height: 697, content: CGFloat(height), offset: -37), lastRowID: "reply")
+            #expect(!next.needsAlignment(after: previous))
+            previous = next
+        }
     }
 
     @Test func shortChatFirstObscuredByKeyboardStillRevealsTheLastMessage() {

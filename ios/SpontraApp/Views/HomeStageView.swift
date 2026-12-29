@@ -505,7 +505,9 @@ struct HomeStageView<Header: View>: View {
                 }
                 scrolling.phaseChanged(from: old, to: next, geometry: context.geometry)
             }
-            .onScrollGeometryChange(for: ChatViewport.self) { ChatViewport($0) } action: { _, new in
+            .onScrollGeometryChange(for: ChatViewport.self) { [lastID = timeline.rows.last?.id, bubbles = store.streamingBubbles] in
+                ChatViewport($0, lastRowID: lastID, streamingBubbles: bubbles)
+            } action: { _, new in
                 scrolling.changed(new, proxy: proxy, reduceMotion: reduceMotion)
             }
             .onChange(of: timeline.latestSequence, initial: true) { old, new in

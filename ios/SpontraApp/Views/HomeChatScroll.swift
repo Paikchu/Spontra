@@ -5,7 +5,12 @@ struct ChatViewport: Equatable {
     let content: CGFloat
     let gap: CGFloat
 
-    init(_ geometry: ScrollGeometry) {
+    let lastRowID: String?
+    let streamingBubbles: [UserAgentBubbleDTO]
+
+    init(_ geometry: ScrollGeometry, lastRowID: String? = nil, streamingBubbles: [UserAgentBubbleDTO] = []) {
+        self.lastRowID = lastRowID
+        self.streamingBubbles = streamingBubbles
         height = geometry.containerSize.height.rounded()
         content = geometry.contentSize.height.rounded()
         gap = (max(0, geometry.contentSize.height - geometry.containerSize.height)
@@ -16,7 +21,11 @@ struct ChatViewport: Equatable {
 
     func needsAlignment(after old: ChatViewport?) -> Bool {
         guard let old else { return true }
-        if height == old.height { return content != old.content }
+        // LazyVStack 滚动时会反复修正总高度，不能让 scrollTo 自己触发下一次滚动。
+        if lastRowID != old.lastRowID { return lastRowID != nil }
+        if height == old.height {
+            return streamingBubbles != old.streamingBubbles && content != old.content && gap > 2
+        }
         // 键盘和输入框改变视口时，系统已在同一动画里对齐底部。
         // 短对话首次超出视口时可能没有锚点，只补上实际新增的遮挡。
         return gap > max(0, old.gap) + 2
@@ -82,7 +91,7 @@ final class HomeChatScroll {
         updateJumpToBottomVisibility(for: new)
         guard following, !isDragging, !readingNewMessage, new.needsAlignment(after: old) else { return }
         let resizing = old?.height != new.height
-        let initial = !hasShownEnd || old == nil || (old?.content ?? 0) < 45
+        let initial = !hasShownEnd || old?.lastRowID == nil || (old?.content ?? 0) < 45
         // 输入框本身已逐帧改变高度，列表随每一帧对齐，避免叠加第二段滚动动画。
         let inputFrame = resizing && abs((old?.height ?? 0) - new.height) < 120
         let animation: Animation? = initial || reduceMotion || inputFrame ? nil :
@@ -103,7 +112,7 @@ final class HomeChatScroll {
             try? await Task.sleep(for: .milliseconds(360))
             guard let self, !Task.isCancelled, following, !isDragging, !readingNewMessage else { return }
             // LazyVStack 估算高度或键盘动画结束后，按实际末行校正。绝不抢用户的拖动。
-            if abs(viewport?.gap ?? 0) > 2 {
+            if (viewport?.gap ?? 0) > 2 {
                 proxy.scrollTo(Self.end, anchor: .bottom)
             }
         }
