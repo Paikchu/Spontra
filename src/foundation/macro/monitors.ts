@@ -16,6 +16,7 @@ import type {
   MacroYieldCurveStatus,
 } from "./contract.ts";
 import type { ProviderPoint } from "./providers/types.ts";
+import { fiveDayDelta, lookbackDelta, round, rowVal, toUtcDayMs } from "./series-math.ts";
 import { defaultMacroHarnessConfig } from "./store.ts";
 
 export type MacroMonitorContext = {
@@ -41,51 +42,6 @@ const SEVERITY_RANK: Record<MacroSignalSeverity, number> = {
   alert: 2,
   critical: 3,
 };
-
-function round(value: number, decimals = 2): number {
-  const factor = 10 ** decimals;
-  return Math.round(value * factor) / factor;
-}
-
-function rowVal(byId: Map<string, MacroSeriesRow>, seriesId: string): number | null {
-  const row = byId.get(seriesId);
-  return row && typeof row.latestValue === "number" && Number.isFinite(row.latestValue) ? row.latestValue : null;
-}
-
-function toUtcDayMs(iso: string): number {
-  return Date.parse(`${iso.slice(0, 10)}T00:00:00Z`);
-}
-
-function daysBetween(olderIso: string, newerIso: string): number {
-  return Math.round((toUtcDayMs(newerIso) - toUtcDayMs(olderIso)) / 86_400_000);
-}
-
-function lookbackDelta(points: ProviderPoint[] | undefined, minDays: number, maxDays: number): number | null {
-  if (!points || points.length < 2) return null;
-  const latest = points[points.length - 1]!;
-  for (let i = points.length - 2; i >= 0; i -= 1) {
-    const candidate = points[i]!;
-    const gap = daysBetween(candidate.date, latest.date);
-    if (gap < minDays) continue;
-    if (gap <= maxDays) return round(latest.value - candidate.value, 4);
-    return null;
-  }
-  return null;
-}
-
-function fiveDayDelta(points: ProviderPoint[] | undefined): number | null {
-  if (!points || points.length < 2) return null;
-  const latest = points[points.length - 1]!;
-  const targetMs = toUtcDayMs(latest.date) - 5 * 86_400_000;
-  let ref = points[Math.max(0, points.length - 6)]!;
-  for (let i = points.length - 2; i >= 0; i -= 1) {
-    if (toUtcDayMs(points[i]!.date) <= targetMs) {
-      ref = points[i]!;
-      break;
-    }
-  }
-  return round(latest.value - ref.value, 4);
-}
 
 function countConsecutiveBelow(points: ProviderPoint[] | undefined, threshold: number): number {
   if (!points || !points.length) return 0;
