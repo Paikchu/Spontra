@@ -139,18 +139,21 @@ export type UserBriefingItem = {
   createdAt: string;
 };
 
-export type UserRiskGuardrailKind =
-  | "max_single_weight"
-  | "max_underlying_weight"
-  | "min_cash_pct"
-  | "min_margin_excess"
-  | "max_option_notional_pct"
-  | "price_below"
-  | "price_above"
-  | "macro_curve_10y_2y_below"
-  | "macro_curve_10y_3m_below"
-  | "macro_hy_oas_above"
-  | "macro_real_10y_above";
+export const USER_RISK_GUARDRAIL_KINDS = [
+  "max_single_weight",
+  "max_underlying_weight",
+  "min_cash_pct",
+  "min_margin_excess",
+  "max_option_notional_pct",
+  "price_below",
+  "price_above",
+  "macro_curve_10y_2y_below",
+  "macro_curve_10y_3m_below",
+  "macro_hy_oas_above",
+  "macro_real_10y_above",
+] as const;
+
+export type UserRiskGuardrailKind = (typeof USER_RISK_GUARDRAIL_KINDS)[number];
 
 export type UserRiskGuardrailUnit = "pct" | "usd" | "price" | "bps";
 
@@ -178,12 +181,15 @@ export type UserRiskGuardrailInput = {
   enabled?: boolean;
 };
 
-export type RebalanceActionType =
-  | "trim_pct"
-  | "add_pct"
-  | "set_target_weight_pct"
-  | "delta_amount"
-  | "close_position";
+export const REBALANCE_ACTION_TYPES = [
+  "trim_pct",
+  "add_pct",
+  "set_target_weight_pct",
+  "delta_amount",
+  "close_position",
+] as const;
+
+export type RebalanceActionType = (typeof REBALANCE_ACTION_TYPES)[number];
 
 export type RebalanceActionInput = {
   ticker: string;

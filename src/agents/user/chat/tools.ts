@@ -39,21 +39,23 @@ import {
 } from "../../../foundation/user-profile/index.ts";
 import { readCachedMarketPrices } from "../../../foundation/market-signals/index.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
-import type {
-  BrokerageConnectCard,
-  BrokerageStatusCard,
-  GuardrailProposalCard,
-  OnboardingChoiceCard,
-  RebalanceActionInput,
-  RebalanceSimCard,
-  ReportingCadenceCard,
-  ReportLinkCard,
-  UserAgentCard,
-  UserBriefingTarget,
-  UserRiskGuardrail,
-  UserRiskGuardrailInput,
-  WatchlistSyncCard,
-  WatchlistSyncCardItem,
+import {
+  REBALANCE_ACTION_TYPES,
+  USER_RISK_GUARDRAIL_KINDS,
+  type BrokerageConnectCard,
+  type BrokerageStatusCard,
+  type GuardrailProposalCard,
+  type OnboardingChoiceCard,
+  type RebalanceActionInput,
+  type RebalanceSimCard,
+  type ReportingCadenceCard,
+  type ReportLinkCard,
+  type UserAgentCard,
+  type UserBriefingTarget,
+  type UserRiskGuardrail,
+  type UserRiskGuardrailInput,
+  type WatchlistSyncCard,
+  type WatchlistSyncCardItem,
 } from "./contract.ts";
 import { buildPersonalizedMacroSignalDelivery } from "./macro-impact.ts";
 import {
@@ -206,21 +208,7 @@ const readMacroMonitorArgs = z.object({
 const manageGuardrailArgs = z.object({
   operation: z.enum(["list", "propose", "apply", "delete"]),
   ruleId: z.string().optional(),
-  kind: z
-    .enum([
-      "max_single_weight",
-      "max_underlying_weight",
-      "min_cash_pct",
-      "min_margin_excess",
-      "max_option_notional_pct",
-      "price_below",
-      "price_above",
-      "macro_curve_10y_2y_below",
-      "macro_curve_10y_3m_below",
-      "macro_hy_oas_above",
-      "macro_real_10y_above",
-    ])
-    .optional(),
+  kind: z.enum(USER_RISK_GUARDRAIL_KINDS).optional(),
   ticker: z.string().max(16).nullable().optional(),
   label: z.string().max(120).optional(),
   threshold: z.number().optional(),
@@ -236,7 +224,7 @@ const simulateArgs = z.object({
       z.object({
         ticker: z.string().min(1).max(16),
         positionId: z.string().nullable().optional(),
-        action: z.enum(["trim_pct", "add_pct", "set_target_weight_pct", "delta_amount", "close_position"]),
+        action: z.enum(REBALANCE_ACTION_TYPES),
         value: z.number(),
         note: z.string().max(120).nullable().optional(),
       }),

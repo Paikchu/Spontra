@@ -96,3 +96,22 @@ test("web tools return a configuration error when no DeepSeek key is available",
   assert.match((await chat.run("web_search", { query: "earnings" })).error, /not configured/);
   assert.match((await chat.run("web_fetch", { url: "https://example.test/news" })).error, /not configured/);
 });
+
+test("invalid guardrail kinds and rebalance actions fail tool schema validation", async () => {
+  const chat = chatWithoutPortfolio();
+  const invalidGuardrail = await chat.run("manage_risk_guardrails", {
+    operation: "apply",
+    kind: "invalid_guardrail_kind",
+    threshold: 10,
+  });
+  assert.ok(invalidGuardrail.error);
+  assert.equal(chat.rules.size, 0);
+
+  const invalidRebalance = await chat.run("simulate_position_change", {
+    actions: [{ ticker: "TEST", action: "invalid_rebalance_action", value: 10 }],
+  });
+  assert.ok(invalidRebalance.error);
+  assert.equal(chat.cards.length, 0);
+  assert.equal(chat.portfolioReads(), 0);
+  assert.deepEqual(chat.progress, ["running", "error", "running", "error"]);
+});

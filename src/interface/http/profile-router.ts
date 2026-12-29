@@ -1,4 +1,6 @@
 import {
+  REBALANCE_ACTION_TYPES,
+  USER_RISK_GUARDRAIL_KINDS,
   adaptUserAgentStateForClient,
   adaptUserBriefingsForLegacyClient,
   getUserAgentStub,
@@ -29,27 +31,9 @@ const root = "/api/profile/v1";
 const headers = { "cache-control": "private, no-store", "x-content-type-options": "nosniff" };
 const json = (value: unknown, status = 200) => Response.json(value, { status, headers });
 
-const VALID_GUARDRAIL_KINDS = new Set([
-  "max_single_weight",
-  "max_underlying_weight",
-  "min_cash_pct",
-  "min_margin_excess",
-  "max_option_notional_pct",
-  "price_below",
-  "price_above",
-  "macro_curve_10y_2y_below",
-  "macro_curve_10y_3m_below",
-  "macro_hy_oas_above",
-  "macro_real_10y_above",
-]);
+const VALID_GUARDRAIL_KINDS = new Set<string>(USER_RISK_GUARDRAIL_KINDS);
 
-const VALID_REBALANCE_ACTIONS = new Set([
-  "trim_pct",
-  "add_pct",
-  "set_target_weight_pct",
-  "delta_amount",
-  "close_position",
-]);
+const VALID_REBALANCE_ACTIONS = new Set<string>(REBALANCE_ACTION_TYPES);
 
 export async function handleProfileRequest(
   request: Request,
