@@ -32,7 +32,47 @@ struct UserAgentBubbleDTO: Codable, Equatable, Sendable, Identifiable {
     var isMuted: Bool { emphasis == "muted" }
 }
 
+enum AgentActivity: Equatable {
+    case preparing, thinking, writing, tool(String), research(Int)
+
+    var title: String {
+        switch self {
+        case .preparing: "Spontra"
+        case .thinking: "正在思考"
+        case .writing: "正在回复"
+        case .research(let count): count == 1 ? "深度研究中" : "正在研究 \(count) 个课题"
+        case .tool(let name):
+            switch name {
+            case "get_portfolio_snapshot": "核对持仓"
+            case "read_company_research": "查阅公司资料"
+            case "read_sec_filing": "核对申报原文"
+            case "read_research_report": "阅读研报"
+            case "read_macro_monitor": "查询宏观数据"
+            case "manage_scheduled_task": "核对定时任务"
+            case "manage_risk_guardrails": "检查风险限额"
+            case "simulate_position_change": "模拟调仓"
+            case "attach_report_card": "整理报告"
+            case "web_search": "搜索资料"
+            case "web_fetch": "阅读网页"
+            case "save_investment_profile": "保存投资偏好"
+            case "manage_watchlist": "更新自选股"
+            case "prompt_brokerage_connection": "准备券商连接"
+            case "present_onboarding_choices": "整理选项"
+            case "deep_research": "启动深度研究"
+            default: "正在处理"
+            }
+        }
+    }
+}
+
 struct UserToolStepDTO: Decodable, Equatable, Sendable {
+    var toolName: String? = nil
+    var activity: AgentActivity {
+        guard status == "running" else { return .thinking }
+        guard let toolName, toolName != "financial_guard" else { return .preparing }
+        return .tool(toolName)
+    }
+
     let label: String
     let status: String
 }
@@ -830,6 +870,7 @@ struct UserAgentStateResponseDTO: Codable, Equatable, Sendable {
     let briefings: [UserBriefingItemDTO]
     let guardrails: [UserRiskGuardrailDTO]
     var scheduledTasks: [UserScheduledTaskDTO]? = nil
+    var pendingResearchCount: Int? = nil
 }
 
 extension UserAgentStateResponseDTO {
@@ -841,6 +882,7 @@ extension UserAgentStateResponseDTO {
         briefings = try values.decode([UserBriefingItemDTO].self, forKey: .briefings)
         guardrails = try values.decode([UserRiskGuardrailDTO].self, forKey: .guardrails)
         // 任务字段缺失或不兼容时，仍然同步对话、简报与风控规则。
+        pendingResearchCount = try? values.decode(Int.self, forKey: .pendingResearchCount)
         scheduledTasks = try? values.decode([UserScheduledTaskDTO].self, forKey: .scheduledTasks)
     }
 }
@@ -998,9 +1040,9 @@ enum AgentPreviewFixtures {
                 )
                 try await Task.sleep(for: .milliseconds(350))
                 continuation.yield(.ack(userItem: userItem, operationId: op))
-                continuation.yield(.toolStatus(step: UserToolStepDTO(label: "正在读取持仓快照…", status: "running")))
+                continuation.yield(.toolStatus(step: UserToolStepDTO(toolName: "get_portfolio_snapshot", label: "正在读取持仓快照…", status: "running")))
                 try await Task.sleep(for: .milliseconds(900))
-                continuation.yield(.toolStatus(step: UserToolStepDTO(label: "正在读取持仓快照…", status: "done")))
+                continuation.yield(.toolStatus(step: UserToolStepDTO(toolName: "get_portfolio_snapshot", label: "正在读取持仓快照…", status: "done")))
 
                 for (index, full) in replyBubbles.enumerated() {
                     let chars = Array(full)

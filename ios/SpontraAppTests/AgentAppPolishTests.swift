@@ -6,6 +6,28 @@ import UIKit
 
 @MainActor
 struct AgentAppPolishTests {
+    @Test func progressFollowsTheForegroundMessageAndReturnsToBackgroundResearch() throws {
+        let store = SpontraStore()
+        #expect(store.agentActivity == nil)
+        store.pendingResearchCount = 1
+        #expect(store.agentActivity == .research(1))
+        store.agentSendQueue.enqueue(.init(text: "分析持仓", attachments: [], createdAt: "now"))
+        let next = store.agentSendQueue.startNext()
+        let attempt = try #require(next)
+        store.isAgentStreaming = true
+        let guardEvent = Data(#"{"toolName":"financial_guard","label":"内部核验","status":"running"}"#.utf8)
+        store.agentActivities[attempt.token] = try JSONDecoder().decode(UserToolStepDTO.self, from: guardEvent).activity
+        #expect(store.agentActivity?.title == "Spontra")
+        store.agentActivities[attempt.token] = UserToolStepDTO(toolName: "get_portfolio_snapshot", label: "", status: "running").activity
+        store.agentActivities[UUID()] = .thinking
+        #expect(store.agentActivity?.title == "核对持仓")
+        #expect(HomeChatTimeline(items: []).appendingTail(streamingKey: "turn").rows.isEmpty)
+        store.agentSendQueue.finish(attempt.token)
+        #expect(store.agentActivity == .research(1))
+        store.clearAgentState()
+        #expect(store.agentActivity == nil)
+    }
+
     @Test func draftCharacterCounterThresholdsAndAttachmentDeduplication() {
         let draft = HomeChatDraft()
         let nvda = UserChatAttachmentDTO(kind: "ticker", ticker: "NVDA", label: "NVDA")

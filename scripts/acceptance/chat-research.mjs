@@ -310,6 +310,7 @@ async function verify(docs,archive,request) {
     }
     await Promise.race([draftStarted.promise, sleep(8000)]);
     try {
+      assert.equal((await (await request("state")).json()).pendingResearchCount, 1);
       const receipt = await (await request("messages","demo",{clientMessageId:"steer-draft", text:draftCorrection})).text();
       assert.match(receipt,/已将补充要求送达深度研究/);
     } finally { resumeDraft.resolve(); }
@@ -323,6 +324,7 @@ async function verify(docs,archive,request) {
     if (item) break;
   }
   assert.ok(item,"No final assistant message");
+  assert.equal(state.pendingResearchCount, 0);
   console.log(item.bubbles);
   timing.brief=Date.now();
   const card = item.cards.at(0);

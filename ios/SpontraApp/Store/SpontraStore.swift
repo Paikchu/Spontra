@@ -182,7 +182,14 @@ final class SpontraStore {
     var agentHasPortfolioAccess: Bool = false
     var isLoadingAgentState: Bool = false
     var isAgentStreaming: Bool = false
-    var agentActiveToolStatus: String?
+    var pendingResearchCount = 0
+    var agentActivities: [UUID: AgentActivity] = [:]
+    var agentActivity: AgentActivity? {
+        if isAgentStreaming, let active = agentSendQueue.active {
+            return agentActivities[active.token] ?? .preparing
+        }
+        return pendingResearchCount > 0 ? .research(pendingResearchCount) : nil
+    }
     var streamingBubbles: [UserAgentBubbleDTO] = []
     var streamingCards: [UserAgentCardDTO] = []
     var streamingClientMessageId: String?

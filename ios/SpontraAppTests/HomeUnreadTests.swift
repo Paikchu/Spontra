@@ -318,7 +318,7 @@ struct HomeChatTimelineTests {
         let history = HomeChatTimeline(items: [saved])
         let overlap = history.appendingTail(
             streamingKey: "turn", streamingBubbles: [.init(bubbleId: "live", text: "完整", emphasis: nil)],
-            streamingCards: [card], toolStatus: "处理中"
+            streamingCards: [card]
         )
         #expect(overlap.rows.map(\.id) == history.rows.map(\.id))
         #expect(overlap.firstRowIDs == history.firstRowIDs)

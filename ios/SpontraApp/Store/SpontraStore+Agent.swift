@@ -194,7 +194,6 @@ extension SpontraStore {
         inFlightAgentSyncTask = nil
         isLoadingAgentState = false
         isAgentStreaming = false
-        agentActiveToolStatus = nil
         streamingBubbles = []
         streamingCards = []
         guardrailCardDecisions = [:]
@@ -316,6 +315,7 @@ extension SpontraStore {
                 }
                 guard !Task.isCancelled, self.account.sessionGeneration == generation else { return }
                 let state = window.state
+                self.pendingResearchCount = state.pendingResearchCount ?? 0
                 let briefings = self.briefingChanges.acceptsSnapshot(startedAt: revision)
                     ? state.briefings.filter { !$0.isBrokerDisconnectionNotice } : self.agentBriefings
                 // 刷新期间可能收到本轮 SSE 回执。合并到最新内存状态，绝不以旧的窗口覆盖它。
@@ -355,6 +355,8 @@ extension SpontraStore {
     func resetAgentOutbox() {
         for task in agentStreamTasks.values { task.cancel() }
         agentStreamTasks.removeAll()
+        agentActivities.removeAll()
+        pendingResearchCount = 0
         agentAbortTask?.cancel()
         agentAbortTask = nil
         agentSendQueue = AgentOutbox()
@@ -463,11 +465,12 @@ extension SpontraStore {
                         self.persistAgentStateToDisk()
                         self.startNextAgentMessage()
                     case .toolStatus(let step):
-                        guard foreground else { continue }
-                        self.agentActiveToolStatus = step.status == "running" ? step.label : nil
+                        self.agentActivities[attempt.token] = step.activity
                     case .bubbleDelta(let index, let bubbleId, let text):
                         guard foreground else { continue }
-                        self.agentActiveToolStatus = nil
+                        if self.agentActivities[attempt.token] != .writing {
+                            self.agentActivities[attempt.token] = .writing
+                        }
                         let next = UserAgentBubbleDTO(bubbleId: bubbleId, text: text, emphasis: "normal")
                         self.setStreamingBubble(next, index: index)
                         if index == 0, self.streamingBubbles.count > 1 {
@@ -525,7 +528,6 @@ extension SpontraStore {
         guard let active = agentSendQueue.active else { return }
         isAgentStreaming = true
         streamingClientMessageId = active.message.id
-        agentActiveToolStatus = "正在连接 Spontra…"
         agentError = nil
     }
 
@@ -543,6 +545,7 @@ extension SpontraStore {
         _ attempt: AgentOutbox.Attempt, generation: Int, failure: String? = nil, invalidReply: Bool = false
     ) {
         guard account.sessionGeneration == generation, agentStreamTasks.removeValue(forKey: attempt.token) != nil else { return }
+        agentActivities[attempt.token] = nil
         let foreground = agentSendQueue.active?.token == attempt.token && agentSendQueue.aborting == nil
         let message = attempt.message
         let answered = failure != nil && agentItems.contains { !$0.isUser && $0.clientMessageId == message.id }
@@ -567,6 +570,7 @@ extension SpontraStore {
         agentSendQueue.finish(attempt.token, failure: pending ? "已停止，送达待确认" : nil, cancelled: true)
         if pending { agentItems.removeAll { $0.itemId == message.pendingId } }
         agentStreamTasks.removeValue(forKey: attempt.token)?.cancel()
+        agentActivities[attempt.token] = nil
         resetAgentStreamingState()
         persistAgentOutbox()
 
@@ -607,7 +611,6 @@ extension SpontraStore {
     private func resetAgentStreamingState() {
         isAgentStreaming = false
         activeOperationId = nil
-        agentActiveToolStatus = nil
         streamingBubbles = []
         streamingCards = []
         streamingClientMessageId = nil

@@ -791,7 +791,6 @@ private struct OnboardingChoiceCardView: View {
                         )
                     }
                     .buttonStyle(.plain)
-                    .disabled(store.isAgentStreaming)
                 }
             }
         }

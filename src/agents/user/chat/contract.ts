@@ -533,6 +533,7 @@ export type UserAgentStateResponse = {
   hasPortfolioAccess: boolean;
   lastSeq: number;
   activeOperationId: string | null;
+  pendingResearchCount?: number;
   items: UserThreadItem[];
   briefings: UserBriefingItem[];
   unreadBriefingsCount: number;

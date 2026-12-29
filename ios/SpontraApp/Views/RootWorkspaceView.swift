@@ -369,10 +369,11 @@ struct RootWorkspaceView: View {
                         store.companyLookupSheet = .profile
                     }
                 } label: {
-                    homeDotsAvatarHeader
+                    homeActivityHeader
                 }
                 .buttonStyle(LiquidGlassPressStyle())
                 .accessibilityLabel("Spontra 金融智能体")
+                .accessibilityValue(store.agentActivity.map { $0 == .preparing ? "正在处理" : $0.title } ?? "")
                 .accessibilityIdentifier("home.scheduledTasks")
                 .accessibilityHint(store.account.isSignedIn ? "查看定时任务" : "登录后查看定时任务")
 
@@ -456,56 +457,39 @@ struct RootWorkspaceView: View {
         .padding(.top, docked ? 4 : portraitTopPadding)
     }
 
-    private var homeDotsAvatarHeader: some View {
-        HStack(spacing: 8) {
-            ZStack {
-                if store.isAgentStreaming {
-                    Circle()
-                        .fill(DesignTokens.Colors.techCyan.opacity(0.28))
-                        .frame(width: 34, height: 34)
-                        .scaleEffect(reduceMotion ? 1.0 : 1.14)
-                        .animation(
-                            reduceMotion ? nil : .easeInOut(duration: 1.05).repeatForever(autoreverses: true),
-                            value: store.isAgentStreaming
-                        )
+    private var homeActivityHeader: some View {
+        let activity = store.agentActivity
+        return HStack(spacing: 10) {
+            Image("SpontraAvatar")
+                .resizable()
+                .scaledToFill()
+                .frame(width: 28, height: 28)
+                .clipShape(Circle())
+                .overlay {
+                    Circle().strokeBorder(
+                        colorScheme == .dark ? Color.white.opacity(0.22) : DesignTokens.Colors.glassBorder,
+                        lineWidth: 0.75
+                    )
+                    if activity != nil {
+                        AgentActivityRing(animated: !reduceMotion && scenePhase == .active)
+                            .frame(width: 35, height: 35)
+                    }
                 }
 
-                Image("SpontraAvatar")
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: 28, height: 28)
-                    .clipShape(Circle())
-                    .overlay {
-                        Circle()
-                            .strokeBorder(
-                                store.isAgentStreaming
-                                    ? DesignTokens.Colors.techCyan.opacity(0.9)
-                                    : (colorScheme == .dark ? Color.white.opacity(0.22) : DesignTokens.Colors.glassBorder),
-                                lineWidth: store.isAgentStreaming ? 1.4 : 0.75
-                            )
-                    }
-            }
-            .frame(width: 28, height: 28)
-
-            Text("Spontra")
+            Text(activity?.title ?? "Spontra")
                 .font(DesignTokens.Typography.rowTitleStrong)
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.72)
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-
-            if store.isAgentStreaming {
-                Circle()
-                    .fill(DesignTokens.Colors.techCyan)
-                    .frame(width: 6, height: 6)
-                    .accessibilityHidden(true)
-            }
+                .contentTransition(.opacity)
         }
-        .padding(.leading, 9)
-        .padding(.trailing, 14)
+        .padding(.leading, 10)
+        .padding(.trailing, 15)
         .frame(height: DesignTokens.Layout.floatingButtonSize)
         .liquidGlass(Capsule())
         .contentShape(Capsule())
+        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: activity)
     }
 
     private func companyHeaderLabel(ticker: String) -> some View {
@@ -1161,4 +1145,29 @@ private struct HoldingAssetStageView: View {
     RootWorkspaceView()
         .environment(SpontraStore())
         .preferredColorScheme(.light)
+}
+
+private struct AgentActivityRing: View {
+    let animated: Bool
+    @State private var rotating = false
+
+    var body: some View {
+        let cyan = DesignTokens.Colors.techCyan
+        Circle()
+            .stroke(cyan.opacity(0.16), lineWidth: 2)
+            .overlay {
+                Circle()
+                    .trim(from: 0.06, to: 0.84)
+                    .stroke(
+                        AngularGradient(colors: [cyan.opacity(0), cyan, DesignTokens.Colors.techBlue],
+                                        center: .center, startAngle: .degrees(22), endAngle: .degrees(302)),
+                        style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(rotating ? 360 : 0))
+                    .animation(animated ? .linear(duration: 1.5).repeatForever(autoreverses: false) : nil,
+                               value: rotating)
+            }
+            .onChange(of: animated, initial: true) { _, enabled in rotating = enabled }
+            .accessibilityHidden(true)
+    }
 }

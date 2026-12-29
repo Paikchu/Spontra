@@ -130,7 +130,7 @@ struct HomeStageView<Header: View>: View {
             if SpontraAccount.isAgentPreview { return }
             #endif
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(25)) } catch { return }
+                do { try await Task.sleep(for: .seconds(store.pendingResearchCount > 0 ? 8 : 25)) } catch { return }
                 guard !Task.isCancelled, scenePhase == .active, store.account.isSignedIn else { return }
                 if !store.isAgentStreaming, !store.isMenuOpen {
                     await store.loadAgentState(incremental: true)
@@ -387,7 +387,6 @@ struct HomeStageView<Header: View>: View {
             streamingKey: store.isAgentStreaming ? (store.streamingClientMessageId ?? "live") : nil,
             streamingBubbles: store.streamingBubbles,
             streamingCards: store.streamingCards,
-            toolStatus: store.agentActiveToolStatus,
             outgoing: store.agentOutbox
         )
     }
@@ -778,9 +777,6 @@ struct HomeStageView<Header: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 2)
             .modifier(ChatRowAppearModifier(shouldAnimate: isLive))
-        case .liveStatus(let text):
-            AgentActivityPill(text: text)
-                .modifier(ChatRowAppearModifier(shouldAnimate: true))
         }
     }
 
@@ -912,74 +908,6 @@ private struct UnreadMessageButton: View {
         }
         .onChange(of: count) { old, new in
             if new > old && !reduceMotion { bounce.toggle() }
-        }
-    }
-}
-
-// MARK: - Agent 实时思考与工具执行胶囊
-
-private struct AgentActivityPill: View {
-    let text: String
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var pulsing = false
-
-    private var iconName: String {
-        if text.contains("持仓") || text.contains("组合") || text.contains("调仓") {
-            return "briefcase.fill"
-        }
-        if text.contains("财报") || text.contains("SEC") || text.contains("报告") || text.contains("研究") {
-            return "doc.text.magnifyingglass"
-        }
-        if text.contains("宏观") || text.contains("利差") || text.contains("利率") || text.contains("流动性") {
-            return "waveform.path.ecg"
-        }
-        if text.contains("红线") || text.contains("风控") {
-            return "shield.lefthalf.filled"
-        }
-        if text.contains("搜索") || text.contains("检索") || text.contains("查") {
-            return "magnifyingglass"
-        }
-        return "sparkles"
-    }
-
-    var body: some View {
-        HStack(spacing: 8) {
-            ZStack {
-                Circle()
-                    .fill(DesignTokens.Colors.techCyan.opacity(0.16))
-                    .frame(width: 22, height: 22)
-                    .scaleEffect(!reduceMotion && pulsing ? 1.15 : 0.94)
-                Image(systemName: iconName)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(DesignTokens.Colors.techCyan)
-            }
-            .accessibilityHidden(true)
-
-            Text(text)
-                .font(DesignTokens.Typography.pillLabelSelected)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                .contentTransition(.opacity)
-                .animation(.easeInOut(duration: 0.2), value: text)
-
-            ProgressView()
-                .controlSize(.mini)
-                .tint(DesignTokens.Colors.techCyan)
-        }
-        .padding(.leading, 8)
-        .padding(.trailing, 12)
-        .padding(.vertical, 7)
-        .background(DesignTokens.Colors.agentBubbleFill, in: Capsule())
-        .overlay {
-            Capsule()
-                .strokeBorder(DesignTokens.Colors.techCyan.opacity(0.24), lineWidth: 0.75)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Spontra 状态：\(text)")
-        .onAppear {
-            guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 1.15).repeatForever(autoreverses: true)) {
-                pulsing = true
-            }
         }
     }
 }

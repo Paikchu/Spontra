@@ -23,7 +23,6 @@ struct HomeChatTimeline {
         case agentMessage(id: String, paragraphs: [UserAgentBubbleDTO], replyReference: UserChatReplyDTO? = nil)
         case agentCard(id: String, card: UserAgentCardDTO, isLive: Bool)
         case outgoing(AgentOutgoingMessage)
-        case liveStatus(String)
 
         var isAgentMessage: Bool {
             if case .agentMessage = self { return true }
@@ -36,8 +35,6 @@ struct HomeChatTimeline {
                 id
             case .outgoing(let message):
                 "user_\(message.id)"
-            case .liveStatus:
-                "live_status"
             }
         }
     }
@@ -140,7 +137,7 @@ struct HomeChatTimeline {
     // 历史只在存储的消息变化时构造。流式增字只生成末尾几行，正式回复到达后直接接管。
     func appendingTail(
         streamingKey: String?, streamingBubbles: [UserAgentBubbleDTO] = [],
-        streamingCards: [UserAgentCardDTO] = [], toolStatus: String? = nil, outgoing: [AgentOutgoingMessage] = []
+        streamingCards: [UserAgentCardDTO] = [], outgoing: [AgentOutgoingMessage] = []
     ) -> Self {
         guard streamingKey != nil || !outgoing.isEmpty else { return self }
         var timeline = self
@@ -157,11 +154,6 @@ struct HomeChatTimeline {
                 timeline.rows.append(.agentCard(
                     id: rowIDs.contains(id) ? "stream_card_\(card.id)" : id, card: card, isLive: true
                 ))
-            }
-            if let toolStatus {
-                timeline.rows.append(.liveStatus(toolStatus))
-            } else if timeline.rows.count == rows.count {
-                timeline.rows.append(.liveStatus("Spontra 正在思考…"))
             }
         }
         for message in outgoing where !rowIDs.contains("user_\(message.id)") {

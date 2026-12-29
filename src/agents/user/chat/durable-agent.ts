@@ -2012,6 +2012,9 @@ ${macroContextBlock}${proactiveBlock}
       hasPortfolioAccess: caller.hasPortfolioAccess,
       lastSeq: meta.last_seq,
       activeOperationId: meta.active_operation_id ?? null,
+      pendingResearchCount: this.db().exec<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM user_inquiries",
+      ).toArray()[0]?.n ?? 0,
       items: rows.map((row) => this.rowToItem(row, caller)),
       briefings,
       unreadBriefingsCount,
@@ -3203,7 +3206,7 @@ ${breachSummary}
         sendEvent({
           type: "tool_status",
           operationId: clientMessageId,
-          step: { toolName: "financial_guard", label: "正在核验金融领域上下文…", status: "running" },
+          step: { toolName: "financial_guard", label: "正在思考…", status: "running" },
         });
         const { evaluateFinancialDomainGuard, GUARD_BLOCKED_REFUSAL, prefersTextOnly, canCompose, wantsRebalanceCard } = await import("./guard.ts");
         controller.signal.throwIfAborted();
