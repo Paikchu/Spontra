@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { classificationPrompt, classifyLines, filingLeads } from "./skills/business/classifier.ts";
-import { callWorkerSecModel, type AnalysisEnv } from "../../operations.ts";
+import { callPiJsonModel } from "../../ai/pi/json-model.ts";
+import type { AnalysisEnv } from "../../operations.ts";
 import type {
   ResearchPlan,
   ResearchPlanItem,
@@ -86,7 +87,7 @@ export async function generateInitialPlan(
   };
 
   try {
-    const raw = await callWorkerSecModel(
+    const raw = await callPiJsonModel(
       env,
       fetch,
       `research-plan-${skill.skillId}`,

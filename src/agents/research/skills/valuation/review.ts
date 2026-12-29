@@ -3,7 +3,8 @@ import { z } from "zod";
 import { retryableReviewOutput } from "../../../../ai/model-stream.ts";
 import { reserveRequest } from "../../../../ai/pi/request-budget.ts";
 import { aiUsageFromMetrics } from "../../../../ai/runs/usage.ts";
-import { callWorkerSecModel, type AnalysisEnv } from "../../../../operations.ts";
+import { callPiJsonModel } from "../../../../ai/pi/json-model.ts";
+import type { AnalysisEnv } from "../../../../operations.ts";
 import type { ResearchSkillConfig } from "../../contract.ts";
 import type { SourceDocument } from "../business/evidence.ts";
 import { checkLabels, draftHash, type Draft, type ReviewedModel } from "./model.ts";
@@ -123,7 +124,7 @@ export async function reviewValuation(
     docs: SourceDocument[];
     cancelled: () => boolean;
   },
-  call: typeof callWorkerSecModel = callWorkerSecModel,
+  call: typeof callPiJsonModel = callPiJsonModel,
 ): Promise<ValuationReview> {
   const { draft, round, skill, runId } = opts;
   const digest = await draftHash(draft);
