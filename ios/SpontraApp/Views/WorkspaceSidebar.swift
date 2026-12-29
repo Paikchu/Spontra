@@ -3,9 +3,7 @@ import UniformTypeIdentifiers
 
 struct WorkspaceSidebar: View {
     @Environment(SpontraStore.self) private var store
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var pullDownOffset: CGFloat = 0
     @State private var draggingTicker: String?
 
@@ -44,13 +42,6 @@ struct WorkspaceSidebar: View {
         let maxGapPerItem: CGFloat = 14
         let damping: CGFloat = 70
         return (maxGapPerItem * pullDownOffset) / (pullDownOffset + damping)
-    }
-
-    private var rowHighlightFill: Color {
-        if isDocked || reduceTransparency {
-            return DesignTokens.Colors.elevated
-        }
-        return colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06)
     }
 
     var body: some View {
@@ -249,13 +240,14 @@ struct WorkspaceSidebar: View {
             VStack(alignment: .leading, spacing: 0) {
                 if let heroState {
                     portfolioHeroHeader(heroState, brokerBadge: brokerBadge)
+                        .padding(.bottom, isDocked ? 14 : 18)
                         .modifier(sidebarRowScrollEffect(stretchSlot: 0))
                 }
 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 0) {
                     primaryEntryRow(
-                        icon: store.activeDestination == .home ? "house.fill" : "house",
-                        title: "主页",
+                        icon: Image(.spontraOutline),
+                        title: "Spontra",
                         unreadCount: store.homeHeaderBadgeCount,
                         hasBreach: store.breachedGuardrailsCount > 0,
                         isSelected: store.activeDestination == .home,
@@ -266,7 +258,7 @@ struct WorkspaceSidebar: View {
                     }
 
                     primaryEntryRow(
-                        icon: store.activeDestination == .macro ? "globe.asia.australia.fill" : "globe.asia.australia",
+                        icon: Image(systemName: "globe.asia.australia"),
                         title: "宏观",
                         isSelected: store.activeDestination == .macro,
                         stretchSlot: macroSlot
@@ -277,7 +269,7 @@ struct WorkspaceSidebar: View {
 
                     if showsFallbackPortfolioRow {
                         primaryEntryRow(
-                            icon: store.activeDestination == .portfolio ? "briefcase.fill" : "briefcase",
+                            icon: Image(systemName: "briefcase"),
                             title: "持仓",
                             brokerBadge: brokerBadge,
                             isSelected: store.activeDestination == .portfolio,
@@ -295,8 +287,8 @@ struct WorkspaceSidebar: View {
                     store.sidebarListSelection = newList
                 }
                 .padding(.horizontal, contentLeadingInset)
-                .padding(.top, isDocked ? 12 : 18)
-                .padding(.bottom, isDocked ? 4 : 8)
+                .padding(.top, isDocked ? 10 : 14)
+                .padding(.bottom, isDocked ? 4 : 6)
                 .modifier(sidebarRowScrollEffect(stretchSlot: tabsSlot))
 
                 companyRows(list.rows(from: items, positions: positions), list: list,
@@ -392,7 +384,6 @@ struct WorkspaceSidebar: View {
             }
             .buttonStyle(SidebarHeroPressStyle())
             .padding(.horizontal, contentLeadingInset)
-            .padding(.bottom, isDocked ? 16 : 22)
             .accessibilityElement(children: .combine)
             .accessibilityLabel("总净资产 \(accessibilityAmount)\(accessibilityConnection)\(accessibilityDayChange)\(accessibilitySyncHint)")
             .accessibilityHint("打开持仓详情")
@@ -418,7 +409,6 @@ struct WorkspaceSidebar: View {
             }
             .buttonStyle(SidebarHeroPressStyle())
             .padding(.horizontal, contentLeadingInset)
-            .padding(.bottom, isDocked ? 16 : 22)
             .accessibilityElement(children: .combine)
             .accessibilityLabel("总净资产，同步持仓中，\(detail)")
             .accessibilityHint("打开持仓详情")
@@ -439,7 +429,7 @@ struct WorkspaceSidebar: View {
         _ items: [SidebarCompanyItem], list: SidebarCompanyList, positions: SidebarPositions, baseStretchSlot: CGFloat
     ) -> some View {
         if !items.isEmpty {
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                     companyRow(item, list: list, positions: positions, stretchSlot: baseStretchSlot + CGFloat(index))
                 }
@@ -488,7 +478,7 @@ struct WorkspaceSidebar: View {
         let normalizedTicker = company.ticker.uppercased()
         let position = list == .holdings ? positions.byTicker[normalizedTicker] : nil
 
-        let row = sidebarRow(isSelected: isSelected, minHeight: isDocked ? 46 : 52, stretchSlot: stretchSlot) {
+        let row = sidebarRow(isSelected: isSelected, minHeight: isDocked ? 46 : 50, stretchSlot: stretchSlot) {
             DesignTokens.selectionTick()
             store.selectCompany(company.ticker)
         } label: {
@@ -589,7 +579,7 @@ struct WorkspaceSidebar: View {
     }
 
     private func primaryEntryRow(
-        icon: String,
+        icon: Image,
         title: String,
         brokerBadge: String? = nil,
         unreadCount: Int = 0,
@@ -598,22 +588,24 @@ struct WorkspaceSidebar: View {
         stretchSlot: CGFloat,
         action: @escaping () -> Void
     ) -> some View {
-        sidebarRow(isSelected: isSelected, minHeight: isDocked ? 50 : 54, stretchSlot: stretchSlot, action: action) {
+        sidebarRow(isSelected: isSelected, minHeight: isDocked ? 50 : 52, stretchSlot: stretchSlot, action: action) {
             HStack(spacing: isDocked ? 12 : 15) {
-                Image(systemName: icon)
-                    .scaledFont(size: isDocked ? 18 : 21, relativeTo: .title3, weight: isSelected ? .semibold : .medium)
-                    .foregroundStyle(isSelected ? DesignTokens.Colors.techBlue : DesignTokens.Colors.textPrimary)
+                icon
+                    .scaledFont(size: isDocked ? 18 : 21, relativeTo: .title3, weight: .medium)
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .frame(width: 26, height: 26, alignment: .center)
+                    .accessibilityHidden(true)
 
                 Text(title)
-                    .scaledFont(size: isDocked ? 18 : 21, relativeTo: .title3, weight: isSelected ? .bold : .semibold)
+                    .scaledFont(size: isDocked ? 18 : 21, relativeTo: .title3, weight: .semibold)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+                    .frame(maxWidth: unreadCount > 0 ? .infinity : nil, alignment: .leading)
 
                 if let brokerBadge {
                     brokerDisconnectionBadge(brokerBadge)
                 }
-
-                Spacer(minLength: 4)
 
                 if unreadCount > 0 {
                     Text(unreadCount > 9 ? "9+" : "\(unreadCount)")
@@ -625,6 +617,7 @@ struct WorkspaceSidebar: View {
                             hasBreach ? DesignTokens.Colors.financialDown : DesignTokens.Colors.techBlue,
                             in: Capsule()
                         )
+                        .fixedSize()
                 }
             }
         }
@@ -644,11 +637,8 @@ struct WorkspaceSidebar: View {
                 .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(SidebarRowPressStyle(
-            highlightFill: rowHighlightFill,
-            selectedFill: DesignTokens.Colors.sidebarSelectedFill,
-            isSelected: isSelected
-        ))
+        // 当前页面只提供给读屏，行底色只跟随按压。
+        .buttonStyle(SidebarRowPressStyle())
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .padding(.horizontal, outerHorizontalInset)
         .modifier(sidebarRowScrollEffect(stretchSlot: stretchSlot))
@@ -657,7 +647,6 @@ struct WorkspaceSidebar: View {
 
 private struct SidebarCompanyTabs: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.displayScale) private var displayScale
     @Namespace private var indicator
 
@@ -675,23 +664,14 @@ private struct SidebarCompanyTabs: View {
                     DesignTokens.selectionTick()
                     select(list)
                 } label: {
-                    HStack(spacing: isDocked ? 5 : 8) {
-                        if !typeSize.isAccessibilitySize && !(isDocked && typeSize >= .xLarge) {
-                            Image(systemName: list == .holdings ? "chart.pie" : "star")
-                                .symbolVariant(active ? .fill : .none)
-                                .scaledFont(size: isDocked ? 15 : 18, relativeTo: .headline, weight: .medium)
-                                .foregroundStyle(active ? accent : DesignTokens.Colors.textSecondary)
-                                .frame(width: isDocked ? 18 : 23)
-                        }
-                        Text(list.rawValue)
-                            .scaledFont(size: isDocked ? 16 : 19, relativeTo: .headline, weight: active ? .bold : .regular)
-                            .foregroundStyle(active ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
-                    }
-                    .padding(.vertical, 8)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
+                    Text(list.rawValue)
+                        .scaledFont(size: isDocked ? 16 : 19, relativeTo: .headline, weight: active ? .bold : .regular)
+                        .foregroundStyle(active ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .padding(.vertical, 8)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(list.rawValue)
@@ -949,49 +929,12 @@ private struct SidebarHeroPressStyle: ButtonStyle {
 }
 
 private struct SidebarRowPressStyle: ButtonStyle {
-    let highlightFill: Color
-    var selectedFill: Color = DesignTokens.Colors.sidebarSelectedFill
-    var isSelected: Bool = false
-
     func makeBody(configuration: Configuration) -> some View {
-        SidebarRowPressBody(
-            configuration: configuration,
-            highlightFill: highlightFill,
-            selectedFill: selectedFill,
-            isSelected: isSelected
-        )
-    }
-
-    private struct SidebarRowPressBody: View {
-        let configuration: Configuration
-        let highlightFill: Color
-        let selectedFill: Color
-        let isSelected: Bool
-        @State private var isHovered = false
-
-        private var isHighlighted: Bool {
-            configuration.isPressed || isHovered
-        }
-
-        var body: some View {
-            configuration.label
-                .background {
-                    let shape = RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius, style: .continuous)
-                    if isHighlighted {
-                        shape.fill(highlightFill)
-                    } else if isSelected {
-                        shape
-                            .fill(selectedFill)
-                            .overlay {
-                                shape.strokeBorder(DesignTokens.Colors.hairline, lineWidth: 0.75)
-                            }
-                    }
-                }
-                .animation(.easeOut(duration: 0.14), value: isHighlighted)
-                .animation(.easeOut(duration: 0.18), value: isSelected)
-                .onHover { hovering in
-                    isHovered = hovering
-                }
+        configuration.label.background {
+            if configuration.isPressed {
+                RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius, style: .continuous)
+                    .fill(Color(uiColor: .quaternarySystemFill))
+            }
         }
     }
 }

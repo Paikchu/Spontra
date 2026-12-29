@@ -152,6 +152,47 @@ struct AgentAppPolishTests {
         #expect(PortfolioStageView.scopeLabel("custom_scope") == "custom_scope")
     }
 
+    #if DEBUG
+    @Test(arguments: [false, true])
+    func idleSidebarLooksTheSameAfterNavigation(isDocked: Bool) throws {
+        let store = SpontraStore()
+        store.debugPortfolioDashboard = PortfolioPreviewFixtures.populated
+        store.sidebarListSelection = .holdings
+        store.selectedTicker = "NVDA"
+
+        func render(_ destination: WorkspaceDestination) throws -> Data {
+            store.activeDestination = destination
+            let host = UIHostingController(rootView: WorkspaceSidebar(isDocked: isDocked).environment(store))
+            let view = try #require(host.view)
+            view.frame = CGRect(x: 0, y: 0, width: isDocked ? 280 : 390, height: 720)
+            view.layoutIfNeeded()
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.preferredRange = .standard
+            let image = UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { _ in
+                view.drawHierarchy(in: view.bounds, afterScreenUpdates: true)
+            }
+            return try #require(image.cgImage?.dataProvider?.data) as Data
+        }
+
+        let home = try render(.home)
+        func matchesHome(_ destination: WorkspaceDestination) throws -> Bool {
+            let pixels = try render(destination)
+            // 仓位刻度的 Canvas 抗锯齿会产生 1 级色差。
+            return home.count == pixels.count && zip(home, pixels).allSatisfy { abs(Int($0) - Int($1)) <= 1 }
+        }
+
+        #expect(try matchesHome(.macro))
+        #expect(try matchesHome(.company))
+        store.selectedTicker = "ORCL"
+        #expect(try matchesHome(.company))
+
+        // 换列表应改变画面，防止空白截图让检查误通过。
+        store.sidebarListSelection = .watchlist
+        #expect(try !matchesHome(.company))
+    }
+    #endif
+
     @Test func adaptiveDesignTokensResolveDistinctLightAndDarkAppearances() {
         let lightTraits = UITraitCollection(userInterfaceStyle: .light)
         let darkTraits = UITraitCollection(userInterfaceStyle: .dark)

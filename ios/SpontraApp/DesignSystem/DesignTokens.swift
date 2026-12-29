@@ -134,15 +134,6 @@ enum DesignTokens {
             highContrastDark: 0x26282E
         )
 
-        static let sidebarSelectedFill = adaptive(
-            light: 0x096B5F,
-            dark: 0xFFFFFF,
-            lightAlpha: 0.10,
-            darkAlpha: 0.12,
-            highContrastLightAlpha: 0.18,
-            highContrastDarkAlpha: 0.22
-        )
-
         static let warningFill = adaptive(
             light: 0x91501B,
             dark: 0xE8B777,
