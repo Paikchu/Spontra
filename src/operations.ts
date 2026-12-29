@@ -71,6 +71,7 @@ export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & MacroPushEnv & {
   RESEARCH_AGENTS?: import("./agents/research/binding.ts").ResearchAgentNamespace;
   PI_ACTIVE_MODEL?: string;
   LOADER?: import("@cloudflare/computer").WorkspaceRuntimeLoader;
+  OTLP?: import("agents/observability/pi").OTLPSink;
   CF_VERSION_METADATA?: { id: string; tag: string; timestamp: string };
 };
 

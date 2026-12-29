@@ -2,7 +2,8 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { z } from "zod";
 import { initializeRequestMeter, reserveRequest } from "../../../ai/pi/request-budget.ts";
 import { aiUsageFromMetrics } from "../../../ai/runs/usage.ts";
-import { callWorkerSecModel, type AnalysisEnv } from "../../../operations.ts";
+import { callPiJsonModel } from "../../../ai/pi/json-model.ts";
+import type { AnalysisEnv } from "../../../operations.ts";
 import { SecModelOutputError } from "../../../ai/model-stream.ts";
 import { aiToolEnvironment } from "../../../ai/config.ts";
 import { edgarArchiveCik } from "../../../foundation/sec-archive/sec-sources.ts";
@@ -117,7 +118,7 @@ export async function analyzeInquiry(env: AnalysisEnv, request: InquiryRequest, 
     const reserve = maxTokens + new TextEncoder().encode(prompt + JSON.stringify(data)).byteLength + 256;
     const settle = ++calls <= 11 && reserveRequest(sql, request.id, stage + "-" + calls, reserve, skill.maxTokens);
     if (!settle) throw new Error("Inquiry budget exhausted");
-    return callWorkerSecModel(ai, fetch, "research-inquiry-" + stage,
+    return callPiJsonModel(ai, fetch, "research-inquiry-" + stage,
       prompt, data, skill.modelId, Math.min(100_000, remaining), {
         kind: "research-inquiry", runId: request.id, userHash: request.owner, conversationId: request.id,
         onMetrics(metrics) {

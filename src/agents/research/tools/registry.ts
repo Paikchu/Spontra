@@ -14,7 +14,10 @@ export type ResearchHostModules = {
 
 export type ResearchModuleResolver = () => ResearchHostModules | Promise<ResearchHostModules>;
 
-export function createResearchModules(dispatch: ResearchModuleResolver) {
+export function createResearchModules(
+  dispatch: ResearchModuleResolver,
+  markUnsafeToRepeat: <F extends WorkspaceModuleFunctions[string]>(fn: F) => F = (fn) => fn,
+) {
   const callHost =
     (namespace: keyof ResearchHostModules, method: string): WorkspaceModuleFunctions[string] =>
     async (args, ctx) => {
@@ -28,7 +31,12 @@ export function createResearchModules(dispatch: ResearchModuleResolver) {
 
   // A workspace can be created before its Skill is known. Resolve permissions on every call.
   const bind = (namespace: keyof ResearchHostModules, names: readonly string[]) =>
-    Object.fromEntries(names.map(name => [name, callHost(namespace, name)]));
+    Object.fromEntries(names.map(name => [
+      name,
+      namespace === "research" && name === "startFollowupRound"
+        ? markUnsafeToRepeat(callHost(namespace, name))
+        : callHost(namespace, name),
+    ]));
 
   return {
     "codemode:utils": {
@@ -44,6 +52,7 @@ export function createResearchModules(dispatch: ResearchModuleResolver) {
 }
 
 const READ_ONLY_TOOLS = new Set(["read", "ls", "find", "grep"]);
+const MUTATING_TOOLS = new Set(["write", "edit", "delete"]);
 
 const CODEMODE_DESCRIPTION = "在隔离的 V8 工作区执行 JavaScript 模块。只支持 ESM 源码，不能执行终端命令。可读写 /workspace，并导入本次研究授权的 codemode 模块。";
 const CODEMODE_EXAMPLE = 'import { getPlan } from "codemode:research"; export default async function () { return await getPlan(); }';
@@ -61,6 +70,14 @@ export function createResearchPiTools(workspace: Workspace): ToolRegistration[] 
   return tools.map((tool) => {
     const readOnly = READ_ONLY_TOOLS.has(tool.name);
     const runsCode = tool.name === "exec";
+    const mutating = MUTATING_TOOLS.has(tool.name);
+    const outputLimits = readOnly
+      ? { maxBytes: 48 * 1024, maxLines: 600, retain: "head" as const }
+      : runsCode
+        ? { maxBytes: 48 * 1024, maxLines: 500, retain: "tail" as const }
+        : mutating
+          ? { maxBytes: 16 * 1024, maxLines: 200, retain: "tail" as const }
+          : undefined;
     const parameters = runsCode ? {
       ...tool.parameters,
       properties: {
@@ -73,6 +90,7 @@ export function createResearchPiTools(workspace: Workspace): ToolRegistration[] 
       description: runsCode ? CODEMODE_DESCRIPTION : tool.description,
       parameters,
       ...(tool.constrainedSampling ? { constrainedSampling: tool.constrainedSampling } : {}),
+      ...(outputLimits ? { outputLimits } : {}),
       replay: readOnly ? "safe" : "unsafe",
       executionMode: readOnly ? "parallel" : "sequential",
       execute: async (args, api, context) => {
