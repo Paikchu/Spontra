@@ -244,6 +244,11 @@ export class ResearchAgent extends Agent<Env> {
     }
   }
 
+  async steerInquiry(owner: string, messageId: string, instruction: string) {
+    if (!this.name.startsWith("INQUIRY:")) return { ok: false, error: "研究任务不可用。" };
+    return privateInquiry(this.ctx.storage.sql).steer(owner, messageId, instruction);
+  }
+
   async inquiryStatus(owner: string) {
     return privateInquiry(this.ctx.storage.sql).status(owner);
   }

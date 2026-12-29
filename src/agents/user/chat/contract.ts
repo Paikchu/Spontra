@@ -548,6 +548,7 @@ export type GuardVerdict = {
   taskAction?: import("./scheduled/plan.ts").TaskCommand["operation"];
   visual?: boolean;
   rebalancePreview?: boolean;
+  steerTarget?: number;
   research?: import("../../research/index.ts").ResearchBrief;
   allowed: boolean;
   category: string;

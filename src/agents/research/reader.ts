@@ -4,6 +4,7 @@ export { INQUIRY_ID, INQUIRY_TIMEOUT, type InquiryStatus, type ResearchBrief, ty
 
 type InquiryAgent = {
   startInquiry(input: InquiryRequest): Promise<InquiryStatus>;
+  steerInquiry(owner: string, messageId: string, instruction: string): Promise<{ ok: boolean; error?: string }>;
   inquiryStatus(owner: string): Promise<InquiryStatus | null>;
   inquiryReport(owner: string): Promise<InquiryReport | null>;
   inquirySection(owner: string, section?: number): Promise<unknown>;

@@ -422,6 +422,47 @@ extension SpontraStore {
         return true
     }
 
+    var currentAnalysisReply: UserChatReplyDTO? {
+        guard isAgentStreaming, let id = activeOperationId, id == streamingClientMessageId else { return nil }
+        return agentItems.last { $0.isUser && $0.clientMessageId == id }?.replyReference
+    }
+
+    // A correction has its own receipt. It must not advance or cancel the main outbox.
+    func supplementAnalysis(_ text: String, replyingTo target: UserChatReplyDTO) async {
+        guard account.isSignedIn, currentAnalysisReply?.itemId == target.itemId else {
+            homeChatDraft.validationError = "本轮分析已结束。"
+            return
+        }
+        let generation = account.sessionGeneration
+        let message = AgentOutgoingMessage(
+            text: "补充当前分析：" + text, attachments: [], createdAt: FinanceFormat.isoNow(), replyTo: target
+        )
+        do {
+            let events = try await openAgentStream(message, lastSeq: agentLastSeq)
+            for try await event in events {
+                guard generation == account.sessionGeneration, !Task.isCancelled else { return }
+                switch event {
+                case .ack(let item, _):
+                    replaceOrAppendThreadItem(item)
+                    if homeChatDraft.text.trimmingCharacters(in: .whitespacesAndNewlines) == text {
+                        homeChatDraft.text = ""
+                    }
+                case .done(let item, _), .guardBlocked(let item):
+                    replaceOrAppendThreadItem(item)
+                    persistAgentStateToDisk()
+                    return
+                case .error(let error, _):
+                    homeChatDraft.validationError = error
+                    return
+                default: continue
+                }
+            }
+        } catch { /* Reconcile an interrupted stream below. */ }
+        guard generation == account.sessionGeneration else { return }
+        homeChatDraft.validationError = "未能确认补充要求是否送达，请查看聊天记录。"
+        syncAfterAgentTurn(generation: generation)
+    }
+
     func retryAgentMessage(_ id: String) {
         guard account.isSignedIn, agentOutboxGeneration == account.sessionGeneration else { return }
         agentSendQueue.retry(id)

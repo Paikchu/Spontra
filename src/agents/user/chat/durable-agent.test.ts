@@ -3,7 +3,8 @@ import * as modules from "node:module";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { after, test, type TestContext } from "node:test";
 import { parseUserChatMessage } from "./guard.ts";
-import { ensureInquiryLinks } from "./inquiry.ts";
+import { sha256 } from "../../../lib/sha256.ts";
+import { ensureInquiryLinks, steeringTargets } from "./inquiry.ts";
 import { registerUserAgentSubscriber } from "./events.ts";
 import type { UserAgentCallerContext } from "./durable-agent.ts";
 
@@ -633,4 +634,45 @@ test("a missing or invalid price does not overwrite the last observed guardrail 
   assert.ok(rows().every(r => r.last_state === "ok"));
   await batch({ ALPHA: 95, BETA: 105 });
   assert.ok(rows().every(r => r.last_state === "breached"));
+});
+
+test("quoting a launch message selects only its owner's inquiry among simultaneous studies", async t => {
+  const { agent, db, send } = await fixture(t);
+  const sql = agent["db"]();
+  const owner = "a".repeat(24);
+  const id = "pr_" + (await sha256(JSON.stringify([owner, "initial"]))).slice(0, 32);
+  const insert = db.prepare("INSERT INTO user_inquiries(id,topic,requested_at) VALUES(?,?,?)");
+  insert.run(id, "销量", Date.now());
+  insert.run("pr_" + "b".repeat(32), "价格", Date.now());
+  assert.equal((await steeringTargets(sql, owner)).length, 2);
+  assert.deepEqual(await steeringTargets(sql, owner, undefined, "initial"), [{ kind: "inquiry", id, topic: "销量" }]);
+  assert.deepEqual(await steeringTargets(sql, "c".repeat(24), undefined, "initial"), []);
+  t.mock.method(globalThis, "fetch", async () => allowedGuardResponse());
+  const result = await (await send("which", { text: "补充研究：使用美元" })).text();
+  assert.match(result, /请引用要补充的研究启动消息/);
+});
+
+test("a quoted correction joins the original chat without starting a new turn or crossing into the next", { timeout: 5000 }, async t => {
+  const { send, session, db, submitted } = await fixture(t);
+  const began = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const received: string[] = [];
+  Object.assign(session, { steer: async (text: string) => { received.push(text); } });
+  session.wait = async id => {
+    began.resolve();
+    await release.promise;
+    return { status: "done", text: "reply " + id };
+  };
+  t.mock.method(globalThis, "fetch", async () => allowedGuardResponse());
+  const first = (await send("working")).text();
+  await began.promise;
+  const replyToItemId = db.prepare("SELECT item_id FROM user_thread_items WHERE client_message_id='working'").get()!.item_id;
+  const extra = { text: "补充当前分析：按美元计算", replyToItemId };
+  try {
+    for (let i = 0; i < 2; i++) assert.match(await (await send("extra", extra)).text(), /已将补充要求送达本轮分析/);
+  } finally { release.resolve(); }
+  await first;
+  assert.match(await (await send("late", extra)).text(), /没有找到对应/);
+  assert.deepEqual(received, ["按美元计算"]);
+  assert.deepEqual(submitted, ["working"]);
 });

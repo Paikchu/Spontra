@@ -54,6 +54,13 @@ let direct = false;
 let a2ui = serve;
 let turns = 0;
 let reportId;
+const correction = "请在这份研究里也核查销量下滑的影响。";
+const draftCorrection = "请补充说明缺货的影响。";
+const draftStarted = Promise.withResolvers();
+const resumeDraft = Promise.withResolvers();
+const inlineCorrection = "也请核实合同交付时间。";
+const chatStarted = Promise.withResolvers();
+const resumeChat = Promise.withResolvers();
 const styleEdits = ["我看重自由现金流，单股不超过 15%。", "我优先考虑股息覆盖率，不使用杠杆。", ""];
 let currentStyle;
 const observers = [];
@@ -62,6 +69,10 @@ const endpoint = "https://openrouter.ai/api/v1/chat/completions";
 function mockResult(step, body) {
   const facts = JSON.parse(body.messages[1].content);
   if (step === "layout") return simulatorLayout(facts);
+  if (step === "guard" && [correction, draftCorrection].includes(facts.userMessage)) {
+    assert.equal(facts.activeResearch.length, 1);
+    return { allowed:true, category:"industry_supply_chain", steerTarget:1, research:null };
+  }
   if (step === "guard" && a2ui) return simulatorGuard(facts,question);
   if (step === "guard" && direct) return { allowed:true, category:"equity", research:null };
   if (step === "guard") return { allowed:true, category:"industry_supply_chain", research:{ scope:"industry", topic:question } };
@@ -113,6 +124,13 @@ async function outbound(req) {
   const step = system.includes("Spontra readonly layout") ? "layout" : system.includes("strict financial-domain") ? "guard" : system.includes("行业研究员") ? "plan"
     : system.includes("正在执行研究") ? "investigate" : system.includes("独立审阅") ? "review" : body.tools ? "chat" : "draft";
   const record = {step,at:Date.now()};
+  if (!live && (step === "draft" || step === "review")) {
+    record.instructions = JSON.parse(body.messages[1].content).researchInstructions;
+  }
+  if (!live && step === "draft" && record.instructions?.length === 1) {
+    draftStarted.resolve();
+    await Promise.race([resumeDraft.promise, sleep(8000)]);
+  }
   if (step==="chat" && !live) {
     const current=body.messages.findLastIndex(m=>m.role==="user");
     const containsDisplay=m=>/<display_context>|这条消息分两部分交付/.test(JSON.stringify(m.content??""));
@@ -146,13 +164,18 @@ async function outbound(req) {
     assert.ok(body.tools.some(t=>t.function.name==="read_sec_filing"));
     assert.ok(body.messages.some(m=>JSON.stringify(m.content).includes(reportId)));
     let delta;
+    if (turn === 1) {
+      chatStarted.resolve();
+      await Promise.race([resumeChat.promise, sleep(8000)]);
+    }
     if (turn === 1 || turn === 3) {
       assert.ok(!hasText && last.role === "user", "Previous evidence leaked into a new question");
       const name = turn === 1 ? "read_sec_filing" : "read_research_report";
       const args = turn === 1 ? {ticker:"DEMO",terms:["contract"]} : {publicationId:reportId,sectionIndex:1};
       delta = {role:"assistant",content:null,tool_calls:[{index:0,id:"check"+turn,type:"function",function:{name,arguments:JSON.stringify(args)}}]};
     } else {
-      if (turn === 2 || turn === 4) assert.ok(hasText && last.role === "tool", "Current evidence not visible to the model");
+      if (turn === 2) assert.ok(hasText && chatRequest.includes(inlineCorrection), "Current turn missed steering");
+      else if (turn === 4) assert.ok(hasText && last.role === "tool", "Current evidence not visible to the model");
       else assert.ok(!hasText,"Evidence leaked across turns");
       delta = {role:"assistant",content:"本轮核验完毕。"};
     }
@@ -279,6 +302,18 @@ async function verify(docs,archive,request) {
   const guardCalls = calls.filter(c=>c.step==="guard").length;
   assert.ok(guardCalls===1 || guardCalls===2);
   assert.equal(await (await request("messages","demo",payload)).text().then(s=>s.includes("deep_research")),true);
+  if (!live) {
+    const extra = {clientMessageId:"steer-inquiry", text:correction};
+    for (let i=0; i<2; i++) {
+      const receipt = await (await request("messages","demo",extra)).text();
+      assert.match(receipt,/已将补充要求送达深度研究/);
+    }
+    await Promise.race([draftStarted.promise, sleep(8000)]);
+    try {
+      const receipt = await (await request("messages","demo",{clientMessageId:"steer-draft", text:draftCorrection})).text();
+      assert.match(receipt,/已将补充要求送达深度研究/);
+    } finally { resumeDraft.resolve(); }
+  }
   let state, item;
   while (Date.now()-started < (live?500000:30000)) {
     await sleep(live?2200:400);
@@ -328,10 +363,13 @@ async function verify(docs,archive,request) {
   const legacy = await (await request("state","demo",undefined,"macro_signal")).json();
   assert.ok(!JSON.stringify(legacy).includes("private_research"));
   assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM research_publications").first()).n,0);
-  assert.equal(calls.filter(c=>c.step==="guard").length,guardCalls);
+  assert.equal(calls.filter(c=>c.step==="guard").length,guardCalls + (live ? 0 : 2));
   assert.ok(calls.some(c=>c.step==="investigate"));
   assert.ok(calls.some(c=>c.step==="review"));
   if (!live) {
+    assert.deepEqual(calls.filter(c=>c.step==="draft").map(c=>c.instructions),
+      [[correction],[correction,draftCorrection]]);
+    assert.deepEqual(calls.find(c=>c.step==="review").instructions,[correction,draftCorrection]);
     assert.deepEqual(web.observations.map(s=>s.action), ["search","fetch"]);
     assert.ok(report.sources.some(s=>s.kind==="transcript"));
     assert.ok(report.sources.some(s=>s.kind==="web"));
@@ -345,7 +383,17 @@ async function verify(docs,archive,request) {
       });
       assert.equal(saved.status, 200);
       assert.equal((await saved.json()).investmentProfile.decisionFramework.styleText, currentStyle);
-      const follow = await (await request("messages","demo",{clientMessageId:"next"+i,text})).text();
+      const answering = request("messages","demo",{clientMessageId:"next"+i,text}).then(r=>r.text());
+      if (i===0) {
+        await Promise.race([chatStarted.promise, sleep(5000)]);
+        try {
+          const receipt = await (await request("messages","demo",{
+            clientMessageId:"steer-chat",text:"补充当前分析："+inlineCorrection,
+          })).text();
+          assert.match(receipt,/已将补充要求送达本轮分析/);
+        } finally { resumeChat.resolve(); }
+      }
+      const follow = await answering;
       assert.match(follow,/event: done/);
       assert.ok(!follow.includes("subject to delivery."));
     }

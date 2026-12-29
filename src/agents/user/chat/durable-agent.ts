@@ -142,7 +142,7 @@ type BriefingRow = {
 };
 
 import { evaluateAndPersistGuardrails, loadPersonalizedMacroContext } from "./guardrails.ts";
-import { collectInquiries, delegateResearch, ensureInquiryLinks } from "./inquiry.ts";
+import { collectInquiries, delegateResearch, ensureInquiryLinks, steeringTargets, steerResearch, type SteeringTarget } from "./inquiry.ts";
 import { TurnResearchContext, withInvestmentStyle } from "./research-context.ts";
 import { UserAgentStore } from "./store.ts";
 import { checkConfiguration, checkScheduledTask } from "./scheduled/check.ts";
@@ -661,7 +661,7 @@ export class UserAgent extends Agent<Env> {
       ...(tickers.length ? { tickers } : {}),
       ...(report?.target?.kind === "private_research" ? { reportId: report.target.reportId } : {}),
     };
-    return { preview, context };
+    return { preview, context, messageId: row.client_message_id };
   }
 
   private insertItem(input: Omit<UserThreadItem, "seq">): UserThreadItem {
@@ -1236,6 +1236,24 @@ ${macroContextBlock}${proactiveBlock}
         } as never),
       ],
     } as never);
+  }
+
+  private async steerChat(target: SteeringTarget, owner: string, messageId: string, instruction: string) {
+    if (!instruction || instruction.length > 2000) return "每条补充要求需为 1 至 2000 字。";
+    try {
+      if (target.kind === "inquiry") {
+        return await steerResearch(this.analysisEnv, owner, target.id, messageId, instruction);
+      }
+      const run = this.activeRuns.get(target.id);
+      if (this.currentTurnOpId !== target.id || run?.kind !== "user-chat" || run.taskAction ||
+          this.pendingChats.get(target.id)?.controller.signal.aborted) return "本轮分析已结束，未加入补充要求。";
+      await this.piHarness.session(ROOT_SESSION).steer(instruction, {
+        operationId: "steer:" + messageId, whenIdle: "reject",
+      });
+      return null;
+    } catch {
+      return "未能确认补充要求已送达，研究可能已结束。";
+    }
   }
 
   private async selectRootModel({ providerId, model, effort }: TurnModel, readOnly = false): Promise<void> {
@@ -3180,6 +3198,11 @@ ${breachSummary}
         });
         const { evaluateFinancialDomainGuard, GUARD_BLOCKED_REFUSAL, prefersTextOnly, canCompose, wantsRebalanceCard } = await import("./guard.ts");
         controller.signal.throwIfAborted();
+        const current = this.currentTurnOpId ? this.activeRuns.get(this.currentTurnOpId) : undefined;
+        const targets = attachments.length || (targetId && !reply?.messageId) ? [] : await steeringTargets(
+          this.db(), userHash, current?.kind === "user-chat" && !current.taskAction ? current.operationId : undefined,
+          reply?.messageId ?? undefined,
+        );
         await this.syncInquiries(userHash);
         controller.signal.throwIfAborted();
         const verdict = await evaluateFinancialDomainGuard({
@@ -3188,6 +3211,7 @@ ${breachSummary}
           attachments,
           quotedMessage,
           recentContext: this.recentGuardContext(userItem.seq),
+          activeResearch: targets.map(t => (t.kind === "chat" ? "当前分析 " : "深度研究 ") + t.topic),
           userHash,
           conversationId: clientMessageId,
         });
@@ -3245,6 +3269,24 @@ ${breachSummary}
           return;
         }
 
+        const explicit = attachments.length ? null : /^(?:补充当前分析|补充研究|研究纠偏)[:：]\s*/.exec(text);
+        if (explicit || verdict.steerTarget != null) {
+          const index = explicit && targets.length === 1 ? 1 : verdict.steerTarget ?? 0;
+          const target = targets[index - 1];
+          const instruction = text.slice(explicit?.[0].length ?? 0).trim();
+          const error = target
+            ? await this.steerChat(target, userHash, clientMessageId, instruction)
+            : targets.length ? "请引用要补充的研究启动消息，再发送补充要求。" : "没有找到对应的进行中研究，未发送补充要求。";
+          const label = target?.kind === "inquiry" ? "深度研究" : "本轮分析";
+          const assistantItem = this.persistAssistantTurnIdempotent({
+            clientMessageId, status: "completed", cards: [],
+            toolSteps: [{ toolName: "steer_research", label: "补充研究要求", status: error ? "error" : "done" }],
+            text: error ?? "已将补充要求送达" + label + "「" + target!.topic.slice(0, 80) + "」，将在后续步骤中处理。",
+          });
+          resolveCompletion(assistantItem);
+          sendEvent({ type: "done", operationId: clientMessageId, assistantItem, lastSeq: assistantItem.seq });
+          return;
+        }
         const thesisReply = handleThesisCommand(this.db(), text, new Date().toISOString());
         if (thesisReply !== null) {
           const assistantItem = this.persistAssistantTurnIdempotent({
@@ -3262,7 +3304,7 @@ ${breachSummary}
           sendEvent({ type: "tool_status", operationId: clientMessageId, step: { ...step, status: "done" } });
           const assistantItem = this.persistAssistantTurnIdempotent({
             clientMessageId, status: "completed", cards: [], toolSteps: [{ ...step, status: "done" }],
-            text: "已开始研究「" + brief.topic + "」。我会查阅相关公司的披露，核对行业证据并测算影响。简报和报告入口会发到这里。你可以继续提问。",
+            text: "已开始研究「" + brief.topic + "」。我会查阅相关公司的披露，核对行业证据并测算影响。简报和报告入口会发到这里。研究期间可直接补充要求，多份研究同时进行时请引用这条消息。",
           });
           resolveCompletion(assistantItem);
           sendEvent({ type: "done", operationId: clientMessageId, assistantItem, lastSeq: assistantItem.seq });
