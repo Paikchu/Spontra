@@ -48,6 +48,29 @@ struct CompanyStreamTests {
         #expect(!store.hasCachedData(.filings))
     }
 
+    @Test func publishedCardPreservesAllSevenGradesAndEachHighlightWhileRejectingInvalidArrows() throws {
+        for grade in -3...3 {
+            let direction = grade < 0 ? "down" : "up"
+            let signal = grade == 0 ? "null" : #"{"direction":"\#(direction)","strength":\#(abs(grade))}"#
+            let json = #"""
+            {"accessionNumber":"recent","form":"10-Q","filingDate":"2026-12-15","isEarningsReport":true,
+             "publicationId":"pub-current","overallSignal":\#(signal),"highlights":[
+             {"signal":"positive","text":"主营收入增长"},{"signal":"negative","text":"经营现金流减少"},
+             {"signal":"risk","text":"注意回款周期"},{"signal":"neutral","text":"指引持平"}]}
+            """#
+            let digest = try JSONDecoder().decode(PublicFilingDigestDTO.self, from: Data(json.utf8))
+            let entries = SpontraStore.buildStreamBlocks(filings: [digest], events: [], companyName: "Example").flatMap(\.items)
+            let row = try #require(entries.first)
+            #expect(row.overallSignal?.direction == (grade == 0 ? nil : direction))
+            #expect(row.overallSignal?.strength == (grade == 0 ? nil : abs(grade)))
+            #expect(row.highlights.map(\.signal) == ["positive", "negative", "risk", "neutral"])
+            #expect(row.highlights.last?.text == "指引持平")
+        }
+        #expect(!FilingOverallSignalDTO(direction: "neutral", strength: 1).isValid)
+        #expect(!FilingOverallSignalDTO(direction: "up", strength: 0).isValid)
+        #expect(!FilingOverallSignalDTO(direction: "down", strength: 4).isValid)
+    }
+
     @Test func checksResumeAfterCooldownAndImmediatelyOnFailure() throws {
         let store = storeWith([try filing("recent", publication: "pub-a")])
         let checked = try #require(store.lastRevisionCheckByTicker["TEST"])

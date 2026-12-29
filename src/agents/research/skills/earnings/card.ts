@@ -15,8 +15,10 @@ export const CARD_PROMPT = [
   "选 2 到 4 条最影响判断的独立要点，优先 3 条，最重要的排在前面。按本期实际矛盾取舍，不套固定指标，保留重要的反面证据。",
   "positive 表示经营改善，negative 表示已发生的恶化，risk 表示结构性制约或未来风险，neutral 表示背景或持平。",
   "简体中文单行，每条尽量不超过 36 字，硬上限 120 字。优先用“结论 · 关键数字”的短句。明确单季、累计、同比、环比和指引等口径，保留原数值、正负号、币种和单位，不换算、不心算。优先引用正文中直接写有单位的数字。不要公司名、股票代码、申报表名、日期、链接、Markdown 或箭头。",
-  "每条 sourceLines 必须列出直接支持它的 1 到 3 个原文行号，行号来自 lines 数组的第一列。每个数字都必须能在所列行直接找到。缺少证据时换一条，不能把预测写成事实。",
-  '只输出 JSON 对象，字段为 overallSignal 与 highlights。overallSignal 为 {"direction":"up"或"down","strength":整数 1、2 或 3}，中性时字段为 null。highlights 为数组，每项形如 {"signal":"risk","text":"简短中文要点","sourceLines":[9]}。',
+  "每条 sourceLines 必须列出直接支持它的 1 到 3 个原文行号，行号来自 lines 数组的第一列。引用表格先核对表头期间和币种，不从两个日期猜测经过了多少个月。对比上年末就写较上年末。不能把预测写成事实。",
+  "每条最多两个数字，优先从正文中原样摘取一个带完整单位的数值。不要四舍五入，不要自行添加单位，不把负号省略为下滑文字。若某行只写了亿，就不能补写成亿美元。找不到合适数字时保留有依据的文字结论。",
+  "有 correction 时，它包含待修正的上一稿和校验意见。保留可信的判断和要点，仅修正出错部分。不能逐字匹配的数字直接删掉，用原文支持的定性结论代替，仍须提供来源行号。返回修正后的完整卡片。",
+  '只输出 JSON 对象，字段为 overallSignal 与 highlights。overallSignal 包含 direction（up 或 down）和 strength（整数 1、2 或 3），中性时整体字段为 null。highlights 为数组，每项形如 {"signal":"risk","text":"简短中文要点","sourceLines":[9]}。',
 ].join("\n");
 
 const cardSchema = z.strictObject({
@@ -44,18 +46,31 @@ function figures(text: string) {
   return plain.match(/-?\d+(?:\.\d+)?(?:%|个百分点|个?基点|倍|(?:万亿|亿|万|百万|千)?(?:美元|欧元|元)|万亿|亿|万|百万)?/g) ?? [];
 }
 
+function durations(text: string) {
+  const normalized = text.replace(/\s+/g, "").replaceAll("半年", "6个月")
+    .replaceAll("六个月", "6个月").replaceAll("九个月", "9个月").replaceAll("十二个月", "12个月");
+  return normalized.match(/(?:\d+|[一二三四五六七八九十两]+)个(?:月|季度)/g) ?? [];
+}
+
 export function validateEarningsCard(raw: unknown, lines: ReturnType<typeof reportLines>) {
   const parsed = cardSchema.safeParse(raw);
   if (!parsed.success) return { ok: false, issue: "请核对七档方向及强度、2 到 4 条不同的中文短句和来源行号。" } as const;
   const source = new Map(lines);
+  const problems: string[] = [];
   for (const [i, h] of parsed.data.highlights.entries()) {
-    const evidence = h.sourceLines.map(n => source.get(n));
-    if (evidence.some(line => !line)) return { ok: false, issue: "第 " + (i + 1) + " 条引用了空行或不存在的行号。" } as const;
-    const known = new Set(evidence.flatMap(line => figures(line!)));
-    if (figures(h.text).some(n => !known.has(n))) {
-      return { ok: false, issue: "第 " + (i + 1) + " 条的数字或单位没有出现在所引用的行，请照录或换用能直接支持结论的行。" } as const;
+    const label = "第 " + (i + 1) + " 条";
+    const evidence = h.sourceLines.map(n => source.get(n) ?? "");
+    if (evidence.some(line => !line)) {
+      problems.push(label + "引用了空行或不存在的行号。");
+      continue;
     }
+    const known = new Set(evidence.flatMap(figures));
+    const unsupported = figures(h.text).filter(n => !known.has(n));
+    if (unsupported.length) problems.push(label + "的数字或单位缺少原文依据，请删去 " + unsupported.join("、").slice(0, 100) + "。");
+    const periods = new Set(evidence.flatMap(durations));
+    if (durations(h.text).some(period => !periods.has(period))) problems.push(label + "的时间跨度没有依据，请核对表头和对比期间。");
   }
+  if (problems.length) return { ok: false, issue: problems.join(""), draft: parsed.data } as const;
   return { ok: true, card: parsed.data } as const;
 }
 

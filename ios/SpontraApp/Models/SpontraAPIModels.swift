@@ -204,6 +204,10 @@ struct FilingDigestsPayload: Decodable, Sendable {
 struct FilingOverallSignalDTO: Decodable, Hashable, Sendable {
     let direction: String
     let strength: Int
+
+    var isValid: Bool {
+        (direction == "up" || direction == "down") && (1...3).contains(strength)
+    }
 }
 
 struct FilingHighlightDTO: Decodable, Hashable, Sendable {

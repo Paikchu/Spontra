@@ -4,7 +4,6 @@ struct CompanyStreamStageView: View {
     @Environment(SpontraStore.self) private var store
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private static let longReportDetent: PresentationDetent = .fraction(0.8)
 
@@ -320,6 +319,7 @@ struct CompanyStreamStageView: View {
 
                         if let signal = item.overallSignal {
                             overallSignalBadge(signal)
+                                .fixedSize()
                         }
                     }
 
@@ -334,7 +334,8 @@ struct CompanyStreamStageView: View {
                                         .font(DesignTokens.Typography.bodyCompact)
                                         .foregroundStyle(DesignTokens.Colors.highlightText)
                                         .multilineTextAlignment(.leading)
-                                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                                        .lineLimit(nil)
+                                        .fixedSize(horizontal: false, vertical: true)
                                         .padding(.bottom, hasNext ? 7 : 0)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -393,8 +394,8 @@ struct CompanyStreamStageView: View {
     }
 
     private func overallSignalBadge(_ signal: FilingOverallSignalDTO) -> some View {
-        let isUp = signal.direction != "down"
-        let count = min(max(signal.strength, 1), 3)
+        let isUp = signal.direction == "up"
+        let count = signal.strength
         let iconColor = isUp ? DesignTokens.Colors.signalUpIcon : DesignTokens.Colors.signalDownIcon
         let fillColor = isUp ? DesignTokens.Colors.signalUpFill : DesignTokens.Colors.signalDownFill
         let ringColor = isUp ? DesignTokens.Colors.signalUpRing : DesignTokens.Colors.signalDownRing
@@ -416,6 +417,12 @@ struct CompanyStreamStageView: View {
 
     @ViewBuilder
     private func highlightSignalBadge(_ signal: String) -> some View {
+        let label = switch signal {
+        case "positive": "改善"
+        case "negative": "承压"
+        case "risk": "风险"
+        default: "中性"
+        }
         ZStack {
             Circle()
                 .fill(DesignTokens.Colors.surface)
@@ -445,6 +452,8 @@ struct CompanyStreamStageView: View {
             }
         }
         .frame(width: 18, height: 18)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
     }
 
     private func streamIconColor(for item: CompanyStreamItem) -> Color {

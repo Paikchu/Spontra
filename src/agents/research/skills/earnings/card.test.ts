@@ -55,3 +55,15 @@ test("financial figures retain the reported sign, magnitude and units and cannot
   assert.ok(validate("自由现金流 -1240 万美元"));
   for (const text of ["自由现金流 1240 万美元", "现金流 -1240 亿美元", "新增订单 8899 个"]) assert.equal(validate(text), false);
 });
+
+test("a balance-sheet change cannot be called a half-year move without a matching period", () => {
+  const source = reportLines("| 项目 | 2026-09-30 | 2025-12-31 | 变化 |\n| 长期借款 | 120 | 60 | +100% |\n利息支出增加。");
+  const check = (text: string) => validateEarningsCard({
+    overallSignal: { direction: "down", strength: 1 },
+    highlights: [{ signal: "risk", text, sourceLines: [1, 2] }, { signal: "negative", text: "利息支出增加", sourceLines: [3] }],
+  }, source);
+  const invalid = check("长期借款半年增长100%");
+  assert.equal(invalid.ok, false);
+  assert.match(invalid.issue ?? "", /时间跨度/);
+  assert.equal(check("长期借款较上年末增长100%").ok, true);
+});

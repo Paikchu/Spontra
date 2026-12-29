@@ -227,3 +227,24 @@ test("queue failure retries only the scoring message while other events are ackn
   assert.equal(revision(), undefined);
   assert.equal(sql.prepare("SELECT count(*) n FROM pipeline_due").get()?.n, 0);
 });
+
+test("a numeric correction gives the scorer its actual rejected draft and all unsupported figures", async t => {
+  const { env, target, db } = await setup(t);
+  let attempts = 0;
+  const rejected = {
+    ...card, highlights: [
+      { ...highlights[0], text: "经营现金流同比下降78%" },
+      { ...highlights[1], text: "新增订单同比增长53%" },
+    ],
+  };
+  const result = await scorePublishedEarnings(env, target, async (...args) => {
+    if (++attempts === 1) return rejected;
+    const { correction } = args[4] as { correction: { issue: string; draft: unknown } };
+    assert.deepEqual(correction.draft, rejected);
+    assert.match(correction.issue, /78%.*53%/);
+    return card;
+  });
+  assert.equal(result, "scored");
+  assert.equal(attempts, 2);
+  assert.deepEqual((await earningsCards(db, [target.publicationId])).get(target.publicationId)?.highlights, points);
+});

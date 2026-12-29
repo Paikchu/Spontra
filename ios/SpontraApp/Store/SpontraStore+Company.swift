@@ -318,7 +318,7 @@ extension SpontraStore {
                 edgarUrl: f.edgarUrl,
                 expectsLongReport: true,
                 publicationId: f.publicationId,
-                overallSignal: repeatArticle ? nil : f.overallSignal,
+                overallSignal: !repeatArticle && f.overallSignal?.isValid == true ? f.overallSignal : nil,
                 highlights: repeatArticle ? [] : (f.highlights ?? []),
                 fallbackHeadline: f.headline.trimmedNonEmpty,
                 filingForm: f.sourceForm,

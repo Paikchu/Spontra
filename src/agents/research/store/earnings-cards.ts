@@ -46,7 +46,7 @@ async function extract(
   const skill = await getResearchSkillVersion(env.DB, env, "earnings", edition.skill_version);
   const lines = reportLines(body);
   const { ticker, publicationId } = target;
-  let correction: string | undefined;
+  let correction: { issue: string; draft?: FilingReportCard } | undefined;
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
       const raw = await call(env, fetch, "earnings-card-" + attempt, CARD_PROMPT,
@@ -57,13 +57,13 @@ async function extract(
         });
       const checked = validateEarningsCard(raw, lines);
       if (checked.ok) return checked.card;
-      correction = checked.issue;
+      correction = { issue: checked.issue, ...("draft" in checked ? { draft: checked.draft } : {}) };
     } catch (error) {
       if (!retryableReviewOutput(error)) throw error;
-      correction = "上次输出不完整，请精简并只返回完整的 JSON 对象。";
+      correction = { issue: "上次输出不完整，请精简并只返回完整的 JSON 对象。" };
     }
   }
-  throw new InvalidCard(correction);
+  throw new InvalidCard(correction?.issue);
 }
 
 class InvalidCard extends Error {}
