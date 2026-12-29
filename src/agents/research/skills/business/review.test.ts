@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { test } from "node:test";
+import { SecModelHttpError } from "../../../../ai/model-recovery.ts";
+import { SecModelOutputError } from "../../../../ai/model-stream.ts";
 import { initializeRequestMeter, readMeterStatus } from "../../../../ai/pi/request-budget.ts";
 import { buildDefaultSkillConfig } from "../../store/skills.ts";
 import { citationIssue, linkedSources } from "./citations.ts";
@@ -299,4 +301,54 @@ test("a supported inline fact cannot approve its own downstream inference", asyn
   assert.equal(parseReview({ verdicts: [] }, batches[1]!.payload), null);
   const result = parseReview({ verdicts: [[1, "U", "报价不能证明用户愿意续费"]] }, batches[1]!.payload)!;
   assert.deepEqual(result.challenges, [{ line: 2, sourceId: "整行推断", objection: "报价不能证明用户愿意续费" }]);
+});
+
+// Capacity and payment failures cannot be repaired by increasing the requested output.
+test("business review only retries recoverable output failures and never discards explicit objections", async (t) => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const sql = { exec(query: string, ...args: SQLInputValue[]) {
+    const rows = db.prepare(query).all(...args);
+    return { toArray: () => rows };
+  } } as unknown as SqlStorage;
+  initializeRequestMeter(sql);
+  const skill = buildDefaultSkillConfig({} as never, "business");
+  const opts = { env: {} as never, sql, ticker: "TEST", skill, remainingMs: 210_000,
+    body: "第一项试行月费。[价格](https://demo.test/price)\n第二项试行月费。[价格](https://demo.test/price)", docs, entries: [] };
+  const scenarios = [
+    { name: "capacity", error: new SecModelHttpError(402, "in-flight budget exhausted", "in_flight_budget_exhausted") },
+    { name: "rate", error: new SecModelHttpError(429, "rate limited") },
+    { name: "transport", error: new TypeError("connection error") },
+    { name: "stall", error: new SecModelOutputError("stream_stall", "stalled") },
+    { name: "partial objection", response: { verdicts: [[1, "X", "原文不支持"]], extra: [] } },
+    { name: "extra objection", response: { verdicts: [[1, "S"]], extra: [[1, "原文不支持"]] } },
+  ];
+  for (const scenario of scenarios) {
+    const caps: number[] = [];
+    const review = await reviewBusiness({ ...opts, runId: scenario.name }, async (_env, _fetch, _stage, _prompt, raw, _m, _ms, tuning) => {
+      caps.push(tuning!.maxTokens!);
+      const input = raw as ReturnType<typeof reviewInput>;
+      if (caps.length > 1) return { verdicts: input.checks.map(c => [c.id, "S"]), extra: [] };
+      if (scenario.error) throw scenario.error;
+      return scenario.response!;
+    });
+    assert.deepEqual(caps, [12_288], scenario.name);
+    assert.equal(review.status, "unavailable", scenario.name);
+    assert.equal(review.decisions, undefined);
+  }
+  for (const mode of ["output_token_limit", "invalid_json", "stream_incomplete", "partial-positive"] as const) {
+    const caps: number[] = [];
+    const result = await reviewBusiness({ ...opts, runId: mode }, async (_env, _fetch, _stage, _prompt, raw, _m, _ms, tuning) => {
+      caps.push(tuning!.maxTokens!);
+      if (caps.length === 1) {
+        if (mode === "partial-positive") return { verdicts: [[1, "I"]], extra: [] };
+        throw new SecModelOutputError(mode, "output incomplete");
+      }
+      const input = raw as ReturnType<typeof reviewInput>;
+      return { verdicts: input.checks.map(c => [c.id, "S"]), extra: [] };
+    });
+    assert.deepEqual(caps, [12_288, 16_384], mode);
+    assert.equal(result.status, "reviewed", mode);
+    assert.equal(result.decisions?.length, 2);
+  }
 });

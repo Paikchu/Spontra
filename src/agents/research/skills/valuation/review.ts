@@ -1,6 +1,6 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { z } from "zod";
-import { SecModelOutputError } from "../../../../ai/model-stream.ts";
+import { retryableReviewOutput } from "../../../../ai/model-stream.ts";
 import { reserveRequest } from "../../../../ai/pi/request-budget.ts";
 import { aiUsageFromMetrics } from "../../../../ai/runs/usage.ts";
 import { callWorkerSecModel, type AnalysisEnv } from "../../../../operations.ts";
@@ -194,7 +194,7 @@ export async function reviewValuation(
       }).strict()).max(checkLabels.length) }).strict();
       if (!partial.safeParse(verdict).success) break;
     } catch (error) {
-      if (!(error instanceof SecModelOutputError && ["output_token_limit", "invalid_json", "stream_incomplete"].includes(error.code))) break;
+      if (!retryableReviewOutput(error)) break;
     }
   }
   return result("unavailable");

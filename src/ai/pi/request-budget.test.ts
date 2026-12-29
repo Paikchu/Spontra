@@ -114,3 +114,25 @@ test("budget notices ask for Markdown at the soft and hard research limits", () 
   assert.match(noticeAt(5_000, 500)!, /10 次/);
   assert.match(noticeAt(4_000, 1_500)!, /强制收束/);
 });
+
+
+test("a capped operation counts every reserved provider request including superseded retries", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    const sql = { exec(query: string, ...args: (string|number|null)[]) {
+      const rows = db.prepare(query).all(...args);
+      return { toArray: () => rows };
+    } } as unknown as SqlStorage;
+    initializeRequestMeter(sql);
+    const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } as AssistantMessage["usage"];
+    for (let i = 0; i < 4; i++) {
+      const settle = reserveRequest(sql, "news", "same-logical-turn", 10, 1000, 4);
+      assert.ok(settle);
+      settle({ stopReason: "retry_superseded" as AssistantMessage["stopReason"], usage });
+    }
+    initializeRequestMeter(sql);
+    assert.equal(reserveRequest(sql, "news", "next", 10, 1000, 4), null);
+    assert.ok(reserveRequest(sql, "different-news", "next", 10, 1000, 4));
+    assert.ok(reserveRequest(sql, "news", "uncapped", 10, 1000));
+  } finally { db.close(); }
+});

@@ -299,13 +299,16 @@ export class ResearchAgent extends Agent<Env> {
       const attempt = current.operation_id || current.run_id;
       return async (estimate) => {
         const latest = this.readState();
-        if (!latest || latest.stopped === 1) throw new Error("研究任务已取消");
+        if (!latest || latest.run_id !== current.run_id || latest.stopped === 1 || latest.status !== "running") {
+          throw new Error("研究任务已停止或未处于执行状态");
+        }
         if (latest.execution_started_at && Date.now() - latest.execution_started_at > skill.maxWallMs) {
           throw new Error("已超过最大研究时间预算");
         }
         if (skill.skillId === "news" && latest.model_calls > NEWS_TURNS) throw new Error("新闻调研已达到调用上限");
-        const settle = reserveRequest(this.db(), latest.run_id, attempt, estimate, limit);
-        if (!settle) throw new Error("已达到最大 Token 预算");
+        const settle = reserveRequest(this.db(), latest.run_id, attempt, estimate, limit,
+          skill.skillId === "news" ? NEWS_TURNS : undefined);
+        if (!settle) throw new Error(skill.skillId === "news" ? "新闻调研已达到调用或 Token 预算上限" : "已达到最大 Token 预算");
         return settle;
       };
     }, () => {

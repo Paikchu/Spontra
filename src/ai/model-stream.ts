@@ -8,6 +8,10 @@ export class SecModelOutputError extends Error {
     super(message); this.name = "SecModelOutputError"; this.code = code;
   }
 }
+// Independent reviewers may retry only incomplete output, not provider admission or transport failures.
+export function retryableReviewOutput(error: unknown): boolean {
+  return error instanceof SecModelOutputError && ["output_token_limit", "invalid_json", "stream_incomplete"].includes(error.code);
+}
 export type StreamOptions = {
   signal?: AbortSignal;
   liveAt?: () => number;

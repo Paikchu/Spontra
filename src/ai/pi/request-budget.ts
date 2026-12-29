@@ -103,11 +103,14 @@ export function initializeRequestMeter(sql: SqlStorage) {
   sql.exec("CREATE TABLE IF NOT EXISTS pi_request_meter (id INTEGER PRIMARY KEY, operation_id TEXT, attempt TEXT, at INTEGER, reserved INTEGER, input INTEGER, cached INTEGER, output INTEGER, reason TEXT)");
 }
 
-export function reserveRequest(sql: SqlStorage, op: string, attempt: string, estimate: number, limit: number) {
+export function reserveRequest(sql: SqlStorage, op: string, attempt: string, estimate: number, limit: number, maxRequests?: number) {
   if (!Number.isSafeInteger(estimate) || estimate <= 0 || !Number.isSafeInteger(limit) || limit <= 0) return null;
+  if (maxRequests !== undefined && (!Number.isSafeInteger(maxRequests) || maxRequests <= 0)) return null;
+  // Count physical attempts in the same atomic reservation as tokens, even if a
+  // provider SDK retries within one logical turn or a superseded attempt has no usage.
   const id = sql.exec<{id:number}>(
-    "INSERT INTO pi_request_meter(operation_id,attempt,at,reserved) SELECT ?,?,?,? WHERE (SELECT COALESCE(SUM(COALESCE(input+output,reserved)),0) FROM pi_request_meter WHERE operation_id=?)+?<=? RETURNING id",
-    op, attempt, Date.now(), estimate, op, estimate, limit,
+    "INSERT INTO pi_request_meter(operation_id,attempt,at,reserved) SELECT ?,?,?,? WHERE (SELECT COALESCE(SUM(COALESCE(input+output,reserved)),0)+?<=? AND (? IS NULL OR COUNT(*)<?) FROM pi_request_meter WHERE operation_id=?) RETURNING id",
+    op, attempt, Date.now(), estimate, estimate, limit, maxRequests ?? null, maxRequests ?? null, op,
   ).toArray()[0]?.id;
   if (!id) return null;
   return (message: Pick<AssistantMessage,"usage"|"stopReason">) => {

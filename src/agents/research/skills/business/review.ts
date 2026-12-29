@@ -3,6 +3,7 @@ import { z } from "zod";
 import { sha256 } from "../../../../lib/sha256.ts";
 import { reserveRequest } from "../../../../ai/pi/request-budget.ts";
 import { aiUsageFromMetrics } from "../../../../ai/runs/usage.ts";
+import { retryableReviewOutput } from "../../../../ai/model-stream.ts";
 import { callWorkerSecModel, type AnalysisEnv } from "../../../../operations.ts";
 import type { ResearchSkillConfig } from "../../contract.ts";
 import type { EvidenceEntry, SourceDocument } from "./evidence.ts";
@@ -236,6 +237,7 @@ export async function reviewBusiness(
       return;
     }
     for (let attempt = 0; attempt < 2; attempt++) {
+      if (failure) return;
       // Reasoning models count internal reasoning against the completion cap.
       const cap = attempt ? 16_384 : 12_288;
       const time = Math.min(attempt ? 120_000 : 90_000, deadline - Date.now() - 60_000);
@@ -279,7 +281,7 @@ export async function reviewBusiness(
           },
         });
         parsed = parseReview(result, payload);
-        if (!parsed)
+        if (!parsed) {
           console.log(
             JSON.stringify({
               event: "business-review-incomplete",
@@ -290,8 +292,18 @@ export async function reviewBusiness(
               received: Array.isArray(result.verdicts) ? result.verdicts.length : null,
             }),
           );
-      } catch {
-        /* The usage ledger records transport and output failures. */
+          // Do not ask a second reviewer to erase an objection or an invalid ID.
+          // Only an incomplete, otherwise positive and well-formed verdict can retry.
+          const partial = responseSchema.safeParse(result);
+          if (!partial.success || partial.data.extra.length ||
+              partial.data.verdicts.some(([id, verdict]) => id > group.length || verdict === "U" || verdict === "X") ||
+              new Set(partial.data.verdicts.map(([id]) => id)).size !== partial.data.verdicts.length ||
+              partial.data.verdicts.length >= group.length) break;
+        }
+      } catch (error) {
+        // A bigger completion cap cannot fix HTTP capacity, payment, rate or transport errors.
+        // Keep the existing fail-closed publication gate, and retry only output failures.
+        if (!retryableReviewOutput(error)) break;
       }
       if (parsed) {
         for (const d of parsed.decisions) {
