@@ -121,7 +121,7 @@ struct HomeMessageComposer: View {
                 }
 
                 composerRow
-                    .liquidGlass(RoundedRectangle(cornerRadius: 25, style: .continuous))
+                    .liquidGlass(RoundedRectangle(cornerRadius: Self.controlSize / 2, style: .continuous))
             }
             .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: draft.replyTo?.itemId)
             .padding(.horizontal, 14)
@@ -238,17 +238,17 @@ struct HomeMessageComposer: View {
             }
             .frame(height: fieldHeight, alignment: .bottom)
             .clipped()
-            // 字形的视觉中心略高于行框中心，保留原有的 14 点总内边距。
+            // 字形的视觉中心略高于行框中心。
             .padding(.top, 8)
             .padding(.bottom, 6)
-            .frame(minHeight: Self.controlSize, alignment: .center)
+            .frame(minHeight: Self.controlSize)
+            .contentShape(Rectangle())
+            .onTapGesture { isComposerFocused = true }
 
             composerActions
         }
         .padding(.horizontal, 6)
-        .padding(.vertical, 3)
         .frame(maxWidth: .infinity)
-        .frame(minHeight: 50)
     }
 
     @ViewBuilder

@@ -58,6 +58,12 @@ struct HomeStageView<Header: View>: View {
                 signedOutStage
             } else {
                 chatStreamStage
+                    .contentShape(Rectangle())
+                    // 只处理对话区的轻点，避免与气泡长按或底部输入栏争抢手势。
+                    .onTapGesture {
+                        isComposerFocused = false
+                        replySelection = nil
+                    }
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -70,8 +76,6 @@ struct HomeStageView<Header: View>: View {
                 .simultaneousGesture(TapGesture().onEnded { replySelection = nil })
             }
         }
-        // 不与气泡的长按同时识别，否则松手时会立刻收起刚出现的按钮。
-        .onTapGesture { replySelection = nil }
         .onChange(of: store.isMenuOpen) { _, open in
             replySelection = nil
             if open, jump?.isQuote == true { cancelJump() }
@@ -440,22 +444,24 @@ struct HomeStageView<Header: View>: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, 8)
             }
-            .overlay(alignment: .bottomTrailing) {
+            .overlay(alignment: .bottom) {
                 if scrolling.showsJumpToBottom && !timeline.rows.isEmpty && !store.isMenuOpen {
                     Button {
                         DesignTokens.lightImpact()
+                        isComposerFocused = false
                         cancelJump()
                         scrolling.revealEnd(proxy, animation: reduceMotion ? nil : DesignTokens.Motion.chatInsert)
                     } label: {
                         Image(systemName: "arrow.down")
-                            .font(.system(size: 15, weight: .bold))
+                            .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(DesignTokens.Colors.textPrimary)
-                            .frame(width: 44, height: 44)
+                            .frame(width: 34, height: 34)
                             .liquidGlass(Circle())
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
                     }
                     .buttonStyle(LiquidGlassPressStyle())
-                    .padding(.trailing, DesignTokens.Layout.horizontalPadding)
-                    .padding(.bottom, 12)
+                    .padding(.bottom, 8)
                     .transition(.scale(scale: 0.85).combined(with: .opacity))
                     .accessibilityLabel("回到底部最新消息")
                 }
