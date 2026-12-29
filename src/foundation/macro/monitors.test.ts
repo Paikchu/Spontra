@@ -24,11 +24,12 @@ import { parseNyFedPrimaryDealerPoints } from "./providers/nyfed.ts";
 import { parseTreasuryCurveCsv } from "./providers/treasury-curve.ts";
 import { parseTreasury10yAuctionRows } from "./providers/treasury-fiscal.ts";
 import type { ProviderPoint } from "./providers/types.ts";
-import { readLatestMacroValuationPack } from "./snapshot.ts";
+import { hydrateMacroValuationPack } from "./snapshot.ts";
 import {
   defaultMacroHarnessConfig,
   downsampleSeriesPoints,
   filterChangedMacroPoints,
+  readLatestMacroSnapshotRecord,
   readMacroHarnessConfig,
   readMacroSeriesPointsBatch,
 } from "./store.ts";
@@ -709,7 +710,7 @@ describe("macro multi-signal monitor engine & yield curve inversion", () => {
     assert.equal(flipDiff.curveInversionFlipped, true);
   });
 
-  it("hydrates legacy D1 valuationPack rows in readLatestMacroValuationPack and merges macro_yield_curve_signal in readMacroHarnessConfig", async () => {
+  it("hydrates legacy D1 valuationPack rows via hydrateMacroValuationPack and merges macro_yield_curve_signal in readMacroHarnessConfig", async () => {
     const dates = makeDates(8);
     const pts = new Map<string, ProviderPoint[]>([
       ["macro_us_ust_3m", dates.map((d) => ({ date: d, value: 4.95 }))],
@@ -797,8 +798,13 @@ describe("macro multi-signal monitor engine & yield curve inversion", () => {
       },
     } as unknown as D1Database;
 
-    const hydratedPack = await readLatestMacroValuationPack(mockDb);
-    assert.ok(hydratedPack);
+    const latestSnapshot = await readLatestMacroSnapshotRecord(mockDb);
+    assert.ok(latestSnapshot);
+    const hydratedPack = hydrateMacroValuationPack({
+      pack: latestSnapshot.valuationPack,
+      summary: latestSnapshot.summary,
+      asOf: latestSnapshot.asOf,
+    });
     assert.equal(hydratedPack.discountAnchors.yieldCurveAnalysis?.isInverted, true);
     assert.ok((hydratedPack.activeSignals?.length ?? 0) >= 2);
     assert.ok(hydratedPack.activeSignals?.some((s) => s.category === "yield_curve"));
@@ -908,8 +914,13 @@ describe("macro multi-signal monitor engine & yield curve inversion", () => {
       },
     } as unknown as D1Database;
 
-    const hydratedPack = await readLatestMacroValuationPack(mockDb);
-    assert.ok(hydratedPack);
+    const latestSnapshot = await readLatestMacroSnapshotRecord(mockDb);
+    assert.ok(latestSnapshot);
+    const hydratedPack = hydrateMacroValuationPack({
+      pack: latestSnapshot.valuationPack,
+      summary: latestSnapshot.summary,
+      asOf: latestSnapshot.asOf,
+    });
     assert.equal(hydratedPack.discountAnchors.curveSlope10y3mBps, -70);
     assert.equal(hydratedPack.discountAnchors.curveSlope30y2yBps, 20);
     assert.equal(hydratedPack.discountAnchors.curveSlope2y3mBps, -80);

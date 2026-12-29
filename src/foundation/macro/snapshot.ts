@@ -169,24 +169,6 @@ export async function buildAndFreezeMacroLedger(
   return frozen;
 }
 
-export async function readFrozenMacroLedger(
-  env: MacroSnapshotEnv,
-  snapshotId?: string,
-): Promise<MacroFrozenLedger | null> {
-  let r2Key: string | null = null;
-  if (snapshotId) {
-    const row = await env.DB.prepare("SELECT r2_key FROM macro_snapshots WHERE snapshot_id = ?").bind(snapshotId).first<{ r2_key: string }>();
-    r2Key = row?.r2_key ?? null;
-  } else {
-    const latest = await readLatestMacroSnapshotRecord(env.DB);
-    r2Key = latest?.r2Key ?? null;
-  }
-  if (!r2Key) return null;
-  const obj = await env.SEC_FILINGS.get(r2Key);
-  if (!obj) return null;
-  return JSON.parse(await obj.text()) as MacroFrozenLedger;
-}
-
 export function hydrateMacroValuationPack(input: {
   pack: MacroValuationPack;
   summary?: MacroSnapshotSummary | null;
@@ -252,19 +234,4 @@ export function hydrateMacroValuationPack(input: {
     stressShocks: resolvedStressShocks,
     activeSignals: resolvedActiveSignals,
   };
-}
-
-export async function readLatestMacroValuationPack(db: D1Database): Promise<MacroValuationPack | null> {
-  const latest = await readLatestMacroSnapshotRecord(db);
-  if (!latest) return null;
-  const todayIso = new Date().toISOString().slice(0, 10);
-  const fallbackAsOf = latest.createdAt.slice(0, 10);
-  const safeAsOf = latest.valuationPack.asOf <= todayIso
-    ? latest.valuationPack.asOf
-    : (fallbackAsOf <= todayIso ? fallbackAsOf : todayIso);
-  return hydrateMacroValuationPack({
-    pack: latest.valuationPack,
-    summary: latest.summary,
-    asOf: safeAsOf,
-  });
 }
