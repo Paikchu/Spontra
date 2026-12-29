@@ -17,16 +17,37 @@ extension SpontraStore {
 
     func loadCompanyBundle(ticker: String, force: Bool) async {
         guard !ticker.isEmpty else { return }
-        hydrateCompanyFromDisk(ticker: ticker)
-
-        if !force,
-           filingsByTicker[ticker] != nil,
-           eventsByTicker[ticker] != nil,
-           let lastCheck = lastRevisionCheckByTicker[ticker],
-           Date().timeIntervalSince(lastCheck) < revisionCheckCooldown {
-            return
+        if let pending = companyBundleLoads[ticker] {
+            await pending.value
+            if !force { return }
         }
+        hydrateCompanyFromDisk(ticker: ticker)
+        guard force || needsCompanyCheck(ticker: ticker) else { return }
 
+        // Selection, startup and tab appearance can request the same feed together.
+        let task = Task {
+            defer { companyBundleLoads[ticker] = nil }
+            await updateCompanyBundle(ticker: ticker, force: force)
+        }
+        companyBundleLoads[ticker] = task
+        await task.value
+    }
+
+    private func hasEarningsReport(for ticker: String) -> Bool {
+        streamBlocksByTicker[ticker]?.contains { block in
+            guard case .standalone(let item) = block else { return false }
+            return item.kind == .earningsReport
+        } == true
+    }
+
+    func needsCompanyCheck(ticker: String, now: Date = Date()) -> Bool {
+        guard hasEarningsReport(for: ticker), eventsByTicker[ticker] != nil,
+              phases[ticker]?[.filings] == .ready, phases[ticker]?[.events] == .ready,
+              let lastCheck = lastRevisionCheckByTicker[ticker] else { return true }
+        return now.timeIntervalSince(lastCheck) >= revisionCheckCooldown
+    }
+
+    private func updateCompanyBundle(ticker: String, force: Bool) async {
         let revResp = try? await api.fetchRevisions(ticker: ticker)
         if revResp != nil {
             lastRevisionCheckByTicker[ticker] = Date()
@@ -45,8 +66,15 @@ extension SpontraStore {
             return false
         }
 
-        let fetchFilings = await shouldRefresh(hasLocal: filingsByTicker[ticker] != nil, cacheKey: filingsCacheKey(ticker), remoteRev: remoteFilingsRev)
-        let fetchEvents = await shouldRefresh(hasLocal: eventsByTicker[ticker] != nil, cacheKey: eventsCacheKey(ticker), remoteRev: remoteEventsRev)
+        // A complete list of SEC documents can predate its first published analysis.
+        let fetchFilings = await shouldRefresh(
+            hasLocal: hasEarningsReport(for: ticker) && phases[ticker]?[.filings] == .ready,
+            cacheKey: filingsCacheKey(ticker), remoteRev: remoteFilingsRev
+        )
+        let fetchEvents = await shouldRefresh(
+            hasLocal: eventsByTicker[ticker] != nil && phases[ticker]?[.events] == .ready,
+            cacheKey: eventsCacheKey(ticker), remoteRev: remoteEventsRev
+        )
 
         async let filings: Void = fetchFilings
             ? loadFeed(.filings, ticker: ticker, force: true, rev: remoteFilingsRev, cfg: remoteCfg)
@@ -63,7 +91,7 @@ extension SpontraStore {
 
     func hasCachedData(_ feed: CompanyFeed) -> Bool {
         switch feed {
-        case .filings: filingsByTicker[selectedTicker]?.isEmpty == false
+        case .filings: hasEarningsReport(for: selectedTicker)
         case .events: eventsByTicker[selectedTicker]?.isEmpty == false
         }
     }

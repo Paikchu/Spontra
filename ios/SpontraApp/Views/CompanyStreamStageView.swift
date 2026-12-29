@@ -2,6 +2,7 @@ import SwiftUI
 
 struct CompanyStreamStageView: View {
     @Environment(SpontraStore.self) private var store
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -19,6 +20,11 @@ struct CompanyStreamStageView: View {
 
     private var sheetDetents: Set<PresentationDetent> {
         isLongReportSheet ? [Self.longReportDetent, .large] : [.medium, .large]
+    }
+
+    private var activeStreamTicker: String? {
+        guard scenePhase == .active, store.activeDestination == .company, store.companySubView == .stream else { return nil }
+        return store.selectedTicker
     }
 
     var body: some View {
@@ -59,74 +65,75 @@ struct CompanyStreamStageView: View {
                 }
                 .padding(.top, 2)
 
-                let bothEmptyLoading = store.currentStreamBlocks.isEmpty
-                    && (store.phase(.filings) == .loading || store.phase(.filings) == nil)
-                    && (store.phase(.events) == .loading || store.phase(.events) == nil)
-
-                if bothEmptyLoading {
+                let visibleBlocks = store.currentStreamBlocks.filter { block in
+                    switch block {
+                    case .insiderDay: enabledCategories.contains(.management)
+                    case .standalone(let item): enabledCategories.contains(item.category)
+                    }
+                }
+                let reportsOnly = enabledCategories == [.reports]
+                let feeds: [CompanyFeed] = reportsOnly ? [.filings] : [.filings, .events]
+                if visibleBlocks.isEmpty && feeds.allSatisfy({ store.phase($0) == .loading || store.phase($0) == nil }) {
                     StageSkeletonList(rowCount: 6)
                 } else {
-                    ForEach([CompanyFeed.filings, .events], id: \.self) { feed in
+                    ForEach(feeds, id: \.self) { feed in
                         switch store.phase(feed) {
                         case .failed:
                             CompanyFeedFailure(feed: feed)
                         case .loading, nil:
                             if !store.hasCachedData(feed) { StageLoadingRow("正在加载\(feed.rawValue)…") }
                         case .ready:
-                            if !store.hasCachedData(feed) { StageEmptyRow("暂无已发布的\(feed.rawValue)") }
+                            EmptyView()
                         }
                     }
                 }
-                if !store.currentStreamBlocks.isEmpty {
-                    let visibleBlocks = store.currentStreamBlocks.filter { block in
-                        switch block {
-                        case .insiderDay: enabledCategories.contains(.management)
-                        case .standalone(let item): enabledCategories.contains(item.category)
-                        }
-                    }
-
-                    if visibleBlocks.isEmpty {
+                if visibleBlocks.isEmpty {
+                    if feeds.allSatisfy({ store.phase($0) == .ready }) {
                         ContentUnavailableView {
-                            Label("当前筛选下暂无动态", systemImage: "line.3.horizontal.decrease.circle")
-                        } description: {
-                            Text("可切换顶部分类标签，查看该公司的全部财报与管理层动态。")
+                            Label(reportsOnly ? "暂无已发布的财报分析" : "当前筛选下暂无动态", systemImage: "line.3.horizontal.decrease.circle")
                         } actions: {
-                            Button("显示全部分类") {
-                                DesignTokens.selectionTick()
-                                withAnimation(DesignTokens.Motion.resolved(DesignTokens.Motion.snappySpring, reduceMotion: reduceMotion)) {
-                                    enabledCategories = Set(StreamFilterCategory.allCases)
-                                }
+                            if reportsOnly {
+                                Button("刷新财报") { store.refreshCompany(ticker: store.selectedTicker) }
+                                    .buttonStyle(.borderedProminent)
                             }
-                            .buttonStyle(.borderedProminent)
+                            if enabledCategories.count < StreamFilterCategory.allCases.count {
+                                Button("显示全部分类") {
+                                    DesignTokens.selectionTick()
+                                    withAnimation(DesignTokens.Motion.resolved(DesignTokens.Motion.snappySpring, reduceMotion: reduceMotion)) {
+                                        enabledCategories = Set(StreamFilterCategory.allCases)
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                            }
                         }
                         .padding(.top, 24)
-                    } else {
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(visibleBlocks) { block in
-                                switch block {
-                                case .insiderDay(let day, let trades):
-                                    DisclosureGroup {
-                                        ForEach(trades) { trade in
-                                            streamItemRow(trade)
-                                        }
-                                    } label: {
-                                        Text("\(FinanceFormat.dotDate(day)) · \(trades.count) 条内部人买入")
-                                            .foregroundStyle(DesignTokens.Colors.textPrimary)
-                                            .font(DesignTokens.Typography.rowTitleStrong)
-                                            .frame(minHeight: 44, alignment: .leading)
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(visibleBlocks) { block in
+                            switch block {
+                            case .insiderDay(let day, let trades):
+                                DisclosureGroup {
+                                    ForEach(trades) { trade in
+                                        streamItemRow(trade)
                                     }
-                                    Divider().overlay(DesignTokens.Colors.hairline)
-                                case .standalone(let item):
-                                    if item.kind == .earningsReport {
-                                        earningsReportRow(item)
-                                        Divider()
-                                            .overlay(DesignTokens.Colors.hairline)
-                                    } else {
-                                        streamItemRow(item)
-                                        Divider()
-                                            .overlay(DesignTokens.Colors.hairline)
-                                            .padding(.leading, 28)
-                                    }
+                                } label: {
+                                    Text("\(FinanceFormat.dotDate(day)) · \(trades.count) 条内部人买入")
+                                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                                        .font(DesignTokens.Typography.rowTitleStrong)
+                                        .frame(minHeight: 44, alignment: .leading)
+                                }
+                                Divider().overlay(DesignTokens.Colors.hairline)
+                            case .standalone(let item):
+                                if item.kind == .earningsReport {
+                                    earningsReportRow(item)
+                                    Divider()
+                                        .overlay(DesignTokens.Colors.hairline)
+                                } else {
+                                    streamItemRow(item)
+                                    Divider()
+                                        .overlay(DesignTokens.Colors.hairline)
+                                        .padding(.leading, 28)
                                 }
                             }
                         }
@@ -138,6 +145,14 @@ struct CompanyStreamStageView: View {
             .frame(maxWidth: .infinity)
             .padding(.top, DesignTokens.Layout.topSafeClearance)
             .padding(.bottom, DesignTokens.Layout.bottomSafeClearance)
+        }
+        .task(id: activeStreamTicker) {
+            guard let ticker = activeStreamTicker else { return }
+            await store.loadCompanyBundle(ticker: ticker, force: false)
+        }
+        .onChange(of: enabledCategories) { _, categories in
+            guard categories == [.reports], !store.hasCachedData(.filings), let ticker = activeStreamTicker else { return }
+            Task { await store.loadCompanyBundle(ticker: ticker, force: false) }
         }
         .refreshable {
             await store.refreshCompanyAsync(ticker: store.selectedTicker)
