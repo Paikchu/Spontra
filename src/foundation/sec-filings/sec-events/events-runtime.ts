@@ -1,3 +1,4 @@
+import { acceptanceTime, newestDisclosure } from "../sec/chronology.ts";
 import { z } from "zod";
 import type { CompanyEvent, EventClass, EventForm, EventImportance, EventsPublication, OfferingForm, ProxyForm } from "./events-contract.ts";
 import { TICKER_PATTERN } from "../../financials/runtime/policy.ts";
@@ -201,6 +202,7 @@ const summary = z.object({
 });
 const event = z.object({
   id: text(40), ticker: z.string().regex(TICKER_PATTERN), form: z.enum(EVENT_FORMS as [EventForm, ...EventForm[]]), filedAt: date, eventDate: date,
+  acceptedAt: z.string().optional().catch(undefined).transform(acceptanceTime),
   items: z.array(z.string().regex(/^\d\.\d\d$/)).max(20),
   class: z.enum(["earnings", "guidance", "executive", "insider", "deal", "financing", "capital_return", "vote", "legal", "other"]),
   description: text(300), title: text(300).nullable().optional(), importance: z.enum(["key", "normal", "routine"]).optional(),
@@ -217,7 +219,7 @@ export function readEventsPublication(value: unknown, ticker: string): EventsPub
   const parsed = eventsPublicationSchema.safeParse(value);
   if (!parsed.success || parsed.data.ticker !== ticker) return null;
   const events = parsed.data.events.filter(e => e.ticker === ticker && (isInsiderForm(e.form) ? e.class === "insider" : e.class !== "insider"))
-    .sort((a, b) => b.filedAt.localeCompare(a.filedAt) || b.eventDate.localeCompare(a.eventDate))
+    .sort(newestDisclosure)
     .map(event => annotateEvent(event));
   return { ...parsed.data, events: events.map(event => ({ ...event, importance: eventImportance(event, events) })) };
 }

@@ -120,8 +120,7 @@ async function readCachedRevisionState(
 
 function companyCacheKey(url: URL, liveConfig: string, liveRev?: string): Request {
   const key = new URL(url.href);
-  if (/\/filings(?:\/|$)/.test(url.pathname)) key.searchParams.set("filing-view", "earnings-cards-v1");
-  if (/\/events$/.test(url.pathname)) key.searchParams.set("filing-view", "accession-v1");
+  if (/\/filings(?:\/|$)|\/events$/.test(url.pathname)) key.searchParams.set("filing-view", "sec-acceptance-v1");
   key.searchParams.set("cfg", liveConfig);
   if (liveRev && !key.searchParams.has("rev")) key.searchParams.set("rev", liveRev);
   key.searchParams.sort();

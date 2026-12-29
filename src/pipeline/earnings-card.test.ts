@@ -248,3 +248,15 @@ test("a numeric correction gives the scorer its actual rejected draft and all un
   assert.equal(attempts, 2);
   assert.deepEqual((await earningsCards(db, [target.publicationId])).get(target.publicationId)?.highlights, points);
 });
+
+test("after one correction only a balanced, fully cited subset with the leading finding may be shown", async t => {
+  const { env, target, db } = await setup(t);
+  const revised = { ...card, highlights: [...highlights, { signal: "risk", text: "成本增加 99%", sourceLines: [3] }] };
+  let calls = 0;
+  assert.equal(await scorePublishedEarnings(env, target, async () => {
+    calls++;
+    return revised;
+  }), "scored");
+  assert.equal(calls, 2);
+  assert.deepEqual((await earningsCards(db, [target.publicationId])).get(target.publicationId)?.highlights, points);
+});

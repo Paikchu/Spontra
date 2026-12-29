@@ -57,6 +57,7 @@ async function extract(
         });
       const checked = validateEarningsCard(raw, lines);
       if (checked.ok) return checked.card;
+      if (attempt === 2 && checked.shorter) return checked.shorter;
       correction = { issue: checked.issue, ...("draft" in checked ? { draft: checked.draft } : {}) };
     } catch (error) {
       if (!retryableReviewOutput(error)) throw error;

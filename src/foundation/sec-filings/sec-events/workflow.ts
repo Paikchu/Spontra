@@ -1,3 +1,4 @@
+import { acceptanceTime, newestDisclosure } from "../sec/chronology.ts";
 import type { CompanyEvent, EventExhibit, EventForm, EventsPublication, InsiderTransaction } from "./events-contract.ts";
 import { annotateEvent, eventImportance, classifyEvent, EVENT_FORMS, filingDocumentTitle, indexPrimaryDescription, isInsiderForm, isOfferingForm, isProxyForm, parseItems, readEventsPublication } from "./events-runtime.ts";
 import type { SecCronEnv } from "../../../core.ts";
@@ -20,7 +21,7 @@ const LIMITS = { insiderReads: 8, exhibitReads: 6, currentReports: 80, insiderFi
 const LISTED_FORMS = new Set<string>(EVENT_FORMS);
 
 export type RawEventFiling = {
-  form: EventForm; accessionNumber: string; filingDate: string; reportDate: string; items: string; description: string; primaryDocument: string; archiveRoot: string;
+  form: EventForm; accessionNumber: string; filingDate: string; acceptedAt?: string; reportDate: string; items: string; description: string; primaryDocument: string; archiveRoot: string;
 };
 
 const asRecord = (v: unknown): Record<string, unknown> | null => v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : null;
@@ -31,6 +32,7 @@ function parseEventSubmissions(payload: unknown, cikNumber: number, now: Date): 
   if (!recent) return [];
   const column = (name: string) => asArray(recent[name]);
   const accessions = column("accessionNumber"), forms = column("form"), filingDates = column("filingDate"), reportDates = column("reportDate");
+  const accepted = column("acceptanceDateTime");
   const primaries = column("primaryDocument"), descriptions = column("primaryDocDescription"), items = column("items");
   const cutoff = new Date(now); cutoff.setUTCMonth(cutoff.getUTCMonth() - WINDOW_MONTHS);
   const floor = cutoff.toISOString().slice(0, 10);
@@ -39,16 +41,16 @@ function parseEventSubmissions(payload: unknown, cikNumber: number, now: Date): 
     const form = String(forms[i] ?? "") as EventForm, accessionNumber = String(accessions[i] ?? ""), filingDate = String(filingDates[i] ?? "");
     if (!LISTED_FORMS.has(form) || !accessionNumber || !/^\d{4}-\d{2}-\d{2}$/.test(filingDate) || filingDate < floor) continue;
     filings.push({
-      form, accessionNumber, filingDate, reportDate: String(reportDates[i] ?? ""), items: String(items[i] ?? ""), description: String(descriptions[i] ?? ""),
+      form, accessionNumber, filingDate, acceptedAt: acceptanceTime(accepted[i]), reportDate: String(reportDates[i] ?? ""), items: String(items[i] ?? ""), description: String(descriptions[i] ?? ""),
       primaryDocument: String(primaries[i] ?? ""), archiveRoot: secArchiveRoot(cikNumber, accessionNumber),
     });
   }
-  filings.sort((a, b) => b.filingDate.localeCompare(a.filingDate) || b.accessionNumber.localeCompare(a.accessionNumber));
+  filings.sort(newestDisclosure);
   const insider = filings.filter(f => isInsiderForm(f.form)).slice(0, LIMITS.insiderFilings);
   const offerings = filings.filter(f => isOfferingForm(f.form)).slice(0, LIMITS.offerings);
   const proxies = filings.filter(f => isProxyForm(f.form)).slice(0, LIMITS.proxies);
   const current = filings.filter(f => /^(?:8|6)-K/.test(f.form)).slice(0, LIMITS.currentReports);
-  return [...current, ...offerings, ...proxies, ...insider].sort((a, b) => b.filingDate.localeCompare(a.filingDate) || b.accessionNumber.localeCompare(a.accessionNumber));
+  return [...current, ...offerings, ...proxies, ...insider].sort(newestDisclosure);
 }
 
 export function parseExhibitIndex(html: string, archiveRoot: string): EventExhibit[] {
@@ -111,12 +113,16 @@ async function indexFilings(db: D1Database, ticker: string, cik: string, submiss
     }
   }
   if (!filings.length) return 0;
-  const known = new Set((await db.prepare("SELECT accession_number a FROM sec_filings WHERE ticker = ? AND accession_number IN (SELECT value FROM json_each(?))")
-    .bind(ticker, JSON.stringify(filings.map(f => f.accessionNumber))).all<{ a: string }>()).results.map(r => r.a));
+  const known = new Map((await db.prepare("SELECT accession_number a, accepted_at FROM sec_filings WHERE ticker = ? AND accession_number IN (SELECT value FROM json_each(?))")
+    .bind(ticker, JSON.stringify(filings.map(f => f.accessionNumber))).all<{ a: string; accepted_at: string | null }>()).results.map(r => [r.a, r.accepted_at]));
   const fresh = filings.filter(f => !known.has(f.accessionNumber));
-  if (!fresh.length) return 0;
+  const missingTimes = filings.filter(f => f.acceptedAt && known.has(f.accessionNumber) && !known.get(f.accessionNumber));
+  if (!fresh.length && !missingTimes.length) return 0;
   await db.batch([
     ...fresh.map(filing => { const { sql, values } = filingIndexInsert(filing); return db.prepare(sql).bind(...values); }),
+    ...missingTimes.map(f => db.prepare(
+      "UPDATE sec_filings SET accepted_at=? WHERE ticker=? AND accession_number=? AND filing_date=? AND COALESCE(accepted_at,'')=''",
+    ).bind(f.acceptedAt, ticker, f.accessionNumber, f.filingDate)),
     outboxStatement(db, { type: "filings.indexed", ticker, cik, causeId }, at),
   ]);
   return fresh.length;
@@ -150,7 +156,7 @@ export async function refreshCompanyEvents(
     checkedAt = now.toISOString();
   } else {
     raw = publication!.events.map(e => ({
-      form: e.form, accessionNumber: e.id, filingDate: e.filedAt, reportDate: e.eventDate, items: e.items.join(","), description: e.description,
+      form: e.form, accessionNumber: e.id, filingDate: e.filedAt, acceptedAt: e.acceptedAt, reportDate: e.eventDate, items: e.items.join(","), description: e.description,
       ...parseSecArchiveDocumentUrl(e.documentUrl),
     }));
   }
@@ -205,12 +211,12 @@ export async function refreshCompanyEvents(
     const items = parseItems(filing.items);
     const eventDate = /^\d{4}-\d{2}-\d{2}$/.test(filing.reportDate) ? filing.reportDate : filing.filingDate;
     events.push(annotateEvent({
-      id: filing.accessionNumber, ticker, form: filing.form, filedAt: filing.filingDate, eventDate, items,
+      id: filing.accessionNumber, ticker, form: filing.form, filedAt: filing.filingDate, acceptedAt: filing.acceptedAt ?? prior?.acceptedAt, eventDate, items,
       class: classifyEvent(filing.form, items, description), description: description.slice(0, 300),
       edgarUrl: secArchiveDocumentUrl(archiveRoot, `${filing.accessionNumber}-index.html`), documentUrl, exhibits, summary: null, insider,
     }));
   }
-  const sortedEvents = events.sort((a, b) => b.filedAt.localeCompare(a.filedAt) || b.eventDate.localeCompare(a.eventDate));
+  const sortedEvents = events.sort(newestDisclosure);
   const next: EventsPublication = { schemaVersion: "events.v1", ticker, checkedAt, events: sortedEvents.map(event => ({ ...event, importance: eventImportance(event, sortedEvents) })), pendingInsider };
   await db.batch([
     db.prepare("INSERT INTO sec_cache (cache_key, payload, fetched_at) VALUES (?, ?, ?) ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at")

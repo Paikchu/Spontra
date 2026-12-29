@@ -58,6 +58,7 @@ export type CompanyEvent = {
   ticker: string;
   form: EventForm;
   filedAt: string;
+  acceptedAt?: string;
   eventDate: string;
   items: string[];
   class: EventClass;

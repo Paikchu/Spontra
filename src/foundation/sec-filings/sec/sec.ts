@@ -1,3 +1,4 @@
+import { acceptanceTime, newestDisclosure } from "./chronology.ts";
 import type { SecFilingWithSummary } from "../report-contract.ts";
 import { secArchiveDocumentUrl, secArchiveRoot } from "../../sec-archive/sec-sources.ts";
 import type { SecFiling } from "../../sec-archive/filing-types.ts";
@@ -47,14 +48,6 @@ function isBusinessFiling(form: string): boolean {
   return BUSINESS_FILING_FORMS.has(form);
 }
 
-function sortSecFilings(filings: SecFiling[]): SecFiling[] {
-  return [...filings].sort((left, right) => {
-    const filingDate = right.filingDate.localeCompare(left.filingDate);
-    if (filingDate !== 0) return filingDate;
-    return 0;
-  });
-}
-
 export function parseSecSubmissions(payload: unknown, company: SecCompany, limit = 5): SecFiling[] {
   const root = asRecord(payload);
   const filingsRoot = asRecord(root?.filings);
@@ -82,7 +75,7 @@ export function parseSecSubmissions(payload: unknown, company: SecCompany, limit
       companyName,
       form,
       filingDate: String(filingDates[index] ?? ""),
-      ...(typeof accepted[index] === "string" ? { acceptedAt: String(accepted[index]) } : {}),
+      acceptedAt: acceptanceTime(accepted[index]),
       reportDate: String(reportDates[index] ?? ""),
       accessionNumber,
       primaryDocument,
@@ -93,7 +86,7 @@ export function parseSecSubmissions(payload: unknown, company: SecCompany, limit
     }];
   });
 
-  return sortSecFilings(filings).slice(0, Math.max(0, limit));
+  return filings.sort(newestDisclosure).slice(0, Math.max(0, limit));
 }
 
 function asArray(value: unknown): unknown[] {

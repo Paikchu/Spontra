@@ -21,6 +21,7 @@ export type PublicSecFiling = Partial<FilingReportCard> & {
   companyName: string;
   form: string;
   filingDate: string;
+  acceptedAt?: string;
   reportDate: string;
   description: string;
   summary: SecFilingSummary | null;

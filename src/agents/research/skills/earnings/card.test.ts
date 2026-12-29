@@ -67,3 +67,16 @@ test("a balance-sheet change cannot be called a half-year move without a matchin
   assert.match(invalid.issue ?? "", /时间跨度/);
   assert.equal(check("长期借款较上年末增长100%").ok, true);
 });
+
+test("retries can find a different evidence line without accepting an unsupported number or hiding counterevidence", () => {
+  const bad = { signal: "negative", text: "现金流同比减少 8%", sourceLines: [3] };
+  const issue = validateEarningsCard({ overallSignal: null, highlights: [bad, ...highlights] }, lines);
+  assert.equal(issue.ok, false);
+  assert.match(issue.issue ?? "", /第 4 行/);
+  assert.equal(issue.shorter, undefined);
+  const missingRisk = validateEarningsCard({ overallSignal: null, highlights: [
+    highlights[0], { signal: "neutral", text: "订单期延长", sourceLines: [3] }, bad,
+  ] }, lines);
+  assert.equal(missingRisk.ok, false);
+  assert.equal(missingRisk.shorter, undefined);
+});

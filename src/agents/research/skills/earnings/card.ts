@@ -57,6 +57,7 @@ export function validateEarningsCard(raw: unknown, lines: ReturnType<typeof repo
   if (!parsed.success) return { ok: false, issue: "请核对七档方向及强度、2 到 4 条不同的中文短句和来源行号。" } as const;
   const source = new Map(lines);
   const problems: string[] = [];
+  const supported: typeof parsed.data.highlights = [];
   for (const [i, h] of parsed.data.highlights.entries()) {
     const label = "第 " + (i + 1) + " 条";
     const evidence = h.sourceLines.map(n => source.get(n) ?? "");
@@ -66,11 +67,30 @@ export function validateEarningsCard(raw: unknown, lines: ReturnType<typeof repo
     }
     const known = new Set(evidence.flatMap(figures));
     const unsupported = figures(h.text).filter(n => !known.has(n));
-    if (unsupported.length) problems.push(label + "的数字或单位缺少原文依据，请删去 " + unsupported.join("、").slice(0, 100) + "。");
+    if (unsupported.length) {
+      const candidates = lines.filter(([, text]) => {
+        const found = new Set(figures(text));
+        return unsupported.every(value => found.has(value));
+      });
+      const hint = candidates.length && candidates.length <= 3
+        ? "可核对原文第 " + candidates.map(([n]) => n).join("、") + " 行，仅在指标和期间一致时补引。" : "";
+      problems.push(label + "引用的行没有 " + unsupported.join("、").slice(0, 100) + "。" + hint + "无法核实就删去数字。");
+    }
     const periods = new Set(evidence.flatMap(durations));
-    if (durations(h.text).some(period => !periods.has(period))) problems.push(label + "的时间跨度没有依据，请核对表头和对比期间。");
+    if (durations(h.text).some(period => !periods.has(period))) {
+      problems.push(label + "的时间跨度没有依据，请核对表头和对比期间。");
+    } else if (!unsupported.length) supported.push(h);
   }
-  if (problems.length) return { ok: false, issue: problems.join(""), draft: parsed.data } as const;
+  if (problems.length) {
+    // After a correction, keep a shorter card only if it retains the leading
+    // finding and both sides of the original assessment. Never fill gaps.
+    const sides = (items: typeof supported) => new Set(items.map(h => h.signal === "risk" ? "negative" : h.signal));
+    const remaining = sides(supported);
+    const shorter = supported.length >= 2 && supported[0] === parsed.data.highlights[0]
+      && [...sides(parsed.data.highlights)].every(side => remaining.has(side))
+      ? { ...parsed.data, highlights: supported } : undefined;
+    return { ok: false, issue: problems.join(""), draft: parsed.data, shorter } as const;
+  }
   return { ok: true, card: parsed.data } as const;
 }
 

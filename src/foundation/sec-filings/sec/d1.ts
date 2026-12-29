@@ -2,6 +2,7 @@ import { D1CacheStore, type SecCacheRecord } from "../../storage/sec-cache.ts";
 import type { D1Like } from "../../storage/d1-support.ts";
 import { isEarningsFiling, type SecFiling, type SecFilingWithSummary } from "./sec.ts";
 import { decodePageCursor, encodePageCursor } from "./config.ts";
+import { acceptanceTime } from "./chronology.ts";
 
 export type PublicFilingPage = {
   filings: SecFilingWithSummary[];
@@ -19,7 +20,7 @@ type PublicFilingRow = {
   documentUrl: string;
   indexUrl: string;
   companyName?: string | null;
-  sortDate?: string;
+  orderTime?: string;
   acceptedAt?: string;
   items?: string;
 };
@@ -41,7 +42,7 @@ function filingFromRow(row: PublicFilingRow): SecFilingWithSummary {
     primaryDocument: row.documentUrl.split("/").at(-1) ?? "",
     description: row.form,
     items: row.items ?? "",
-    ...(row.acceptedAt ? { acceptedAt: row.acceptedAt } : {}),
+    acceptedAt: acceptanceTime(row.acceptedAt),
     documentUrl: row.documentUrl,
     indexUrl: row.indexUrl,
     summary: null,
@@ -106,25 +107,28 @@ export class D1SecRepository {
     const ticker = rawTicker.trim().toUpperCase();
     const limit = Math.min(50, Math.max(1, Math.trunc(rawLimit) || 20));
     const cursor = decodePageCursor(rawCursor);
-    const where = cursor
-      ? "WHERE ticker = ? AND (filing_date < ? OR (filing_date = ? AND accession_number < ?))"
-      : "WHERE ticker = ?";
-    const values = cursor
-      ? [ticker, cursor.filingDate, cursor.filingDate, cursor.accessionNumber, limit + 1]
-      : [ticker, limit + 1];
+    // Normalize offsets and fractions before applying LIMIT. Old cursors
+    // without times continue using their original date/accession order.
+    const orderTime = cursor && cursor.acceptedAt === undefined ? "''"
+      : "COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', CASE WHEN length(accepted_at)>=19 THEN accepted_at END),'')";
+    const where = cursor ? ` AND (filing_date, ${orderTime}, accession_number) < (?, ?, ?)` : "";
+    const values = cursor ? [ticker, cursor.filingDate, cursor.acceptedAt ?? "", cursor.accessionNumber, limit + 1] : [ticker, limit + 1];
     const rows = await this.database.prepare(`
       SELECT filing_id AS filingId, ticker, accession_number AS accessionNumber, cik, form,
         filing_date AS filingDate, accepted_at AS acceptedAt, items, report_date AS reportDate, document_url AS documentUrl,
-        index_url AS indexUrl, filing_date AS sortDate
-      FROM sec_filings ${where}
-      ORDER BY filing_date DESC, accession_number DESC LIMIT ?
+        index_url AS indexUrl, ${orderTime} AS orderTime
+      FROM sec_filings WHERE ticker = ?${where}
+      ORDER BY filing_date DESC, orderTime DESC, accession_number DESC LIMIT ?
     `).bind(...values).all<PublicFilingRow>();
     const hasMore = rows.results.length > limit;
     const pageRows = rows.results.slice(0, limit);
     const last = pageRows.at(-1);
     return {
       filings: pageRows.map(filingFromRow),
-      nextCursor: hasMore && last ? encodePageCursor({ filingDate: last.sortDate ?? last.filingDate, accessionNumber: last.accessionNumber }) : null,
+      nextCursor: hasMore && last ? encodePageCursor({
+        filingDate: last.filingDate, accessionNumber: last.accessionNumber,
+        ...(!cursor || cursor.acceptedAt !== undefined ? { acceptedAt: last.orderTime ?? "" } : {}),
+      }) : null,
     };
   }
 
