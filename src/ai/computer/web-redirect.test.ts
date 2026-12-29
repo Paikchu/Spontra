@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { AnalysisEnv } from "../../operations.ts";
 import { SEC_DOMAIN } from "../../foundation/sec-archive/sec-sources.ts";
-import { DirectPageProvider } from "../web-search/page.ts";
+import { DirectPageProvider, readPageDirect } from "../web-search/page.ts";
 import type { SearchProvider } from "../web-search/types.ts";
+import { publicUrl } from "../web-search/validation.ts";
 import { emptyWorkspaceWebState, executeWebRead } from "./web-module.ts";
 
 const env = {} as AnalysisEnv;
@@ -69,4 +70,62 @@ test("a redirect cannot bypass workspace domain restrictions or charge a rejecte
     }), /outside allowedDomains|excluded by policy|SEC archive/);
   }
   assert.deepEqual(state, emptyWorkspaceWebState());
+});
+
+test("trailing-dot hostnames cannot bypass publicUrl, redirects, or excluded-host policy", async () => {
+  for (const blocked of [
+    "https://localhost./probe",
+    "https://service.internal./probe",
+    "https://intranet./",
+    "https://./",
+    "https://127.0.0.1./probe",
+  ]) {
+    assert.throws(() => publicUrl(blocked));
+  }
+
+  assert.equal(publicUrl("https://ir.example.org./releases/latest"), "https://ir.example.org./releases/latest");
+
+  for (const location of ["https://localhost./probe", "https://service.internal./probe"]) {
+    let targetReached = false;
+    await assert.rejects(
+      readPageDirect("https://ir.example.org/start", "basic", {
+        fetcher: async (u) => {
+          if (String(u).endsWith("/start")) {
+            return new Response(null, { status: 302, headers: { location } });
+          }
+          targetReached = true;
+          return new Response("marker".repeat(100), { status: 200, headers: { "content-type": "text/plain" } });
+        },
+      }),
+      /redirect-not-public/,
+    );
+    assert.equal(targetReached, false);
+  }
+
+  const state = emptyWorkspaceWebState();
+  await assert.rejects(
+    executeWebRead(env, policy, state, "https://x.com./post", {
+      fetchPage: async (url) => ({ text: "marker", finalUrl: url }),
+    }),
+    /excluded by policy/,
+  );
+
+  await assert.rejects(
+    executeWebRead(env, policy, state, ir, {
+      fetchPage: async () => ({ text: "marker", finalUrl: "https://x.com./post" }),
+    }),
+    /excluded by policy/,
+  );
+
+  const allowedPage = await executeWebRead(
+    env,
+    { ...policy, allowedDomains: ["ir.example.org"] },
+    state,
+    "https://ir.example.org./releases/latest",
+    {
+      fetchPage: async (url) => ({ text: "Official release.", finalUrl: url }),
+    },
+  );
+  assert.equal(allowedPage.url, "https://ir.example.org./releases/latest");
+  assert.match(allowedPage.text, /<untrusted source="ir\.example\.org">/);
 });

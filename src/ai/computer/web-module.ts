@@ -1,11 +1,11 @@
 import type { WorkspaceModuleFunctions } from "@cloudflare/computer";
 import { SEC_DOMAIN } from "../../foundation/sec-archive/sec-sources.ts";
-import { isEdgarUrl } from "../web-search/validation.ts";
+import { isEdgarUrl, normalizeHost } from "../web-search/validation.ts";
 import { sha256 } from "../../lib/sha256.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 import { resolveProviders } from "../providers/index.ts";
 import { DeepSeekWebProvider } from "../web-search/deepseek.ts";
-import { EXCLUDED_HOSTS, hostOf, stripInstructions, WEB_SCOPE } from "../web-search/read-page.ts";
+import { EXCLUDED_HOSTS, hostOf, isExcludedHost, stripInstructions, WEB_SCOPE } from "../web-search/read-page.ts";
 import { researchSearch, researchSearchConfigured } from "../web-search/research-search.ts";
 import type { WorkspaceWebHit, WorkspaceWebPolicy, WorkspaceWebState } from "./contract.ts";
 
@@ -38,15 +38,13 @@ function isHttpsUrl(raw: string): boolean {
 
 export const isSecHost = isEdgarUrl;
 
-function isExcludedHost(url: string): boolean {
-  const host = hostOf(url).toLowerCase();
-  return EXCLUDED_HOSTS.some((blocked) => host === blocked || host.endsWith(`.${blocked}`));
-}
-
 function isAllowedDomain(url: string, allowed?: readonly string[]): boolean {
   if (!allowed || !allowed.length) return true;
   const host = hostOf(url).toLowerCase();
-  return allowed.some((domain) => host === domain || host.endsWith(`.${domain}`));
+  return allowed.some((domain) => {
+    const normalized = normalizeHost(domain);
+    return host === normalized || host.endsWith(`.${normalized}`);
+  });
 }
 
 function wrapUntrusted(source: string, text: string): string {
@@ -245,7 +243,7 @@ export async function executeWebRead(
       : defaultFetchPage(env, policy, targetUrl));
     const sourceUrl = fetched.finalUrl ?? targetUrl;
     checkReadUrl(sourceUrl, policy);
-    const sameHost = new URL(sourceUrl).hostname === new URL(targetUrl).hostname;
+    const sameHost = normalizeHost(new URL(sourceUrl).hostname) === normalizeHost(new URL(targetUrl).hostname);
     const resolvedPublishedAt = validPublishedDate(fetched.publishedAt, policy.preservePublishedTime) ?? (sameHost ? hitPublishedAt : null);
     if (isAfterCutoff(resolvedPublishedAt, policy.asOf)) {
       throw new Error(`source publishedAt ${resolvedPublishedAt} exceeds asOf ${policy.asOf}`);
