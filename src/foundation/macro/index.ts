@@ -71,6 +71,7 @@ export {
   defaultMacroHarnessConfig,
   downsampleSeriesPoints,
   listMacroSeriesRows,
+  readMacroSeriesRow,
   readLatestMacroSnapshotRecord,
   readMacroHarnessConfig,
   readMacroSeriesPointsBatch,

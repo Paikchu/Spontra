@@ -201,6 +201,7 @@ struct UserBriefingItemDTO: Codable, Equatable, Sendable, Identifiable {
         case "earnings_preview": "财报前瞻"
         case "option_alert": "期权提醒"
         case "digest": "定期复盘"
+        case "market" where eventKey?.hasPrefix("scheduled-task:") == true: "定时任务"
         case "market": analysisTopic == .portfolioNews ? "持仓新闻" : "市场研报"
         default: "简报"
         }
@@ -778,6 +779,20 @@ struct UserAgentStateResponseDTO: Codable, Equatable, Sendable {
     let items: [UserThreadItemDTO]
     let briefings: [UserBriefingItemDTO]
     let guardrails: [UserRiskGuardrailDTO]
+    var scheduledTasks: [UserScheduledTaskDTO]? = nil
+}
+
+extension UserAgentStateResponseDTO {
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        hasPortfolioAccess = try values.decode(Bool.self, forKey: .hasPortfolioAccess)
+        lastSeq = try values.decode(Int.self, forKey: .lastSeq)
+        items = try values.decode([UserThreadItemDTO].self, forKey: .items)
+        briefings = try values.decode([UserBriefingItemDTO].self, forKey: .briefings)
+        guardrails = try values.decode([UserRiskGuardrailDTO].self, forKey: .guardrails)
+        // 任务字段缺失或不兼容时，仍然同步对话、简报与风控规则。
+        scheduledTasks = try? values.decode([UserScheduledTaskDTO].self, forKey: .scheduledTasks)
+    }
 }
 
 struct UserAgentBriefingsResponseDTO: Decodable, Equatable, Sendable {

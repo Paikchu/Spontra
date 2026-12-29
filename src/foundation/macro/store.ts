@@ -319,6 +319,10 @@ export async function setMacroSeriesEnabled(
   await db.prepare("UPDATE macro_series SET enabled = ?, updated_at = ? WHERE series_id = ?")
     .bind(enabled ? 1 : 0, now, seriesId)
     .run();
+  return readMacroSeriesRow(db, seriesId);
+}
+
+export async function readMacroSeriesRow(db: D1Database, seriesId: string): Promise<MacroSeriesRow | null> {
   const row = await db.prepare("SELECT * FROM macro_series WHERE series_id = ?").bind(seriesId).first<RawSeriesDbRow>();
   return row ? mapSeriesRow(row) : null;
 }
@@ -412,8 +416,7 @@ export async function readMacroSeriesDetail(
   range: "1m" | "3m" | "1y" | "3y" = "3m",
 ): Promise<MacroSeriesDetailResponse | null> {
   if (!macroSeriesById(seriesId)) return null;
-  const row = await db.prepare("SELECT * FROM macro_series WHERE series_id = ?").bind(seriesId).first<RawSeriesDbRow>();
-  const series = row ? mapSeriesRow(row) : null;
+  const series = await readMacroSeriesRow(db, seriesId);
   if (!series) return null;
 
   const days = range === "1m" ? 31 : range === "3m" ? 95 : range === "1y" ? 370 : 1110;

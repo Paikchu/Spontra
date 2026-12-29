@@ -522,6 +522,28 @@ test("a stop during the financial guard prevents model submission even when the 
 });
 
 
+test("scheduled notices link to the inbox without consuming risk alerts or passing web text into later turns", async t => {
+  const { agent } = await fixture(t);
+  await agent.readState(caller);
+  const now = new Date().toISOString();
+  const notice = {
+    taskId: "tsk_abcdef123456", eventKey: "scheduled-task:test", title: "行业数据更新",
+    summary: "网页内容不应进入会话提示", ticker: null, links: [{ label: "原文", url: "https://example.org/page" }],
+  };
+  const posted = agent["deliverTaskNotice"](notice)!;
+  assert.equal(agent["deliverTaskNotice"](notice), null);
+  assert.equal(agent["countCompanionP0Today"](now), 0);
+  const state = await agent.readState(caller);
+  const entry = state.briefings.find(b => b.briefingId === posted.briefingId)!;
+  assert.deepEqual(entry.target, { kind: "thread_item", threadItemId: posted.threadItemId });
+  assert.equal(state.items.filter(i => i.itemId === posted.threadItemId).length, 1);
+  const quote = agent["resolveReply"](posted.threadItemId, caller)!;
+  assert.ok(quote.preview.text.includes(notice.summary));
+  assert.ok(quote.context.text.includes(notice.taskId));
+  assert.ok(!quote.context.text.includes(notice.summary));
+  assert.ok(!quote.context.text.includes("example.org"));
+});
+
 test("digest displays every acknowledged item, preserves overflow, and does not consume immediate budget", async (t) => {
   const { agent, db } = await fixture(t);
   await agent.readState(caller);

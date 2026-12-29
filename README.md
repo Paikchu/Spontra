@@ -35,7 +35,9 @@ Spontra 把上市公司的公开资料整理成中文研究报告。登录后，
 
 **UserAgent 为每位用户保留一个长期会话。** 它按需查询研报、SEC 申报和原文段落。复杂的行业判断或公司分析由单独的 ResearchAgent 实例完成。研究助手先提出可被证伪的解释，按需查阅申报、电话会和公开网页，补查矛盾后测算经营影响。聊天先返回受理消息，研究完成后显示简报和个人报告入口。详细材料留在私有研究实例中。它可以保存个人风控规则，调仓工具只在快照上模拟，不能向券商下单。持仓所有者可以在后台开启[持仓新闻](docs/portfolio-snaptrade.md#持仓新闻)。个人助手在发送前重新核对持仓，把重要动态和个人仓位、持有理由放在同一份简报中。仅有媒体报道时会标明尚待官方确认。
 
-[![UserAgent 的消息检查和流式回复、十个可调用工具、权限、简报来源与各用户独立的存储。](docs/architecture/user-agent.excalidraw.svg)](docs/architecture/user-agent.excalidraw.svg)
+用户可以直接说「每小时帮我检查这家公司的新 8-K，有了再通知我」。确认公司后，助手会返回任务编号和下次检查时间。即使退出聊天，[定时任务](docs/architecture/README.md#个人定时任务)也会继续运行。在 iOS 主页点顶部的 **Spontra** 查看正在跟踪和已暂停的任务，点铃铛查看简报和风控红线。
+
+[![UserAgent 的消息检查和流式回复、可调用工具、权限、简报来源与各用户独立的存储。](docs/architecture/user-agent.excalidraw.svg)](docs/architecture/user-agent.excalidraw.svg)
 
 [私有深度研究](docs/architecture/README.md#私有深度研究) · [消息入口](src/interface/http/profile-router.ts) → [个人会话](src/agents/user/chat/durable-agent.ts) → [工具清单](src/agents/user/chat/tools.ts) · [主动简报](src/agents/user/chat/events.ts) · [持仓接入](docs/portfolio-snaptrade.md)
 

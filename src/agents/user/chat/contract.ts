@@ -462,6 +462,7 @@ export type UserAgentStateResponse = {
   briefings: UserBriefingItem[];
   unreadBriefingsCount: number;
   guardrails: UserRiskGuardrail[];
+  scheduledTasks?: import("./scheduled/plan.ts").ScheduledTask[];
   investmentProfile?: UserInvestmentProfile;
   reportingPolicy?: DerivedReportingPolicy;
   watchlistItems?: WatchlistItemDetail[];
@@ -469,6 +470,7 @@ export type UserAgentStateResponse = {
 };
 
 export type GuardVerdict = {
+  taskAction?: import("./scheduled/plan.ts").TaskCommand["operation"];
   research?: import("../../research/index.ts").ResearchBrief;
   allowed: boolean;
   category: string;

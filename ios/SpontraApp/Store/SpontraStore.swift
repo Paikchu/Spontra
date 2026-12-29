@@ -98,6 +98,12 @@ enum CompanyLookupSheet: Identifiable {
     var id: Self { self }
 }
 
+enum HomeSheet: Identifiable {
+    case briefings, scheduledTasks
+
+    var id: Self { self }
+}
+
 enum CompanyFeed: String {
     case filings = "财报"
     case events = "事件"
@@ -178,6 +184,8 @@ final class SpontraStore {
     var agentBriefings: [UserBriefingItemDTO] = []
     var dismissedUnreadBatch = HomeUnread.Batch()
     var agentGuardrails: [UserRiskGuardrailDTO] = []
+    var agentScheduledTasks: [UserScheduledTaskDTO]?
+    var agentTaskSyncFailed = false
     var agentLastSeq: Int = 0
     var agentHasPortfolioAccess: Bool = false
     var isLoadingAgentState: Bool = false
@@ -189,7 +197,7 @@ final class SpontraStore {
     var agentError: String?
     var requestedConversationJump: ConversationJump?
     var briefingAnalysis: BriefingAnalysisRoute?
-    var isHomeBriefingSheetPresented: Bool = false
+    var homeSheet: HomeSheet?
     var activeResearchPublicationId: String?
     var privateResearch: PrivateResearchRoute?
     var archivedReportAlertMessage: String?
@@ -884,6 +892,7 @@ final class SpontraStore {
                     !$0.isBrokerDisconnectionNotice && !hiddenIDs.contains($0.conversationItemId ?? "")
                 }
                 agentGuardrails = cachedAgent.value.guardrails
+                agentScheduledTasks = cachedAgent.value.currentTasks
                 // 兼容早期缓存将服务端最新序号当作已同步进度的情况。
                 agentLastSeq = min(cachedAgent.value.lastSeq, agentItems.last?.seq ?? 0)
                 agentHasPortfolioAccess = cachedAgent.value.hasPortfolioAccess

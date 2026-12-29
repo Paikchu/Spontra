@@ -208,8 +208,10 @@ extension SpontraStore {
         requestedConversationJump = nil
         briefingAnalysis = nil
         privateResearch = nil
-        isHomeBriefingSheetPresented = false
+        homeSheet = nil
         agentGuardrails = []
+        agentScheduledTasks = nil
+        agentTaskSyncFailed = false
         agentLastSeq = 0
         agentHasPortfolioAccess = false
         agentError = nil
@@ -226,7 +228,8 @@ extension SpontraStore {
             lastSeq: agentLastSeq,
             items: Array(agentItems.filter { !$0.itemId.hasPrefix("pending_") }.suffix(80)),
             briefings: briefingChanges.confirmed ?? agentBriefings,
-            guardrails: agentGuardrails
+            guardrails: agentGuardrails,
+            scheduledTasks: agentScheduledTasks
         )
         privateCache.saveValue(
             snapshot,
@@ -271,6 +274,7 @@ extension SpontraStore {
         }
         #if DEBUG
         if SpontraAccount.isAgentPreview {
+            agentScheduledTasks = AgentPreviewFixtures.scheduledTasks
             if agentItems.isEmpty {
                 agentItems = AgentPreviewFixtures.initialItems
                 agentLastSeq = agentItems.last?.seq ?? 0
@@ -318,14 +322,18 @@ extension SpontraStore {
                 let merged = window.items.isEmpty ? self.agentItems
                     : HomeUnread.mergingItems(window.items, local: self.agentItems)
                 if self.agentError != nil { self.agentError = nil }
+                let tasks = state.currentTasks
+                self.agentTaskSyncFailed = tasks == nil
+                let tasksChanged = tasks != nil && self.agentScheduledTasks != tasks
                 let itemsChanged = self.agentItems != merged
-                guard itemsChanged || self.agentLastSeq != window.cursor || self.agentBriefings != briefings
+                guard itemsChanged || tasksChanged || self.agentLastSeq != window.cursor || self.agentBriefings != briefings
                     || self.agentGuardrails != state.guardrails || self.agentHasPortfolioAccess != state.hasPortfolioAccess
                 else { return }
                 if itemsChanged { self.agentItems = merged }
                 self.agentLastSeq = window.cursor
                 if self.agentBriefings != briefings { self.agentBriefings = briefings }
                 if self.agentGuardrails != state.guardrails { self.agentGuardrails = state.guardrails }
+                if tasksChanged { self.agentScheduledTasks = tasks }
                 self.agentHasPortfolioAccess = state.hasPortfolioAccess
                 self.reconcileAgentOutbox()
                 self.persistAgentStateToDisk()
@@ -334,8 +342,9 @@ extension SpontraStore {
             } catch let error as URLError where error.code == .cancelled {
                 return
             } catch {
-                if self.account.sessionGeneration == generation, self.agentItems.isEmpty, !Task.isCancelled {
-                    self.agentError = error.localizedDescription
+                if self.account.sessionGeneration == generation, !Task.isCancelled {
+                    self.agentTaskSyncFailed = true
+                    if self.agentItems.isEmpty { self.agentError = error.localizedDescription }
                 }
             }
         }
@@ -632,7 +641,7 @@ extension SpontraStore {
     private func prepareBriefing(_ topic: PushTopic, threadItemId: String, briefingId: String) -> BriefingAnalysisRoute? {
         guard account.isSignedIn, let owner = normalizedAccountOwner,
               (topic == .portfolioNews) == threadItemId.hasPrefix("news_") else { return nil }
-        isHomeBriefingSheetPresented = false
+        homeSheet = nil
         companyLookupSheet = nil
         activeResearchPublicationId = nil
         privateResearch = nil
@@ -765,7 +774,7 @@ extension SpontraStore {
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachments.isEmpty else { return }
         DesignTokens.selectionTick()
-        isHomeBriefingSheetPresented = false
+        homeSheet = nil
         companyLookupSheet = nil
         activeResearchPublicationId = nil
         privateResearch = nil
@@ -798,7 +807,7 @@ extension SpontraStore {
         DesignTokens.selectionTick()
         switch target {
         case .researchPublication(let publicationId, _, _, _):
-            isHomeBriefingSheetPresented = false
+            homeSheet = nil
             activeResearchPublicationId = publicationId
         case .filing(let ticker, let filingKey, let accessionNumber):
             let normalized = ticker.uppercased()
@@ -807,33 +816,33 @@ extension SpontraStore {
             companySubView = .stream
             pendingOpenAccession = PendingFilingTarget(ticker: normalized, accession: accession)
             activeDestination = .company
-            isHomeBriefingSheetPresented = false
+            homeSheet = nil
             Task { await loadCompanyBundle(ticker: normalized, force: false) }
         case .valuation(let ticker):
             selectCompany(ticker.uppercased())
             companySubView = .valuation
-            isHomeBriefingSheetPresented = false
+            homeSheet = nil
         case .companyStream(let ticker):
             selectCompany(ticker.uppercased())
-            isHomeBriefingSheetPresented = false
+            homeSheet = nil
         case .privateResearch(let reportId):
             guard account.isSignedIn else { return }
-            isHomeBriefingSheetPresented = false
+            homeSheet = nil
             privateResearch = PrivateResearchRoute(id: reportId, generation: account.sessionGeneration)
         case .marketReport:
-            isHomeBriefingSheetPresented = false
+            homeSheet = nil
             archivedReportAlertMessage = "该历史报告已清理，当前版本仅展示新版中文 Markdown 研究报告。"
         case .macroStage(_, let seriesId, _):
-            isHomeBriefingSheetPresented = false
+            homeSheet = nil
             selectDestination(.macro)
             if let seriesId, !seriesId.isEmpty {
                 Task { await loadMacroSeries(seriesId: seriesId) }
             }
         case .portfolio:
-            isHomeBriefingSheetPresented = false
+            homeSheet = nil
             selectDestination(.portfolio)
         case .threadItem(let threadItemId):
-            isHomeBriefingSheetPresented = false
+            homeSheet = nil
             activeDestination = .home
             requestedConversationJump = ConversationJump(itemId: threadItemId)
         }

@@ -72,6 +72,23 @@ function sessionStateOf(meta: Record<string, unknown>, nowSec: number): MarketSe
   return "closed";
 }
 
+// A threshold alert needs the timestamp of the trade. Never substitute a daily
+// bar or the date of the polling request for a missing or delayed quote.
+export async function readYahooRegularQuote(ticker: string, now: Date, fetcher: typeof fetch = fetch) {
+  const symbol = yahooSymbol(ticker);
+  const url = yahooChartUrl(symbol, { range: "1d", interval: "1d", includePrePost: "false" });
+  const meta = record((await chartResult(url, fetcher))?.meta);
+  const { regularMarketPrice: price, regularMarketTime: time } = meta;
+  if (meta.symbol !== symbol || meta.currency !== "USD" || !positive(price) || !positive(time)) return null;
+  const age = now.getTime() - time * 1000;
+  const regular = sessionStateOf(meta, now.getTime() / 1000) === "regular";
+  if (age < 0 || age > (regular ? 30 * 60_000 : 4 * 86_400_000)) return null;
+  return {
+    price: quotedPrice(price, meta.priceHint), asOf: new Date(time * 1000).toISOString(),
+    url: `https://finance.yahoo.com/quote/${encodeURIComponent(symbol)}/`,
+  };
+}
+
 function shareVolume(value: unknown): number | null {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }

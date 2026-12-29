@@ -378,4 +378,18 @@ test("companion alerts are opt-in with cmp_ routing and zero-PII lock-screen cop
       briefingId: "brf_cmp1", threadItemId: "cmp_abc123",
     });
   }
+  requests.length = 0;
+  const scheduled = await sendCompanionPush(env, {
+    userId: "owner", briefingId: "brf_task1", threadItemId: "cmp_task_abc123", category: "scheduled_task",
+  }, capture);
+  assert.equal(scheduled.accepted, 2);
+  assert.deepEqual(requests.map(r => r.url.split("/").at(-1)).sort(), [companion.deviceToken, allThree.deviceToken]);
+  for (const request of requests) {
+    assert.deepEqual(await request.json(), {
+      aps: { alert: { title: "定时任务有更新", body: "打开伴投，查看你关注的信息或任务状态。" },
+        sound: "default", "thread-id": "companion" },
+      kind: "companion_alerts", accountTag: await sha256("owner"),
+      briefingId: "brf_task1", threadItemId: "cmp_task_abc123",
+    });
+  }
 });

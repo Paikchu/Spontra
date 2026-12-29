@@ -34,6 +34,7 @@ struct AgentAppPolishTests {
         let store = SpontraStore()
         store.activeDestination = .macro
         store.isMenuOpen = true
+        store.homeSheet = .scheduledTasks
         store.activeResearchPublicationId = "pub_1"
 
         store.askAgent(
@@ -43,6 +44,7 @@ struct AgentAppPolishTests {
 
         #expect(store.activeDestination == .home)
         #expect(!store.isMenuOpen)
+        #expect(store.homeSheet == nil)
         #expect(store.activeResearchPublicationId == nil)
         if !store.account.isSignedIn {
             #expect(store.companyLookupSheet == .profile)
@@ -59,6 +61,9 @@ struct AgentAppPolishTests {
         store.homeChatDraft.text = "未发送草稿"
         store.homeChatDraft.append(.init(kind: "ticker", ticker: "AAPL", label: "AAPL"))
         store.shouldFocusHomeComposer = true
+        store.agentScheduledTasks = []
+        store.agentTaskSyncFailed = true
+        store.homeSheet = .scheduledTasks
 
         store.clearAgentState()
 
@@ -66,6 +71,9 @@ struct AgentAppPolishTests {
         #expect(store.homeChatDraft.text.isEmpty)
         #expect(store.homeChatDraft.attachments.isEmpty)
         #expect(!store.shouldFocusHomeComposer)
+        #expect(store.homeSheet == nil)
+        #expect(store.agentScheduledTasks == nil)
+        #expect(!store.agentTaskSyncFailed)
     }
 
     @Test func jumpToBottomButtonOnlyAppearsWhenScrolledFarAboveBottom() {

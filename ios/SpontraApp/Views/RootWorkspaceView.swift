@@ -367,8 +367,9 @@ struct RootWorkspaceView: View {
             switch store.activeDestination {
             case .home:
                 Button {
+                    DesignTokens.selectionTick()
                     if store.account.isSignedIn {
-                        store.isHomeBriefingSheetPresented = true
+                        store.homeSheet = .scheduledTasks
                     } else {
                         store.companyLookupSheet = .profile
                     }
@@ -377,7 +378,8 @@ struct RootWorkspaceView: View {
                 }
                 .buttonStyle(LiquidGlassPressStyle())
                 .accessibilityLabel("Spontra 金融智能体")
-                .accessibilityHint("查看离线简报与风控红线")
+                .accessibilityIdentifier("home.scheduledTasks")
+                .accessibilityHint(store.account.isSignedIn ? "查看定时任务" : "登录后查看定时任务")
 
             case .company:
                 Button {
@@ -435,7 +437,7 @@ struct RootWorkspaceView: View {
                 Button {
                     DesignTokens.selectionTick()
                     if store.account.isSignedIn {
-                        store.isHomeBriefingSheetPresented = true
+                        store.homeSheet = .briefings
                     } else {
                         store.companyLookupSheet = .profile
                     }

@@ -86,12 +86,19 @@ struct HomeStageView<Header: View>: View {
         .onChange(of: store.agentHasPortfolioAccess) { _, allowed in
             if !allowed, store.homeChatDraft.replyTo?.requiresPortfolioAccess == true { store.homeChatDraft.replyTo = nil }
         }
-        .sheet(isPresented: $bindableStore.isHomeBriefingSheetPresented, onDismiss: finishSheetDismissal) {
-            HomeBriefingSheetView(unavailableBriefingId: unavailableBriefingId) { item in
-                pendingSheetJump = item
+        .sheet(item: $bindableStore.homeSheet, onDismiss: finishSheetDismissal) { sheet in
+            Group {
+                switch sheet {
+                case .scheduledTasks:
+                    HomeScheduledTasksView { pendingSheetJump = $0 }
+                case .briefings:
+                    HomeBriefingSheetView(unavailableBriefingId: unavailableBriefingId) { item in
+                        pendingSheetJump = item
+                    }
+                    .presentationDetents([.medium, .large])
+                }
             }
             .environment(store)
-            .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
         .task {
@@ -352,7 +359,7 @@ struct HomeStageView<Header: View>: View {
         }
         unavailableBriefingId = request.briefingId
             ?? store.agentBriefings.first(where: { $0.conversationItemId == request.itemId })?.id
-        store.isHomeBriefingSheetPresented = true
+        store.homeSheet = .briefings
     }
 
     private func finishJump(_ request: ConversationJump) {
@@ -513,8 +520,11 @@ struct HomeStageView<Header: View>: View {
                 store.requestedConversationJump = nil
                 beginJump(request)
             }
-            .onChange(of: store.isHomeBriefingSheetPresented) { _, presented in
-                if presented { cancelJump() }
+            .onChange(of: store.homeSheet) { _, sheet in
+                if sheet != nil {
+                    isComposerFocused = false
+                    cancelJump()
+                }
             }
             .onChange(of: store.agentBriefings) { _, briefings in
                 if let jump, !jump.stillAvailable(in: briefings) { cancelJump() }
@@ -565,14 +575,14 @@ struct HomeStageView<Header: View>: View {
             }
             .task(id: scenePhase == .active && !store.isMenuOpen ? visibleJumpRow : nil) {
                 guard scenePhase == .active, !store.isMenuOpen, let jump, let targetRow, visibleJumpRow == targetRow,
-                      store.briefingAnalysis == nil, !store.isHomeBriefingSheetPresented else { return }
+                      store.briefingAnalysis == nil, store.homeSheet == nil else { return }
                 // 到达时立即收起本批提示。已读回执仍需正文持续可见，且只确认这一条。
                 if let batch = jump.unreadBatch, !unrelatedWelcome(jump) {
                     store.dismissedUnreadBatch = batch
                 }
                 try? await Task.sleep(for: .milliseconds(jump.isQuote ? 950 : 500))
                 guard !Task.isCancelled, visibleJumpRow == targetRow, !store.isMenuOpen,
-                      store.briefingAnalysis == nil, !store.isHomeBriefingSheetPresented else { return }
+                      store.briefingAnalysis == nil, store.homeSheet == nil else { return }
                 finishJump(jump)
             }
         }

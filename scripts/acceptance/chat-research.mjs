@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { webTransport } from "./inquiry-web.mjs";
+import { scheduledTasksFixture } from "./scheduled-tasks.mjs";
 import { builtinModules } from "node:module";
 import { setTimeout as sleep } from "node:timers/promises";
 import { build } from "esbuild";
@@ -75,8 +76,10 @@ function mockResult(step, body) {
   }
   return { approved:true, issues:[], checks:Object.fromEntries(facts.questions.map(q=>[q.id,"supported"])) };
 }
+let scheduled;
 async function outbound(req) {
   if (req.url === issuer + "/cdn-cgi/access/certs") return Response.json({ keys:[{...publicKey.export({format:"jwk"}),kid:"fixture"}] });
+  if (scheduled) return scheduled.outbound(req);
   if (req.url !== endpoint) return web.perform(req);
   if (req.method !== "POST" || calls.length >= (live ? 12 : 20)) return new Response("Unexpected outbound", {status:403});
   const body = await req.json();
@@ -137,7 +140,7 @@ async function outbound(req) {
   return new Response(send,{status:result.status,headers:{"content-type":result.headers.get("content-type") || "text/event-stream"}});
 }
 const mf = new Miniflare(convertV4MiniflareOptions({host:"127.0.0.1",workers:[{
-  modules:true,script:built.outputFiles[0].text,compatibilityDate:"2026-12-08",compatibilityFlags:["nodejs_compat"],
+  name:"profile-check",modules:true,script:built.outputFiles[0].text,compatibilityDate:"2026-12-08",compatibilityFlags:["nodejs_compat"],
   bindings:{ACCESS_TEAM_DOMAIN:issuer,PROFILE_ACCESS_AUD:"local",OPENROUTER_API_KEY:"local-only",DEEPSEEK_API_KEY:"local-provider-only",SEC_AI_ENABLED:"true"},
   durableObjects:{USER_AGENTS:{className:"UserAgent",useSQLite:true},RESEARCH_AGENTS:{className:"ResearchAgent",useSQLite:true}},
   d1Databases:["DB"],r2Buckets:["SEC_FILINGS"],workerLoaders:{LOADER:{}},outboundService:outbound,
@@ -269,6 +272,8 @@ try {
       assert.ok(!follow.includes("subject to delivery."));
     }
     assert.equal(turns,5);
+    scheduled = scheduledTasksFixture(endpoint);
+    await scheduled.verify(request, db, model, mf);
   }
   console.log("PASS: two agents, async delivery, exact source spans, isolation, legacy, replay and no public report");
 } finally {

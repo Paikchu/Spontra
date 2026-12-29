@@ -4,7 +4,7 @@ import { secArchiveDocumentUrl, secArchiveRoot } from "../../sec-archive/sec-sou
 import type { SecFiling } from "../../sec-archive/filing-types.ts";
 export type { SecFiling, SecFilingWithSummary };
 
-const BUSINESS_FILING_FORMS = new Set([
+export const BUSINESS_FILING_FORMS = [
   "10-K",
   "10-Q",
   "8-K",
@@ -17,7 +17,8 @@ const BUSINESS_FILING_FORMS = new Set([
   "20-F/A",
   "40-F/A",
   "6-K/A",
-]);
+] as const;
+const businessFilingForms = new Set<string>(BUSINESS_FILING_FORMS);
 
 export type SecFilingFeed = {
   ticker: string;
@@ -45,7 +46,7 @@ export function isEarningsFiling({ form, items }: Pick<SecFiling, "form" | "item
 }
 
 function isBusinessFiling(form: string): boolean {
-  return BUSINESS_FILING_FORMS.has(form);
+  return businessFilingForms.has(form);
 }
 
 export function parseSecSubmissions(payload: unknown, company: SecCompany, limit = 5): SecFiling[] {

@@ -5,7 +5,7 @@ import { DirectPageProvider, type MarkdownConverter } from "./page.ts";
 import { WebSearchService } from "./service.ts";
 import { D1R2SearchStore } from "./store.ts";
 
-function resolveDeepSeekSearchKey(env: Pick<AnalysisEnv, "DEEPSEEK_API_KEY" | "AI_PROVIDERS">): string {
+export function resolveDeepSeekSearchKey(env: Pick<AnalysisEnv, "DEEPSEEK_API_KEY" | "AI_PROVIDERS">): string {
   const fromProviders = resolveProviders(env).providers.find(
     (p) => p.protocol === "deepseek" && p.hasKey,
   )?.apiKey;

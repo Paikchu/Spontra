@@ -19,6 +19,7 @@ export type CompanionPushCategory =
   | "earnings_preview"
   | "swing_signal"
   | "scheduled_digest"
+  | "scheduled_task"
   | "portfolio_risk";
 type PushTarget = {
   userId: string;
@@ -59,6 +60,7 @@ const companionAlerts: Record<CompanionPushCategory, { title: string; body: stri
   earnings_preview: { title: "财报窗口提醒", body: "关注标的有临近财报节点，点开查看前瞻要点。" },
   swing_signal: { title: "技术面异动提醒", body: "关注标的触发技术形态信号，点开查看分析。" },
   scheduled_digest: { title: "定期投资复盘", body: "你的新一期伴投复盘已整理完成，点开查看。" },
+  scheduled_task: { title: "定时任务有更新", body: "打开伴投，查看你关注的信息或任务状态。" },
   portfolio_risk: { title: "组合风险变动", body: "持仓风险画像出现变化，点开查看摘要。" },
 };
 

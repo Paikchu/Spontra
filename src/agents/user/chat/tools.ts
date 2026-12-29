@@ -5,6 +5,7 @@ import { getInquiryAgent, INQUIRY_ID } from "../../research/reader.ts";
 import { normalizeTicker } from "../../../foundation/financials/runtime/policy.ts";
 import { readEventsResponse } from "../../../foundation/sec-filings/index.ts";
 import {
+  MACRO_SERIES_CATALOG,
   hydrateMacroSignalsFromSnapshot,
   hydrateMacroValuationPack,
   readLatestMacroSnapshotRecord,
@@ -21,7 +22,7 @@ import {
   readPortfolioDashboard,
   type PortfolioDashboardResponse,
 } from "../portfolio-risk/index.ts";
-import { resolveProviders } from "../../../ai/providers/index.ts";
+import { resolveDeepSeekSearchKey } from "../../../ai/web-search/research-search.ts";
 import { createDeepSeekWebProvider } from "../../../ai/web-search/deepseek.ts";
 import { SEC_DOMAIN } from "../../../foundation/sec-archive/sec-sources.ts";
 import {
@@ -58,6 +59,7 @@ import {
   type WatchlistSyncCardItem,
 } from "./contract.ts";
 import { buildPersonalizedMacroSignalDelivery } from "./macro-impact.ts";
+import { taskCommand, TaskInputError, type TaskCommand } from "./scheduled/plan.ts";
 import {
   evaluateMacroGuardrails,
   evaluateRiskGuardrails,
@@ -76,6 +78,7 @@ export type UserAgentToolContext = {
   readGuardrails(): UserRiskGuardrail[];
   upsertGuardrail(rule: UserRiskGuardrail): void;
   deleteGuardrail(ruleId: string): boolean;
+  manageScheduledTask?(input: TaskCommand, signal?: AbortSignal): Promise<unknown>;
   emitCard(card: UserAgentCard): void;
   emitSystemSync?: (scopes: Array<"watchlist" | "investment_profile" | "guardrails" | "profile">, profile?: UserProfileBundle) => void;
   syncWatchlistMeta?: (watchlist: string[]) => void;
@@ -92,14 +95,6 @@ export type UserAgentToolDef = {
   executionMode: "parallel" | "sequential";
   execute(args: unknown, signal?: AbortSignal): Promise<string>;
 };
-
-function deepseekApiKeyOf(env: AnalysisEnv): string {
-  return (
-    resolveProviders(env).providers.find((p) => p.protocol === "deepseek" && p.hasKey)?.apiKey ||
-    env.DEEPSEEK_API_KEY?.trim() ||
-    ""
-  );
-}
 
 const TOOL_RESULT_CHARS = 14_000;
 
@@ -189,7 +184,7 @@ function researchToolResult(
 
 const readMacroMonitorArgs = z.object({
   focus: z
-    .enum(["all", "yield_curve", "signals", "valuation_pack", "series"])
+    .enum(["all", "yield_curve", "signals", "valuation_pack", "series", "catalog"])
     .optional()
     .describe("Which slice of macro telemetry to emphasize (defaults to 'all')."),
   seriesId: z
@@ -326,7 +321,9 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
           ctx.onToolProgress(name, label, "done");
           return output;
         } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
+          const message = name === "manage_scheduled_task" && !(error instanceof TaskInputError)
+            ? (error instanceof z.ZodError ? "请核对任务类型、标的、执行时间和参数格式。" : "暂时无法处理定时任务，请稍后查看任务状态。")
+            : error instanceof Error ? error.message : String(error);
           ctx.onToolProgress(name, label, "error", message.slice(0, 160));
           return JSON.stringify({ error: message.slice(0, 400) });
         }
@@ -385,6 +382,18 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
       run: readMacroMonitor,
       replay: "safe",
       executionMode: "parallel",
+    }),
+    tool({
+      name: "manage_scheduled_task",
+      label: "正在核对定时任务…",
+      description: "Manage this user's scheduled financial checks. Specify source and schedule on create. Use web for public financial developments (minimum 60 minutes), sec for new filings, price for USD regular quotes, macro for dated series (first call read_macro_monitor focus=catalog for ID and unit), reminder only for a simple reminder. No trading. Use list to find exact taskId before changes. Update only the fields requested. A watchlist is separate.",
+      schema: taskCommand,
+      replay: "unsafe",
+      executionMode: "sequential",
+      run: async (ctx, input, signal) => {
+        if (!ctx.manageScheduledTask) throw new Error("定时任务服务不可用。");
+        return JSON.stringify(await ctx.manageScheduledTask(input, signal));
+      },
     }),
     tool({
       name: "manage_risk_guardrails",
@@ -671,6 +680,12 @@ async function readResearchReport(ctx: UserAgentToolContext, args: z.output<type
 }
 
 async function readMacroMonitor(ctx: UserAgentToolContext, args: z.output<typeof readMacroMonitorArgs>) {
+  if (args.focus === "catalog") {
+    return JSON.stringify({
+      columns: ["seriesId", "title", "unit", "frequency"],
+      series: MACRO_SERIES_CATALOG.map(s => [s.seriesId, s.titleZh, s.unit, s.frequency]),
+    });
+  }
   if (!ctx.env.DB) return JSON.stringify({ error: "D1 database unavailable" });
   const db = ctx.env.DB;
   const [macroSnap, seriesDetail] = await Promise.all([
@@ -952,7 +967,7 @@ async function attachReportCard(ctx: UserAgentToolContext, args: z.output<typeof
 }
 
 async function searchWeb(ctx: UserAgentToolContext, args: z.output<typeof webSearchArgs>, signal?: AbortSignal) {
-  const apiKey = deepseekApiKeyOf(ctx.env);
+  const apiKey = resolveDeepSeekSearchKey(ctx.env);
   if (!apiKey) return JSON.stringify({ error: "DeepSeek official API key is not configured for web search." });
   const provider = createDeepSeekWebProvider(ctx.env, apiKey, {
     kind: "user-chat",
@@ -977,7 +992,7 @@ async function searchWeb(ctx: UserAgentToolContext, args: z.output<typeof webSea
 }
 
 async function fetchWebPage(ctx: UserAgentToolContext, args: z.output<typeof webFetchArgs>, signal?: AbortSignal) {
-  const apiKey = deepseekApiKeyOf(ctx.env);
+  const apiKey = resolveDeepSeekSearchKey(ctx.env);
   if (!apiKey) return JSON.stringify({ error: "DeepSeek official API key is not configured for web fetch." });
   const provider = createDeepSeekWebProvider(ctx.env, apiKey, {
     kind: "user-chat",
