@@ -6,26 +6,6 @@ import UIKit
 
 @MainActor
 struct AgentAppPolishTests {
-    @Test func supplementTargetsOnlyTheAcknowledgedStreamingQuestion() {
-        let store = SpontraStore()
-        store.isAgentStreaming = true
-        store.streamingClientMessageId = "operation"
-        store.agentItems = [
-            UserThreadItemDTO(seq: 1, itemId: "usr_original", clientMessageId: "operation",
-                              role: "user", status: "completed",
-                              bubbles: [.init(bubbleId: "b", text: "分析收入", emphasis: nil)],
-                              cards: [], attachments: [], createdAt: "2026-12-26T12:00:00Z")
-        ]
-        #expect(store.currentAnalysisReply == nil)
-        store.activeOperationId = "operation"
-        #expect(store.currentAnalysisReply?.itemId == "usr_original")
-        store.streamingClientMessageId = "another"
-        #expect(store.currentAnalysisReply == nil)
-        store.streamingClientMessageId = "operation"
-        store.isAgentStreaming = false
-        #expect(store.currentAnalysisReply == nil)
-    }
-
     @Test func draftCharacterCounterThresholdsAndAttachmentDeduplication() {
         let draft = HomeChatDraft()
         let nvda = UserChatAttachmentDTO(kind: "ticker", ticker: "NVDA", label: "NVDA")

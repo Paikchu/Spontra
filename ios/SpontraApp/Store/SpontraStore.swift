@@ -195,7 +195,11 @@ final class SpontraStore {
     var archivedReportAlertMessage: String?
     var pendingOpenAccession: PendingFilingTarget?
     var guardrailCardDecisions: [String: String] = [:]
-    var activeAgentStreamTask: Task<Void, Never>?
+    var agentStreamTasks: [UUID: Task<Void, Never>] = [:]
+    var activeAgentStreamTask: Task<Void, Never>? {
+        agentSendQueue.active.flatMap { agentStreamTasks[$0.token] }
+    }
+    var agentAbortTask: Task<Void, Never>?
     var agentSendQueue = AgentOutbox()
     var agentOutboxGeneration: Int?
     var agentOutbox: [AgentOutgoingMessage] {

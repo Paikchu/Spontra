@@ -54,7 +54,6 @@ struct HomeMessageComposer: View {
     @FocusState.Binding var isComposerFocused: Bool
     let showOriginal: (UserChatReplyDTO) -> Void
     let submit: () -> Void
-    @State private var supplementing = false
     @State private var fieldHeight: CGFloat?
     private static let controlSize: CGFloat = 44
     private static let resizeAnimation = Animation.smooth(duration: 0.20)
@@ -228,7 +227,7 @@ struct HomeMessageComposer: View {
             .focused($isComposerFocused)
             .submitLabel(.send)
             .onSubmit {
-                if !supplementing { submit() }
+                submit()
             }
             .fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
@@ -255,29 +254,6 @@ struct HomeMessageComposer: View {
     @ViewBuilder
     private var composerActions: some View {
         let hasPayload = draft.hasPayload
-        if hasPayload, draft.attachments.isEmpty, draft.replyTo == nil, let target = store.currentAnalysisReply {
-            Button {
-                let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard text.utf16.count <= 2000 else {
-                    draft.validationError = "每条补充要求最多 2000 字。"
-                    return
-                }
-                supplementing = true
-                Task { @MainActor in
-                    defer { supplementing = false }
-                    await store.supplementAnalysis(text, replyingTo: target)
-                }
-            } label: {
-                Text(supplementing ? "发送中" : "补充")
-                    .font(DesignTokens.Typography.pillLabelSelected)
-                    .foregroundStyle(DesignTokens.Colors.techBlue)
-                    .fixedSize()
-                    .frame(minWidth: 44, minHeight: 44)
-            }
-            .buttonStyle(LiquidGlassPressStyle())
-            .disabled(supplementing)
-            .accessibilityLabel("立即补充到本轮分析")
-        }
         if store.isAgentStreaming {
             Button {
                 store.cancelAgentStream()
@@ -311,8 +287,8 @@ struct HomeMessageComposer: View {
             .buttonStyle(LiquidGlassPressStyle())
             .scaleEffect(reduceMotion ? 1 : (hasPayload ? 1 : 0.92))
             .animation(DesignTokens.Motion.resolved(DesignTokens.Motion.pressSpring, reduceMotion: reduceMotion), value: hasPayload)
-            .disabled(supplementing || !hasPayload || draft.isOverCharacterLimit)
-            .accessibilityLabel(store.isAgentStreaming ? "加入发送队列" : "发送消息")
+            .disabled(!hasPayload || draft.isOverCharacterLimit)
+            .accessibilityLabel("发送消息")
             .accessibilityHint(hasPayload ? "发送给 Spontra" : "输入消息或附加金融上下文后即可发送")
         }
     }

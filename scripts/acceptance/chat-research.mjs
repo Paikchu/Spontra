@@ -69,7 +69,7 @@ const endpoint = "https://openrouter.ai/api/v1/chat/completions";
 function mockResult(step, body) {
   const facts = JSON.parse(body.messages[1].content);
   if (step === "layout") return simulatorLayout(facts);
-  if (step === "guard" && [correction, draftCorrection].includes(facts.userMessage)) {
+  if (step === "guard" && [correction, draftCorrection, inlineCorrection].includes(facts.userMessage)) {
     assert.equal(facts.activeResearch.length, 1);
     return { allowed:true, category:"industry_supply_chain", steerTarget:1, research:null };
   }
@@ -388,7 +388,7 @@ async function verify(docs,archive,request) {
         await Promise.race([chatStarted.promise, sleep(5000)]);
         try {
           const receipt = await (await request("messages","demo",{
-            clientMessageId:"steer-chat",text:"补充当前分析："+inlineCorrection,
+            clientMessageId:"steer-chat",text:inlineCorrection,
           })).text();
           assert.match(receipt,/已将补充要求送达本轮分析/);
         } finally { resumeChat.resolve(); }

@@ -353,8 +353,10 @@ extension SpontraStore {
     }
 
     func resetAgentOutbox() {
-        activeAgentStreamTask?.cancel()
-        activeAgentStreamTask = nil
+        for task in agentStreamTasks.values { task.cancel() }
+        agentStreamTasks.removeAll()
+        agentAbortTask?.cancel()
+        agentAbortTask = nil
         agentSendQueue = AgentOutbox()
         agentOutboxGeneration = nil
     }
@@ -422,47 +424,6 @@ extension SpontraStore {
         return true
     }
 
-    var currentAnalysisReply: UserChatReplyDTO? {
-        guard isAgentStreaming, let id = activeOperationId, id == streamingClientMessageId else { return nil }
-        return agentItems.last { $0.isUser && $0.clientMessageId == id }?.replyReference
-    }
-
-    // A correction has its own receipt. It must not advance or cancel the main outbox.
-    func supplementAnalysis(_ text: String, replyingTo target: UserChatReplyDTO) async {
-        guard account.isSignedIn, currentAnalysisReply?.itemId == target.itemId else {
-            homeChatDraft.validationError = "本轮分析已结束。"
-            return
-        }
-        let generation = account.sessionGeneration
-        let message = AgentOutgoingMessage(
-            text: "补充当前分析：" + text, attachments: [], createdAt: FinanceFormat.isoNow(), replyTo: target
-        )
-        do {
-            let events = try await openAgentStream(message, lastSeq: agentLastSeq)
-            for try await event in events {
-                guard generation == account.sessionGeneration, !Task.isCancelled else { return }
-                switch event {
-                case .ack(let item, _):
-                    replaceOrAppendThreadItem(item)
-                    if homeChatDraft.text.trimmingCharacters(in: .whitespacesAndNewlines) == text {
-                        homeChatDraft.text = ""
-                    }
-                case .done(let item, _), .guardBlocked(let item):
-                    replaceOrAppendThreadItem(item)
-                    persistAgentStateToDisk()
-                    return
-                case .error(let error, _):
-                    homeChatDraft.validationError = error
-                    return
-                default: continue
-                }
-            }
-        } catch { /* Reconcile an interrupted stream below. */ }
-        guard generation == account.sessionGeneration else { return }
-        homeChatDraft.validationError = "未能确认补充要求是否送达，请查看聊天记录。"
-        syncAfterAgentTurn(generation: generation)
-    }
-
     func retryAgentMessage(_ id: String) {
         guard account.isSignedIn, agentOutboxGeneration == account.sessionGeneration else { return }
         agentSendQueue.retry(id)
@@ -484,26 +445,28 @@ extension SpontraStore {
         if !agentItems.contains(where: { $0.isUser && $0.clientMessageId == message.id }) {
             agentItems.append(message.makeItem(seq: lastSeq + 1, status: "streaming"))
         }
-        isAgentStreaming = true
-        streamingClientMessageId = message.id
-        agentActiveToolStatus = "正在连接 Spontra…"
-        agentError = nil
+        if agentSendQueue.active?.token == attempt.token { showActiveAgentStream() }
 
-        activeAgentStreamTask = Task { @MainActor [weak self] in
+        agentStreamTasks[attempt.token] = Task { @MainActor [weak self] in
             guard let self, !Task.isCancelled, self.account.sessionGeneration == generation else { return }
             do {
                 let stream = try await self.openAgentStream(message, lastSeq: lastSeq)
                 for try await event in stream {
                     guard !Task.isCancelled, self.account.sessionGeneration == generation,
-                          self.agentSendQueue.active?.token == attempt.token else { return }
+                          self.agentStreamTasks[attempt.token] != nil else { return }
+                    let foreground = self.agentSendQueue.active?.token == attempt.token && self.agentSendQueue.aborting == nil
                     switch event {
                     case .ack(let item, let operationId):
-                        self.activeOperationId = operationId
+                        self.agentSendQueue.acknowledge(attempt.token)
+                        if foreground { self.activeOperationId = operationId }
                         self.replaceOrAppendThreadItem(item, replacingPendingId: message.pendingId)
                         self.persistAgentStateToDisk()
+                        self.startNextAgentMessage()
                     case .toolStatus(let step):
+                        guard foreground else { continue }
                         self.agentActiveToolStatus = step.status == "running" ? step.label : nil
                     case .bubbleDelta(let index, let bubbleId, let text):
+                        guard foreground else { continue }
                         self.agentActiveToolStatus = nil
                         let next = UserAgentBubbleDTO(bubbleId: bubbleId, text: text, emphasis: "normal")
                         self.setStreamingBubble(next, index: index)
@@ -511,8 +474,10 @@ extension SpontraStore {
                             self.streamingBubbles.removeSubrange(1...)
                         }
                     case .bubbleDone(let index, let bubble):
+                        guard foreground else { continue }
                         self.setStreamingBubble(bubble, index: index)
                     case .card(let card):
+                        guard foreground else { continue }
                         self.streamingCards.acceptStreamingCard(card)
                     case .systemSync(let scopes, let profile):
                         if let profile {
@@ -555,6 +520,15 @@ extension SpontraStore {
         return try await account.streamAgentMessage(message.request)
     }
 
+    private func showActiveAgentStream() {
+        resetAgentStreamingState()
+        guard let active = agentSendQueue.active else { return }
+        isAgentStreaming = true
+        streamingClientMessageId = active.message.id
+        agentActiveToolStatus = "正在连接 Spontra…"
+        agentError = nil
+    }
+
     private func setStreamingBubble(_ bubble: UserAgentBubbleDTO, index: Int) {
         let slot = streamingBubbles.firstIndex(where: { $0.bubbleId == bubble.bubbleId }) ?? index
         if streamingBubbles.indices.contains(slot) {
@@ -568,7 +542,8 @@ extension SpontraStore {
     private func finishAgentMessage(
         _ attempt: AgentOutbox.Attempt, generation: Int, failure: String? = nil, invalidReply: Bool = false
     ) {
-        guard account.sessionGeneration == generation, agentSendQueue.active?.token == attempt.token else { return }
+        guard account.sessionGeneration == generation, agentStreamTasks.removeValue(forKey: attempt.token) != nil else { return }
+        let foreground = agentSendQueue.active?.token == attempt.token && agentSendQueue.aborting == nil
         let message = attempt.message
         let answered = failure != nil && agentItems.contains { !$0.isUser && $0.clientMessageId == message.id }
         let pending = agentItems.contains { $0.itemId == message.pendingId }
@@ -576,8 +551,7 @@ extension SpontraStore {
             attempt.token, failure: answered ? nil : failure, needsReply: !pending, invalidReply: pending && invalidReply
         )
         if pending { agentItems.removeAll { $0.itemId == message.pendingId } }
-        activeAgentStreamTask = nil
-        resetAgentStreamingState()
+        if foreground { showActiveAgentStream() }
         persistAgentStateToDisk()
         persistAgentOutbox()
         startNextAgentMessage()
@@ -592,12 +566,12 @@ extension SpontraStore {
         let pending = agentItems.contains { $0.itemId == message.pendingId }
         agentSendQueue.finish(attempt.token, failure: pending ? "已停止，送达待确认" : nil, cancelled: true)
         if pending { agentItems.removeAll { $0.itemId == message.pendingId } }
-        activeAgentStreamTask?.cancel()
+        agentStreamTasks.removeValue(forKey: attempt.token)?.cancel()
         resetAgentStreamingState()
         persistAgentOutbox()
 
         // 在取消确认前仍接受后续输入，但不会启动另一轮网络请求。
-        activeAgentStreamTask = Task { @MainActor [weak self] in
+        agentAbortTask = Task { @MainActor [weak self] in
             guard let self, !Task.isCancelled, self.account.sessionGeneration == generation else { return }
             let confirmed: Bool
             #if DEBUG
@@ -611,7 +585,8 @@ extension SpontraStore {
             #endif
             guard !Task.isCancelled, self.account.sessionGeneration == generation,
                   self.agentSendQueue.finishAbort(attempt.token, confirmed: confirmed) else { return }
-            self.activeAgentStreamTask = nil
+            self.agentAbortTask = nil
+            self.showActiveAgentStream()
             self.persistAgentOutbox()
             self.startNextAgentMessage()
             self.syncAfterAgentTurn(generation: generation)

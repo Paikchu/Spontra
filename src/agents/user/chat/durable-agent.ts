@@ -317,6 +317,8 @@ export class UserAgent extends Agent<Env> {
     completionPromise: Promise<UserThreadItem | null>;
   }>();
   private currentTurnOpId: string | null = null;
+  // Route in arrival order, releasing the next message as soon as it can steer the current run.
+  private routingQueue: Promise<void> = Promise.resolve();
   private turnQueue: Promise<void> = Promise.resolve();
   private cachedUserHash: string | null = null;
   private lastMaintenanceMs = 0;
@@ -1486,6 +1488,7 @@ ${macroContextBlock}${proactiveBlock}
   }
 
   private async runPiTurn(input: {
+    onSubmitted?: () => void;
     showSimulation?: boolean;
     compose?: boolean;
     textOnly?: boolean;
@@ -1599,6 +1602,7 @@ ${macroContextBlock}${proactiveBlock}
           ? { entry: { kind: input.entryKind, data: (input.entryData ?? {}) as never } }
           : {}),
       });
+      input.onSubmitted?.();
       // Cancellation may have raced the asynchronous submit itself.
       if (timeoutCtrl.signal.aborted) await session.abort(input.operationId).catch(() => false);
       let result = await session.wait(input.operationId, timeoutCtrl.signal);
@@ -3166,11 +3170,16 @@ ${breachSummary}
     });
     const controller = new AbortController();
     this.pendingChats.set(clientMessageId, { controller, completionPromise });
+    const previousRoute = this.routingQueue;
+    const routed = Promise.withResolvers<void>();
+    this.routingQueue = routed.promise;
 
     const work = (async () => {
       try {
         sendEvent({ type: "ack", userItem, operationId: clientMessageId });
 
+        await previousRoute;
+        controller.signal.throwIfAborted();
         const shortcut = !targetId && !attachments.length && taskShortcut(text);
         if (shortcut) {
           const step = { toolName: "manage_scheduled_task", label: "核对定时任务" };
@@ -3269,14 +3278,11 @@ ${breachSummary}
           return;
         }
 
-        const explicit = attachments.length ? null : /^(?:补充当前分析|补充研究|研究纠偏)[:：]\s*/.exec(text);
-        if (explicit || verdict.steerTarget != null) {
-          const index = explicit && targets.length === 1 ? 1 : verdict.steerTarget ?? 0;
-          const target = targets[index - 1];
-          const instruction = text.slice(explicit?.[0].length ?? 0).trim();
+        if (verdict.steerTarget != null) {
+          const target = targets[verdict.steerTarget - 1];
           const error = target
-            ? await this.steerChat(target, userHash, clientMessageId, instruction)
-            : targets.length ? "请引用要补充的研究启动消息，再发送补充要求。" : "没有找到对应的进行中研究，未发送补充要求。";
+            ? await this.steerChat(target, userHash, clientMessageId, text)
+            : "你想调整哪一份研究？请告诉我研究主题，或引用对应的消息。";
           const label = target?.kind === "inquiry" ? "深度研究" : "本轮分析";
           const assistantItem = this.persistAssistantTurnIdempotent({
             clientMessageId, status: "completed", cards: [],
@@ -3304,7 +3310,7 @@ ${breachSummary}
           sendEvent({ type: "tool_status", operationId: clientMessageId, step: { ...step, status: "done" } });
           const assistantItem = this.persistAssistantTurnIdempotent({
             clientMessageId, status: "completed", cards: [], toolSteps: [{ ...step, status: "done" }],
-            text: "已开始研究「" + brief.topic + "」。我会查阅相关公司的披露，核对行业证据并测算影响。简报和报告入口会发到这里。研究期间可直接补充要求，多份研究同时进行时请引用这条消息。",
+            text: "已开始研究「" + brief.topic + "」。我会查阅相关公司的披露，核对行业证据并测算影响。简报和报告入口会发到这里。研究期间可以直接告诉我还想了解什么。",
           });
           resolveCompletion(assistantItem);
           sendEvent({ type: "done", operationId: clientMessageId, assistantItem, lastSeq: assistantItem.seq });
@@ -3314,8 +3320,9 @@ ${breachSummary}
         const prompt = quotedMessage ? JSON.stringify({ quotedMessage, userMessage }) : userMessage;
         const showSimulation = wantsRebalanceCard(verdict, text, attachments);
         const compose = sseOpts.supportsComposition && canCompose(verdict,text,attachments);
-        const run = await this.enqueueTurn(() =>
+        const queued = this.enqueueTurn(() =>
           this.runPiTurn({
+            onSubmitted: routed.resolve,
             caller,
             operationId: clientMessageId,
             kind: "user-chat",
@@ -3327,6 +3334,9 @@ ${breachSummary}
             signal: controller.signal,
           }),
         );
+        // A new question queued behind a live turn must not block later corrections to that turn.
+        if (this.currentTurnOpId) routed.resolve();
+        const run = await queued;
         controller.signal.throwIfAborted();
 
         const assistantItem = this.persistAssistantTurnIdempotent({
@@ -3374,6 +3384,7 @@ ${breachSummary}
           message: message.slice(0, 300),
         });
       } finally {
+        routed.resolve();
         this.pendingChats.delete(clientMessageId);
         resolveCompletion(null);
         await closeStream();

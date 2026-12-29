@@ -355,8 +355,8 @@ test("a proactive risk turn waits for the same Pi session without overwriting th
   assert.match(submitted[1]!, /^proactive_gr_/);
 });
 
-function allowedGuardResponse(): Response {
-  const content = JSON.stringify({ allowed: true, category: "portfolio_risk", reason: "portfolio" });
+function allowedGuardResponse(steerTarget?: number): Response {
+  const content = JSON.stringify({ allowed: true, category: "portfolio_risk", reason: "portfolio", steerTarget });
   const chunk = { choices: [{ index: 0, delta: { content }, finish_reason: "stop" }] };
   return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
     headers: { "content-type": "text/event-stream" },
@@ -647,9 +647,9 @@ test("quoting a launch message selects only its owner's inquiry among simultaneo
   assert.equal((await steeringTargets(sql, owner)).length, 2);
   assert.deepEqual(await steeringTargets(sql, owner, undefined, "initial"), [{ kind: "inquiry", id, topic: "销量" }]);
   assert.deepEqual(await steeringTargets(sql, "c".repeat(24), undefined, "initial"), []);
-  t.mock.method(globalThis, "fetch", async () => allowedGuardResponse());
-  const result = await (await send("which", { text: "补充研究：使用美元" })).text();
-  assert.match(result, /请引用要补充的研究启动消息/);
+  t.mock.method(globalThis, "fetch", async () => allowedGuardResponse(0));
+  const result = await (await send("which", { text: "使用美元吧" })).text();
+  assert.match(result, /你想调整哪一份研究/);
 });
 
 test("a quoted correction joins the original chat without starting a new turn or crossing into the next", { timeout: 5000 }, async t => {
@@ -663,16 +663,45 @@ test("a quoted correction joins the original chat without starting a new turn or
     await release.promise;
     return { status: "done", text: "reply " + id };
   };
-  t.mock.method(globalThis, "fetch", async () => allowedGuardResponse());
+  t.mock.method(globalThis, "fetch", async () => allowedGuardResponse(1));
   const first = (await send("working")).text();
   await began.promise;
   const replyToItemId = db.prepare("SELECT item_id FROM user_thread_items WHERE client_message_id='working'").get()!.item_id;
-  const extra = { text: "补充当前分析：按美元计算", replyToItemId };
+  const extra = { text: "按美元计算", replyToItemId };
   try {
     for (let i = 0; i < 2; i++) assert.match(await (await send("extra", extra)).text(), /已将补充要求送达本轮分析/);
   } finally { release.resolve(); }
   await first;
-  assert.match(await (await send("late", extra)).text(), /没有找到对应/);
+  assert.match(await (await send("late", extra)).text(), /reply late/);
   assert.deepEqual(received, ["按美元计算"]);
-  assert.deepEqual(submitted, ["working"]);
+  assert.deepEqual(submitted, ["working", "late"]);
+});
+
+test("ordinary messages route in order while a new question waits behind an active analysis", { timeout: 5000 }, async t => {
+  const { send, session, submitted } = await fixture(t);
+  const release = Promise.withResolvers<void>();
+  const received: string[] = [];
+  Object.assign(session, { steer: async (text: string) => { received.push(text); } });
+  session.wait = async id => {
+    if (id === "original") await release.promise;
+    return { status: "done", text: "reply " + id };
+  };
+  const contexts: string[][] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    const payload = JSON.parse(JSON.parse(String(init.body)).messages[1].content);
+    contexts.push(payload.activeResearch?.map((entry: {topic: string}) => entry.topic) ?? []);
+    return allowedGuardResponse(payload.userMessage === "刚才那份收入分析用美元吧" ? 1 : undefined);
+  });
+  const original = (await send("original", { text: "分析苹果的收入" })).text();
+  const next = (await send("next", { text: "今天的美债利率是多少？" })).text();
+  try {
+    const result = await (await send("more", { text: "刚才那份收入分析用美元吧" })).text();
+    assert.match(result, /已将补充要求送达本轮分析/);
+    assert.deepEqual(contexts, [[], ["当前分析 分析苹果的收入"], ["当前分析 分析苹果的收入"]]);
+    assert.deepEqual(received, ["刚才那份收入分析用美元吧"]);
+    assert.deepEqual(submitted, ["original"]);
+  } finally { release.resolve(); }
+  assert.match(await original, /reply original/);
+  assert.match(await next, /reply next/);
+  assert.deepEqual(submitted, ["original", "next"]);
 });
