@@ -275,10 +275,7 @@ extension SpontraStore {
         let earningsFilings = filings.filter {
             $0.isEarningsReport == true || ($0.periodEnd != nil && !($0.periodEnd?.isEmpty ?? true))
         }
-        var standaloneFilingsByAcc: [String: PublicFilingDigestDTO] = [:]
-        for f in filings where f.isEarningsReport != true && (f.periodEnd == nil || f.periodEnd?.isEmpty == true) {
-            standaloneFilingsByAcc[f.accessionNumber] = f
-        }
+        let filingsByAccession = Dictionary(filings.map { ($0.accessionNumber, $0) }, uniquingKeysWith: { first, _ in first })
 
         var entries: [CompanyStreamItem] = []
         var seenAccessions = Set<String>()
@@ -288,10 +285,10 @@ extension SpontraStore {
         }
         var displayedTopics = Set<String>()
         for f in earningsFilings {
-            guard seenAccessions.insert(f.accessionNumber).inserted else { continue }
+            // An index-only entry must not hide a separately summarized SEC event.
             guard f.publicationId != nil || f.hasReport == true || f.headline.trimmedNonEmpty != nil || !(f.highlights ?? []).isEmpty else { continue }
+            guard seenAccessions.insert(f.accessionNumber).inserted else { continue }
             let dateStr = f.earningsDay
-            let dateLabel = dateStr.isEmpty ? "" : FinanceFormat.dotDate(dateStr)
             let quarter = f.periodLabel.trimmedNonEmpty ?? f.periodEnd.trimmedNonEmpty.map { "截至 " + FinanceFormat.dotDate($0) } ?? ""
             let base = [companyName, quarter].filter { !$0.isEmpty }.joined(separator: " ")
             let title = f.publicationTitle.trimmedNonEmpty ?? (f.sourceForm == nil ? (f.reportTitle.trimmedNonEmpty ?? base) : base)
@@ -299,7 +296,6 @@ extension SpontraStore {
             let peer = siblings.first(where: { $0.accessionNumber != f.accessionNumber && $0.sourceForm != nil })
             let sharedLabel = peer?.sourceForm.map { "与 \($0) 共用研读" } ?? (f.sharedReport == true ? "同季共用研读" : "")
             let repeatArticle = f.sharedReport == true && f.topicId.map { !displayedTopics.insert($0).inserted } == true
-            let metaLine = [dateLabel, f.disclosureLabel, f.reportVersion, sharedLabel].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
             let detailBody = f.publicationSummary.trimmedNonEmpty ?? buildFilingDetailBody(f)
 
             entries.append(CompanyStreamItem(
@@ -307,14 +303,13 @@ extension SpontraStore {
                 kind: .earningsReport,
                 accessionNumber: f.accessionNumber,
                 category: .reports,
-                iconName: "doc.on.doc.fill",
-                isNegativeSignal: false,
                 title: title,
-                metaLine: metaLine,
-                sortDate: dateStr,
+                disclosure: StreamDisclosure(
+                    filedAt: dateStr, acceptedAt: f.acceptedAt, accession: f.accessionNumber,
+                    category: f.disclosureLabel, form: f.form, details: [f.reportVersion, sharedLabel]
+                ),
                 quarterHeading: quarter,
                 detailBody: detailBody,
-                sourceLabel: dateLabel,
                 edgarUrl: f.edgarUrl,
                 expectsLongReport: true,
                 publicationId: f.publicationId,
@@ -326,7 +321,7 @@ extension SpontraStore {
             ))
         }
 
-        for e in events.prefix(120) {
+        for e in events where !seenAccessions.contains(e.id) {
             if let insider = e.insider {
                 let soldShares = insider.sold?.shares ?? 0
                 let boughtShares = insider.bought?.shares ?? 0
@@ -334,9 +329,8 @@ extension SpontraStore {
 
                 let isSell = soldShares >= boughtShares
                 let actionWord = isSell ? "卖出" : "买入"
-                let md = FinanceFormat.shortMonthDay(e.filedAt)
-                let roleText = insider.title ?? (insider.isDirector == true ? "董事" : "内部人")
-                let metaLine = "\(md) · 内部人交易 · \(roleText) · Form \(e.form)"
+                seenAccessions.insert(e.id)
+                let roleText = insider.title.trimmedNonEmpty ?? (insider.isDirector == true ? "董事" : "内部人")
                 let quarter = inferQuarterHeading(from: e.eventDate ?? e.filedAt)
 
                 var detailParts: [String] = ["申报人：\(insider.ownerName)（\(roleText)）"]
@@ -365,26 +359,24 @@ extension SpontraStore {
 
                 entries.append(CompanyStreamItem(
                     id: "event-\(e.id)",
-                    kind: soldShares == 0 ? .insiderPurchase : .other,
+                    kind: isSell ? .insiderSale : .insiderPurchase,
                     accessionNumber: nil,
                     category: .management,
-                    iconName: isSell ? "arrow.down.right.circle" : "arrow.up.right.circle",
-                    isNegativeSignal: isSell,
                     title: "\(insider.ownerName) \(actionWord)",
-                    metaLine: metaLine,
-                    sortDate: e.filedAt,
+                    disclosure: StreamDisclosure(
+                        filedAt: e.filedAt, acceptedAt: e.acceptedAt, accession: e.id,
+                        category: "内部人交易", form: e.form, details: [roleText]
+                    ),
                     quarterHeading: quarter,
                     detailBody: detailParts.joined(separator: "\n\n"),
-                    sourceLabel: "SEC Form \(e.form) · 披露日 \(e.filedAt)",
                     edgarUrl: e.edgarUrl
                 ))
-            } else if !seenAccessions.contains(e.id) {
-                let matchingFiling = standaloneFilingsByAcc[e.id]
+            } else {
+                let matchingFiling = filingsByAccession[e.id]
                 let headline = e.summary?.headline.trimmedNonEmpty ?? matchingFiling?.headline.trimmedNonEmpty
                 guard let headline else { continue }
 
                 seenAccessions.insert(e.id)
-                let md = FinanceFormat.shortMonthDay(e.filedAt)
                 let isMgmt = e.eventClass == "executive"
                 let classWord = eventClassLabel(e.eventClass)
                 let quarter = inferQuarterHeading(from: e.eventDate ?? e.filedAt)
@@ -400,16 +392,16 @@ extension SpontraStore {
 
                 entries.append(CompanyStreamItem(
                     id: "event-\(e.id)",
+                    kind: isMgmt ? .executive : .other,
                     accessionNumber: e.id,
                     category: isMgmt ? .management : .reports,
-                    iconName: isMgmt ? "person.badge.clock" : "doc.text",
-                    isNegativeSignal: false,
                     title: headline,
-                    metaLine: "\(md) · \(classWord) · \(e.form)",
-                    sortDate: e.filedAt,
+                    disclosure: StreamDisclosure(
+                        filedAt: e.filedAt, acceptedAt: e.acceptedAt ?? matchingFiling?.acceptedAt, accession: e.id,
+                        category: classWord, form: e.form
+                    ),
                     quarterHeading: quarter,
                     detailBody: detailBody,
-                    sourceLabel: "SEC \(e.form) · 披露日 \(e.filedAt)",
                     edgarUrl: e.edgarUrl ?? matchingFiling?.edgarUrl,
                     expectsLongReport: (matchingFiling?.expectsLongReport ?? false) || detailBody.count >= FilingDetailAPIResponse.longReportCharThreshold
                 ))
@@ -419,54 +411,43 @@ extension SpontraStore {
         for f in filings where !seenAccessions.contains(f.accessionNumber) {
             guard let headline = f.headline.trimmedNonEmpty else { continue }
             seenAccessions.insert(f.accessionNumber)
-            let dateStr = f.date ?? f.filingDate
-            let md = FinanceFormat.shortMonthDay(dateStr)
+            let dateStr = f.earningsDay
             let detailBody = buildFilingDetailBody(f)
             entries.append(CompanyStreamItem(
                 id: "filing-\(f.accessionNumber)",
                 accessionNumber: f.accessionNumber,
                 category: .reports,
-                iconName: "doc.text",
-                isNegativeSignal: false,
                 title: headline,
-                metaLine: "\(md) · 公告 · \(f.form)",
-                sortDate: dateStr,
+                disclosure: StreamDisclosure(
+                    filedAt: dateStr, acceptedAt: f.acceptedAt, accession: f.accessionNumber,
+                    category: "公告", form: f.form
+                ),
                 quarterHeading: inferQuarterHeading(from: dateStr),
                 detailBody: detailBody,
-                sourceLabel: "SEC \(f.form) · 披露日 \(dateStr)",
                 edgarUrl: f.edgarUrl,
                 expectsLongReport: f.expectsLongReport || detailBody.count >= FilingDetailAPIResponse.longReportCharThreshold
             ))
         }
 
-        let sorted = entries.sorted { lhs, rhs in
-            if lhs.sortDate != rhs.sortDate {
-                return lhs.sortDate > rhs.sortDate
-            }
-            if (lhs.kind == .earningsReport) != (rhs.kind == .earningsReport) {
-                return lhs.kind == .earningsReport
-            }
-            if lhs.kind == .earningsReport { return lhs.id > rhs.id }
-            return lhs.id < rhs.id
-        }
-
+        let sorted = entries.sorted { $0.disclosure.isNewer(than: $1.disclosure) }
         var blocks: [CompanyStreamBlock] = []
-        let purchasesByDay = Dictionary(grouping: sorted.filter { $0.kind == .insiderPurchase }) {
-            String($0.sortDate.prefix(10))
+        var purchases: [CompanyStreamItem] = []
+        func finishPurchases() {
+            guard let first = purchases.first else { return }
+            blocks.append(purchases.count > 1 ? .insiderDay(first.disclosure.day, purchases) : .standalone(first))
+            purchases.removeAll(keepingCapacity: true)
         }
+        // Group only consecutive buys. An intervening filing or sale keeps its exact place.
         for item in sorted {
-            if item.kind == .insiderPurchase {
-                let day = String(item.sortDate.prefix(10))
-                if let trades = purchasesByDay[day], trades.count > 1 {
-                    if trades.first?.id == item.id {
-                        blocks.append(.insiderDay(day, trades))
-                    }
-                    continue
-                }
+            if item.kind == .insiderPurchase, !item.disclosure.day.isEmpty {
+                if purchases.first?.disclosure.day != item.disclosure.day { finishPurchases() }
+                purchases.append(item)
+            } else {
+                finishPurchases()
+                blocks.append(.standalone(item))
             }
-            blocks.append(.standalone(item))
         }
-
+        finishPurchases()
         return blocks
     }
 

@@ -220,6 +220,7 @@ struct PublicFilingDigestDTO: Decodable, Sendable {
     let accessionNumber: String
     let form: String
     let filingDate: String
+    let acceptedAt: String?
     let reportDate: String?
     let periodEnd: String?
     let periodLabel: String?
@@ -260,7 +261,7 @@ extension PublicFilingDigestDTO {
     }
 
     var earningsDay: String {
-        let dates = sourceForm == nil ? [earningsDate, date, filingDate] : [filingDate, date, earningsDate]
+        let dates = [filingDate, date, earningsDate]
         for candidate in dates {
             if let day = candidate.trimmedNonEmpty.map(FinanceFormat.isoDay),
                day.wholeMatch(of: /[0-9]{4}-[0-9]{2}-[0-9]{2}/) != nil {
@@ -293,6 +294,7 @@ struct CompanyEventDTO: Decodable, Sendable {
     let id: String
     let form: String
     let filedAt: String
+    let acceptedAt: String?
     let eventDate: String?
     let eventClass: String?
     let edgarUrl: String?
@@ -300,7 +302,7 @@ struct CompanyEventDTO: Decodable, Sendable {
     let insider: InsiderTransactionDTO?
 
     enum CodingKeys: String, CodingKey {
-        case id, form, filedAt, eventDate
+        case id, form, filedAt, acceptedAt, eventDate
         case eventClass = "class"
         case edgarUrl, summary, insider
     }
@@ -339,20 +341,60 @@ enum StreamFilterCategory: String, CaseIterable, Identifiable {
     }
 }
 
+struct StreamDisclosure: Hashable, Sendable {
+    let day: String
+    let acceptedAt: Date?
+    let accession: String
+    let category: String
+    let form: String
+    let details: [String]
+
+    @MainActor
+    init(filedAt: String, acceptedAt: String?, accession: String, category: String, form: String, details: [String?] = []) {
+        let filed = filedAt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let timestamp = acceptedAt.flatMap(FinanceFormat.parseISO) ?? FinanceFormat.parseISO(filed)
+        self.day = FinanceFormat.parseDay(filed) == nil ? "" : FinanceFormat.isoDay(filed)
+        self.acceptedAt = timestamp
+        self.accession = accession
+        self.category = category
+        self.form = form == "4" || form == "4/A" ? "Form \(form)" : form
+        self.details = details.compactMap { $0.trimmedNonEmpty }
+    }
+
+    var dateLabel: String { FinanceFormat.dotDate(day) }
+
+    var descriptor: String {
+        [form, category].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    var line: String {
+        ([dateLabel, descriptor] + details).filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    // Keep the visible SEC day first. Compare absolute instants inside it,
+    // then use accession only for ties or records missing a time.
+    func isNewer(than other: Self) -> Bool {
+        if day != other.day { return day > other.day }
+        if acceptedAt != other.acceptedAt { return (acceptedAt ?? .distantPast) > (other.acceptedAt ?? .distantPast) }
+        return accession > other.accession
+    }
+}
+
 struct CompanyStreamItem: Identifiable, Hashable, Sendable {
     let id: String
-    enum Kind: Sendable { case earningsReport, insiderPurchase, other }
+    enum Kind: Sendable { case earningsReport, insiderPurchase, insiderSale, executive, other }
     var kind: Kind = .other
     let accessionNumber: String?
     let category: StreamFilterCategory
-    let iconName: String
-    let isNegativeSignal: Bool
     let title: String
-    let metaLine: String
-    let sortDate: String
+    let disclosure: StreamDisclosure
+    var metaLine: String { disclosure.line }
     let quarterHeading: String
     let detailBody: String
-    let sourceLabel: String
+    var sourceLabel: String {
+        ["SEC \(disclosure.form)", disclosure.day.isEmpty ? nil : "披露日 \(disclosure.dateLabel)"]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
     let edgarUrl: String?
     var expectsLongReport: Bool = false
     var publicationId: String? = nil
@@ -369,7 +411,7 @@ enum CompanyStreamBlock: Identifiable, Hashable, Sendable {
 
     var id: String {
         switch self {
-        case .insiderDay(let day, _): "insiders-\(day)"
+        case .insiderDay(let day, let trades): "insiders-\(day)-\(trades.first?.id ?? "")"
         case .standalone(let item): item.id
         }
     }

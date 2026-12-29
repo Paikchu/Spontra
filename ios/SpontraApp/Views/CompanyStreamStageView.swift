@@ -28,7 +28,7 @@ struct CompanyStreamStageView: View {
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            LazyVStack(alignment: .leading, spacing: 14) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 AdaptiveRow(spacing: 8) {
                     ForEach(StreamFilterCategory.allCases) { category in
                         let isOn = enabledCategories.contains(category)
@@ -63,6 +63,7 @@ struct CompanyStreamStageView: View {
                     }
                 }
                 .padding(.top, 2)
+                .padding(.bottom, 6)
 
                 let visibleBlocks = store.currentStreamBlocks.filter { block in
                     switch block {
@@ -73,14 +74,14 @@ struct CompanyStreamStageView: View {
                 let reportsOnly = enabledCategories == [.reports]
                 let feeds: [CompanyFeed] = reportsOnly ? [.filings] : [.filings, .events]
                 if visibleBlocks.isEmpty && feeds.allSatisfy({ store.phase($0) == .loading || store.phase($0) == nil }) {
-                    StageSkeletonList(rowCount: 6)
+                    ActivityPlaceholder()
                 } else {
                     ForEach(feeds, id: \.self) { feed in
                         switch store.phase(feed) {
                         case .failed:
-                            CompanyFeedFailure(feed: feed)
+                            ActivityFeedNotice(feed: feed, failed: true)
                         case .loading, nil:
-                            if !store.hasCachedData(feed) { StageLoadingRow("正在加载\(feed.rawValue)…") }
+                            if !store.hasCachedData(feed) { ActivityFeedNotice(feed: feed, failed: false) }
                         case .ready:
                             EmptyView()
                         }
@@ -108,33 +109,15 @@ struct CompanyStreamStageView: View {
                         .padding(.top, 24)
                     }
                 } else {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(visibleBlocks) { block in
+                    ForEach(visibleBlocks) { block in
+                        VStack(spacing: 0) {
                             switch block {
                             case .insiderDay(let day, let trades):
-                                DisclosureGroup {
-                                    ForEach(trades) { trade in
-                                        streamItemRow(trade)
-                                    }
-                                } label: {
-                                    Text("\(FinanceFormat.dotDate(day)) · \(trades.count) 条内部人买入")
-                                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-                                        .font(DesignTokens.Typography.rowTitleStrong)
-                                        .frame(minHeight: 44, alignment: .leading)
-                                }
-                                Divider().overlay(DesignTokens.Colors.hairline)
+                                InsiderPurchaseGroup(day: day, trades: trades, open: selectItem, ask: askAbout)
                             case .standalone(let item):
-                                if item.kind == .earningsReport {
-                                    earningsReportRow(item)
-                                    Divider()
-                                        .overlay(DesignTokens.Colors.hairline)
-                                } else {
-                                    streamItemRow(item)
-                                    Divider()
-                                        .overlay(DesignTokens.Colors.hairline)
-                                        .padding(.leading, 28)
-                                }
+                                CompanyActivityRow(item: item, open: selectItem, ask: askAbout)
                             }
+                            ActivityDivider()
                         }
                     }
                 }
@@ -296,231 +279,12 @@ struct CompanyStreamStageView: View {
         #endif
     }
 
-    private func earningsReportRow(_ item: CompanyStreamItem) -> some View {
-        Button {
-            selectItem(item)
-        } label: {
-            HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 8) {
-                    AdaptiveRow(spacing: 7) {
-                        if let form = item.filingForm {
-                            Text(form)
-                                .font(DesignTokens.Typography.tickerCompact)
-                                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 5))
-                                .fixedSize()
-                        }
-                        Text(item.title)
-                            .font(DesignTokens.Typography.rowTitleStrong)
-                            .foregroundStyle(DesignTokens.Colors.textPrimary)
-                            .multilineTextAlignment(.leading)
-
-                        if let signal = item.overallSignal {
-                            overallSignalBadge(signal)
-                                .fixedSize()
-                        }
-                    }
-
-                    if !item.highlights.isEmpty {
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(Array(item.highlights.enumerated()), id: \.offset) { index, point in
-                                let hasNext = index < item.highlights.count - 1
-                                HStack(alignment: .top, spacing: 8) {
-                                    highlightSignalBadge(point.signal)
-
-                                    Text(point.text)
-                                        .font(DesignTokens.Typography.bodyCompact)
-                                        .foregroundStyle(DesignTokens.Colors.highlightText)
-                                        .multilineTextAlignment(.leading)
-                                        .lineLimit(nil)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                        .padding(.bottom, hasNext ? 7 : 0)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(alignment: .topLeading) {
-                                    if hasNext {
-                                        Rectangle()
-                                            .fill(DesignTokens.Colors.highlightRailLine)
-                                            .frame(width: 1)
-                                            .padding(.top, 18)
-                                            .padding(.leading, 8.5)
-                                    }
-                                }
-                            }
-                        }
-                    } else if let headline = item.fallbackHeadline, !headline.isEmpty {
-                        Text(headline)
-                            .font(DesignTokens.Typography.bodyCompact)
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                            .multilineTextAlignment(.leading)
-                            .lineLimit(2)
-                    }
-
-                    Text(item.metaLine)
-                        .font(DesignTokens.Typography.microNumeric)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 4)
-                Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.textTertiary)
-                    .padding(.top, 4)
-                    .accessibilityHidden(true)
-            }
-            .padding(.vertical, 12)
-            .contentShape(Rectangle())
-            .accessibilityElement(children: .combine)
-        }
-        .buttonStyle(.plain)
-        .contextMenu {
-            Button {
-                selectItem(item)
-            } label: {
-                Label("打开财报分析", systemImage: "doc.text")
-            }
-            Button {
-                let ticker = store.selectedTicker
-                store.askAgent(
-                    prompt: "请结合 \(ticker) 的「\(item.title)」财报要点，帮我解读核心超预期与风险信号。",
-                    attachments: [.init(kind: "ticker", ticker: ticker, label: ticker)]
-                )
-            } label: {
-                Label("让 Spontra 解读这份财报", systemImage: "sparkles")
-            }
-        }
-    }
-
-    private func overallSignalBadge(_ signal: FilingOverallSignalDTO) -> some View {
-        let isUp = signal.direction == "up"
-        let count = signal.strength
-        let iconColor = isUp ? DesignTokens.Colors.signalUpIcon : DesignTokens.Colors.signalDownIcon
-        let fillColor = isUp ? DesignTokens.Colors.signalUpFill : DesignTokens.Colors.signalDownFill
-        let ringColor = isUp ? DesignTokens.Colors.signalUpRing : DesignTokens.Colors.signalDownRing
-
-        return HStack(spacing: -1.5) {
-            ForEach(0..<count, id: \.self) { _ in
-                Image(systemName: isUp ? "arrow.up" : "arrow.down")
-                    .font(.system(size: 10, weight: .bold))
-            }
-        }
-        .foregroundStyle(iconColor)
-        .padding(.horizontal, count == 1 ? 0 : 6)
-        .frame(minWidth: 20, minHeight: 20)
-        .background(Capsule().fill(fillColor))
-        .overlay(Capsule().strokeBorder(ringColor, lineWidth: 1))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(isUp ? "整体偏正向，强度 \(count)" : "整体偏承压，强度 \(count)")
-    }
-
-    @ViewBuilder
-    private func highlightSignalBadge(_ signal: String) -> some View {
-        let label = switch signal {
-        case "positive": "改善"
-        case "negative": "承压"
-        case "risk": "风险"
-        default: "中性"
-        }
-        ZStack {
-            Circle()
-                .fill(DesignTokens.Colors.surface)
-            Circle()
-                .strokeBorder(DesignTokens.Colors.highlightBadgeRing, lineWidth: 1)
-
-            switch signal {
-            case "risk":
-                Circle()
-                    .fill(DesignTokens.Colors.highlightRiskFill)
-                    .frame(width: 13, height: 13)
-                Image(systemName: "exclamationmark")
-                    .font(.system(size: 8.5, weight: .black))
-                    .foregroundStyle(DesignTokens.Colors.highlightRiskIcon)
-            case "positive":
-                Image(systemName: "arrow.up")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(DesignTokens.Colors.highlightPositiveIcon)
-            case "negative":
-                Image(systemName: "arrow.down")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(DesignTokens.Colors.signalDownIcon)
-            default:
-                Circle()
-                    .fill(DesignTokens.Colors.highlightNeutralIcon)
-                    .frame(width: 4.5, height: 4.5)
-            }
-        }
-        .frame(width: 18, height: 18)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(label)
-    }
-
-    private func streamIconColor(for item: CompanyStreamItem) -> Color {
-        if item.kind == .insiderPurchase {
-            return DesignTokens.Colors.financialUp
-        }
-        if item.isNegativeSignal {
-            return DesignTokens.Colors.financialShift
-        }
-        if item.iconName == "person.badge.clock" {
-            return DesignTokens.Colors.techBlue
-        }
-        return DesignTokens.Colors.textPrimary
-    }
-
-    private func streamItemRow(_ item: CompanyStreamItem) -> some View {
-        Button {
-            selectItem(item)
-        } label: {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: item.iconName)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(streamIconColor(for: item))
-                    .frame(width: 18, alignment: .center)
-                    .padding(.top, 2)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(item.title)
-                        .font(DesignTokens.Typography.rowTitle)
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        .multilineTextAlignment(.leading)
-                        .lineLimit(2)
-
-                    Text(item.metaLine)
-                        .font(DesignTokens.Typography.microNumeric)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 4)
-                Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.textTertiary)
-                    .padding(.top, 3)
-                    .accessibilityHidden(true)
-            }
-            .padding(.vertical, 11)
-            .frame(minHeight: 48)
-            .contentShape(Rectangle())
-            .accessibilityElement(children: .combine)
-        }
-        .buttonStyle(.plain)
-        .contextMenu {
-            Button {
-                selectItem(item)
-            } label: {
-                Label("查看公告详情", systemImage: "doc.text")
-            }
-            Button {
-                let ticker = store.selectedTicker
-                store.askAgent(
-                    prompt: "请帮我评估 \(ticker) 这条动态的影响：\(item.title)（\(item.metaLine)）。",
-                    attachments: [.init(kind: "ticker", ticker: ticker, label: ticker)]
-                )
-            } label: {
-                Label("让 Spontra 解读此动态", systemImage: "sparkles")
-            }
-        }
+    private func askAbout(_ item: CompanyStreamItem) {
+        let ticker = store.selectedTicker
+        let prompt = item.kind == .earningsReport
+            ? "请结合 \(ticker) 的「\(item.title)」财报要点，帮我解读核心超预期与风险信号。"
+            : "请帮我评估 \(ticker) 这条动态的影响：\(item.title)（\(item.metaLine)）。"
+        store.askAgent(prompt: prompt, attachments: [.init(kind: "ticker", ticker: ticker, label: ticker)])
     }
 
     private func toggleCategory(_ category: StreamFilterCategory) {
@@ -715,15 +479,15 @@ private struct FilingReportBodyView: View {
     private var fallbackScrollContent: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text(item.metaLine)
-                    .font(DesignTokens.Typography.metaNumeric)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-
                 Text(item.title)
                     .font(DesignTokens.Typography.reportTitle)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
+
+                Text(item.metaLine)
+                    .font(DesignTokens.Typography.metaNumeric)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
 
                 Divider().overlay(DesignTokens.Colors.hairline)
 
@@ -758,7 +522,7 @@ private struct FilingReportBodyView: View {
                             .accessibilityAddTraits(.isHeader)
 
                         ForEach(sources) { src in
-                            let labelText = "\(src.form) · \(src.kindLabelZh) · \(src.filingDate)\(src.title.map { " · \($0)" } ?? "")"
+                            let labelText = "\(src.form) · \(src.kindLabelZh) · \(FinanceFormat.dotDate(src.filingDate))\(src.title.map { " · \($0)" } ?? "")"
                             if let raw = src.destinationURLString, let url = URL(string: raw) {
                                 Link(destination: url) {
                                     HStack {
@@ -802,42 +566,10 @@ private struct FilingReportBodyView: View {
                     .padding(.top, 4)
                 }
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
             .padding(.top, topPadding)
             .padding(.bottom, 32)
         }
         .background(DesignTokens.Colors.canvas.ignoresSafeArea())
-    }
-}
-
-struct CompanyFeedFailure: View {
-    @Environment(SpontraStore.self) private var store
-    let feed: CompanyFeed
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(DesignTokens.Typography.meta)
-                .foregroundStyle(DesignTokens.Colors.financialShift)
-            Text(store.hasCachedData(feed)
-                 ? "\(feed.rawValue)更新失败，正在显示上次数据。"
-                 : "\(feed.rawValue)加载失败。")
-                .font(DesignTokens.Typography.bodyCompact)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 4)
-            Button("重试") {
-                DesignTokens.selectionTick()
-                let ticker = store.selectedTicker
-                Task { await store.loadFeed(feed, ticker: ticker) }
-            }
-            .font(DesignTokens.Typography.metaEmphasis)
-            .foregroundStyle(DesignTokens.Colors.techBlue)
-            .frame(minWidth: 44, minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 4)
-        .cardSurface(stroke: DesignTokens.Colors.financialShift.opacity(0.30), radius: 14)
     }
 }

@@ -68,16 +68,8 @@ enum DesignTokens {
 
         static let signalUpIcon = adaptive(light: 0x096B5F, dark: 0x22C55E)
         static let signalUpFill = adaptive(light: 0x096B5F, dark: 0x22C55E, lightAlpha: 0.14, darkAlpha: 0.18)
-        static let signalUpRing = adaptive(light: 0x096B5F, dark: 0x22C55E, lightAlpha: 0.24, darkAlpha: 0.28)
         static let signalDownIcon = adaptive(light: 0xB91C1C, dark: 0xF87171)
         static let signalDownFill = adaptive(light: 0xC9342C, dark: 0xEF4444, lightAlpha: 0.14, darkAlpha: 0.20)
-        static let signalDownRing = adaptive(light: 0xC9342C, dark: 0xEF4444, lightAlpha: 0.24, darkAlpha: 0.28)
-
-        static let highlightBadgeRing = adaptive(light: 0x0B1F1A, dark: 0xFFFFFF, lightAlpha: 0.14, darkAlpha: 0.14)
-        static let highlightRiskIcon = adaptive(light: 0xFFFFFF, dark: 0x111111)
-        static let highlightRiskFill = adaptive(light: 0xD9822B, dark: 0xE5A952)
-        static let highlightPositiveIcon = adaptive(light: 0x0284C7, dark: 0x38BDF8)
-        static let highlightNeutralIcon = adaptive(light: 0x55685F, dark: 0xA1A1A6)
 
         static let highlightText = adaptive(
             light: 0x3A4C44,

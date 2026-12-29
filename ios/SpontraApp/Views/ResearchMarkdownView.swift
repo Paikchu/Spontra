@@ -364,6 +364,10 @@ struct ResearchMarkdownView: View {
         .background(DesignTokens.Colors.canvas.ignoresSafeArea())
     }
 
+    private func readerDay(_ value: String) -> String {
+        publication.skillId == "earnings" ? FinanceFormat.dotDate(value) : FinanceFormat.isoDay(value)
+    }
+
     private func headerSection(proxy: ScrollViewProxy) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             if publication.skillId != "valuation" {
@@ -379,7 +383,7 @@ struct ResearchMarkdownView: View {
                         .font(DesignTokens.Typography.tickerCompact)
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
 
-                    Text("v\(publication.versionNumber) · 数据截至 \(publication.dataAsOf.prefix(10))")
+                    Text("v\(publication.versionNumber) · 数据截至 \(readerDay(publication.dataAsOf))")
                         .font(DesignTokens.Typography.metaNumeric)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
 
@@ -427,7 +431,7 @@ struct ResearchMarkdownView: View {
                                     if publication.skillId == "valuation" {
                                         Text(ValuationHistory.timestamp(ver.publishedAt, precise: true))
                                     } else {
-                                        Text("v\(ver.versionNumber)\(ver.isCurrent ? "（当前）" : "") · \(FinanceFormat.isoDay(ver.publishedAt))")
+                                        Text("v\(ver.versionNumber)\(ver.isCurrent ? "（当前）" : "") · \(readerDay(ver.publishedAt))")
                                     }
                                 }
                             }

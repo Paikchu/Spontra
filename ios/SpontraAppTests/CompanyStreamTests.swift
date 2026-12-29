@@ -71,6 +71,89 @@ struct CompanyStreamTests {
         #expect(!FilingOverallSignalDTO(direction: "down", strength: 4).isValid)
     }
 
+    private func entry(_ id: String, day: String = "2026-12-09", accepted: String? = nil, purchase: Bool? = nil) throws -> CompanyEventDTO {
+        var data: [String: Any] = [
+            "id": id, "form": purchase == nil ? "8-K" : "4",
+            "filedAt": day, "eventDate": "2025-01-01", "class": "executive",
+            "summary": ["headline": "公司公告 \(id)"]
+        ]
+        data["acceptedAt"] = accepted
+        if let purchase {
+            data["insider"] = ["ownerName": "Example", "title": "董事", purchase ? "bought" : "sold": ["shares": 100]] as [String: Any]
+        }
+        return try JSONDecoder().decode(CompanyEventDTO.self, from: JSONSerialization.data(withJSONObject: data))
+    }
+
+    @Test func sortsByActualSECDisclosureAcrossTypesAndKeepsOnlyAdjacentPurchasesTogether() throws {
+        let raw = #"""
+        {"accessionNumber":"046","form":"10-Q","filingDate":"2026-12-09","acceptedAt":"2026-12-09T21:41:29.000Z",
+         "reportDate":"2026-10-25","date":"2026-12-29","earningsDate":"2026-12-30","publishedAt":"2027-01-01T00:00:00Z",
+         "isEarningsReport":true,"publicationId":"report","reportVersion":"v3","publicationTitle":"例子"}
+        """#
+        let report = try JSONDecoder().decode(PublicFilingDigestDTO.self, from: Data(raw.utf8))
+        let events = try [
+            entry("700", accepted: "2026-12-09T21:41:27Z", purchase: true),
+            entry("900", accepted: "2026-12-09T21:41:28Z", purchase: true),
+            entry("020", accepted: "2026-12-09T16:41:31-05:00", purchase: true),
+            entry("010", accepted: "2026-12-09T21:41:32Z", purchase: true),
+            entry("100", accepted: "2026-12-09T21:41:30Z", purchase: false),
+            entry("000", day: "2026-12-10"),
+            entry("500", accepted: "2026-12-09T21:41:28.500Z"),
+            entry("998", accepted: "not a time"),
+            entry("999"),
+            entry("080", day: "2025-12-31", purchase: true),
+        ]
+        let expected = ["000", "010", "020", "100", "046", "500", "900", "700", "999", "998", "080"]
+        for input in [events, Array(events.reversed())] {
+            let blocks = SpontraStore.buildStreamBlocks(filings: [report], events: input, companyName: "Example")
+            #expect(blocks.count == 9)
+            #expect(Set(blocks.map(\.id)).count == blocks.count)
+            #expect(blocks.filter { $0.items.count > 1 }.map { $0.items.map(\.disclosure.accession) } == [["010", "020"], ["900", "700"]])
+            let items = blocks.flatMap(\.items)
+            #expect(items.map(\.disclosure.accession) == expected)
+            #expect(items[4].metaLine == "2026.12.09 · 10-Q · 季度报告 · v3")
+            #expect(items[3].metaLine == "2026.12.09 · Form 4 · 内部人交易 · 董事")
+            #expect(items[5].metaLine == "2026.12.09 · 8-K · 高管变动")
+            #expect(items.last?.metaLine.hasPrefix("2025.12.31 · ") == true)
+            #expect(items[3].sourceLabel.contains("2026.12.09"))
+        }
+    }
+
+    @Test func inputOrderCannotDropTheNewestEventOrPreferAnOlderReportOnTies() throws {
+        let report = try filing("100", publication: "pub")
+        let early = try (0..<125).map { try entry("a\($0)", day: "2026-12-01", purchase: false) }
+        let newest = try entry("900", day: "2026-12-15")
+        let items = SpontraStore.buildStreamBlocks(
+            filings: [report], events: early + [newest, newest], companyName: "Example"
+        ).flatMap(\.items)
+        #expect(items.prefix(2).map(\.disclosure.accession) == ["900", "100"])
+        #expect(items.count == 127)
+    }
+
+    @Test func onlyTheSECFilingDayControlsStandaloneNotices() throws {
+        let raw = #"""
+        {"accessionNumber":"123","form":"8-K","filingDate":"2026-11-03","reportDate":"2026-07-29",
+         "date":"2026-11-30","headline":"变动公告","acceptedAt":"2026-11-03T23:20:00Z"}
+        """#
+        let notice = try JSONDecoder().decode(PublicFilingDigestDTO.self, from: Data(raw.utf8))
+        let later = try entry("100", day: "2026-11-04")
+        let items = SpontraStore.buildStreamBlocks(filings: [notice], events: [later], companyName: "Example").flatMap(\.items)
+        #expect(items.map(\.disclosure.accession) == ["100", "123"])
+        #expect(items.last?.metaLine == "2026.11.03 · 8-K · 公告")
+    }
+
+    @Test func anIndexedEarningsNoticeOnlyHidesItsEventOnceTheReportIsVisible() throws {
+        let notice = try entry("001")
+        let row = #"{"accessionNumber":"001","form":"8-K","filingDate":"2026-12-09","acceptedAt":"2026-12-09T23:40:30Z","isEarningsReport":true}"#
+        let indexed = try JSONDecoder().decode(PublicFilingDigestDTO.self, from: Data(row.utf8))
+        let before = SpontraStore.buildStreamBlocks(filings: [indexed], events: [notice], companyName: "Example").flatMap(\.items)
+        #expect(before.map(\.title) == ["公司公告 001"])
+        #expect(before.first?.disclosure.acceptedAt != nil)
+        let published = try filing("001", publication: "published")
+        let after = SpontraStore.buildStreamBlocks(filings: [indexed, published], events: [notice], companyName: "Example").flatMap(\.items)
+        #expect(after.map(\.publicationId) == ["published"])
+    }
+
     @Test func checksResumeAfterCooldownAndImmediatelyOnFailure() throws {
         let store = storeWith([try filing("recent", publication: "pub-a")])
         let checked = try #require(store.lastRevisionCheckByTicker["TEST"])
