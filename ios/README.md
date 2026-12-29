@@ -6,7 +6,15 @@ Spontra 的原生 iOS 客户端，位于 `Spontra` 单仓的 `ios/` 目录。打
 
 Web 与 API 后端在同一仓库根目录维护：
 - **Cloudflare Workers Builds**：监听仓库根目录并排除 `ios/*`，负责后端与 Web 自动构建部署。
-- **Xcode Cloud**：归档 `ios/SpontraApp.xcodeproj`（监听 `main` 分支的 `ios/` 目录变更），并分发到 TestFlight 的「Spontra 内部测试」组。
+- **Xcode Cloud** 的 `iOS Tag to TestFlight` 工作流只监听以 `ios-v1.0.` 开头的标签。推送到 `main` 不会自动分发。归档后仍分发给「Spontra 内部测试」组。
+
+## 发布到 TestFlight
+
+在仓库根目录执行 `python3 ios/release.py` 预览下一版。确认要发布时，在与远端 main 一致的干净工作区执行 `python3 ios/release.py --push`。它只推送一个新标签。不要移动或删除已发布的标签。
+
+首版为 `ios-v1.0.1`。脚本取远端最大补丁号加一，`1.0.9` 之后是 `1.0.10`。除非明确要求，保持主版本和次版本不变。请使用脚本发布，手动打标签会绕过递增检查。
+
+`ci_scripts/ci_post_clone.sh` 校验标签并在云端构建副本中设置 MARKETING_VERSION。例如 `ios-v1.0.10` 对应 TestFlight 版本 `1.0.10`。构建号由 Xcode Cloud 继续分配。重试同一标签不增加版本号。
 
 ## 只读图表的本地验收
 
