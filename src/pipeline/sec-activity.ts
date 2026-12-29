@@ -1,12 +1,14 @@
 import { z } from "zod";
 import { callWorkerSecModel, type AnalysisEnv } from "../operations.ts";
 import { getActiveResearchSkill } from "../agents/research/index.ts";
+import { secArchiveRoot } from "../foundation/sec-archive/sec-sources.ts";
 import { boundedEdgarFetch } from "../foundation/sec-archive/index.ts";
 import {
   readFilingAttachment,
   readMaterialSnapshot,
   type MaterialFiling,
   type MaterialState,
+  type MaterialSnapshot,
 } from "../foundation/filing-material/index.ts";
 import { restoreMarkdownPlan } from "../foundation/filing-material/markdown.ts";
 import { outboxStatement } from "./outbox.ts";
@@ -52,6 +54,37 @@ export function checkedActivity(raw: unknown, text: string, partial: boolean, no
   };
 }
 
+// Legacy snapshots point to the SEC stylesheet view, but also archive the
+// original XML. Only accept the view when the raw document and its block match.
+export function matchesActivityDocument(
+  f: MaterialFiling,
+  snap: Pick<MaterialSnapshot, "filing" | "documents" | "blocks">,
+) {
+  const archived = snap.filing;
+  if (
+    archived.ticker !== f.ticker ||
+    archived.accession !== f.accession ||
+    archived.form !== f.form ||
+    Number(archived.cik) !== Number(f.cik)
+  )
+    return false;
+  if (archived.documentUrl === f.documentUrl && archived.primaryDocument === f.primaryDocument) return true;
+  const root = secArchiveRoot(Number(f.cik), f.accession) + "/";
+  const xml = /^xsl[\w.-]+\/([\w.-]+\.xml)$/i.exec(archived.primaryDocument)?.[1];
+  if (
+    !xml ||
+    xml !== f.primaryDocument ||
+    archived.documentUrl !== root + archived.primaryDocument ||
+    f.documentUrl !== root + xml
+  )
+    return false;
+  const source = snap.documents.find((d) => d.filename === xml && d.url === f.documentUrl && !d.container);
+  return (
+    !!source &&
+    snap.blocks.some((b) => b.documentId === source.id && b.filename === xml && b.sourceUrl === f.documentUrl)
+  );
+}
+
 type Row = { filing: string; material: string; attempts: number; fallback: number };
 export async function analyzeActivity(
   env: AnalysisEnv,
@@ -94,13 +127,7 @@ export async function analyzeActivity(
     if (state.status !== "ready" || state.ref.ticker !== ticker || state.ref.accession !== f.accession)
       throw new Error("SEC reference mismatch");
     const snap = await readMaterialSnapshot(env, state.ref);
-    if (
-      snap.filing.documentUrl !== f.documentUrl ||
-      snap.filing.form !== f.form ||
-      snap.filing.ticker !== ticker ||
-      snap.filing.accession !== f.accession
-    )
-      throw new Error("SEC document mismatch");
+    if (f.ticker !== ticker || !matchesActivityDocument(f, snap)) throw new Error("SEC document mismatch");
     const plan = await restoreMarkdownPlan(env.SEC_FILINGS, snap);
     const main = plan.pieces
       .flatMap(({ block }) => {
@@ -117,8 +144,7 @@ export async function analyzeActivity(
       .join("\n")
       .replace(/\s+/g, " ")
       .trim();
-    if (!main || !snap.blocks.some((b) => b.filename === snap.filing.primaryDocument))
-      throw new Error("Missing primary");
+    if (!main || !snap.blocks.some((b) => b.filename === f.primaryDocument)) throw new Error("Missing primary");
     if (/^(3|4|5)(\/A)?$/.test(f.form)) {
       const issuer = /<issuerCik>\s*(\d+)\s*<\/issuerCik>/i.exec(main)?.[1];
       if (issuer && Number(issuer) !== Number(f.cik)) {
@@ -170,14 +196,26 @@ export async function analyzeActivity(
             }),
           ].join("\n[…节选…]\n");
     const skill = await getActiveResearchSkill(db, env, "earnings");
-    const raw = await call(env, fetch, "sec-activity", prompt, { filing: f, partial, text }, skill.modelId, 90_000, {
-      ticker,
-      providerId: skill.providerId ?? undefined,
-      reasoning: "low",
-      maxTokens: 4096,
-      runId: "sec-activity:" + ticker + ":" + f.accession,
-      kind: "sec-activity",
-    });
+    const instruction = row.attempts
+      ? prompt + "\n上次处理未完成。请精简中文解读，确保 JSON 有效。引文选取连续原文，避开双引号、换行和反斜杠。"
+      : prompt;
+    const raw = await call(
+      env,
+      fetch,
+      "sec-activity",
+      instruction,
+      { filing: f, partial, text },
+      skill.modelId,
+      90_000,
+      {
+        ticker,
+        providerId: skill.providerId ?? undefined,
+        reasoning: "low",
+        maxTokens: 4096,
+        runId: "sec-activity:" + ticker + ":" + f.accession,
+        kind: "sec-activity",
+      },
+    );
     const at = new Date().toISOString();
     const summary = checkedActivity(raw, text, partial, at);
     if (row.fallback) summary.analystView = "以下为基本解读，完整财报分析暂不可用。\n\n" + summary.analystView;

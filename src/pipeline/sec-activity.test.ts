@@ -8,7 +8,7 @@ import { migratedDatabase } from "./migrated-database.test-fixture.ts";
 import { runSecDiscovery } from "./discovery.ts";
 import { D1CacheStore } from "../foundation/storage/sec-cache.ts";
 import { readEventsResponse } from "../foundation/sec-filings/index.ts";
-import { analyzeActivity, checkedActivity } from "./sec-activity.ts";
+import { analyzeActivity, checkedActivity, matchesActivityDocument } from "./sec-activity.ts";
 import type { AnalysisEnv } from "../operations.ts";
 import { materialStateKey } from "../foundation/filing-material/index.ts";
 import { dispatchPipelineEventsToUserAgents } from "../agents/user/chat/events.ts";
@@ -238,4 +238,31 @@ test("all new SEC forms reach activity independently, and scheduled checks reuse
   assert.equal(sql.prepare("SELECT fallback FROM sec_activity WHERE accession=?").get(quarterly)?.fallback, 1);
   sql.exec("UPDATE business_feature_settings SET display=0 WHERE ticker='TEST'");
   assert.equal((await readEventsResponse(DB, ticker)).events, null);
+});
+
+test("SEC stylesheet aliases require the original XML block from the exact accession", () => {
+  const root = "https://www.sec.gov/Archives/edgar/data/11/000000001126000009/";
+  const f = {
+    ticker: "TEST",
+    cik: "11",
+    accession: "0000000011-26-000009",
+    companyName: "Example",
+    form: "4",
+    primaryDocument: "filing.xml",
+    documentUrl: root + "filing.xml",
+    filedAt: "2026-12-29",
+    reportDate: "",
+    indexUrl: root,
+  };
+  const view = "xslF345X06/filing.xml";
+  const snap = {
+    filing: { ...f, primaryDocument: view, documentUrl: root + view },
+    documents: [{ id: "xml", filename: "filing.xml", url: f.documentUrl, container: null }],
+    blocks: [{ documentId: "xml", filename: "filing.xml", sourceUrl: f.documentUrl }],
+  } as Parameters<typeof matchesActivityDocument>[1];
+  assert.ok(matchesActivityDocument(f, snap));
+  assert.ok(!matchesActivityDocument(f, { ...snap, blocks: [] }));
+  assert.ok(!matchesActivityDocument({ ...f, cik: "12" }, snap));
+  assert.ok(!matchesActivityDocument({ ...f, accession: "0000000011-26-000010" }, snap));
+  assert.ok(!matchesActivityDocument(f, { ...snap, filing: { ...snap.filing, documentUrl: root + "other.xml" } }));
 });
