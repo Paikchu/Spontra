@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { callWorkerSecModel, type AnalysisEnv } from "../operations.ts";
 import { getActiveResearchSkill } from "../agents/research/index.ts";
+import { parseForm4 } from "../foundation/sec-filings/sec-events/form4.ts";
 import { secArchiveRoot } from "../foundation/sec-archive/sec-sources.ts";
 import { boundedEdgarFetch } from "../foundation/sec-archive/index.ts";
 import {
@@ -19,7 +20,7 @@ headline 用具体主体和动作概括新事实。facts 写明谁在何时做�
 impact 分析对经营、现金流、股权、治理或风险的实际影响，解释传导过程，明确区分公司披露与推断。
 watch 说明仍未知的事实及下一步可观察的验证信号。程序性文件解释用途和是否有实质变化。
 区分拟出售与已成交、注册额度与实际融资、奖励归属与主动买入、修订与原申报。未披露的数字不可猜测。
-evidence 是一至三条原文连续短引文，必须逐字支持核心事实。只分析看得到的内容，不得把未读附件当作证据。
+evidence 只给一至三条原文连续短引文，每条 8 至 240 个字符，禁止只写单个数字或代码。中文字段均为 5 至 1000 字的字符串，标题不超过 100 字。必须逐字支持核心事实。只分析看得到的内容，不得把未读附件当作证据。
 格式 {"headline":"…","facts":"…","impact":"…","watch":"…","evidence":["…"]}。禁止链接或 Markdown。`;
 
 const field = z
@@ -52,6 +53,72 @@ export function checkedActivity(raw: unknown, text: string, partial: boolean, no
     generatedAt: now,
     evidence: report.evidence,
   };
+}
+
+// SEC Form 4, General Instruction 8. Only describe unambiguous single-line
+// common share transactions. Holdings after a transfer are specific to that row.
+export function ownershipActivity(f: Pick<MaterialFiling, "form" | "cik">, xml: string, at: string) {
+  if (
+    f.form !== "4" ||
+    xml.match(/<reportingOwner>/g)?.length !== 1 ||
+    xml.match(/<nonDerivativeTransaction>/g)?.length !== 1 ||
+    /<derivativeTransaction>/.test(xml)
+  )
+    return null;
+  const insider = parseForm4(xml);
+  if (
+    !insider ||
+    !insider.issuerCik ||
+    Number(insider.issuerCik) !== Number(f.cik) ||
+    !/common (stock|shares)/i.test(insider.securityTitle) ||
+    !/^(?:[^<>]{1,160})$/.test(insider.ownerName)
+  )
+    return null;
+  const [line] = insider.lines;
+  if (
+    !line ||
+    line.derivative ||
+    !(line.shares > 0) ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(line.date) ||
+    !/<directOrIndirectOwnership>\s*<value>[DI]<\/value>/.test(xml)
+  )
+    return null;
+  const out = line.acquiredDisposed === "D";
+  const action =
+    line.code === "G"
+      ? out
+        ? "赠出"
+        : "获赠"
+      : line.code === "S" && out
+        ? "卖出"
+        : line.code === "P" && !out
+          ? "买入"
+          : null;
+  if (!action) return null;
+  const amount = line.shares.toLocaleString("zh-CN", { maximumFractionDigits: 10 });
+  const owner = insider.ownerName;
+  const holding = line.ownership === "I" ? "间接" : "直接";
+  const after =
+    line.ownedAfter == null
+      ? ""
+      : "变动后，该行披露的" +
+        holding +
+        "持股为" +
+        line.ownedAfter.toLocaleString("zh-CN", { maximumFractionDigits: 10 }) +
+        " 股。";
+  const headline = owner + " " + action + " " + amount + " 股普通股";
+  const facts = line.date + "，" + headline + "，申报交易代码为 " + line.code + "。" + after;
+  const impact =
+    line.code === "G"
+      ? "这笔赠与改变了股票归属。仅凭这笔记录无法认定有市场抛售、现金套现或对公司前景的判断。"
+      : "这项交易改变了申报人的持股敞口。该代码可涵盖公开市场或私下交易，仅凭这笔申报无法确定交易动机。";
+  const watch = "关注后续申报中的实际买卖及持股变化。直接持股和通过信托等方式间接持有的股份需分开核对。";
+  const evidence = [
+    /<transactionCode>[^<]+<\/transactionCode>/.exec(xml)?.[0],
+    /<transactionShares>\s*<value>[^<]+<\/value>/.exec(xml)?.[0],
+  ];
+  if (!evidence.every(Boolean) || headline.length > 100) return null;
+  return checkedActivity({ headline, facts, impact, watch, evidence }, xml, true, at);
 }
 
 // Legacy snapshots point to the SEC stylesheet view, but also archive the
@@ -195,29 +262,39 @@ export async function analyzeActivity(
               return body.slice(end - 8000, end);
             }),
           ].join("\n[…节选…]\n");
-    const skill = await getActiveResearchSkill(db, env, "earnings");
-    const instruction = row.attempts
-      ? prompt + "\n上次处理未完成。请精简中文解读，确保 JSON 有效。引文选取连续原文，避开双引号、换行和反斜杠。"
-      : prompt;
-    const raw = await call(
-      env,
-      fetch,
-      "sec-activity",
-      instruction,
-      { filing: f, partial, text },
-      skill.modelId,
-      90_000,
-      {
-        ticker,
-        providerId: skill.providerId ?? undefined,
-        reasoning: "low",
-        maxTokens: 4096,
-        runId: "sec-activity:" + ticker + ":" + f.accession,
-        kind: "sec-activity",
-      },
-    );
-    const at = new Date().toISOString();
-    const summary = checkedActivity(raw, text, partial, at);
+    const structured = ownershipActivity(f, main, new Date().toISOString());
+    const generate = async () => {
+      const skill = await getActiveResearchSkill(db, env, "earnings");
+      const instruction = row.attempts
+        ? prompt + "\n上次处理未完成。请精简中文解读，确保 JSON 有效。引文选取连续原文，避开双引号、换行和反斜杠。"
+        : prompt;
+      const raw = await call(
+        env,
+        fetch,
+        "sec-activity",
+        instruction,
+        { filing: f, partial, text },
+        skill.modelId,
+        90_000,
+        {
+          ticker,
+          providerId: skill.providerId ?? undefined,
+          reasoning: "low",
+          maxTokens: 4096,
+          runId: "sec-activity:" + ticker + ":" + f.accession,
+          kind: "sec-activity",
+        },
+      );
+      return checkedActivity(raw, text, partial, new Date().toISOString());
+    };
+    const summary =
+      structured && row.attempts > 0
+        ? structured
+        : await generate().catch((error) => {
+            if (structured) return structured;
+            throw error;
+          });
+    const at = summary.generatedAt;
     if (row.fallback) summary.analystView = "以下为基本解读，完整财报分析暂不可用。\n\n" + summary.analystView;
     await db.batch([
       db
@@ -233,7 +310,14 @@ export async function analyzeActivity(
       ),
     ]);
   } catch (error) {
-    const reason = error instanceof z.ZodError ? "invalid report" : String(error).slice(0, 200);
+    const reason =
+      error instanceof z.ZodError
+        ? "invalid report: " +
+          error.issues
+            .map((issue) => issue.path.join(".") + " " + issue.code)
+            .join(",")
+            .slice(0, 160)
+        : String(error).slice(0, 200);
     await db.batch([
       db
         .prepare(

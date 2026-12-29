@@ -8,7 +8,7 @@ import { migratedDatabase } from "./migrated-database.test-fixture.ts";
 import { runSecDiscovery } from "./discovery.ts";
 import { D1CacheStore } from "../foundation/storage/sec-cache.ts";
 import { readEventsResponse } from "../foundation/sec-filings/index.ts";
-import { analyzeActivity, checkedActivity, matchesActivityDocument } from "./sec-activity.ts";
+import { analyzeActivity, checkedActivity, matchesActivityDocument, ownershipActivity } from "./sec-activity.ts";
 import type { AnalysisEnv } from "../operations.ts";
 import { materialStateKey } from "../foundation/filing-material/index.ts";
 import { dispatchPipelineEventsToUserAgents } from "../agents/user/chat/events.ts";
@@ -265,4 +265,22 @@ test("SEC stylesheet aliases require the original XML block from the exact acces
   assert.ok(!matchesActivityDocument({ ...f, cik: "12" }, snap));
   assert.ok(!matchesActivityDocument({ ...f, accession: "0000000011-26-000010" }, snap));
   assert.ok(!matchesActivityDocument(f, { ...snap, filing: { ...snap.filing, documentUrl: root + "other.xml" } }));
+});
+
+test("verified Form 4 gifts remain transfers and ambiguous ownership never gets a computed narrative", () => {
+  const f = { form: "4", cik: "0000000011" };
+  const xml = `<ownershipDocument><issuer><issuerCik>11</issuerCik></issuer>
+    <reportingOwner><rptOwnerCik>12</rptOwnerCik><rptOwnerName>Example Director</rptOwnerName></reportingOwner>
+    <nonDerivativeTransaction><securityTitle><value>Common Stock</value></securityTitle>
+    <transactionDate><value>2026-12-22</value></transactionDate><transactionCode>G</transactionCode>
+    <transactionShares><value>1234</value></transactionShares>
+    <transactionAcquiredDisposedCode><value>D</value></transactionAcquiredDisposedCode>
+    <sharesOwnedFollowingTransaction><value>5000</value></sharesOwnedFollowingTransaction>
+    <directOrIndirectOwnership><value>I</value></directOrIndirectOwnership></nonDerivativeTransaction></ownershipDocument>`;
+  const report = ownershipActivity(f, xml, "today");
+  assert.match(report!.headline, /赠出 1,234/);
+  assert.match(report!.analystView, /间接持股为5,000/);
+  assert.equal(ownershipActivity({ ...f, cik: "13" }, xml, "today"), null);
+  assert.equal(ownershipActivity(f, xml + "<derivativeTransaction>", "today"), null);
+  assert.equal(ownershipActivity(f, xml.replace(">G<", ">M<"), "today"), null);
 });
