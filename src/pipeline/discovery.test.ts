@@ -8,10 +8,11 @@ import { readFilingMaterialState } from "../foundation/filing-material/store.ts"
 import { D1SecRepository, isEarningsFiling, readEventsResponse, refreshCompanyEvents } from "../foundation/sec-filings/index.ts";
 import { secArchiveDocumentUrl, secArchiveRoot } from "../foundation/sec-archive/sec-sources.ts";
 import { D1CacheStore } from "../foundation/storage/sec-cache.ts";
-import { syncTranscript } from "../foundation/sec-filings/transcripts/library.ts";
+import { activeTranscriptTickers, syncTranscript } from "../foundation/sec-filings/transcripts/library.ts";
 import { archiveFilingDisclosures, refreshStaleProjections } from "../foundation/financials/data/disclosure-audit.ts";
 import { extractFilingDisclosures, type FilingDisclosures } from "../foundation/financials/runtime/disclosure-extraction.ts";
 import { SUBSCRIPTIONS } from "./registry.ts";
+import { routeEvents } from "./router.ts";
 import { discoveryStateKey, runSecDiscovery, type DiscoveryState } from "./discovery.ts";
 
 function migratedDatabase(sql: DatabaseSync): D1Database {
@@ -242,7 +243,7 @@ test("transcript repair distinguishes legacy news recaps, respects paused ticker
   add.run("paused","OTHER","2026-09-30","Q3 Earnings Call Highlights",at,at);
   for (const ticker of ["TEST","OTHER"]) {
     const result = await syncTranscript(env as never, new Date(at), async () => assert.fail("no quota"), null, { ticker });
-    assert.equal(result.status, "daily_budget");
+    assert.equal(result.status, ticker === "TEST" ? "daily_budget" : "idle");
   }
   const status = (id: string) => sql.prepare("SELECT status FROM company_transcripts WHERE id=?").get(id)?.status;
   assert.equal(status("recap"), "queued");
@@ -309,4 +310,29 @@ test("a transient Form 4 read failure cools down and recovers without replaying 
   assert.equal((await readEventsResponse(env.DB, ticker)).events?.events[0]?.id, acc);
   assert.equal((await refresh(800)).pending, 0);
   assert.equal(reads, 2);
+});
+
+test("a shared transcript update wakes only when a company can run, leaving other global tasks on hold", async t => {
+  const sql = new DatabaseSync(":memory:");
+  t.after(() => sql.close());
+  const DB = migratedDatabase(sql);
+  const at = "2026-11-05T04:00:00Z", sent: string[] = [];
+  const env = { DB, PIPELINE_TASKS: { sendBatch: async (items: { body: { task: string } }[]) => {
+    sent.push(...items.map(x => x.body.task));
+  } } } as unknown as Parameters<typeof routeEvents>[0];
+  sql.prepare("INSERT OR REPLACE INTO scheduled_analysis_setting(id,enabled,updated_at) VALUES ('global',0,?)").run(at);
+  const event = { v: 1, kind: "event", id: "refresh", ticker: "*", type: "task.version_changed",
+    task: "transcript", at, causeId: null, detail: null, cik: null } as const;
+  await routeEvents(env, [event], Date.parse(at));
+  assert.deepEqual(sent, []);
+  sql.prepare("INSERT INTO scheduled_analysis_company(ticker,enabled,updated_at) VALUES ('TEST',1,?)").run(at);
+  const policy = { ...env, FEATURE_RESOLVED: JSON.stringify({
+    enabled: { filings: true, tree: false, valuation: false },
+    tickers: { filings: ["TEST", "OTHER"], tree: [], valuation: [] },
+  }), SEC_DATA_TICKERS: "TEST,OTHER" };
+  assert.deepEqual(await activeTranscriptTickers(policy), ["TEST"]);
+  await routeEvents(env, [event, { ...event, id: "other", task: "storage-sweep" }], Date.parse(at));
+  assert.deepEqual(sent, ["transcript"]);
+  assert.equal(sql.prepare("SELECT held_at FROM pipeline_due WHERE task='transcript'").get()?.held_at, null);
+  assert.ok(sql.prepare("SELECT held_at FROM pipeline_due WHERE task='storage-sweep'").get()?.held_at);
 });

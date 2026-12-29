@@ -20,8 +20,7 @@ import { discoverDataIssuer, readReleaseQuarter, readSecDocumentBatch } from "..
 import { claimJobFor, latestJob, startCollection } from "../foundation/financials/data/queue.ts";
 import { D1CompleteStore } from "../foundation/financials/data/store.ts";
 import type { AnalysisEnv } from "../operations.ts";
-import { syncTranscript } from "../foundation/sec-filings/transcripts/library.ts";
-import { dataTickersFor } from "../core.ts";
+import { activeTranscriptTickers, syncTranscript } from "../foundation/sec-filings/transcripts/library.ts";
 import { knownCik } from "./identity.ts";
 import { reserveDailyBudget, type TaskImplementation, type TaskOutcome } from "./tasks.ts";
 
@@ -146,7 +145,7 @@ export const FINANCIAL_TASKS = {
   },
 
   transcript: {
-    version: "transcript.v5-dialogue",
+    version: "transcript.v6-company-scope",
     async run(env, _ticker, { now, causeId }): Promise<TaskOutcome> {
       const result = await syncTranscript(env, now, fetch, causeId);
       if (result.status === "disabled") return { status: "done", detail: result };
@@ -154,7 +153,7 @@ export const FINANCIAL_TASKS = {
         const tomorrow = new Date(now); tomorrow.setUTCHours(24, 10, 0, 0);
         return { status: "later", afterMs: until(tomorrow.toISOString(), now), detail: result };
       }
-      const tickers = dataTickersFor(await companyPolicyEnvironment(env));
+      const tickers = await activeTranscriptTickers(env);
       const next = await env.DB!.prepare(`SELECT MIN(CASE WHEN status = 'fetching' THEN lease_until ELSE next_attempt_at END) AS next FROM company_transcripts
         WHERE status IN ('queued','retry','fetching') AND ticker IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(tickers)).first<{ next: string | null }>();
       if (!next?.next) return { status: "done", detail: result };

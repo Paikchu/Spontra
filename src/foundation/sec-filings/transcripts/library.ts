@@ -84,8 +84,8 @@ async function labelsInSequence(db: D1Database, tickers?: string[]): Promise<{ l
   return { labels, rows };
 }
 
-async function relabelTranscripts(db: D1Database, stamp: string): Promise<number> {
-  const { labels, rows } = await labelsInSequence(db);
+async function relabelTranscripts(db: D1Database, stamp: string, tickers: string[]): Promise<number> {
+  const { labels, rows } = await labelsInSequence(db, tickers);
   const wrong = rows.flatMap(row => {
     const label = labels.get(row.ticker)?.get(row.period_end);
     return label && (label.fiscalYear !== row.fiscal_year || label.quarter !== row.fiscal_quarter) ? [{ row, label }] : [];
@@ -171,6 +171,15 @@ export type SyncTranscriptOptions = {
   force?: boolean;
 };
 
+export async function activeTranscriptTickers(env: AnalysisEnv, target?: string | null) {
+  if (!env.DB) return [];
+  const pauses = await scheduledAnalysisPauses(env.DB);
+  if (target) return pauses.pausedAt(target) ? [] : [target];
+  const policy = await companyPolicyEnvironment(env);
+  const enabled = new Set(FEATURES.flatMap(feature => featureTickersFor(policy, feature)));
+  return [...enabled].filter(ticker => !pauses.pausedAt(ticker)).sort();
+}
+
 export async function syncTranscript(
   env: AnalysisEnv,
   now = new Date(),
@@ -180,30 +189,24 @@ export async function syncTranscript(
 ) {
   const webAvailable = researchSearchConfigured(env);
   if (env.TRANSCRIPTS_ENABLED !== 'true' || !env.DB || (!env.ALPHA_VANTAGE_API_KEY && !webAvailable)) return { status: 'disabled' };
-  const policy = await companyPolicyEnvironment(env);
   const targetTicker = options.ticker?.trim().toUpperCase() || null;
   const targetPeriod = options.periodEnd?.slice(0, 10) || null;
-  const enabledTickers = [...new Set(FEATURES.flatMap(f => featureTickersFor(policy, f)))].sort();
-  const scopeTickers = targetTicker ? [targetTicker] : enabledTickers;
+  const scopeTickers = await activeTranscriptTickers(env, targetTicker);
   if (!scopeTickers.length) return { status: 'idle' };
   const stamp = now.toISOString();
   await seedTranscripts(env, now, scopeTickers);
   // Older rules accepted roundups and partial calls. Keep the old text for
   // recovery, but take the mislabeled rows out of the ready set before retrying.
-  const pauses = await scheduledAnalysisPauses(env.DB);
-  const active = scopeTickers.filter(ticker => !pauses.pausedAt(ticker));
-  if (active.length) {
-    const candidates = await env.DB.prepare(`SELECT id,updated_at,content sample FROM company_transcripts
-      WHERE ticker IN (SELECT value FROM json_each(?)) AND status='ready'
-        AND source_url NOT LIKE 'https://www.alphavantage.co/%'
-        AND (length(content)<10000 OR lower(substr(content,1,4000)) LIKE '%earnings call highlights%'
-          OR (instr(substr(content,4001),'? ')=0 AND instr(substr(content,4001),'?' || char(10))=0))`)
-      .bind(JSON.stringify(active)).all<{ id: string; updated_at: string; sample: string }>();
-    const stale = candidates.results.filter(r => isTranscriptExcerpt(r.sample));
-    if (stale.length) await env.DB.batch(stale.map(r => env.DB!.prepare(`UPDATE company_transcripts
-      SET status='queued', attempts=0, next_attempt_at=?, updated_at=?, error_code='TRANSCRIPT_SUMMARY'
-      WHERE id=? AND status='ready' AND updated_at=?`).bind(stamp, stamp, r.id, r.updated_at)));
-  }
+  const candidates = await env.DB.prepare(`SELECT id,updated_at,content sample FROM company_transcripts
+    WHERE ticker IN (SELECT value FROM json_each(?)) AND status='ready'
+      AND source_url NOT LIKE 'https://www.alphavantage.co/%'
+      AND (length(content)<10000 OR lower(substr(content,1,4000)) LIKE '%earnings call highlights%'
+        OR (instr(substr(content,4001),'? ')=0 AND instr(substr(content,4001),'?' || char(10))=0))`)
+    .bind(JSON.stringify(scopeTickers)).all<{ id: string; updated_at: string; sample: string }>();
+  const stale = candidates.results.filter(r => isTranscriptExcerpt(r.sample));
+  if (stale.length) await env.DB.batch(stale.map(r => env.DB!.prepare(`UPDATE company_transcripts
+    SET status='queued', attempts=0, next_attempt_at=?, updated_at=?, error_code='TRANSCRIPT_SUMMARY'
+    WHERE id=? AND status='ready' AND updated_at=?`).bind(stamp, stamp, r.id, r.updated_at)));
   if (targetTicker && targetPeriod) {
     const filingRow = await env.DB.prepare(`SELECT accession_number accession, form, document_url filingUrl, filing_date filedAt
       FROM sec_filings WHERE ticker = ? AND substr(report_date, 1, 10) = ?
@@ -213,7 +216,7 @@ export async function syncTranscript(
       await ensureEarningsTranscriptQueued(env, { ticker: targetTicker, periodEnd: targetPeriod, accession: filingRow.accession, form: filingRow.form, filingUrl: filingRow.filingUrl, filedAt: filingRow.filedAt });
     }
   }
-  await relabelTranscripts(env.DB, stamp);
+  await relabelTranscripts(env.DB, stamp, scopeTickers);
 
   const avCap = Number(env.TRANSCRIPT_DAILY_CALLS) > 0 ? Number(env.TRANSCRIPT_DAILY_CALLS) : 25;
   const day = stamp.slice(0, 10);

@@ -76,12 +76,16 @@ export async function routeEvents(
     return known.get(scope)!;
   };
   const pauses = await scheduledAnalysisPauses(db);
+  // Transcripts share one rate-limited queue. Its worker independently
+  // filters every company before seeding, claiming or repairing a call.
+  const companyOptIn = [...pauses.companies.values()].some(Boolean);
   for (const event of events) {
     const list = await targets(event, scopes);
     for (const target of list) {
       const key = `${target.ticker}\u0000${target.task}`, before = wanted.get(key);
       const pausedAt = pauses.pausedAt(target.ticker);
-      const parked = pausedAt !== null && (event.type === "task.version_changed" || target.task === "research-valuation");
+      const parked = pausedAt !== null && (event.type === "task.version_changed" || target.task === "research-valuation") &&
+        !(target.task === "transcript" && companyOptIn);
       if (parked && before && !before.parked) continue;
       wanted.set(
         key,
