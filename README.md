@@ -49,6 +49,12 @@ Spontra 把上市公司的公开资料整理成中文研究报告。登录后，
 
 如依赖文件损坏，运行 `npm run setup:cloud -- --reinstall` 强制重装。完整测试仍按下方步骤单独执行。
 
+## Cloudflare 自动部署
+
+`spontra-analysis` 监听 `main`。普通推送如果只改了 `docs/`、README、AGENTS、iOS、测试或基准数据等[排除项](docs/cloudflare-build-paths.json)，Workers Builds 会跳过整次构建，包括 `npm run check`。只要同时改了一个未排除的文件，就照常检查，通过后部署。研究助手的提示词和技能 Markdown 会打包进 Worker，需要正常部署。
+
+过滤规则保存在 Cloudflare 的 **Settings → Build → Build watch paths**。仓库中的 JSON 用于记录和回归测试，修改后需运行 `npm run check:guards` 并同步到 Cloudflare。空推送、单次推送达到 20 个提交或 3000 个文件时，[Cloudflare 会跳过路径过滤](https://developers.cloudflare.com/workers/ci-cd/builds/build-watch-paths/)。
+
 ## 本地验证
 
 使用 Node.js 22.13 或以上版本。以下命令在仓库根目录运行，不发布到生产环境。
