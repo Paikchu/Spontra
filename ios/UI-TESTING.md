@@ -2,9 +2,15 @@
 
 每次交付要回答两个问题。用户能否完成这次新增的任务？之前能完成的任务，现在还能完成吗？两项分开下结论。
 
+## Xcode Cloud 日常页面测试
+
+`iOS Main Tests` 使用 `SpontraApp` 方案。每次 main 的 ios 目录发生变化时，检查该提交的 GitHub Checks 中是否出现 `SpontraApp | iOS Main Tests | Test - iOS`。在 Xcode Cloud 的测试报告里，分别查看 SpontraAppTests 和 SpontraAppUITests。后者应有 6 条 GuestJourneyTests 通过，查看各用例附件可核对截图。只看到单元测试通过时，页面测试仍需核实。
+
+日常测试在简体中文 iPhone 模拟器上串行执行 G01–G04、G10、G11，不需要登录、实时行情或本地回放服务。SpontraUI 仍可单独运行完整测试。修改日常用例时同步更新 project.yml 和共享方案，然后运行 `python3 -B ios/test_cloud.py` 检查配置。
+
 ## 1. 从这里开始
 
-在仓库根目录运行 `./ios/run-ui-tests.sh`。使用完整 Xcode、已安装的 iPhone 18 Pro 和 iOS 27.2 模拟器运行时。首次构建按 [README](README.md) 核对并允许 A2UISchemaGeneratorPlugin。也可以在 Xcode 选 **SpontraUI**、全新 iPhone 模拟器，按 ⌘U。保留原 SpontraApp scheme 的单元测试，另计结果。
+在仓库根目录运行 `./ios/run-ui-tests.sh`。使用完整 Xcode、已安装的 iPhone 18 Pro 和 iOS 27.2 模拟器运行时。首次构建按 [README](README.md) 核对并允许 A2UISchemaGeneratorPlugin。也可以在 Xcode 选 **SpontraUI**、全新 iPhone 模拟器，按 ⌘U。SpontraApp 方案同时执行单元测试和下方的日常页面测试。
 
 - 单项复现用 `./ios/run-ui-tests.sh GuestJourneyTests/testPublicSearchAndClear`。修复后再跑全套。
 - 查看设备用 `xcrun simctl list devicetypes` 和 `xcrun simctl list runtimes`。例子 `DEVICE_TYPE=com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max ./ios/run-ui-tests.sh`。用 IOS_RUNTIME 指定其他已装运行时标识。
@@ -50,6 +56,8 @@
 | G07 | 在最大辅助字号进入公开研究列表 | 检查截图中 AMZN、AVGO 代码保持单行。需要公开列表含 AMZN |
 | G08 | 搜索 MSFT → 业务 → 向下阅读 | 标题在前，分类、股票代码、版本与日期在下方，正文可滚动。需要已发布的 MSFT 业务报告 |
 | G09 | 打开 MSFT 业务 → 切到动态再回来 → 下拉刷新 → 结束并重开 App → 再打开 MSFT 业务 → 连续切换三轮估值与市场预期 | 标题和分类匹配，刷新期间保留正文，重复进入无额外加载指示。需要 MSFT 三类公开报告可用 |
+| G10 | 侧边栏 → 持仓 → 自选 → 添加自选股 → 关闭 | 加号仅在自选可用，退出后仍选中自选 |
+| G11 | 访客点击首页定时任务入口 → 关闭登录提示 | 显示受邀邮箱入口，未进入定时任务列表，返回首页 |
 
 ### 隔离的补充检查
 

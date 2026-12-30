@@ -96,7 +96,19 @@ schemes:
     run:
       config: Debug
     test:
-      targets: [SpontraAppTests]
+      language: zh-Hans
+      region: CN
+      targets:
+        - SpontraAppTests
+        - name: SpontraAppUITests
+          parallelizable: false
+          selectedTests:
+            - GuestJourneyTests/testGuestLoginAndReturn()
+            - GuestJourneyTests/testGuestScheduledTasksRequiresLogin()
+            - GuestJourneyTests/testPublicSearchAndClear()
+            - GuestJourneyTests/testSidebarStockTabsAndAdd()
+            - GuestJourneyTests/testPortfolioRequiresLogin()
+            - GuestJourneyTests/testCancelCacheCleanup()
     profile:
       config: Release
     analyze:

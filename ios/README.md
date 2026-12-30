@@ -17,7 +17,7 @@ Web 与 API 后端在同一仓库根目录维护：
 1. 新建空白工作流，名称必须为 `iOS Main Tests`。保留现有 `iOS Tag to TestFlight`。选择同一个仓库、`ios/SpontraApp.xcodeproj` 和相同的 Xcode、macOS 版本。
 2. Start Conditions 选择 Branch Changes，分支精确匹配 `main`。Files and Folders 指定 `ios` 文件夹中的任意改动，开启 Auto-cancel。这里使用提交触发，无定时任务。
 3. Actions 只保留 Test，选择 iOS、`SpontraApp`、Use Scheme Settings 和一台 iOS 18 或更新版本的 iPhone 模拟器，要求测试通过。Test 会先编译 App 和测试包。不要添加 Archive、TestFlight 或分发操作。
-4. 保存并启用。首次在该工作流选择 Start Build，分支选 main。检查日志中有 `Testing main without changing MARKETING_VERSION`，测试报告包含 `SpontraAppTests` 且通过，无归档或分发。若需暂停，单独停用此工作流。
+4. 保存并启用。首次在该工作流选择 Start Build，分支选 main。检查日志中有 `Testing main without changing MARKETING_VERSION`，测试报告包含 `SpontraAppTests` 和 [6 条访客页面测试](UI-TESTING.md)，两组均通过，无归档或分发。若需暂停，单独停用此工作流。
 
 ### 通过苹果 API 创建
 
