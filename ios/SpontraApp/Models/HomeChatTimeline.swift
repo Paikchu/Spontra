@@ -8,6 +8,7 @@ struct HomeChatTimeline {
     let latestSequence: Int?
     private let finishedTurns: Set<String>
     private let rowIDs: Set<String>
+    private let lastItemDate: Date?
     private let pushes: [(sequence: Int, rowID: String)]
     private(set) var streamingRowID: String?
 
@@ -45,13 +46,13 @@ struct HomeChatTimeline {
     }
 
     @MainActor
-    init(items: [UserThreadItemDTO]) {
-        var rows: [Row] = []
-        var firstRowIDs: [String: String] = [:]
-        var usedIds = Set<String>()
-        var finished = Set<String>()
-        var latest: Int?
-        var pushes: [(Int, String)] = []
+    init(items: [UserThreadItemDTO], extending base: Self? = nil) {
+        var rows: [Row] = base?.rows ?? []
+        var firstRowIDs: [String: String] = base?.firstRowIDs ?? [:]
+        var usedIds = base?.rowIDs ?? Set<String>()
+        var finished = base?.finishedTurns ?? Set<String>()
+        var latest = base?.latestSequence
+        var pushes: [(Int, String)] = base?.pushes ?? []
         func uniqueId(_ preferred: String, fallback: String) -> String {
             if usedIds.insert(preferred).inserted { return preferred }
             var id = fallback
@@ -82,8 +83,8 @@ struct HomeChatTimeline {
             }
         }
 
-        var previousDate: Date?
-        var isFirstEntry = true
+        var previousDate = base?.lastItemDate
+        var isFirstEntry = rows.isEmpty
 
         for item in items where !item.isBrokerDisconnectionNotice {
             let date = Self.messageDate(item.createdAt)
@@ -128,6 +129,7 @@ struct HomeChatTimeline {
 
         self.rows = rows
         self.firstRowIDs = firstRowIDs
+        self.lastItemDate = previousDate
         self.finishedTurns = finished
         self.rowIDs = usedIds
         self.latestSequence = latest

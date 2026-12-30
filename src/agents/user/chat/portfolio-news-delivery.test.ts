@@ -243,7 +243,7 @@ async function pushFixture(t: TestContext, failPush = false) {
   const key = Buffer.from(await crypto.subtle.exportKey("pkcs8", pair.privateKey)).toString("base64");
   const requests: Request[] = [];
   Object.assign(env, { APNS_TEAM_ID: "TESTTEAM01", APNS_KEY_ID: "TESTPROD01", APNS_PRIVATE_KEY: key });
-  shared.exec("INSERT INTO macro_push_devices VALUES ('local','abab','production','owner','one',1,0,1)");
+  shared.prepare("INSERT INTO macro_push_devices VALUES ('local','abab','production','owner','one',?,0,1)").run(Date.now());
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     requests.push(new Request(url, init));
     return failPush ? Response.json({ reason: "ServiceUnavailable" }, { status: 503 }) : new Response(null);

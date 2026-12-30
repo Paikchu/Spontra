@@ -430,8 +430,13 @@ private final class PushTestAccount: PushAccount {
         return MacroPushReceipt(ok: true, configured: true, accountTag: "owner", topics: legacyServer ? nil : topics)
     }
 
+    func revokePush(installationId: String) async throws {
+        if fail { throw URLError(.notConnectedToInternet) }
+        revoked = true
+    }
+
     func disableMacroPush() {
-        settings.disable { [self] _ in revoked = true }
+        settings.disable { [self] id in try await revokePush(installationId: id) }
     }
 
     func receiveToken() async {
@@ -441,6 +446,25 @@ private final class PushTestAccount: PushAccount {
 
 @MainActor
 struct HomePushSettingsTests {
+    @Test func offlineUnsubscribeRetriesAfterRelaunchForSameOwnerOnly() async {
+        let account = PushTestAccount()
+        defer { account.defaults.removePersistentDomain(forName: account.suite) }
+        await account.settings.set(.macroSignal, enabled: true, account: account)
+        await account.receiveToken()
+        account.fail = true
+        await account.settings.set(.macroSignal, enabled: false, account: account)
+        await account.settings.refresh(account: account)
+        #expect(!account.revoked && !account.settings.enabled && account.settings.error != nil)
+        account.settings = MacroPushSettings(defaults: account.defaults, device: account.device)
+        account.fail = false
+        account.pushEmail = "another@example.org"
+        await account.settings.refresh(account: account)
+        #expect(!account.revoked)
+        account.pushEmail = "person@example.org"
+        await account.settings.refresh(account: account)
+        #expect(account.revoked && !account.settings.enabled)
+    }
+
     private func route(_ kind: String, _ thread: String, _ tag: String = "owner") -> MacroPushRoute? {
         MacroPushRoute(["kind": kind, "threadItemId": thread, "briefingId": "brf_1", "accountTag": tag])
     }

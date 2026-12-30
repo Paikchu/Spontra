@@ -16,6 +16,16 @@ struct PortfolioStageView: View {
                         dashboardContent(previewDashboard)
                     } else if !store.account.isSignedIn {
                         signInPromptSection
+                    } else if store.portfolioDenied {
+                        ContentUnavailableView {
+                            Label("暂无持仓访问权限", systemImage: "lock.shield")
+                        } description: {
+                            Text("当前账号无权访问此持仓数据。")
+                        } actions: {
+                            Button("重新检查权限") { Task { await store.loadPortfolio(force: true) } }
+                                .disabled(store.isLoadingPortfolio)
+                        }
+                        .padding(.top, 44)
                     } else if store.isLoadingPortfolio && store.portfolioDashboard == nil {
                         StageSkeletonList(rowCount: 6)
                     } else if let error = store.portfolioError, store.portfolioDashboard == nil {
@@ -911,49 +921,19 @@ struct PortfolioStageView: View {
 
         return Group {
             if canOpen {
-                Button {
+                let open = {
                     DesignTokens.selectionTick()
                     store.selectCompany(item.ticker)
-                } label: {
-                    rowContent
                 }
-                .buttonStyle(.plain)
-                .accessibilityElement(children: .combine)
-                .accessibilityHint("查看 \(item.ticker) 估值与风险面详情")
+                rowContent
+                    .onTapGesture(perform: open)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { open() }
+                    .accessibilityHint("查看 \(item.ticker) 估值与风险面详情")
             } else {
                 rowContent
                     .accessibilityElement(children: .combine)
-            }
-        }
-        .contextMenu {
-            if canOpen {
-                Button {
-                    store.selectCompany(item.ticker)
-                } label: {
-                    Label("查看 \(item.ticker) 研究与技术面", systemImage: "chart.xyaxis.line")
-                }
-            }
-            Button {
-                store.askAgent(
-                    prompt: "请穿透分析我持有的 \(item.ticker)（账面占比 \(PositionWeightIndicator.format(item.bookWeightPct))，穿透名义占比 \(PositionWeightIndicator.format(item.effectiveWeightPct))）的核心潜在风险与极端回撤敞口。",
-                    attachments: [
-                        .init(kind: "ticker", ticker: item.ticker, label: item.ticker),
-                        .init(kind: "portfolio_snapshot", ticker: nil, label: "当前持仓快照")
-                    ]
-                )
-            } label: {
-                Label("穿透诊断 \(item.ticker) 潜在风险", systemImage: "shield.lefthalf.filled")
-            }
-            Button {
-                store.askAgent(
-                    prompt: "我想对 \(item.ticker) 做一次只读调仓压测，当前等效风险敞口为 \(PositionWeightIndicator.format(item.effectiveWeightPct))。请先和我确认调整目标，再测算调整前后的变化。",
-                    attachments: [
-                        .init(kind: "ticker", ticker: item.ticker, label: item.ticker),
-                        .init(kind: "portfolio_snapshot", ticker: nil, label: "当前持仓快照")
-                    ]
-                )
-            } label: {
-                Label("模拟 \(item.ticker) 调仓", systemImage: "slider.horizontal.3")
             }
         }
     }
@@ -1110,8 +1090,8 @@ struct PortfolioStageView: View {
         activeAccountId: String
     ) -> some View {
         let canFilter = dashboard.accounts.count > 1
-        let totalDebt = dashboard.snapshot?.margin?.marginDebt
-            ?? dashboard.accounts.compactMap { $0.marginLoans?.first?.amount }.reduce(0, +)
+        let debts = dashboard.accounts.compactMap { $0.liquidity(base: dashboard.baseCurrency).debt }
+        let totalDebt = debts.count == dashboard.accounts.count ? debts.reduce(0, +) : nil
         let cashTotal = dashboard.snapshot?.exposure.cashTotal ?? 0
 
         return VStack(alignment: .leading, spacing: 10) {
@@ -1137,7 +1117,7 @@ struct PortfolioStageView: View {
                     .foregroundStyle(DesignTokens.Colors.techBlue)
                 } else {
                     HStack(spacing: 8) {
-                        if totalDebt > 0 {
+                        if let totalDebt, totalDebt > 0 {
                             Text("融资负债 \(FinanceFormat.compactMoney(totalDebt, currency: dashboard.baseCurrency, compactThousands: true))")
                                 .font(DesignTokens.Typography.metaNumeric)
                                 .foregroundStyle(DesignTokens.Colors.financialShift)
@@ -1154,14 +1134,13 @@ struct PortfolioStageView: View {
             VStack(spacing: 0) {
                 ForEach(Array(dashboard.accounts.enumerated()), id: \.element.id) { index, acct in
                     let isSelected = canFilter && activeAccountId == acct.accountId
-                    let acctNet = max(acct.reportedNetValue?.amount ?? acct.estimatedBaseNetValue ?? 1, 1)
-                    let cashAmt = acct.cashBalances.first?.amount ?? 0
-                    let loanAmt = acct.marginLoans?.first?.amount ?? 0
-                    let cashRatio = min(max(cashAmt / acctNet, 0.03), 1.0)
-                    let debtRatio = loanAmt > 0 ? min(max(loanAmt / acctNet, 0.04), 0.65) : 0
-                    let debtPctText = loanAmt > 0
-                        ? "负债 \(PositionWeightIndicator.format((loanAmt / acctNet) * 100))"
-                        : "零负债"
+                    let liquidity = acct.liquidity(base: dashboard.baseCurrency)
+                    let loanAmt = liquidity.debt ?? 0
+                    let cashRatio = min(max(liquidity.cashRatio ?? 0, 0), 1)
+                    let debtRatio = min(max(liquidity.debtRatio ?? 0, 0), 1)
+                    let debtPctText = liquidity.debtRatio.map {
+                        $0 == 0 ? "零负债" : "负债 \(PositionWeightIndicator.format($0 * 100))"
+                    } ?? "负债 —"
 
                     let rowContent = VStack(alignment: .leading, spacing: 6) {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -1188,7 +1167,7 @@ struct PortfolioStageView: View {
                         }
 
                         HStack(alignment: .center, spacing: 10) {
-                            Text(compactAccountLiquidityLine(acct))
+                            Text(compactAccountLiquidityLine(acct, liquidity, base: dashboard.baseCurrency))
                                 .font(DesignTokens.Typography.microNumeric)
                                 .foregroundStyle(
                                     loanAmt > 0
@@ -1201,7 +1180,7 @@ struct PortfolioStageView: View {
 
                             Text(debtPctText)
                                 .font(DesignTokens.Typography.microNumeric)
-                                .foregroundStyle(loanAmt > 0 ? DesignTokens.Colors.financialShift : DesignTokens.Colors.financialUp)
+                                .foregroundStyle(liquidity.debtRatio == nil ? DesignTokens.Colors.textSecondary : loanAmt > 0 ? DesignTokens.Colors.financialShift : DesignTokens.Colors.financialUp)
                                 .fixedSize()
                         }
 
@@ -1213,12 +1192,12 @@ struct PortfolioStageView: View {
 
                                 Capsule()
                                     .fill((isSelected ? DesignTokens.Colors.techBlue : DesignTokens.Colors.financialUp).opacity(0.82))
-                                    .frame(width: max(6, w * cashRatio))
+                                    .frame(width: w * cashRatio)
 
                                 if debtRatio > 0 {
                                     Capsule()
                                         .fill(DesignTokens.Colors.financialShift)
-                                        .frame(width: max(6, w * debtRatio))
+                                        .frame(width: w * debtRatio)
                                         .frame(maxWidth: .infinity, alignment: .trailing)
                                 }
                             }
@@ -1255,14 +1234,14 @@ struct PortfolioStageView: View {
         }
     }
 
-    private func compactAccountLiquidityLine(_ acct: PortfolioAccountDTO) -> String {
+    private func compactAccountLiquidityLine(_ acct: PortfolioAccountDTO, _ liquidity: PortfolioAccountDTO.Liquidity, base: String) -> String {
         var parts: [String] = []
-        if let loan = acct.marginLoans?.first, loan.amount > 0 {
-            parts.append("融资 \(FinanceFormat.compactMoney(loan.amount, currency: loan.currency, compactThousands: true))")
+        if let loan = liquidity.debt, loan > 0 {
+            parts.append("融资 \(FinanceFormat.compactMoney(loan, currency: base, compactThousands: true))")
         }
-        if let firstCash = acct.cashBalances.first {
-            parts.append("现金 \(FinanceFormat.compactMoney(firstCash.amount, currency: firstCash.currency, compactThousands: true))")
-        }
+        if let cash = liquidity.cash {
+            parts.append("现金 \(FinanceFormat.compactMoney(cash, currency: base, compactThousands: true))")
+        } else { parts.append("现金 —") }
         if let bp = acct.buyingPower?.first, bp.amount > 0, acct.cashOrMargin.lowercased() == "margin" {
             parts.append("缓冲买力 \(FinanceFormat.compactMoney(bp.amount, currency: bp.currency, compactThousands: true))")
         }

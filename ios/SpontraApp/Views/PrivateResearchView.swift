@@ -30,13 +30,7 @@ struct PrivateResearchView: View {
         NavigationStack {
             Group {
                 if let report = visibleReport {
-                    PrivateResearchReader(report: report) {
-                        dismiss()
-                        store.askAgent(
-                            prompt: "针对刚刚的深度研究《\(report.title)》，帮我进一步推演最关键的变量和验证节点。",
-                            attachments: []
-                        )
-                    }
+                    PrivateResearchReader(report: report)
                     .refreshable { await load() }
                     .safeAreaInset(edge: .bottom) {
                         if error != nil {
@@ -123,7 +117,6 @@ struct PrivateResearchView: View {
 
 private struct PrivateResearchReader: View {
     let report: PrivateResearchReport
-    let onFollowUp: () -> Void
 
     var body: some View {
         ScrollView {
@@ -162,23 +155,6 @@ private struct PrivateResearchReader: View {
                 if !report.gaps.isEmpty {
                     paragraph("资料缺口", report.gaps.joined(separator: "\n"))
                 }
-                Button(action: onFollowUp) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "sparkles")
-                            .font(DesignTokens.Typography.metaEmphasis)
-                        Text("在对话中继续追问 Spontra")
-                            .font(DesignTokens.Typography.ctaLabel)
-                        Spacer()
-                        Image(systemName: "arrow.up.right")
-                            .font(DesignTokens.Typography.meta)
-                    }
-                    .foregroundStyle(DesignTokens.Colors.techBlue)
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 48)
-                    .background(DesignTokens.Colors.techBlue.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                }
-                .buttonStyle(LiquidGlassPressStyle())
-
                 Text("AI 根据公开资料整理。请结合原文和自身风险承受能力作出判断。")
                     .font(DesignTokens.Typography.meta)
                     .foregroundStyle(DesignTokens.Colors.textTertiary)

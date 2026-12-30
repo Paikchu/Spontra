@@ -316,7 +316,8 @@ try {
     .bind(now)
     .run();
   await db
-    .prepare("INSERT INTO macro_push_devices (installation_id, device_token, environment, user_sub, binding_id, registered_at, macro_enabled, portfolio_news_enabled, companion_enabled) VALUES ('local','abab','production','example','binding',1,0,1,0)")
+    .prepare("INSERT INTO macro_push_devices (installation_id, device_token, environment, user_sub, binding_id, registered_at, macro_enabled, portfolio_news_enabled, companion_enabled) VALUES ('local','abab','production','example','binding',?,0,1,0)")
+    .bind(Date.parse(now))
     .run();
   const ask = async (path) => {
     const response = await runtime.dispatchFetch("http://localhost/" + path);

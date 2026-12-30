@@ -183,7 +183,8 @@ actor SpontraAPIClient {
 
     private func requestConditional<T: Decodable>(
         _ path: String,
-        ifNoneMatch: String?
+        ifNoneMatch: String?,
+        retried: Bool = false
     ) async throws -> ConditionalFetchResult<T> {
         let req = try buildRequest(path, ifNoneMatch: ifNoneMatch)
         let (data, response) = try await session.data(for: req)
@@ -192,6 +193,10 @@ actor SpontraAPIClient {
         }
         let responseETag = http.value(forHTTPHeaderField: "ETag")
         if http.statusCode == 304 {
+            guard ifNoneMatch?.isEmpty == false else {
+                guard !retried else { throw SpontraAPIError.httpStatus(304) }
+                return try await requestConditional(path, ifNoneMatch: nil, retried: true)
+            }
             return .notModified(etag: responseETag ?? ifNoneMatch)
         }
         guard (200...299).contains(http.statusCode) else {

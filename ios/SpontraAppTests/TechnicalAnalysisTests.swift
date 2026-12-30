@@ -35,8 +35,9 @@ struct TechnicalAnalysisTests {
         #expect(snapshot.window.high == 701)
         #expect(snapshot.twenty?.low == 680)
         #expect(snapshot.sixty?.low == 640)
-        let question = TechnicalFormat.question(for: "EX.A", analysis: snapshot, currency: "USD")
-        #expect(question.hasPrefix("EX.A 在 \(snapshot.latest.id) 的收盘价为 $700.00，20 日均线 $690.50，50 日均线 $675.50，200 日均线 $600.50，14 日 RSI 100.0，14 日 MFI 100.0。请"))
+        #expect(TechnicalFormat.price(snapshot.close, currency: "USD") == "$700.00")
+        #expect(snapshot.latest.averages[20] == 690.5 && snapshot.latest.averages[50] == 675.5)
+        #expect(snapshot.latest.displayedMFI == 100 && snapshot.latest.displayedRSI == 100)
         #expect(snapshot.alignment == "50 日线高于 200 日线")
         #expect(snapshot.rsi == 100)
     }
@@ -55,10 +56,10 @@ struct TechnicalAnalysisTests {
         #expect(snapshot.volumeDays == 25)
         #expect(snapshot.rsi == 50)
         #expect(snapshot.mfi == nil)
-        let question = TechnicalFormat.question(for: "EX.A", analysis: snapshot, currency: "USD")
-        #expect(question.contains("2024-01-25 的收盘价为 $200.00"))
-        #expect(question.contains("14 日 RSI 50.0。"))
-        #expect(!question.contains("MFI"))
+        #expect(snapshot.latest.id == "2024-01-25")
+        #expect(TechnicalFormat.price(snapshot.close, currency: "USD") == "$200.00")
+        #expect(snapshot.latest.displayedRSI == 50)
+        #expect(snapshot.latest.displayedMFI == nil)
         #expect(TechnicalAnalysis(market([data[0]], partial: true)) == nil)
         #expect(TechnicalAnalysis(market([])) == nil)
     }
@@ -197,8 +198,10 @@ struct TechnicalAnalysisTests {
         #expect(crossUp.alignment?.contains("金叉") == true)
         #expect(nextDay.alignment == "50 日线高于 200 日线")
         #expect(crossDown.alignment?.contains("死叉") == true)
-        let question = TechnicalFormat.question(for: "EX.A", analysis: crossDown, currency: "USD")
-        #expect(question.contains("收盘价为 $40.00，20 日均线 $49.50，50 日均线 $49.80，200 日均线 $49.95，14 日 RSI 0.0，14 日 MFI 0.0。"))
+        #expect(crossDown.close == 40)
+        #expect(crossDown.latest.averages[20] == 49.5 && crossDown.latest.averages[50] == 49.8)
+        #expect(crossDown.latest.averages[200] == 49.95)
+        #expect(crossDown.latest.displayedRSI == 0 && crossDown.latest.displayedMFI == 0)
     }
 
     @Test func oldResponseDecodesWithoutVolumeAndInvalidSeriesAreRejected() throws {

@@ -117,6 +117,7 @@ test("a macro rule proposal is inert, apply and delete change only the personal 
   assert.equal(proposal.proposed, true);
   assert.equal(chat.cards[0]?.kind, "guardrail_proposal");
   assert.equal(chat.cards[0].rationale, "");
+  assert.match(chat.cards[0].guardrail.ruleId ?? "", /^gr_proposal_/);
   assert.equal(chat.rules.size, 0);
   const rationale = "按用户指定的利差阈值设置。";
   const saved = await chat.run(tool, { ...rule, operation: "apply", rationale });

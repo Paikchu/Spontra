@@ -6,6 +6,46 @@ import UIKit
 
 @MainActor
 struct AgentAppPolishTests {
+    @Test func revokedPortfolioRemovesPrivateStateButPreservesIndependentDraft() {
+        let store = SpontraStore()
+        store.portfolioDashboard = PortfolioPreviewFixtures.populated
+        store.portfolioETag = "stale"
+        store.agentHasPortfolioAccess = true
+        store.homeChatDraft.text = "保留"
+        store.homeChatDraft.attachments = [.init(kind: "portfolio_snapshot", ticker: nil, label: "快照")]
+        let quote = UserChatReplyDTO(itemId: "news_private", role: "assistant", text: "secret")
+        store.homeChatDraft.replyTo = quote
+        store.agentItems = ["news_private", "public"].enumerated().map { i, id in
+            UserThreadItemDTO(seq: i, itemId: id, clientMessageId: nil, role: "assistant", status: "completed",
+                              bubbles: [], cards: [], attachments: [], createdAt: "now", replyTo: quote)
+        }
+        let token = store.portfolioRequestToken
+        store.revokePortfolioAccess()
+        #expect(store.portfolioDenied && !store.agentHasPortfolioAccess)
+        #expect(store.portfolioDashboard == nil && store.portfolioETag == nil)
+        #expect(store.portfolioRequestToken != token)
+        #expect(store.agentItems.map(\.itemId) == ["public"])
+        #expect(store.agentItems.first?.replyTo == nil)
+        #expect(store.homeChatDraft.text == "保留" && store.homeChatDraft.replyTo == nil)
+        #expect(store.homeChatDraft.attachments.isEmpty)
+    }
+
+    @Test func incrementalHistoryMatchesFullProjection() {
+        let items = (0..<100).map { index in
+            UserThreadItemDTO(seq: index, itemId: "item_\(index)", clientMessageId: nil,
+                              role: "assistant", status: "completed",
+                              bubbles: [.init(bubbleId: "b", text: "消息", emphasis: nil)],
+                              cards: [], attachments: [],
+                              createdAt: index < 90 ? "2026-12-01T10:00:00Z" : "2026-12-01T11:00:00Z")
+        }
+        let full = HomeChatTimeline(items: items)
+        let prefix = HomeChatTimeline(items: Array(items.prefix(89)))
+        let incremental = HomeChatTimeline(items: Array(items.dropFirst(89)), extending: prefix)
+        #expect(full.rows.map(\.id) == incremental.rows.map(\.id))
+        #expect(full.firstRowIDs == incremental.firstRowIDs)
+        #expect(full.arrivals(after: 85) == incremental.arrivals(after: 85))
+    }
+
     @Test func progressFollowsTheForegroundMessageAndReturnsToBackgroundResearch() throws {
         let store = SpontraStore()
         #expect(store.agentActivity == nil)

@@ -231,6 +231,21 @@ extension SpontraStore {
         privateCache.remove(forKey: Self.agentStateCacheKey)
     }
 
+    func removeRestrictedNews() {
+        if requestedConversationJump?.itemId.hasPrefix("news_") == true { requestedConversationJump = nil }
+        if briefingAnalysis?.topic == .portfolioNews { briefingAnalysis = nil }
+        if homeChatDraft.replyTo?.requiresPortfolioAccess == true { homeChatDraft.replyTo = nil }
+        homeChatDraft.attachments.removeAll(where: \.requiresPortfolio)
+        if homeChatDraft.pendingSuggestion?.attachments.contains(where: \.requiresPortfolio) == true {
+            homeChatDraft.pendingSuggestion = nil
+        }
+        agentItems = agentItems.compactMap(\.withoutPortfolioNews)
+        agentBriefings.removeAll { $0.conversationItemId?.hasPrefix("news_") == true }
+        agentSendQueue.removeRestrictedContext()
+        persistAgentOutbox()
+        persistAgentStateToDisk()
+    }
+
     func persistAgentStateToDisk() {
         guard account.isSignedIn, let owner = normalizedAccountOwner else { return }
         #if DEBUG
@@ -239,8 +254,10 @@ extension SpontraStore {
         let snapshot = UserAgentStateResponseDTO(
             hasPortfolioAccess: agentHasPortfolioAccess,
             lastSeq: agentLastSeq,
-            items: Array(agentItems.filter { !$0.itemId.hasPrefix("pending_") }.suffix(80)),
-            briefings: briefingChanges.confirmed ?? agentBriefings,
+            items: Array(agentItems.reversed().lazy.filter { !$0.itemId.hasPrefix("pending_") }.prefix(80).reversed()),
+            briefings: (briefingChanges.confirmed ?? agentBriefings).filter {
+                !portfolioDenied || $0.conversationItemId?.hasPrefix("news_") != true
+            },
             guardrails: agentGuardrails,
             scheduledTasks: agentScheduledTasks
         )
@@ -271,12 +288,14 @@ extension SpontraStore {
         }
         guard !history.isEmpty, !Task.isCancelled, account.isSignedIn, generation == account.sessionGeneration else { return }
         // 补历史不能覆盖较新的本地消息，也不能推进正常增量同步的游标。
+        let visibleHistory = portfolioDenied ? history.compactMap(\.withoutPortfolioNews) : history
         let existing = Set(agentItems.map(\.itemId))
-        agentItems = HomeUnread.mergingItems(history.filter { !existing.contains($0.itemId) }, local: agentItems)
+        agentItems = HomeUnread.mergingItems(visibleHistory.filter { !existing.contains($0.itemId) }, local: agentItems)
         reconcileAgentOutbox()
     }
 
     func loadAgentState(incremental: Bool = true, requireFresh: Bool = false) async {
+        await hydrationTask?.value
         guard account.isSignedIn else {
             clearAgentState()
             return
@@ -326,19 +345,31 @@ extension SpontraStore {
             guard !Task.isCancelled, self.account.sessionGeneration == generation else { return }
             if self.agentItems.isEmpty { self.isLoadingAgentState = true }
             do {
+                let accessRevision = self.accessRevision
                 let revision = self.briefingChanges.revision
-                let window = try await AgentSyncWindow.read(after: self.agentLastSeq, refresh: !incremental) { cursor, limit in
+                let window = try await AgentSyncWindow.read(after: self.agentLastSeq, refresh: !incremental || self.portfolioDenied) { cursor, limit in
                     guard self.account.sessionGeneration == generation else { throw CancellationError() }
                     return try await self.account.fetchAgentState(afterSeq: cursor, limit: limit)
                 }
                 guard !Task.isCancelled, self.account.sessionGeneration == generation else { return }
+                guard self.accessRevision == accessRevision || !window.state.hasPortfolioAccess else { return }
                 let state = window.state
+                if state.hasPortfolioAccess {
+                    self.grantPortfolioAccess()
+                } else if !self.portfolioDenied || self.agentHasPortfolioAccess || self.portfolioDashboard != nil {
+                    self.revokePortfolioAccess()
+                }
                 self.pendingResearchCount = state.pendingResearchCount ?? 0
                 let briefings = self.briefingChanges.acceptsSnapshot(startedAt: revision)
                     ? state.briefings.filter { !$0.isBrokerDisconnectionNotice } : self.agentBriefings
                 // 刷新期间可能收到本轮 SSE 回执。合并到最新内存状态，绝不以旧的窗口覆盖它。
-                let merged = window.items.isEmpty ? self.agentItems
-                    : HomeUnread.mergingItems(window.items, local: self.agentItems)
+                let incoming = state.hasPortfolioAccess ? window.items : window.items.compactMap(\.withoutPortfolioNews)
+                let merged = incoming.isEmpty ? self.agentItems
+                    : HomeUnread.mergingItems(incoming, local: self.agentItems)
+                if !self.unconfirmedStops.isEmpty {
+                    self.unconfirmedStops.subtract(merged.compactMap { $0.isUser ? nil : $0.clientMessageId })
+                    self.persistAgentOutbox()
+                }
                 if self.agentError != nil { self.agentError = nil }
                 let tasks = state.currentTasks
                 self.agentTaskSyncFailed = tasks == nil
@@ -375,6 +406,7 @@ extension SpontraStore {
         agentStreamTasks.removeAll()
         agentActivities.removeAll()
         pendingResearchCount = 0
+        unconfirmedStops.removeAll()
         agentAbortTask?.cancel()
         agentAbortTask = nil
         agentSendQueue = AgentOutbox()
@@ -390,6 +422,10 @@ extension SpontraStore {
         agentOutboxGeneration = account.sessionGeneration
         if let cached = privateCache.load(AgentOutbox.Snapshot.self, forKey: AgentOutbox.cacheKey(owner: owner)) {
             agentSendQueue.restore(cached.value, owner: owner, items: agentItems)
+            if cached.value.owner == owner {
+                unconfirmedStops.formUnion(cached.value.unconfirmedStops ?? [])
+                unconfirmedStops.subtract(agentItems.compactMap { $0.isUser ? nil : $0.clientMessageId })
+            }
         }
         // 账号资料迟于输入到达时，把同一登录会话的内存队列一并保存。
         persistAgentOutbox()
@@ -401,9 +437,10 @@ extension SpontraStore {
         #endif
         guard account.isSignedIn, agentOutboxGeneration == account.sessionGeneration,
               let owner = normalizedAccountOwner else { return }
-        let snapshot = agentSendQueue.snapshot(owner: owner)
+        var snapshot = agentSendQueue.snapshot(owner: owner)
+        snapshot.unconfirmedStops = unconfirmedStops
         let key = AgentOutbox.cacheKey(owner: owner)
-        if snapshot.messages.isEmpty {
+        if snapshot.messages.isEmpty && unconfirmedStops.isEmpty {
             privateCache.remove(forKey: key)
         } else {
             privateCache.saveValue(snapshot, forKey: key, owner: owner)
@@ -425,6 +462,10 @@ extension SpontraStore {
         guard !trimmed.isEmpty || !attachments.isEmpty else { return false }
         guard account.isSignedIn else {
             companyLookupSheet = .profile
+            return false
+        }
+        guard !portfolioDenied || (!attachments.contains(where: \.requiresPortfolio) && replyTo?.requiresPortfolioAccess != true) else {
+            agentError = ProfileLoginError.forbidden.localizedDescription
             return false
         }
         if let error = AgentOutgoingMessage.validationError(text: trimmed, attachments: attachments) {
@@ -579,6 +620,18 @@ extension SpontraStore {
         syncAfterAgentTurn(generation: generation)
     }
 
+    func retryStop(_ id: String) async {
+        let generation = account.sessionGeneration
+        guard unconfirmedStops.contains(id) else { return }
+        let confirmed = await account.abortAgentTurn(operationId: id)
+        guard generation == account.sessionGeneration else { return }
+        if confirmed {
+            unconfirmedStops.remove(id)
+            persistAgentOutbox()
+        }
+        await loadAgentState(incremental: true, requireFresh: true)
+    }
+
     func cancelAgentStream() {
         guard agentOutboxGeneration == account.sessionGeneration, let attempt = agentSendQueue.active else { return }
         let generation = account.sessionGeneration
@@ -608,6 +661,9 @@ extension SpontraStore {
             guard !Task.isCancelled, self.account.sessionGeneration == generation,
                   self.agentSendQueue.finishAbort(attempt.token, confirmed: confirmed) else { return }
             self.agentAbortTask = nil
+            if !confirmed && !self.agentItems.contains(where: { !$0.isUser && $0.clientMessageId == message.id }) {
+                self.unconfirmedStops.insert(message.id)
+            }
             self.showActiveAgentStream()
             self.persistAgentOutbox()
             self.startNextAgentMessage()
@@ -635,6 +691,7 @@ extension SpontraStore {
     }
 
     func replaceOrAppendThreadItem(_ item: UserThreadItemDTO, replacingPendingId: String? = nil) {
+        guard let item = portfolioDenied ? item.withoutPortfolioNews : item else { return }
         // 每次回执一次性替换占位，避免先删除再追加触发两次历史行重建。
         var updated = agentItems
         if let replacingPendingId { updated.removeAll { $0.itemId == replacingPendingId } }
@@ -645,6 +702,7 @@ extension SpontraStore {
         } else {
             updated = HomeUnread.mergingItems([item], local: updated)
         }
+        if !item.isUser, let id = item.clientMessageId { unconfirmedStops.remove(id) }
         agentItems = updated
         #if DEBUG
         if SpontraAccount.isAgentPreview { agentLastSeq = max(agentLastSeq, item.seq) }
@@ -653,6 +711,7 @@ extension SpontraStore {
 
     func openNotification(_ push: MacroPushRoute) {
         guard account.isSignedIn, account.macroPush.accepts(push, account: account) else { return }
+        guard push.topic != .portfolioNews || !portfolioDenied else { return }
         guard let route = prepareBriefing(push.topic, threadItemId: push.threadItemId, briefingId: push.briefingId) else { return }
         if let request = ConversationJump(notification: route) {
             requestedConversationJump = request
@@ -683,7 +742,7 @@ extension SpontraStore {
     }
 
     func isCurrentNewsAccount(_ route: BriefingAnalysisRoute) -> Bool {
-        route.topic == .portfolioNews && account.isSignedIn && route.generation == account.sessionGeneration
+        !portfolioDenied && route.topic == .portfolioNews && account.isSignedIn && route.generation == account.sessionGeneration
             && route.owner == normalizedAccountOwner
     }
 
@@ -745,7 +804,7 @@ extension SpontraStore {
                 }
                 self.agentBriefings = self.briefingChanges.finish(
                     response: response?.briefings.filter { !$0.isBrokerDisconnectionNotice }
-                )
+                ).filter { !self.portfolioDenied || $0.conversationItemId?.hasPrefix("news_") != true }
                 self.persistAgentStateToDisk()
             }
         }
@@ -782,6 +841,7 @@ extension SpontraStore {
         prompt: String,
         attachments: [UserChatAttachmentDTO] = []
     ) {
+        guard !portfolioDenied || !attachments.contains(where: \.requiresPortfolio) else { return }
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachments.isEmpty else { return }
         DesignTokens.selectionTick()

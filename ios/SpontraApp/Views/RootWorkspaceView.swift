@@ -125,6 +125,7 @@ struct RootWorkspaceView: View {
             .accessibilityHidden(true)
         }
         .onChange(of: store.normalizedAccountOwner) { _, owner in
+            store.loadSidebarOrder()
             if let route = store.briefingAnalysis, route.owner != owner {
                 store.briefingAnalysis = nil
             }
@@ -816,8 +817,7 @@ private struct HoldingAssetStageView: View {
     }
 
     private var totalUnrealizedPnl: Double? {
-        let vals = legs.compactMap(\.unrealizedPnl)
-        return vals.isEmpty ? nil : vals.reduce(0, +)
+        PortfolioHoldingsMetrics.totalUnrealizedPnl(legs, base: baseCurrency)
     }
 
     private var baseCurrency: String {
@@ -836,68 +836,39 @@ private struct HoldingAssetStageView: View {
 
                 if !legs.isEmpty {
                     holdingsSummarySection
-                } else {
+                } else if store.portfolioDenied {
+                    Label("暂无持仓访问权限", systemImage: "lock.shield")
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                } else if store.portfolioDashboard != nil {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("当前账户暂未持有 \(normalizedTicker)")
                             .font(DesignTokens.Typography.cardTitle)
                             .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        Text("该标的来自自选列表，暂无持仓头寸或深度研究报告。")
-                            .font(DesignTokens.Typography.bodyCompact)
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+
                     }
                     .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .cardSurface(radius: DesignTokens.Layout.subCardRadius)
                 }
 
-                VStack(spacing: 10) {
-                    Button {
-                        store.askAgent(
-                            prompt: legs.isEmpty
-                                ? "帮我查一下 \(normalizedTicker)（\(displayTitle)）的近期基本面与关键风险。"
-                                : "结合我当前持有的 \(normalizedTicker) 仓位，帮我分析主要风险和值得盯紧的催化剂。",
-                            attachments: legs.isEmpty
-                                ? [.init(kind: "ticker", ticker: normalizedTicker, label: normalizedTicker)]
-                                : [
-                                    .init(kind: "ticker", ticker: normalizedTicker, label: normalizedTicker),
-                                    .init(kind: "portfolio_snapshot", ticker: nil, label: "当前持仓快照")
-                                ]
-                        )
-                    } label: {
-                        HStack {
-                            Label("让 Spontra 分析 \(normalizedTicker)", systemImage: "sparkles")
-                                .font(DesignTokens.Typography.ctaLabel)
-                                .foregroundStyle(DesignTokens.Colors.techBlue)
-                            Spacer()
-                            Image(systemName: "arrow.up.right")
-                                .font(DesignTokens.Typography.metaEmphasis)
-                                .foregroundStyle(DesignTokens.Colors.techBlue)
-                        }
-                        .padding(14)
-                        .frame(minHeight: 48)
-                        .cardSurface(stroke: DesignTokens.Colors.techBlue.opacity(0.26), radius: DesignTokens.Layout.subCardRadius)
+                Button {
+                    DesignTokens.selectionTick()
+                    store.selectDestination(.portfolio)
+                } label: {
+                    HStack {
+                        Label("查看完整持仓与风控", systemImage: "briefcase.fill")
+                            .font(DesignTokens.Typography.ctaLabel)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(DesignTokens.Typography.metaEmphasis)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
                     }
-                    .buttonStyle(LiquidGlassPressStyle())
-
-                    Button {
-                        DesignTokens.selectionTick()
-                        store.selectDestination(.portfolio)
-                    } label: {
-                        HStack {
-                            Label("查看完整持仓与风控", systemImage: "briefcase.fill")
-                                .font(DesignTokens.Typography.ctaLabel)
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(DesignTokens.Typography.metaEmphasis)
-                                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        }
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        .padding(14)
-                        .frame(minHeight: 48)
-                        .cardSurface(radius: DesignTokens.Layout.subCardRadius)
-                    }
-                    .buttonStyle(LiquidGlassPressStyle())
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    .padding(14)
+                    .frame(minHeight: 48)
+                    .cardSurface(radius: DesignTokens.Layout.subCardRadius)
                 }
+                .buttonStyle(LiquidGlassPressStyle())
             }
             .frame(maxWidth: DesignTokens.Layout.readingWidth, alignment: .leading)
             .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
@@ -922,6 +893,18 @@ private struct HoldingAssetStageView: View {
                 Text(displayTitle)
                     .font(DesignTokens.Typography.rowTitle)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
+                if store.catalogPhase == .ready && store.catalogComplete && !store.isCoveredCompany(normalizedTicker) {
+                    Text("深度研究未覆盖")
+                        .font(DesignTokens.Typography.metaEmphasis)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(DesignTokens.Colors.elevated, in: Capsule())
+                        .accessibilityIdentifier("research.notCovered")
+                } else if store.catalogPhase == .failed {
+                    Button("重新加载研究目录") { Task { await store.loadCatalog(force: true) } }
+                        .font(.footnote)
+                }
             }
 
             HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -1080,6 +1063,8 @@ private struct HoldingAssetStageView: View {
                             .font(DesignTokens.Typography.rowValue)
                             .foregroundStyle(pnl >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
                     }
+                } else {
+                    Text("未实现盈亏 —").foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
             }
             .padding(14)

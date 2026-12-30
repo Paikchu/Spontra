@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 struct DiskCacheMeta: Codable, Sendable {
     var savedAt: Date
@@ -20,6 +21,12 @@ final class LocalDiskCache: @unchecked Sendable {
 
     private init(subdirectory: String, fileProtection: Bool) {
         self.fileProtection = fileProtection
+        #if DEBUG
+        let origin = ProcessInfo.processInfo.environment["SPONTRA_API_ORIGIN"]
+        let subdirectory = subdirectory + (origin.map { value in
+            "-" + SHA256.hash(data: Data(value.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        } ?? "")
+        #endif
         let cachesBase = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         var dir = cachesBase
@@ -113,17 +120,25 @@ final class LocalDiskCache: @unchecked Sendable {
             config: config,
             owner: owner
         )
-        let options = writeOptions
-        queue.async {
-            let (dataURL, metaURL) = self.fileURLs(forKey: key)
-            try? data.write(to: dataURL, options: options)
-            if let metaData = try? self.encoder.encode(meta) {
-                try? metaData.write(to: metaURL, options: options)
+        queue.async { self.write(data, key: key, meta: meta) }
+    }
+
+    private func write(_ data: Data, key: String, meta: DiskCacheMeta) {
+        let (dataURL, metaURL) = fileURLs(forKey: key)
+        do {
+            let metaData = try encoder.encode(meta)
+            // Never leave a new body paired with a previous owner's metadata.
+            if FileManager.default.fileExists(atPath: metaURL.path) {
+                try FileManager.default.removeItem(at: metaURL)
             }
+            try data.write(to: dataURL, options: writeOptions)
+            try metaData.write(to: metaURL, options: writeOptions)
+        } catch {
+            try? FileManager.default.removeItem(at: metaURL)
         }
     }
 
-    func saveValue<T: Encodable>(
+    func saveValue<T: Encodable & Sendable>(
         _ value: T,
         forKey key: String,
         etag: String? = nil,
@@ -131,8 +146,12 @@ final class LocalDiskCache: @unchecked Sendable {
         config: String? = nil,
         owner: String? = nil
     ) {
-        guard let data = try? JSONEncoder().encode(value) else { return }
-        saveRaw(data, forKey: key, etag: etag, revision: revision, config: config, owner: owner)
+        let meta = DiskCacheMeta(savedAt: Date(), etag: etag, revision: revision, config: config, owner: owner)
+        // Encoding and writing share one queue. A later logout/remove must always win.
+        queue.async {
+            guard let data = try? self.encoder.encode(value) else { return }
+            self.write(data, key: key, meta: meta)
+        }
     }
 
     func touch(

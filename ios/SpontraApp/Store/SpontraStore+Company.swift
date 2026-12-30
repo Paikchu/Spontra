@@ -110,7 +110,7 @@ extension SpontraStore {
             switch feed {
             case .filings:
                 let key = filingsCacheKey(ticker)
-                let etag = await diskCache.metaAsync(forKey: key)?.etag
+                let etag = filingsByTicker[ticker] == nil ? nil : await diskCache.metaAsync(forKey: key)?.etag
                 switch try await api.fetchFilings(ticker: ticker, rev: rev, cfg: cfg, ifNoneMatch: etag) {
                 case .modified(let result, let data, let newETag):
                     guard result.status == "ready", let payload = result.filings else {
@@ -124,7 +124,7 @@ extension SpontraStore {
                 }
             case .events:
                 let key = eventsCacheKey(ticker)
-                let etag = await diskCache.metaAsync(forKey: key)?.etag
+                let etag = eventsByTicker[ticker] == nil ? nil : await diskCache.metaAsync(forKey: key)?.etag
                 switch try await api.fetchEvents(ticker: ticker, rev: rev, cfg: cfg, ifNoneMatch: etag) {
                 case .modified(let result, let data, let newETag):
                     guard result.status == "ready", let payload = result.events else {
