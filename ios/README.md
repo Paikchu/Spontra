@@ -8,6 +8,14 @@ Web 与 API 后端在同一仓库根目录维护：
 - **Cloudflare Workers Builds**：监听仓库根目录并排除 `ios/*`，负责后端与 Web 自动构建部署。
 - **Xcode Cloud** 的 `iOS Tag to TestFlight` 工作流只监听以 `ios-v1.0.` 开头的标签。推送到 `main` 不会自动分发。归档后仍分发给「Spontra 内部测试」组。
 
+## 在 Mac 上预览完整 App
+
+1. 安装并打开 Xcode 26 或更新版本，在 **Settings → Components** 中安装 iOS 18 或更新版本的模拟器。首次构建需要联网下载项目锁定的 Swift 依赖。
+2. 在访达中双击 [preview.command](preview.command)，或在仓库根目录运行 `./ios/preview.command`。如果 Xcode 要求确认插件，打开 `SpontraApp.xcodeproj`，核对并允许 `A2UISchemaGeneratorPlugin` 后重试。
+3. 脚本用 Debug 配置构建原生 App，打开专用的 **Spontra Preview** 模拟器，进入深色 MSFT 动态页。可以轻点标题检查是否停留在当前页，再长按检查解读菜单。再次运行会保留模拟器数据。脚本不归档、不分发。
+
+这个入口用于交互预览。正式页面验收仍按 [UI-TESTING.md](UI-TESTING.md) 从首页开始。Linux 上的 SwiftUI 网页预览缺少 `Security` 和项目的 `A2UICore` 依赖，完整 App 请用 Xcode 构建。
+
 ## Xcode Cloud 日常测试
 
 先将本次脚本合入 GitHub 的 main，再在 [App Store Connect](https://appstoreconnect.apple.com/) 中打开 Spontra → Xcode Cloud → Workflows。工作流保存在苹果后台，合入脚本本身不会创建工作流。以下两种方式任选一种。

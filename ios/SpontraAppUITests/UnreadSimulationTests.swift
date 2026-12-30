@@ -232,7 +232,16 @@ final class WatchlistSimulationTests: XCTestCase {
         XCTAssertTrue(last.isHittable)
         XCTAssertFalse(app.buttons["sidebar-remove-AAPL"].exists)
         last.tap()
-        XCTAssertTrue(app.buttons["当前公司：INTC"].waitForExistence(timeout: 6))
+        let header = app.descendants(matching: .any)["当前公司：INTC"]
+        XCTAssertTrue(header.waitForExistence(timeout: 6))
+        header.tap()
+        XCTAssertFalse(app.textFields["company-search-field"].waitForExistence(timeout: 1))
+        let shot = XCTAttachment(screenshot: header.screenshot())
+        shot.name = "轻点后的公司标题"
+        shot.lifetime = .keepAlways
+        add(shot)
+        header.press(forDuration: 0.8)
+        XCTAssertTrue(app.descendants(matching: .any)["让 Spontra 解读 INTC"].waitForExistence(timeout: 3))
     }
 
     func testSwitchDeleteTargetThenRemove() {

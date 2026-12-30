@@ -61,7 +61,7 @@
 
 ### 隔离的补充检查
 
-用 `./ios/run-ui-tests.sh WatchlistSimulationTests` 验证长按切换删除目标、拖动排序、普通点按、长列表滚动，以及模拟自选保存延迟与失败恢复。使用隔离的 Debug 预览，不向真实自选列表写入。另用 GuestJourneyTests/testSidebarStockTabsAndAdd 验证加号只出现在自选标签页。
+用 `./ios/run-ui-tests.sh WatchlistSimulationTests` 验证长按切换删除目标、拖动排序、普通点按、长列表滚动，以及模拟自选保存延迟与失败恢复。从自选打开 INTC 后，核对顶部只显示公司图标和代码，轻点不打开搜索，长按仍能看到「让 Spontra 解读 INTC」。使用隔离的 Debug 预览，不向真实自选列表写入。另用 GuestJourneyTests/testSidebarStockTabsAndAdd 验证加号只出现在自选标签页。
 
 单独运行 `./ios/run-ui-tests.sh UnreadSimulationTests`。Xcode 的 SpontraUI 方案在 Debug 下按 ⌘U 也会包含这组。用现有 Debug 预览生成隔离历史和两条未读，通过界面操作测试逐条跳转、自然阅读、快速划过、返回最新、模拟生成时读历史。也覆盖下列 UA 操作。单独报告，不能替代真实登录、真实流式回复和跨设备已读验证。不要对同一个模拟器同时启动多组测试。
 

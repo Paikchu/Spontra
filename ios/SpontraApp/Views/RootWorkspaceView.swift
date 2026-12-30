@@ -395,15 +395,7 @@ struct RootWorkspaceView: View {
                 .accessibilityHint(store.account.isSignedIn ? "查看定时任务" : "登录后查看定时任务")
 
             case .company:
-                Button {
-                    store.companyLookupSheet = .search
-                } label: {
-                    companyHeaderLabel(ticker: currentTicker)
-                }
-                .buttonStyle(LiquidGlassPressStyle())
-                .accessibilityLabel("当前公司：\(currentTicker)")
-                .accessibilityHint("搜索并切换公司")
-                .contextMenu {
+                companyHeaderLabel(ticker: currentTicker).contextMenu {
                     Button {
                         let name = store.selectedCompany?.displayName ?? currentTicker
                         store.askAgent(
@@ -530,15 +522,13 @@ struct RootWorkspaceView: View {
                 .pageHeaderTitleStyle()
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                 .lineLimit(1)
-
-            Image(systemName: "chevron.up.chevron.down")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                .accessibilityHidden(true)
         }
         .padding(.horizontal, 12)
         .frame(height: DesignTokens.Layout.floatingButtonSize)
         .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("当前公司：\(ticker)")
+        .accessibilityAddTraits(.isHeader)
     }
 
     private func portfolioHeaderButton(docked: Bool) -> some View {

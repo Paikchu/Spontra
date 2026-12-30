@@ -296,7 +296,8 @@ final class GuestJourneyTests: XCTestCase {
         let hit = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "NVDA,")).firstMatch
         visible(hit)
         hit.tap()
-        visible(app.buttons["当前公司：NVDA"])
+        let companyHeader = app.descendants(matching: .any)["当前公司：NVDA"]
+        visible(companyHeader)
         let management = app.buttons["管理层动态"]
         visible(management)
         app.buttons["财报"].tap()
@@ -312,7 +313,7 @@ final class GuestJourneyTests: XCTestCase {
             visible(button)
             button.tap()
             XCTAssertTrue(button.wait(for: \.isSelected, toEqual: true, timeout: 5))
-            visible(app.buttons["当前公司：NVDA"])
+            visible(companyHeader)
             capture("S04 " + tab)
         }
     }
