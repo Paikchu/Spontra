@@ -1,529 +1,283 @@
-<svg version="1.1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1516 1276" width="1516" height="1276" lang="zh-CN" role="img" aria-label="UserAgent · 如何回答问题和发送提醒">
+<svg version="1.1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1516 1496" width="1516" height="1496" lang="zh-CN" role="img" aria-label="UserAgent · 如何问答、委派深研与主动提醒">
 <!-- svg-source:excalidraw -->
 <metadata>
 <!-- payload-type:application/vnd.excalidraw+json -->
 <!-- payload-version:2 -->
-<!-- payload-start -->eyJ2ZXJzaW9uIjoiMSIsImVuY29kaW5nIjoiYnN0cmluZyIsImNvbXByZXNzZWQiOnRydWUsImVuY29kZWQiOiJ4nOWda3fTxrrHv0pWzltoNDddeEdcdTAwMGJt2ZfSTejZ55y2K0uxlURcdTAwMDfH9raVUDaLtVx1MDAxMq5JXHUwMDFhXHUwMDEyoGm5l0LLZdNNwm5cdTAwMGLJTkhZ63yVWrL8ql/hjCTbXHUwMDFhW/LIXHRIUVx1MDAxY9ZcdTAwMDJcdTAwMTJrJNuan57nP88888zpfuNUUes/0K99kVFzeraknuzf1z+plcp6Id9/XHUwMDAw7usvXHUwMDE3JkpcdTAwMTmnRX5cIpejx7ScNq7ljXL/gU9P9+tZeqCslXStTFx1MDAwZtUvZWhfXHUwMDE49Lcv+lx1MDAwZlxi+/pPuf+e1LPGXHUwMDE4vVx1MDAxY6E/j2n66JhBf0H7+tX8aE5zW5SNUuGE9l4hVyjRS/xcdTAwMDfQsKCO0KtcZquZXHUwMDEzo6XCRD7bOGaU1Hy5qJboh6DHR/RcXG7QOOVcXIV+VPpccvpcdTAwMWLX+qv3nqDxe3sretHRsbxWLrvvXyiqXHUwMDE53aCfXHUwMDE2XGL0N+dcdTAwMWSLR7LOl/ycvkdJXHUwMDFk147Qr+rcXHUwMDAy98R81jvRe6GsaVn3REFcdTAwMDCtN6/+80eFvHNcdTAwMGKBrFxiilx1MDAwMKFcIu/r18uH6J00nFx1MDAxM0fUXFxZo9/Uuexh/+7SN54oZlW3XHSQXHUwMDE0XHUwMDE5KvSvSGT6XHUwMDE2OT1/ovHmuULmXHUwMDA0c1x1MDAxNffmXHUwMDFm6Fx1MDAxZvz46EfHj1x1MDAxZOyjf1x1MDAwNpx/XHUwMDA0RP9cdTAwMTdcdTAwMTD92oWSPqrn1dzxqIYjhbwxqP/d/dzeb++r43qO3lwi5L3NwZw+Sr9mf05cdTAwMWIxPGhcZp1C1HjZKFx1MDAxNOmrXHUwMDE5ep6q57WSf//op9c+rENcdTAwMDDegYRiMGFcdTAwMTSOaWX3zYzSXHUwMDA0/Vx1MDAxYXo+q1GA+lWh/8y+OmfOpTy0XHUwMDAyoFx1MDAwMUFsZ1xyyd2yJmJcdMvDu481yGVccmJcdCFKXHUwMDBijp21T1x1MDAwNlx1MDAwZlx1MDAxZlx1MDAxYjr4weGPjlx1MDAwZtYpmqAm4cDp6tJcdTAwMTNrZtX67pK9ctG6esN+NH0myN/WTu6ayZLb73FBXHR8KFxy3aA93dH2IalcdKSERVx1MDAxZkjHXHUwMDEwcoxcdTAwMWZSyS40fohcdTAwMGIkwLKAZFx1MDAxMcRv/D6hXHUwMDA0XHUwMDFkXHUwMDFjpVfq+7/VPvPR2crm1+btb6vPlmrXl2tcdTAwMGZumNfmzcWrtalpa/FK7eK1XHUwMDEwJrd6vo8lXHUwMDE2ds5UQsZUqkXD6YaOXFxcdTAwMDLBXHUwMDA3XHUwMDEzXHUwMDAwx5Q0TaXIIVx1MDAxM0lcdTAwMThcdTAwMTCw+8jEXGaZOEgmXHUwMDExiVx1MDAwMmVcdTAwMTQ/mZW1p5X1dXPuXHUwMDFm1uyX5uJcbjVyfYD00VfN1YfmhdXfps6ay7es6y8rXHUwMDFiXHUwMDFi5tx9a366uvHMXr1n01x1MDAwNlx1MDAxN/5pvpqqvL5vTa/8/mre/OGydfesx2Nl/Yfqxs0+SoWmljJjXHUwMDFludZ3a+bKv2nL6sZX1rd3KL/mzHPv7Suvbtkrd+l7XHUwMDA1yU/d5/OfLFxidu7JQv6TNaapWT0/ur80wZp952otj1x1MDAxN5H9x1x1MDAwYmNGiSRk998hiT5fhGv5JVHAMv1cdTAwMGLje76KXHUwMDA13Tv9U2Gf8Pm+T92bLnz+uXNcdTAwMTfUkvEu7Uraa42TtXy27Vx1MDAxNbfVwVKpcNLpYKZd4LWcWjbeK4yP61x1MDAwNv2IXHUwMDFmO2/bONLEXHUwMDA1+7io5Vx1MDAxM/uzXHUwMDA1RrNquZxeLNdhgS4sUFB8WFx1MDAxOEvs/NyRlVxmxEDIhLLiXHUwMDFmi+RcdTAwMDQmSonIpUSRqViVXHUwMDFj91x1MDAxM1x1MDAxNyTNXHUwMDBlXCKtXHUwMDFkVH+mw7wlXHUwMDAy9S6CzPNcZlx1MDAxOG8p96COk3j9RG+FLCpcbpZjfJrr3lI/OthHlZZ196H1cob6laC/XG5pwXhcZrhzXHUwMDFlQ2wzXHUwMDAxXHUwMDFhvVqOXHUwMDA3XHUwMDE4UpiRK+jxkavMXHUwMDA3TJFcdTAwMTFcdTAwMTZlXHUwMDE4P2BcdTAwMWZcdTAwMWZcdTAwMWQ83jegXHUwMDE29YFiqUDvkTYwXHRcdTAwMDZUR59cZozTT05/Klx1MDAwN5nr7qR0RE8kXHUwMDFmQz1LP6HTd1x1MDAxY1xiJeyH6lx1MDAxNNjjXHUwMDEwKlxcbyTIRFx1MDAxMlx1MDAxMFDiXHUwMDBmn1x1MDAxY8xk6Fx1MDAwN+yrPZ23V6bt9Vx1MDAxZitcdTAwMWKb5pVcdTAwMDVz7jt7c9O+9LQ2NVtZW7DunqvdvFx1MDAxMoRxayenXHUwMDAzSrnVNo5OqKWsT6XqXGIuXHUwMDBmS4yQxyX2vW+3Wpqjj7ZIJUxWS1x1MDAwM4HHpSRLXG5cdTAwMDJSnM63XUq/fSHd7OPOWlrLXHJcdTAwMTdOhkk3xYfHXHUwMDA1hyfesFx1MDAxM2hvV29cdTAwMDT3tnpcdTAwMDPsXHUwMDE0XHUwMDA0XG6OxSAgSlx1MDAxMmatdumq/e1le/6ceftcdTAwMTfHXHUwMDA2rf7LXFx/XHUwMDE0NGCdmqVDxlx1MDAxZGynLU+7gYtcdTAwMWGj44CIetuFXHUwMDAy/lxmhCPhKGli/DrOmTLYn1x1MDAxOVONpjNpoyzYIFx1MDAxZK7w3Xa+yt51O/PFSDSAcZd8XHIrIFx1MDAwM96KM0yWL/6EgiRcIoVQ21x1MDAxZWPEoM6X9eW16sZda+ZcdTAwMWLr61x1MDAwYrVbd6zrL83pO9azXHUwMDA3QdA4LdNB3HvtxDmPRqj6XHUwMDEyZSWgvkSSdCQzafWF+SZNQDKOkbd27UXvd1fa63QjLeOIOyc5Ucq7wGUmvHszqlx1MDAxNmnfnYlfnVx1MDAxZGImRr1cdTAwMGZR56qkZVxmj1x1MDAxNpctqT5dXHUwMDBmZNFcdTAwMGZ7OK7Tj31cdTAwMDKev8xCOauEXHUwMDA3P7PZrDiiJVx1MDAxMyT3viRcdTAwMTew0/U74JgyNTfhQITPtFx1MDAxMMePnTvBXHUwMDEwWeluaup0+1Pc/pg7nVx1MDAxM9bEdY/lstZ/5lxyXHUwMDAzq4db+39/x9lxSapcdTAwMWJcdTAwMTdn6qBcdTAwMDGAwMa9lO31f8L+rFx1MDAwYlx1MDAwMlx1MDAwMiaGXHUwMDFiXHUwMDA2h1x1MDAwMiZcdTAwMTKCXG6KX6F/rH+olpzP6ExzN1x1MDAxNVJIwKtTO0ajI65Hy9CP63qZeHza+23U5Vx1MDAwYkYodDKQPOhcYvDjXFyQcWlcdTAwMTDvirnv7UDHjelcdTAwMDNcdTAwMTkhWVx1MDAwMlx1MDAwMFx0sUN37OjR40ODh1x1MDAwN1x1MDAwN49cdTAwMWP9qK+y9pN9f96afUz/XHJyx2vKiCllJ9H7wEevaUTDxFx1MDAxNFx1MDAwMI6h26aaenvmLmk1xVxy9Fx1MDAwMyQqskhcdTAwMDV8gsGscEHVrXxKPtz1oc9cdTAwMTdFq7M/XHUwMDA1QHmTmUpcdTAwMDFLMpHSYNu2xlx1MDAxNz+Gj7FAXHUwMDAxQVx0XHUwMDA0u1x1MDAwNlx1MDAwN1x1MDAwZvdZL6bNV4v26yXz9rdBY1x1MDAxNtJcIlx1MDAxZCGuI62EaZPu/eBcIsbGuLrOsk2P+9xcdTAwMTJikFx1MDAxYo6ndImIKPG7TS//yn5921xcf/Tb1LT1fMn6+b6TiHj5fnX2Ulx1MDAxMLfI9umIRvyhXHUwMDE1vmwhXHUwMDFmYd22XHUwMDE1/tql4VXIX0ygXHUwMDAwOohcdTAwMTJQXHUwMDAy4VVzed6aueLMKy6u2CtcdTAwMWJOrt7CRXPxp1x1MDAxMOw6t0xcdTAwMDdwf2SGXG6FQm6/67995Nrz+Fx1MDAxMNrhPL5EeeOG86EgXHUwMDBiXG5WJDHB8NeOZvH9yUelWCqoXHUwMDE5Q5/UeLONdWJE3zkqTMI/4lx1MDAwM7MrVztBbnxeoZJcdTAwMTIoSI4/PO/am+eV9S8rXHUwMDFiL0NsUutRRnXhnbNDf261Q2X+NDZcZqBcdTAwMDXY9JyeZItcdTAwMWKIh4KIcbyh+MbUz5P75rdOLrz9/FxcdelJ9dZ5T1qFTP10bplcdTAwMGXmPmKYU0ujmsGDXHUwMDBluIsm2qmDQo9Tx1xyxitQlKjcT4A6+8V5a/1cbifvK9ggXHUwMDFkjFx1MDAxZPVcdTAwMTlzR5L7jZJcdTAwMTa6TsJcdTAwMGL/Y+zP/zBokaTk/DtiUnTB6NXBRFx1MDAwMpBIWIpxXHUwMDE5UrvAXHUwMDEy9tFbvUP66mNcdTAwMWaVklYslFxmzkJcdFSnRdj6Qlx0TmjLP5aehVx1MDAxMjB6ZS/CXHUwMDEwYvrRY1xmazU76S+BTuItlqh3XHUwMDEzYtKInYmH5iCd9FZcYlx1MDAxMkYvepVcdTAwMDR6t1x1MDAwNZhAXGKyVF9eN1ScXHUwMDE4zunlMS0kXHIqtFxy4zh2cPHqsaA10MpcdTAwMTlcdTAwMWVlXHUwMDEyM4kn9XBcdTAwMTRcdTAwMTK2L2BcclCGXGIhiEhSXHUwMDAyYcjFp7WpW9V7VNf+bP38xMlzmp+27szaK1x1MDAwZp1cdTAwMDWgi2tU9drLXHUwMDBmajcu2FNcdTAwMTdChmJbPD1cdTAwMWQxo8FcdTAwMDCanSaY62hcdTAwMTJ2XHUwMDBlppfLUMDotZ9cdTAwMDRcdTAwMTJcdTAwMDShe0fiTji+ed6ae2henfPKRZjX5u3Vn+3Nf3ZcbpFHtk9cdTAwMDd9x5lcdTAwMTA5va6ai5RJhFxykveyTOIn0lx1MDAwMFx1MDAxOThJXHJJqKRPXHUwMDAyfVx1MDAxNK2SiOiHllx1MDAxMVx1MDAxMHpcXCVx009EXHUwMDExXHUwMDEwJCFcdTAwMTK//1x1MDAxYVczpcKQ10dONlP991P5TNA+cNumQzT9Z9A28EWTyKTbdT9/tltFXHUwMDEzf5kpoMBcdTAwMTFFSqDqh/X9lHXvYb22xvKi/fis/fi8OXMzJIbYuWU6vNFfXHUwMDAzxEVoIVx1MDAxMflcdTAwMTFcdTAwMWVIenhNKYxeU0pkwal/lECWXHUwMDFk1dTWjV/tq9crr++bi6vOMlx1MDAwNKeayz1r5lxuhcuaemzOf2MtXqn+sFx1MDAxZcLgVs5NXHUwMDA3lf/FUEntc6RCklx1MDAwNHlPKCT+WlIgKFx1MDAxMqZcdTAwMWY8znKEzS7677Yuilx1MDAxNkhcdTAwMTI7ilx1MDAxMpXeXHUwMDE2SIBcdTAwMWJcdTAwMWGWqOEgXHUwMDA0J1x1MDAxMEVyhrcj9Ht2XHUwMDEyRYHj6Vx1MDAxMEL/025cdTAwMDD4MkjaK1x1MDAxOWwwcpUmhkRcdTAwMDQgzjmHRumzjVx1MDAwYrWbV8zVn6yFXHUwMDE56+656q3z1vx0ZeMrr9BjkLTI9ulwPWpcdTAwMWJ5XHUwMDExcshcctI1S2yIvS2HXCLWb2JJhIRIXHRcZvvsx4/Mxbnq+oPq+mtPz3hz9N5qluGSro14vqh9lrXb89LB4jDDYmZMy07ktGykXHUwMDE2kplcdTAwMDVcdL2qhZArzlOjhYZBWEdFK1wimVx1MDAxOUtcdTAwMDFcdTAwMDX1rlwicvuLW8dcIjlFVJrIXHUwMDBmNvrouFo+XHUwMDExMqtcdTAwMTZskVx1MDAwZVU0XGZDXHJcdTAwMDJfXHUwMDFiyVx1MDAxMvI9lCz3rjZyIYM8yFx1MDAxMtNG1r2H9i9cdTAwMGaqXHUwMDFii+bcXHUwMDEza2r6t6np6tLP1txD+oN99n5lY9Wa+cZcdTAwMGJcdTAwMDdZXz+3Li+HXGbat36FlPgsXHUwMDE0xmiEilJcdTAwMDS8N4JKLqOIx2iCKsq6S0F6aV7drKw9c6duZ6vrj7x6wLXrv3glsavLU5S6XHUwMDEwPrdybkrIxGyOLqv2gss7vWw2RfSLaiMmuI55a9nfnntONrTEz0hQXHUwMDAwXHUwMDA2opjkWlx1MDAwMWFcdTAwMWZW6H/0vtP/U1OuLOMz1Fx1MDAwMIhZXFzXVlx1MDAxNVx1MDAwMzcw8q1cdTAwMWKCTP5cdTAwMTRcdTAwMTB4tdl5mlxclUZQVujKtL15UVxm/4tuvzJcdTAwMDaMrIxBXHUwMDAwlLCC4qyE1+zFbLBcdTAwMTc5S3FcdTAwMTF5x1vrrch+ilL3defSo9e77cmAbeBcdTAwMTd6dlxuN0lOVkhC5fY9v+LkSnfY76FTs65cdTAwMTfoxlxcZEBcdTAwMGLBr5OKl8U6fMBdz7VlkZRcdTAwMWUhv236+KUuXHUwMDA0XCJcdTAwMTD6hCWxdGR+1lt1ZC5s1C5d/v3VfO3cXHUwMDEzc+aix5d1Z9a8uGpe/sW6cy9EL23l3K71UsycjrAr5vRJetv2Z/VJPctcdTAwMTZcdTAwMTjzV1x1MDAwMGAnmuFukVx1MDAwM8LWXHUwMDAwiFxut1x1MDAwMlB8Wj6r1lx1MDAxM2NjkU3cnFx1MDAwNFx1MDAwNERcYoRYXHUwMDBiXHUwMDE2XHUwMDA0ZVx1MDAxM73RO7RcdTAwMDJgtG0x7jDtucxYXHUwMDE4K1xu9KRcdTAwMTFitq1hWJFcdTAwMTAvXHUwMDAw9lx1MDAxNqtFJVc+XHUwMDA1Rpe3oOM+XHUwMDExQ1x1MDAxY2dcdTAwMDJLkFx1MDAxNnqrd4iWsfY03PJ+arDyVEKHXHUwMDExI1x1MDAxM69gJlx1MDAxNv1cdFx1MDAxN1x0JF1vJ2Fg+MUqgCxcdTAwMDKMYi3y1M5cdTAwMGK94zu1fFtcdTAwMGbi0m5fWmZDXHUwMDE06OkmTPwgO1x1MDAxM/3kKXZeOcLmsXRcct/5tSWoUcFcdTAwMTgriUyG/G+wn1x1MDAxYePtkDhcdTAwMGLCgadcdTAwMWHLyT/VcqJ9xZ3AR1x1MDAwMnSKMsSZYFx1MDAxZqhcYi+nqVwi/Fx0XHUwMDFmIDdFt1x1MDAxYq/Apsj3vlfgTsOLQFFcdTAwMDCEcZaRSZFXyLXD0pVPIEzWRlx1MDAwZvtcdTAwMDRuSFfCXHUwMDEyXHUwMDFkdMW6yKzZS+PtvVx1MDAxNO1cdTAwMTHYJ7r3PVx1MDAwMn/NXHUwMDE1xFBcdTAwMTboODJBoZcul5BnXHUwMDAyXHUwMDExjYTFbtyCKO8lt8CP0kJcdTAwMDXKXHUwMDAwwjjnXHUwMDE1U+RcdTAwMTdcbmHEdOVcdTAwMWJEeU/4XHUwMDA2flBVXHUwMDA0UKI3JM69nZtdVVxm66poXHUwMDA3wT7bve8guGFGglx1MDAwNFxmXHUwMDE1IdFNpFLlXHUwMDFm/ta2XHRGSdVzXUWTpD3lILjhR0hcdTAwMTlcdTAwMDJcIkm0XHUwMDFl4Fx1MDAwZTqIUigyXXlcYmlPeFxixI89Yky7XcRx7lx1MDAwMd3sq3JoX0W7XGJpL7lcYsQvRoVcdTAwMDSiyFx1MDAxMoozXHUwMDA0mG5cdTAwMWZh+Fx1MDAxMJ3UhrtxXHUwMDBlQGBS6XveOyB+kSpcdTAwMDVcdTAwMTEoXHUwMDAwOU5FmFwi7zDRXG5LV26BXHUwMDBl0OW94Fx1MDAxN7jRR1x0XHUwMDExiUCUyK7vk62dXHUwMDE07Vx1MDAwZlpcdTAwMWXo3ndcYtzwXHUwMDFmXHUwMDA2RCGSlOReXHUwMDFk6fJcdTAwMDcnXHUwMDAzVaDcwr1hOViNgr1cdTAwMTgytVx1MDAwZkSRTeRMKF8hsTz19uqWwTx1WVx1MDAxMlxifdpB/HnqJdrXQ5nCeFHNn1x1MDAxYWqUvPss777crIDn9WH91bKWXHUwMDE5ojeT0vRZXjVcZrV5fChcdTAwMTO6nWhcZu/A5Fx1MDAxYYKdy3n/XCI4XHUwMDE5202N4Fx1MDAxNtBbalx1MDAxOfFcdTAwMTKWd2GZfNRenTPIOVwiXCJGXHUwMDEyTqDgWfXHm+bFXHUwMDBi1e+WvLTVvsHD7/WZXHUwMDBi96xvQoqdcdumg71TQfayXHUwMDFhvWKOj57oL1dDQlx1MDAwZi+oRu3FRoPoKaIgy7KQQFx1MDAxZEhrfrZ2xylV5K0ys5Zf2Fc2nX1m3IJ61Vx1MDAxZr+z5846XHUwMDA19V6ct765WX21bi5+XHUwMDFmZHJ7XHUwMDE3ScfioL+3z1BGilx1MDAwMcKkrEAod2kjd6tcdTAwMTbgb6NLkCzFLCZZLeBVblx1MDAxYi/kdaNQ6uDN29ukwiZcdTAwMGVcdTAwMGJCO2fduGPC1MmWcY97Y+5UOFx1MDAxNFx1MDAxNFxuiphAjTdvcW319lVr4XFcdTAwMTCxtqMpgVx1MDAwYrTD1YW/pY+t72+J1OP+NmKrXlFy+YifrkOgz3z9Y/XCY8c9Lr2s3p6rLlxcsm7/VF1/TV+pfb9Qu/lcdTAwMGavXFybs8ebu+WWub5ozlxcXHUwMDBmovgml0qF71x1MDAxZFx1MDAxNmA7t+XCRClcdTAwMTO+XHUwMDE4r8GtKDA7jcNcdTAwMWXeOVx1MDAwZUWWW1x1MDAwNbJIRKhcYlx07Fx1MDAxY1dZm7PW1sz5XHUwMDBi1pf/7Hv/2OFDTmGCX1x1MDAxN8zbm/YvXHUwMDBmrKXXtXNPnFfWN6vrj+zpJfPskyCw27pGSkhFYblcbpFSUSRMaWCBYZVwWd2lUpG/R7BAXHUwMDEwtbJKXHUwMDAyUnFUM4aY8nZ5tVhcdTAwMWUrXHUwMDE4n+XL+vhEjl6TXHUwMDFlLOtcdTAwMDb9aEOZMdpcdFqQ1G1cXCElSlx1MDAwMIdx2o3UXHUwMDE0XHQzqlx1MDAwMaDHtSY3IULGUFZkMYHqroOUrOMlNav1mYtP7ZVccq8wXpDHju1SQlx1MDAxZFx0o65cdTAwMGJccirKbJ2NXi7/XHUwMDEyXcNcdTAwMTUhTCSUxFDaidW4XHUwMDAweVuO/TZ1trr0xJOS1sJcdTAwMTPr1ZL9/Fx1MDAxYz36+6v5ytpla/axfX++sv6DdSNcdTAwMDTMN7lUSjy7yEQrJ3JatFOXiF9zXHUwMDE0SkpvO3XAnVx1MDAwYlJcdTAwMTQkikAh8Y+bxtW8OqpccpX08okhP1x1MDAxNeizfP31ZsGpISO0sttWT0+JXZVa2exuXHUwMDBlR1wi7KY1Sm97csCfw6GeXlBEkkDYyCs9Qkfd1sLjytqCV1x1MDAxMauysWHO3Vx1MDAwZlx1MDAxYlx08Vx1MDAxYadcdTAwMDQ+uVx1MDAxZL4uXHUwMDFjuiQre8ihcydxZPqdZDpCT2Bs/vqu+eyGx5S3y1x1MDAwNPW3TmE2t8Cy/Wja+tdZe/nX6uayUztw+o717IG9es9ee1x1MDAxYVx1MDAwMuZcdTAwMWJcXCol/lxcadntm1x1MDAxMqPtXHUwMDE3fGaDyX5cbtgjdVx1MDAwNVx1MDAxMFx1MDAwNFx1MDAxMbVz91YmOEVcdTAwMDVcdTAwMDRZXHUwMDAxPiuhyX6K0OtVXHUwMDA1XFxO+DnFXHTmgNNegsFegn4vhaT7sY90T2f7uV1cdTAwMTWxx+xcdTAwMWVP/6b8oCA/iDfAk1x0XHUwMDBlXHUwMDE3Mb2X7efww6pcdTAwMTi8cyO8opNvlzeGXG754Vx1MDAwMlx1MDAxZKBRQoYyY1x1MDAwNT2j0WFaWZ3UhvT8pFY2nPdcdTAwMWGqd2Nz/HZSNTJjOb1sfJanh8aLxtCwc/tKzrF6vr/z9YKboCTxnimR81xuXHUwMDBlPlx1MDAwNpgr5mWJ2VxcSew20WU3XHUwMDBlJCFoTXRcdDxcdTAwMDZcdFx1MDAwZSStua/tXHUwMDE3583pRfPhJlx1MDAxZFx1MDAxYtqXntamZu2zIaNITsu0MEeCzFx1MDAxMS5zXG4gTHBN6OFcdTAwMDGkw1x1MDAxY+Exl/RcdTAwMDCyPsZzR3fOqM/dXHUwMDE5rrpx1VxcvsWfndjq6WlcdTAwMTkoMpHfvGacLJRORFx1MDAwN3+BWy+7ucuK1OPRX372XHUwMDFmcMpcdTAwMTZCMc7l53VCT2rDQ43kfOfnXHUwMDExzXCXZbWR2KlZSszhwdZ1S91cdTAwMDRzgcDscFxiXHUwMDE12MNOOLJQOFx1MDAwNIiyJqBcdTAwMDTE6CFNK1x1MDAwZWraib5Bl6a+gb73w4nr3DAlzL3bylxcXHUwMDE3MVxcIGBmb2Gl241jdqNcdTAwMGaOLHEuijJcdTAwMTaQkkAqQO3OlLlysXbtoTOHunm1dv9cdTAwMDX1mtSnVjbveHnzoZOvkaekxNe+51M4UihcdTAwMTj7nVx0hbCgrOBcdTAwMTFcYthtXTFcdTAwMTa6XHUwMDBi4bxFo5dgVDay0LmEgCRJOM7di9ojOO4937Gw7CFmIyGj4FxmqHmusoFcZrNcdTAwMTNoy2ZXvMgs0LCg7kI3yc+0k4FCaK+j+LdU8zR/p62s2o52vVx0Q7ym6LBPV1x1MDAxNnTe/Fx1MDAwM1xudcFcdTAwMGaYNVx1MDAxOM61e1p/8euUS5hcdTAwMDBcIkBcdTAwMTA/WIdAiNRcdTAwMDLpUVXvt0DUWVT5XHUwMDE0Mastut+oeJdqKn71clnAXG6VlXHOSDR2i3UjYs7OectcdTAwMGZqNy6Y1+brO1x1MDAwZr/6ynx2I0hYZPuUqKlcdTAwMGZcdTAwMThcdTAwMDf5t5xuaJ3NXHUwMDE4XHUwMDExSdCMXHUwMDAxpcfXkkVcdTAwMTRFXHUwMDE3XHUwMDAwhkiU4py+bFx1MDAwNHNXXHUwMDE2K2tPPUdYvXW+b/Avf9KNkITzju1SYu8+XGZcdTAwMTDX2eb5yLErzHp9pVx1MDAwZeQnosmKXCJcboqcQKis8uqWvXL3t8YujPRcdTAwMDc2vcxbXHUwMDE5Vk87c3ckspefm5tfh0R1t3udlFx1MDAxOMkjLVVcYnLqKc5Gb83QXHUwMDA3ayWRxFwiy5v53a1Wkl9OXsRcYiZSg+CDw8f7XHUwMDA21KI+UJ9cIlx1MDAxYZhcdTAwMDRcdTAwMDN00Jc3XHUwMDA26LgyzFpGn5CKbZuHhT9cdTAwMDRcdTAwMTjsJv7G2s3uN27erXZcdTAwMTNz7SYhXHUwMDE4I1wiJDCWNa/MW89cdTAwMWVaL2es6Vx1MDAxNWdF7Vx1MDAxZGfOqrmVIGv7qnMvranpIJbbuEJKbOVcdTAwMWb7z9B7p1x1MDAxNouD7vNz4DTtTj3rP0Dub4ZWpM7d++XPhax2OK9cdTAwMGXnmPs4qWsn31xyZriNuH/og+CAp9FuOn3mzP9cdTAwMDNTvumvIn0=<!-- payload-end -->
+<!-- payload-start -->eyJ2ZXJzaW9uIjoiMSIsImVuY29kaW5nIjoiYnN0cmluZyIsImNvbXByZXNzZWQiOnRydWUsImVuY29kZWQiOiJ42u2da3NcdTAwMTNHusff76dQed+cU2eJpy/TPZN3XHUwMDA0SMJmXHUwMDE3XHUwMDEyTDa7e7LlXHUwMDFhS2Nbi5BcdTAwMWNJhrCpVNmAr+tcdTAwMWKJXHRcdTAwMDFzM8HgXHUwMDAzwYaEYMc2ULVcdTAwMWZlo1x1MDAxOcmv+Fxup1tj7LHVurRGyrbFsLWONZppyaP+qZ/Lv5/ni99EXCJt2XN9dtvbkTb786iViMfS1tm23/HjZ+x0Jp5Ksqdg8XEm1Z+OXHUwMDE2z0z2J1x1MDAxMt45dsI+bSezXHUwMDE5dvR/2eNI5IviT/ZMPMbPzNjpuJ0pnls8+vq1svbn2Z2jn7ND2vajc7tcdTAwMWWdjceyvfw96GD7WK9cdTAwMWTv6c3yg2j7mJXsSdi7rsxk06lT9qFUXCKV5i/5W2BjzereedUuK3qqJ53qT8a2z8mmrWSmz0qzP2nnvO54XCLRkT1XXHUwMDFjnd1cdTAwMDR2i9r2vMYnW+9cdTAwMTHsOV7uKvaiPb1JO5PZ9X5TfVY0nuV/PdB2jvJ32Hc0VrzDf9t5T2nrtH2U32L+WfhcdTAwMDdOxrZcdTAwMDbe9UTGtmPewJpmbFx1MDAxZt3zXHT7j1x1MDAxZEsli5+1blx1MDAwMmAgjHfeUDxzmH3q2eJ43VZcImPv3FD+6kd8M2Ln/fb3xSzvXHUwMDEyQE2DYF1Huub7K1x1MDAxM/Hkqb3vOZGKnlx1MDAxMrxKPFx1MDAxObP5hGmzNN+84vOJXHUwMDFk6/jw+LGTJ1x1MDAwZfJj7fyHhth/NbRzYipcdTAwMWTviSetxMlaL+hOJbNcdTAwMWTxf/B7XHUwMDAxjF1H37VOx1x1MDAxM/zjQrvexsFEvIff0raE3e2bRey+ZuNcZrDtp7Opvp1no2w8K56006WfKbs19vuvJzx4XHUwMDBi6jtTvj+bOmFnvDeXTffbxSe+/J1cYkT+XHUwMDAyu5grT1wi0KhRXHUwMDA1RkSgXHUwMDAwRihcdTAwMDEjwVx1MDAxNFx1MDAxYl1vPIxAl4FcdTAwMTGYiFwiTceUKEgjKKXx444jJzpcdTAwMGa+d+TYyY4tvvrZgvD2XHUwMDE3+dlFd3TFvT1SWFx1MDAxZXYvfVu4N/hleULrXHUwMDFhxE8tlaI2XZzNqmCbjWfZpJVePlx1MDAxMSlB1oCC9Vx1MDAxM1x1MDAxYlLrJ7L0cP2EUFxuWYpcZkCwaSBcdTAwMDWRhVx1MDAwMmRcdTAwMTlbXHUwMDA3e9jrR/61XHUwMDEyce6dzz2/vHllKf9o9peBQef+rPv0hbvyJH97Nrc6lVtdd8ZcdTAwMTfd6ZnN4a8q4Fx1MDAxYnRAXHUwMDFmymg/L8BWX5bPXHUwMDE1aZaBXHUwMDA2S2A2TV2w/mJcdJhcdTAwMTHFQFx1MDAwNyHMplxmzNBAJtEgMFx1MDAxNWRcdTAwMTmVslxm9Ehu9YGzsuBcZq0wvFwiXHUwMDA34cdHI870g8LyujP3ojC/+MvA+cLguHP3/9zZZXdi0Fm66V55ll+77VxmTrPzPTrz91x1MDAwN93rY1x1MDAxZaOvNiacmSln+nFu7Z+59Wf8nKVr7JLcOlx1MDAwM3c+vz7tTK1vjkxcdTAwMTbPubQ5MJhfXHUwMDFhcMdcdTAwMTfYae7UXCJ7yF6u/PeE0m/Wb06Y+/c7qNe2YvFkz4F0v8io4K9R8YtIL3VcdTAwMDSA3zPc/ibS1LIq3tL3w1eRz2arxa4gXHUwMDE4QsBMXHUwMDBiXHUwMDE1XVx1MDAwMbxzS/tScX94iP/b+S2yc5eLXHUwMDBmtn//2++EZ/tn255cdTAwMGJ+s+dC9klb6ew77D2xXHS/91x1MDAwZrCTsTLPXHUwMDE0rzqYTqfOclZcdTAwMDTXlX0uYWWyh1KnT8ez7HZ+yP/qrTMq8GhlTlx1MDAxZIilXHUwMDA0TrmdSMT7MntohLtohJqARoFXXHUwMDBlZLzyKMRAi1aEseSc2kGE+1x1MDAwMUOM5DDUNFx1MDAxM0Fcblx1MDAxNaRQb6sy9baWg1pMUkh2L1x1MDAwNWapTVxuXHUwMDEwXHUwMDE12KQ0dDBlZ6Bvma1hXHUwMDA2XCJENEyRiiYpKTVJ48c7mFF3yb2x4D5cdTAwMWJ1XHUwMDA3l8vbg+XP9Fx1MDAxOWO+mMa+M8aKX/42e41EXHUwMDFkXHUwMDAwQlhcdTAwMWHhQb749M7Xv1x1MDAxOVx1MDAwNmWlXHUwMDAxpHJcdTAwMDBikyBcZlxyXHUwMDA1XHSkpVx1MDAwNH54vONkpN3qi7f3pVPsg7Pbz4B2i1x1MDAwN2jaT7Pbwn7LlIdS6mK/06TvX07jMfbn8VlXXHUwMDA3pToqzWNcdTAwMTItpLRcdTAwMTGUXHUwMDEyLGWoMaA0XHUwMDAzXCJcZlx1MDAxNMTUKMX0YDTK/vzI5oOJwtpDXHUwMDFlOt2KemxcXM7PLjpzN527k7nVqc2rXHUwMDE3c+vPyvNa3ygtXHUwMDAyLl9gP+u3++16yKVmqYFrmiG5jSCXXHUwMDAyKXJcdTAwMDFh/lx1MDAxNXPMVFxcYM1ScjdcdTAwMDdcdTAwMDZcdTAwMGIvXuTnl1xuS3eLwcXlwsub+fVHzJgtzC84Q0OFe4Puk1xukVDpXHUwMDAxWojXnn4rXHUwMDFkK+XV4lGX3cBcIt/3f5FYXFxcdTAwMWFcdTAwMGZcdFx1MDAxYZusIVx1MDAxY1x1MDAxMpBX+Na+XGKKUCnNXHUwMDEwMFxmYOiYXHUwMDAyrCCxXHUwMDA3m1x1MDAxNJtUKjK5XHUwMDE3mLLByZ1cdTAwMDFcdTAwMTJdqbM7N65cdTAwMDKmRURlYkdcdTAwMThcdTAwMThVg0dcdTAwMTDoYfCoXHUwMDExpFx1MDAxYXKCXCK+tEK/XG5JXHUwMDFkUN9cdTAwMTEsrSOXXG43J1x1MDAwYlx1MDAxM1x1MDAxN5y5p1xcPjA67P40yFxmWC9cdTAwMGJYYUWt8bpcdTAwMTaJLHmEJtlcdTAwMWOqXHUwMDA3T1FoXHRgXCLAU1x1MDAwYk1fWTxNOfGQXHUwMDBlNYwh0VRM8lx1MDAxZCrlk1x1MDAwYvNcdTAwMGVEe63sXjtuL5BlT/SbsmS/XHUwMDEzyCZEtj5cdTAwMDRcdTAwMDVxo9D7bFx1MDAxNIJSklx1MDAxZlx1MDAxZLD/aVhX0ZQ9XFxKYGF52Fx1MDAxOX24OTTpzL3gK11R8cJ+2dbYVVsqpVx1MDAwN2hcdTAwMTHn0yM2s+tFJYBcdTAwMTWFi3ybU+pcdTAwMDO2y1x1MDAwNFFcdTAwMTB904FcdTAwMDWalDCGXHUwMDEwQk1CfKpvdYA9UlxurPvPr/LrN9zRb9zLQ5vXrjPYnMHr7qM75Vx0rX5FSyHJTYWaXHUwMDAyQsQwmlx1MDAxZVx1MDAxMGq+k7k/XHUwMDAyQlx1MDAwMMipZFx1MDAwMNQoRICoKJN5N1xmXGJcdTAwMDVcdTAwMGJcYmX701x1MDAwMll72o5mPaB2UUrR7rAtMFx1MDAwNLvLMFx1MDAxNunYiIytXHUwMDFig0bMrCxki8VipNuuT1FqNFx1MDAxOdLt2eLd3ZIpU1x1MDAwM7pf+MbwPlx1MDAxM7QzIdvOWIl+b4HYOvalXGJzqMnFfXWKNGCYKlx1MDAxYcvvtVWZwlx1MDAwN2rea0XJXjWcUVx1MDAxYdA0RNuVjcZOYcWtv1x1MDAwNkzicutcdTAwMGaUk+hcdTAwMDDMliBcdTAwMWSpaFx1MDAxM74vkOjE37fS/Fx1MDAwNvCM/XaopIIqp8r5/rAmlLJcdTAwMDej7Cb4za//9G5IjmkylbVcdTAwMGaAWjg1wO5cclxmULAt0p+MqC+yuf93UjWRUyQn0lx1MDAwMaZmXHUwMDAyomNcdTAwMTVBPVpcbuqJ48dPdnZcdTAwMWPp6Dh6/Fgkt/pDYX7CXHUwMDFku89+lme1hkvqj4EqiyusaVml+m5cXFx0XHUwMDExqOfQXHUwMDFiXHUwMDFmXHUwMDA1bVwirlhOmcO8OmJiNfcg/V5cdTAwMTBr+XHRXHUwMDE5WiiMPCi8fOyOXy78dHHzuyn39saOMC7yYTySydp+hkrCL/VcZlJ/REYxpIvWRSZj11x1MDAxNJFcdTAwMDGa0XyNTvPN5H1cdTAwMTKSwVJcdTAwMWFcdTAwMWSMdFxuXGIwVIzIfFx1MDAxMEZkgkVkXHUwMDE4oLV7s1x1MDAwMKBcdTAwMWH0OZBcdTAwMDTU52iYXHUwMDFhOn3jk1x1MDAxObqcPscwdWJgk6ioWv+DoPxWx5GI+9OgszFdeDnrzN2M/E9xXHUwMDFmf4XyW9UuaFx1MDAxMUlcdTAwMGUn0j5T/GDqQVKkyYEo6EaSsFx1MDAwNkhcdTAwMTFJXCKlySE6XHUwMDAwXHUwMDA0aUqW4PpjKZFeQY3Cyzln7Vx1MDAxZU/jP551f5znif3J+fzYXGIviuErsVGe0zqHaZFMJKc3YZ1L9Wfro1e0XHJMh6GcpyH0mnLbwFx1MDAxMKVcdTAwMTAhXcVcdTAwMDX1WCVFnTf/XCKbXHUwMDAzY1x1MDAxMe3fXHUwMDAzX8NIfr3y3i+JS1tcYtNYKlmf1SuS8IR7NVx1MDAxYlx1MDAwNCmVq22jmcDQkZLpmuPimlx1MDAwNu71753rjyOf2F1cdTAwMWbEs1x1MDAxMXf1XHUwMDA399bXxYJ3U8PO9Fx1MDAwZpsjk+7si8q1XHUwMDBl5EZolb3Vyc/64+lzXHUwMDA3YmmR7k5cdTAwMTBS0uGeQpdcdTAwMWEuoVZcdTAwMGJamrb5idfy+oGYlem1VcHWkFP56FiDulx1MDAwMZSshPBhk2JKu86GsHVjSq9R7bLSNYt99rBcbo1cdTAwMWHrx+FcdTAwMDbrJH7brXej7u76UEXNRnUnn+O/x02U/GiVJD+mXFz1IUxcYlx1MDAwNlDJXHIqXHUwMDFmtdU2nVx1MDAwZtRaXHUwMDE4XHUwMDFk+lSPxVx0jVx1MDAwNVWwNICDbpVqIeFP0Fx1MDAxOV1uZTKl9D9cdTAwMDbAlOhKytJOXGJCNsVSplx1MDAxMWZD2VY62utcdTAwMTVP/q+jxz76+OiJv7z9RTz25X+/2rjm3L3mXr/VXpifyK1e83ZnOFx1MDAxYufdR1x1MDAwYp6c4NXGhFct1Zle9rKRR72PXCLiL5zKa6QuTbijM7zOwNxNZ/jqdlx1MDAxNdStUqrjXHUwMDBizqVxL8pTITqk/DtuXHUwMDFkTUUqlThQNFxu5Fx1MDAwYrhcIpOEXHUwMDA1XFybZi1DTUrrhEyT33us4srZXHUwMDEx1m+tqX5rXzplRbPxM7ZMOYTdTGIoSrbqXHUwMDAxtcNhq6NcIpFATs5kYlx1MDAwMyNcdTAwMWSZKlZDOFlqJ3jtXHUwMDEyvOrm21s1t+uXl1+ta72uftmwUjEmvmJmpOqV7Gl/JERUJyGiXHJBVEq1XHUwMDA0XHTzNVx1MDAwMcAqXHUwMDEy+rFAcLg479z8Jy/g9fhCfnYxf+1ixN/moILIsNZcdTAwMGJbhVEr3WNnZSBlc1x1MDAwN1el1L+5LKQ0XHUwMDAwpVBKtYQ05mxcdTAwMTO/j65cdTAwMGWlf1x1MDAxMtRM+OmiuzbDVsLChefO+Fx1MDAxY19cdG9cXNi8OlOhSELVK1qEy6Jk6UA2bdfULsTcXHKkQEYowJFcdTAwMDBDrXzq/nA2kZRoyTRcdTAwMTDAhlx1MDAwZVTMzHzya2Rm2Czb575m2u5LpbNcdTAwMTLtQnbHqrFBXHUwMDFh3y6kXHUwMDA2TW/JOa3VLlx1MDAwNFwiuVx1MDAwNmJcdTAwMDBcdTAwMDFcdTAwMDNcdTAwMTKIVOxcdTAwMDb457bq00+mZchcdTAwMWUvSqCvQbpcdTAwMTkwV1x1MDAxMqrKi7NcdTAwMTBL9o6iOt+7ZapcdTAwMTh7/EupgZbeyit09vV3JeI86cqFMewjZDNx51h5c032+lx1MDAxNilC93rFsDPR2vZL7yFWXHUwMDA3gi7sJlxiReeNIFaXk9ZQREyIgJKdJ/8qSGFcdTAwMGX96P64yGtUTfCcnDP0vTO9mr920f3mcf72rJeui3RcdTAwMWM5XHUwMDE02Vx1MDAxY5ks3Fx1MDAxYszP/siOVcgvXHUwMDA2XHUwMDFirkXEcn6eYT08XHUwMDBiylx1MDAxZkAoqipphFxuV1meiVxcpVx1MDAxY2pQqOumkrtILEHh5atcdTAwMTe9XHUwMDE261xmtMLKj4Xn33tcdPZXXHUwMDFio87Qk9zaQ1x1MDAwZrnC/e9cbsvrrzbGKpRirnskP8V4/1KctM9m6vbiiEDuXHUwMDFhenFccqCXylx0XVx1MDAxOb5cYphKdn3saqs2+er34XRfSNcnIFx0qLdcdTAwMGV9uOJcdTAwMWOkcqVyiKlTvjlYxSB7tHRcdTAwMDXhpks3u9upTj5cdTAwMDfLr1x1MDAwZuXO83/70/3+7V+vR0ZcdTAwMDRcbmp/XHUwMDA0KvTIXHUwMDAy8GdIiUVcdTAwMTBcdTAwMDVcdTAwMDZjXHUwMDA1qVx1MDAxOFGPXHQy0Vx1MDAxM4O59a+Zv7R5ZT2/Plx1MDAxZOHzMMKTy7dnnal15jZxOeXQQv7h1VxuSek6xmhcdTAwMTHXa1x1MDAwN9t6XHUwMDFjL6JjgYDEXGJcdTAwMWSvhmArJSBBhkFcdTAwMTA0dVx1MDAxNVdNW1x1MDAxMEeZvOx+P+9eue3pPjxZiDv28+bIdH79a2dmlFx1MDAwMZl7zns4epGR/MxwfvZJhUBKwPFaxFx1MDAwN8uwV7VcdTAwMTJ1e2FUJDVcdL2wwCibcrVxTEghNqiSlf6726pPv/r9MOpbSysuKKFcdTAwMWYmPVx1MDAwYpEmpazQXHSFuol1XHUwMDE17cCe0lx1MDAwNeW0XHUwMDE1Tac6vVx0yJNgW4/PJaPlXHUwMDE3jVquaVx1MDAxMffs9cJQr4NGMWlC46bQQfPAlJNaaFx1MDAxNFx1MDAxMsTIVDFl1ivw0L5cdTAwMWJwby3kVlx1MDAxZuTW1pyl6cL984X7XHUwMDE3ndGrfGPb+kVmmjnPnzhfT1Zwz2RcdTAwMDdolaovPmbr8c4oXHUwMDE1XHSHSeidNYJZQOSYNUxcZqi/3bA6zMZcdTAwMDXMXHUwMDE26/16sLkrT5y1e87dSff2Kq+HVoSt2sZZ6Vx1MDAwMVrFXHUwMDAxY8ZD3e6XIahcIlx1MDAxY7pfwVmFSK6AMCTU8NeKVVx1MDAwN9W/t1Wbe/X7Xlx1MDAwNkK1VaVcdTAwMGZ9L/kpiOSKj1Cq6Vx1MDAxNKqopT1VKVx1MDAwM8ZnIHekeO+HXHUwMDBiQzzYdmXBmVx1MDAxYa4lKVb10lZxxIpcdTAwMGJEvW5cdTAwMTj7XHUwMDE0Q+Vi01x1MDAxOJVrvUQxJdDEKi5cdTAwMTOJcnmy/Nqd/NpLXud2fMC9vpx7Oe9Mr/DtXk/vuONcdTAwMGKbdy46l8Y5e9dvuTcuOKOP2S/V0maBhmxcdTAwMTVPbVx1MDAxYup6/DTDXHUwMDE0NY9cdTAwMTBcdTAwMTXo1EM/TVx1MDAxNmosWbuE1/rTlaxKf1pcdTAwMTT0TJ+ys1tcdTAwMTHMTGeXlY32RtojtpVOMlx1MDAxYjDT2Ze2z8Tts+xQqi/L/sxO+/O+ePpcXKWIaMBcdTAwMDH9QO/j7aGZaK9cdTAwMWTrT9ixun05UzdCX65cdDzrUmJcdTAwMTaTeXJcdTAwMDaFSi7SybaaJmD9XHUwMDBlnem7V9tcdTAwMWLTXGJcYlx1MDAxZLqGzEMpdVx1MDAwNtFMqptUycJcdTAwMDEpwb60/mTH61x0eNLKnOKO2faM7IzFe+xMha6dcle3il+3s2LU69yZRmm83q/DXHUwMDBinbtcdTAwMDC8XHUwMDEyKVx0hmlcdTAwMWEmc++IiuH6vlJei3UpM5GOw1x1MDAxZkS8olfurVx1MDAwNeZ/5den2zuOXHUwMDFjai+cn8+tr7R70Xjui1x1MDAxNfeplFx1MDAwNzjgcK3i1O0mulx1MDAxZc+OTTyBrlno2oUpOGmkqVxcpVx1MDAxMGxcdTAwMTCAXHKgomv3mSBec4NB9sy59Dy3+qi4P3TMfTLC94+Nn3dcdTAwMTamnelLm1x1MDAwM4Negdhcblx1MDAwMZo6xmiRPFxcNnWgK1x1MDAxZLe7hZazoP3C7lxuP1x1MDAwMIh2iNNg5WSbbzjvj36eiMo1NtKIppvQMFXMhqSbVOJnZ64pUE22mc1cdTAwMTdeQ5qpufVcdTAwMDLGe5ZYwVx1MDAxZVx1MDAwNERFKlx1MDAxN1+rwcaEWizajWJag/ukNLxS/c4tbmLnXHUwMDA1vULnXHUwMDA1ZFx1MDAxMMlqtbpGTY2qWNU+01bDZJZoUauBPbNZoNlcdTAwMTIn4fFcdTAwMWJcdTAwMTWzadR0LrcmmZJVS6hmXCJClZyiWVFBZa6d9Ey9X1x1MDAwNlx1MDAwNnNcdTAwMWLXXG7LN3hpkYNcdTAwMWZcdTAwMWXLRKqXVZa52m9Amvu5IcE2zbVcdTAwMDd0jL1mpMj9XHUwMDBirMDc/1x1MDAxMZ0m0+xPntZcIs6EVNN1JXfb9ItcdTAwMTL5Y16Fc29rKq9zPrziTD7lysqhSXfsa3fs8auNuc3ZQefJdG59iNdcdTAwMTTaXHUwMDE4qFx1MDAxNvJpzKj1O49Ks1x1MDAwZmvru7lnKVx1MDAwN6KqRFx1MDAxOL3xsZ+mwy8l42GuJTVMXHUwMDE147xnXHUwMDA0u2ZHV53Lw+43j1xuL28yXGJzL+5cdTAwMTde/OzennZvj1x1MDAxNJZcdTAwMTifXHUwMDEzudVJZ/qS11x1MDAwN8GDtsKW2SCDtVxm6X3p+Fx1MDAxOfbZXHUwMDFkiMXPxGN2upZq0Fx1MDAxOO8t0F5Tq05qYsXqQeP90KtcdTAwMTNcdTAwMDMpXHUwMDA1XHUwMDBmwVx1MDAwNtSQXHUwMDFmPnWIPvtrXHUwMDE0hGbTbJ9cdTAwMTeELnZcdTAwMDLr6s9cdTAwMWPIinrnXG6qs0OzajcwUcpcdTAwMDWp1Tt3P8RuMZSsJaNcdTAwMTlcdTAwMTRcdTAwMTAla8l8/mvAyOZYS8DIZna0t1x1MDAxZVx1MDAxNnVBYSdhr1x1MDAwNFx1MDAxY7IozaJcXIchTVx1MDAwN1x1MDAxMOiGklx1MDAxYvrP/TqtXHUwMDEycEu0SshcdTAwMWNgVnHSjtbUKNPwpULKXHUwMDAxqaNgmc3/aF95lYhEUlwiI93gjTJcdFIx8PSPJlx1MDAwMamjVmqT+ZrHcuujUCduQuzrxOMxid4qrXsjKK5hNlx1MDAxNsqSc1psgcRSXHUwMDAyIYKwiVxmTUWNblx1MDAxN9DaapiGe/L0leQuXGJXX1x1MDAxNWC4KjRmXHUwMDFhSupddFx1MDAwMimPYqg4XHUwMDBmQbPWXHUwMDA1+IZcYl5es1ps3lpX01YqyCliXHUwMDAxq6auXHUwMDE2rPtcdTAwMDFVXU6poiOTXHUwMDE4SNOIiqhCUb8hK9ZcdTAwMTlNne6zkuc6XzdcdTAwMGb6NFk8vN1LyJuhW0czdrTT6yf0adLKZq3t5zujVrpiZ6JmvVL9+lx1MDAwMlx1MDAwNXueZIJ1hjVF5XdFYiGZr1x1MDAwMmAjS3/jO8NiXCKnXGJi31x1MDAwNFx1MDAwMFx1MDAxM1x1MDAxNdtcdTAwMTh1XHUwMDAxVPpNkH941Vx1MDAxOVx1MDAxZfJ6XGb9MjDIW1xm8SzfXHUwMDAw717iTN1yv6lQ20nmWn+7WG3/01x1MDAxYbPZ6yRqXHUwMDEzXHUwMDAzleCqo1JROdJIwP1d4WaQ4p2mcm2KTMJbOWNDSSNcdTAwMWJcdTAwMGIy/3evec3B+C+Pvis8veOMzzvLP7vLs1xmwfx9XtM60pfujDAmvYJcdTAwMWL5h7dcdTAwMGLj5yuk/1x1MDAwM4/YUt3HttmG9bGtl+ZcdTAwMWNcdTAwMTHEIdtccmFbromRXHQ0XHUwMDA0XHRRsXxWXHUwMDE30Fx1MDAwNWvxxpp7Y8b95qp75Zkz/aCwvFx1MDAxZTly+L2DJ1wiudV1tpjm1p+92phwJ8acu99sXlh0Lz92J5ecu1x1MDAxN/MzXHUwMDE1XG5rNWLMXHUwMDE24btY1TlIyoToWpgyaVx1MDAxNtuGnLrHxKau61x1MDAxOKuINlx0cyY15Ew8XHUwMDFjXHUwMDAzZkzYR1x1MDAxNmZMmkCjXHTkJFx1MDAwNVx1MDAxMFx1MDAxYjqGQEkrmrZVnYX1J0yEa0KYMGnQLJSrrUMgwGzNXHUwMDA2Kk5CI8yXXHUwMDA0y5d4oNadLSFAVICDXHUwMDA23E9cdTAwMTlmS/jAuibX1ojy/XBcdTAwMDbWlfTLzDLZXHUwMDEyryfM6VQynk2lq+Q7ypzbXCJcdTAwMTlcdTAwMGKPxCD5XG5cdTAwMDJKgyRcdTAwMDZcZtNcdTAwMTWNYFx1MDAxMUhpXZjJRqhcdTAwMGWImo7UQUH8s1hsKj93yZ26XyGmKTyrRXJcdTAwMTBcdTAwMWV/gTJcdTAwMTBEXHUwMDE3VJjTUFx1MDAxOKVsXGKBcjJcdTAwMWZcdTAwMDNcdTAwMDJcdTAwMTNAXHUwMDA0lZSbvSPadzzi3lx1MDAxZcnPLTnPL/8yMHhcdTAwMThEnJdcdTAwMGbzQ/d55e/ZZ/m58fzUiDv3Q37tZTFccjjsTP/grE07o1cqbTpcdTAwMGU8ZEvFKFx1MDAwM2UgiEBcdTAwMTeE9DBcdTAwMDPRXHUwMDEwtqGcLsigXHUwMDEwYlx1MDAxZFx1MDAxOEqurodE9UHG3dVVZ+Zh5N1cdTAwMTNHXHUwMDBl8/Tfiyln7jkv4T/7cvPCXCI/svY8v3avMDjrnOdcdTAwMGaPv3uC/Tz07slDleqGNGLUXHUwMDE2IXy700mQTFx1MDAwNCVhJqJpjCMkV9FcdTAwMTlqhqYo4ofDTERccpmIXHUwMDFkJFx1MDAwM2YjqFx1MDAxZWYjmkEkltL0YEQpXHUwMDAwWE0x7pG2miZi/Vx0XHTh0lx1MDAxMCYkXHUwMDFhNFx1MDAxMeVcdTAwMDQoOsaIYIKVXHUwMDE0g75cdTAwMWJmJIJlJHZorTsrQZGovLBAXHSKjTArIVx1MDAwYquO5Xw1pFNcdTAwMDRcdTAwMTFVMivxXqmv1mNnO31tXHUwMDEzk1ZfpjeV/TSZiZ/uT7C3wJ7MxIu9maK9bM7Y5f2z+kdqkYzGXHUwMDBlyUGyXHUwMDFhXHUwMDE0XG7qvGnhLoyGwEykXHUwMDA0KYZOXHSgXHUwMDEwXHUwMDFhKrL8finLXHUwMDFkjLmTaStmRzyNptdRsTyx1c5vkUzHXHUwMDBll4GyXHUwMDFklIiyXHUwMDFkNIyINlx1MDAwNExDblMzYFx1MDAwYi3CaprER0vJ3Lw648HljlxyuNfHXG5cdTAwMDNDrzbm8rOLXoLCnVp0N2ZcdTAwMGKPL7BcdTAwMTO8Qonu9Exu7W5h6Y4zebk8v41cdTAwMTm1VfZd9CfsQKVsXGaKw2hos/imUtpcdTAwMWVM2ZetTnyCIIXw/n1cdTAwMThccq2llk1cdTAwMTHHgJFQg5hhJLRcdDRcdTAwMWFS6lx1MDAxZYBNolFcdTAwMDNDJXH8oK3qLKw/XGYqXFxcdTAwMTPCMGiDZqGUwsVcdTAwMDSablKsZlx1MDAxZJs/hFHQgHVsiqDWXHUwMDFkXHUwMDAxNXCNpSvCXGKoPKemnFpcdTAwMDVghIDp/4RcdTAwMTRcdTAwMDL1j6Ku90mrx+5MxzOnOnv6rXQsbcVcdTAwMTOZT5Nbx3daXHJnrcypSr3u61x1MDAxYaZV6s9cdTAwMTT5XHJcdTAwMTL3NHBpXHUwMDEyw6+HXGLjnvUjTDQkueVcdTAwMWSz5ZZcdTAwMTAlwyvHyjWk2vxuyp26z7WdxS7DufV1Z3y+Wlx1MDAxZqoqXHUwMDE3tUrBmVwinoHCn/5wSeXmU2H4U5pPIFduhmrs21x1MDAxMlx1MDAxMaKkWuy4gM+XN5xH33rAXHUwMDE17l90Rq/yQOXSfH5m2MOusHKrsPrg1cbov8fuXHUwMDAyLbI5//OrjbFcbuhcdTAwMDZcdTAwMWOvpUKegWTepiZqXHUwMDEwXHRCqlx1MDAxYkK1nM6H6lx1MDAwNkVEh0ruPP5QsIlq7kVhfrHwfMn9fp73cNtcdTAwMThwZ1+4t1x1MDAxNlxuy3fYelpYvpxfuvJqY1wif2/QfXTHXHUwMDE5vupcZlVoLlx1MDAxZWiwVlx1MDAxMXWnU4xcdTAwMDA7SFx1MDAxMmNcdTAwMTfgYVx1MDAxNqPBQEM5LVx1MDAxMDBNolx1MDAxOYgqXHT0R2FcdTAwMWGjXHUwMDE2UfdcdTAwMTaSXHUwMDAxXHUwMDEzXHUwMDE5plx1MDAxOSYymlx1MDAwMSSS61x1MDAxZoUhNVxmU1fSrT3RVsM0rD+TIV5cdTAwMTjCVEaD5qFcXIlcdTAwMTlcblx0NSlWcmtBR5jKXGIo6N5ite5kholcdTAwMDVbb1x1MDAwMVxiS/I3glQsV2RcdTAwMDZcdTAwMTOdIEqJksmMk6U+WVx1MDAxZq+Gn8x2ppJdKSvNOemM9qbiUTvzaTJjnbE748kzdibL32Ln1kTdTlGctbLR3kQ8k/00yZ463Zft7OJcdTAwMWZjmj+35ZLw21XWhfs1X7tVJONb31x1MDAxNUFcdTAwMTInJlx1MDAxNez+8L2fMHFcdTAwMTLg60KXq4OjmcSgJsNbxa+Lj1x1MDAwNVU4xi9cdTAwMTd+ushzILc3flx1MDAxOVx1MDAxOCyMPNhcdTAwMWNcdTAwMTgrnJ/n5bnXLzlL1ypU26j90lbRkW/BXHUwMDFhKI1cdTAwMDL87V1CXHUwMDE5eaNxlSuaY/Itvlx1MDAwNlLTXHUwMDEw/1O5PFxuQ63w8rHHnzM47Sw8Z8y5T0bc8YXC+HlnYZrHSYvJkNzqXHUwMDAzRqSHZrVsStBRWyxcdTAwMDZcdTAwMWIoq8IrxpeuyUBcdTAwMGYhb1x1MDAwNOSEyPbmQFijalbG+kSwJk/P5O+ueWuof1/W1lx1MDAxZY6x+4X5idzaXffbXG47u+pcdTAwMTmjRVx1MDAwMD5rd1x1MDAwNUqgXHUwMDAwXGbDXHUwMDA0SrPQpZJdsDA1IDR1JXVcdTAwMGV/XHUwMDBlXHUwMDEzKDUkUDiOXHUwMDAxkydcdTAwMDAgXHUwMDFhZk+aQKMhpTpitodcdJH/XHIpXHUwMDA041/aqszBXHUwMDAwmVx1MDAxM+GKXHUwMDEwZk5cdTAwMWE0XHUwMDA3pTQyvDuqXHUwMDA21Nz2+9cwcVx1MDAxMixxwjGtO2lcdTAwMDJcdTAwMDAopVx1MDAxNIhcXK5wXHUwMDBiiDylppzwhVx1MDAxYVx1MDAwNvN2IVKSU6vU5WIzr/N1T2H+e7ed9dsre72rKqe3SG6C41x1MDAxOCQvwdszXGLKUplhYqJcdTAwMDFEUk1K+aLzmsM6MJV0pLpKgTxs231cdTAwMWS2fSrSUcQs0lx1MDAxZXm3MpJVL2iRXHUwMDFjXHUwMDA0hzJY/lx1MDAwMVxitkqGbYNcdTAwMWJFpZRcdTAwMGVcYlx1MDAxYVx1MDAxYcVcdTAwMWE0lVxcJqOCKjbXXHUwMDA33OuTxb6+w5tfLfCWn1NfbV69XHUwMDFiKfbsvnXLmZnk+zCeX9qc/8mZfpB7fr3w00X3m6tcdTAwMTUq2Fx1MDAwNFx1MDAxZbFFopbdqVT2XHUwMDAw389RS8xS2000XHUwMDE0tOFglGvBPNRfYZ31XHUwMDA1dVx1MDAxNGZcdTAwMWHokjlFwv5RQ8mcYqxJPqp/urVC1DKTTXHpkYz9u1x1MDAxN0qjdJk1XHUwMDA1SEJDikmsWaHtXHUwMDBi5crXXHUwMDE4plx1MDAwMbFcdTAwMDbUXFxmbUFcdTAwMDPv2UV3dMVrol2hJbfwLL+ZXHUwMDBi9+9yXHUwMDE4XHUwMDAzXHUwMDA3svGsaDVcdTAwMTSYuGZccuiJNiqHbmdcdTAwMWToSVx0bFxiXHUwMDAxmFx1MDAxMn+9c4XI61x1MDAxNridIPKvlcjhdyr4mSVntIhjyYiT8iv3QodcdTAwMDSdUYEpok5cdTAwMGLdSlnqXHUwMDEwkVxmv5q6iamSibqeUuo8JVx1MDAxOe/StltS6k4tblx1MDAwZVxmXHUwMDE2ll44d0fKXHUwMDEzKXe1310krUArrI9WQVx1MDAxMEiYLFx0aZWnXHUwMDE1S1x1MDAxNtvRKaKaoaR12iugdenO5rdDXFxcdTAwMWJaVJTlN752XHUwMDFlfVtcdTAwMDHPyqe3XGKPmc9cdTAwMTLxrF27zaojo7rNXG5cZlx1MDAxYVx1MDAxYa2NXHUwMDAwUpfSuVx1MDAxONjEXHUwMDA0XHUwMDAzX7V3hYCMXHUwMDBi9KLL07nVXHUwMDA3njuYv3Yx0vHRXHUwMDFm2FxcrKBccq1yfotcdTAwMTi0W0jKXHUwMDE4tSVUioxaiMNlsjFUSil/XGJEulx0TUPJvjp/XHUwMDE3bNXYuFZYvsF7ki5ccrjjXHUwMDBi7Fx1MDAxN3+BOW6frjzJ35517s+6T19U2JtR3zCttazKmLqlXGaLSsNCM2S4XHUwMDExXGZcdTAwMTMpXVx1MDAxMMFcdTAwMWGzdImm5Mp6StSjfNC9PpafXHUwMDE5zs8+Yah5pVwivXpzxVx1MDAwZeLrmyOTzvCKM/m0UlNy+TFahN603ZewztVuXHUwMDE0myapblx1MDAxNCNdZFx1MDAxNOPQKJZFl0pcdIhMikyN/V/J5TdRiu57R05G2q2+ePvWfr72M6Dd6mFvqD2TtSpZxzVf2CqFmz1IZczkXHUwMDEyTkMzuZmcykmKkKEhqCMlhX6nXHUwMDA1NSRnJtxHXHUwMDBi7rNRd3DZb+V69i1cdTAwMGZcdTAwMWJcdTAwMTXtW/cpe7hYoXpkfcO01kIrYyaXMiySXHUwMDA1XHUwMDAyM5RcdTAwMDU2gmFDSkJcdTAwMDQhgDo2gZJFRJLitfbfXHUwMDAz97aWSV5cdTAwMDSIS3Dbv4jHvoxcdTAwMTSW1/P3uVx1MDAwNexcdTAwMDFYed2VXHUwMDFlZP+J/36zpYRqs/r6OopcdTAwMDbF21s0s1lcdTAwMTeP7Ym7eceydlx1MDAxZndsfYf+mIrZR5JWV2LvZ9V2Jm6ffUewk7G7+I9vkit+hXDAbD5fvvjyN1/+P4hcZkNhIn0=<!-- payload-end -->
 </metadata>
-<defs>
-</defs>
-<rect x="0" y="0" width="1516" height="1276" fill="#ffffff">
-</rect>
-<g transform="translate(38 38) rotate(0 125 11.5)">
-<text x="0" y="17.490234375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="18px" fill="#1e40af" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">SPONTRA    /    03 / 03</text>
+<defs></defs>
+<rect x="0" y="0" width="1516" height="1496" fill="#ffffff"></rect>
+<g transform="translate(38 38) rotate(0 125.5 11.5)">
+<text x="0" y="17.4600" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="18px" fill="#1e40af" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">SPONTRA    /    03 / 03</text>
 </g>
-<g transform="translate(1098 38) rotate(0 190 11.5)">
-<text x="380" y="17.490234375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="18px" fill="#64748b" text-anchor="end" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">USER_AGENTS   /   user:{用户标识摘要}</text>
+<g transform="translate(1116 38) rotate(0 181 11)">
+<text x="362" y="16.4900" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="17px" fill="#64748b" text-anchor="end" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">USER_AGENTS   /   user:{用户标识摘要}</text>
 </g>
-<g transform="translate(38 75) rotate(0 373 25)">
-<text x="0" y="38.8671875" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="40px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="700">UserAgent · 如何回答问题和发送提醒</text>
+<g transform="translate(38 74) rotate(0 410.5 24)">
+<text x="0" y="36.8600" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="38px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="700">UserAgent · 如何问答、委派深研与主动提醒</text>
 </g>
-<g transform="translate(38 145) rotate(0 551 13)">
-<text x="0" y="20.4052734375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="21px" fill="#374151" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">个人助手可用 15 个工具。定时任务持续跟踪公开信息，复杂问题交给 ResearchAgent 核对，结果回到个人会话。</text>
+<g transform="translate(38 140) rotate(0 497.5 12)">
+<text x="0" y="18.4300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#374151" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">15 个工具与 A2UI 只读图表。聊天支持实时纠偏与委派私有深研，后台事件与定时任务经去重后发送简报与推送。</text>
 </g>
-<g stroke-linecap="round">
-<g transform="translate(38 196) rotate(0 720 0)">
-<path d="M0 0 C359.4 0, 718.79 0, 1440 0 M0 0 C491.86 0, 983.72 0, 1440 0" stroke="#1e3a5f" stroke-width="1.5" fill="none">
-</path>
+<path d="M38 188 L1478 188" stroke="#1e3a5f" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="46" cy="244" r="6" fill="#c2410c" stroke="#c2410c" stroke-width="1.5"/>
+<g transform="translate(64 230) rotate(0 68.5 13.5)">
+<text x="0" y="20.3700" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="21px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">iOS 发来消息</text>
 </g>
+<g transform="translate(64 264) rotate(0 159 9.5)">
+<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">POST /api/profile/v1/agent/messages</text>
 </g>
-<mask>
-</mask>
-<g stroke-linecap="round" transform="translate(40 247) rotate(0 6 6)">
-<path d="M12 6 C12 6.35, 11.97 6.7, 11.91 7.04 C11.85 7.38, 11.76 7.73, 11.64 8.05 C11.52 8.38, 11.37 8.7, 11.2 9 C11.02 9.3, 10.82 9.59, 10.6 9.86 C10.37 10.12, 10.12 10.37, 9.86 10.6 C9.59 10.82, 9.3 11.02, 9 11.2 C8.7 11.37, 8.38 11.52, 8.05 11.64 C7.73 11.76, 7.38 11.85, 7.04 11.91 C6.7 11.97, 6.35 12, 6 12 C5.65 12, 5.3 11.97, 4.96 11.91 C4.62 11.85, 4.27 11.76, 3.95 11.64 C3.62 11.52, 3.3 11.37, 3 11.2 C2.7 11.02, 2.41 10.82, 2.14 10.6 C1.88 10.37, 1.63 10.12, 1.4 9.86 C1.18 9.59, 0.98 9.3, 0.8 9 C0.63 8.7, 0.48 8.38, 0.36 8.05 C0.24 7.73, 0.15 7.38, 0.09 7.04 C0.03 6.7, 0 6.35, 0 6 C0 5.65, 0.03 5.3, 0.09 4.96 C0.15 4.62, 0.24 4.27, 0.36 3.95 C0.48 3.62, 0.63 3.3, 0.8 3 C0.98 2.7, 1.18 2.41, 1.4 2.14 C1.63 1.88, 1.88 1.63, 2.14 1.4 C2.41 1.18, 2.7 0.98, 3 0.8 C3.3 0.63, 3.62 0.48, 3.95 0.36 C4.27 0.24, 4.62 0.15, 4.96 0.09 C5.3 0.03, 5.65 0, 6 0 C6.35 0, 6.7 0.03, 7.04 0.09 C7.38 0.15, 7.73 0.24, 8.05 0.36 C8.38 0.48, 8.7 0.63, 9 0.8 C9.3 0.98, 9.59 1.18, 9.86 1.4 C10.12 1.63, 10.37 1.88, 10.6 2.14 C10.82 2.41, 11.02 2.7, 11.2 3 C11.37 3.3, 11.52 3.62, 11.64 3.95 C11.76 4.27, 11.85 4.62, 11.91 4.96 C11.97 5.3, 11.98 5.83, 12 6 C12.02 6.17, 12.02 5.83, 12 6" stroke="none" stroke-width="0" fill="#c2410c">
-</path>
-<path d="M12 6 C12 6.35, 11.97 6.7, 11.91 7.04 C11.85 7.38, 11.76 7.73, 11.64 8.05 C11.52 8.38, 11.37 8.7, 11.2 9 C11.02 9.3, 10.82 9.59, 10.6 9.86 C10.37 10.12, 10.12 10.37, 9.86 10.6 C9.59 10.82, 9.3 11.02, 9 11.2 C8.7 11.37, 8.38 11.52, 8.05 11.64 C7.73 11.76, 7.38 11.85, 7.04 11.91 C6.7 11.97, 6.35 12, 6 12 C5.65 12, 5.3 11.97, 4.96 11.91 C4.62 11.85, 4.27 11.76, 3.95 11.64 C3.62 11.52, 3.3 11.37, 3 11.2 C2.7 11.02, 2.41 10.82, 2.14 10.6 C1.88 10.37, 1.63 10.12, 1.4 9.86 C1.18 9.59, 0.98 9.3, 0.8 9 C0.63 8.7, 0.48 8.38, 0.36 8.05 C0.24 7.73, 0.15 7.38, 0.09 7.04 C0.03 6.7, 0 6.35, 0 6 C0 5.65, 0.03 5.3, 0.09 4.96 C0.15 4.62, 0.24 4.27, 0.36 3.95 C0.48 3.62, 0.63 3.3, 0.8 3 C0.98 2.7, 1.18 2.41, 1.4 2.14 C1.63 1.88, 1.88 1.63, 2.14 1.4 C2.41 1.18, 2.7 0.98, 3 0.8 C3.3 0.63, 3.62 0.48, 3.95 0.36 C4.27 0.24, 4.62 0.15, 4.96 0.09 C5.3 0.03, 5.65 0, 6 0 C6.35 0, 6.7 0.03, 7.04 0.09 C7.38 0.15, 7.73 0.24, 8.05 0.36 C8.38 0.48, 8.7 0.63, 9 0.8 C9.3 0.98, 9.59 1.18, 9.86 1.4 C10.12 1.63, 10.37 1.88, 10.6 2.14 C10.82 2.41, 11.02 2.7, 11.2 3 C11.37 3.3, 11.52 3.62, 11.64 3.95 C11.76 4.27, 11.85 4.62, 11.91 4.96 C11.97 5.3, 11.98 5.83, 12 6 C12.02 6.17, 12.02 5.83, 12 6" stroke="#c2410c" stroke-width="2" fill="none">
-</path>
+<g transform="translate(64 291) rotate(0 130 9.5)">
+<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">Access 验身 · 支持引用回复与附件</text>
 </g>
-<g transform="translate(69 240) rotate(0 70.5 14)">
-<text x="0" y="21.376953125" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="22px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">iOS 发来消息</text>
+<g transform="translate(64 317) rotate(0 99.5 9.5)">
+<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">送达确认后可连续发补充要求</text>
 </g>
-<g transform="translate(69 277) rotate(0 190.5 11.5)">
-<text x="0" y="17.490234375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="18px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">POST /api/profile/v1/agent/messages</text>
+<g><path d="M402 278 L442 278" stroke="#c2410c" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M430.1 283.3 L442.0 278.0 L430.1 272.7" stroke="#c2410c" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g transform="translate(456 230) rotate(0 107.5 13.5)">
+<text x="0" y="20.3700" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="21px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">金融范围、分流与纠偏</text>
 </g>
-<g transform="translate(69 312) rotate(0 146 11.5)">
-<text x="0" y="17.490234375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="18px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">Access 验证身份后加载自选与权限</text>
+<g transform="translate(456 264) rotate(0 73 10)">
+<text x="0" y="15.5200" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="16px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">user-chat-guard</text>
 </g>
-<g stroke-linecap="round">
-<g transform="translate(471 280) rotate(0 20 0)">
-<path d="M0 0 C9.98 0, 19.97 0, 40 0 M0 0 C12.06 0, 24.12 0, 40 0" stroke="#c2410c" stroke-width="2.5" fill="none">
-</path>
+<g transform="translate(456 291) rotate(0 99.5 9.5)">
+<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">识别配图、定时、深研与纠偏</text>
 </g>
-<g transform="translate(471 280) rotate(0 20 0)">
-<path d="M21.21 6.84 C25.9 5.13, 30.59 3.43, 40 0 M21.21 6.84 C26.87 4.78, 32.54 2.72, 40 0" stroke="#c2410c" stroke-width="2.5" fill="none">
-</path>
+<g transform="translate(456 317) rotate(0 61.5 9.5)">
+<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#b91c1c" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">拒绝或故障时停止</text>
 </g>
-<g transform="translate(471 280) rotate(0 20 0)">
-<path d="M21.21 -6.84 C25.9 -5.13, 30.59 -3.43, 40 0 M21.21 -6.84 C26.87 -4.78, 32.54 -2.72, 40 0" stroke="#c2410c" stroke-width="2.5" fill="none">
-</path>
+<g><path d="M726 278 L766 278" stroke="#1e3a5f" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M754.1 283.3 L766.0 278.0 L754.1 272.7" stroke="#1e3a5f" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g transform="translate(772 218)">
+<rect x="0" y="0" width="344" height="126" rx="15" ry="15" fill="#ddd6fe" stroke="#6d28d9" stroke-width="1.8"/>
 </g>
+<g transform="translate(804 236) rotate(0 140.5 14)">
+<text x="140.5" y="21.3400" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="22px" fill="#6d28d9" text-anchor="middle" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="700">PiHarness · user-chat</text>
 </g>
-<mask>
-</mask>
-<g transform="translate(536 240) rotate(0 66 14)">
-<text x="0" y="21.376953125" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="22px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">金融范围与深度</text>
+<g transform="translate(848 274) rotate(0 96 10)">
+<text x="96" y="15.5200" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="16px" fill="#374151" text-anchor="middle" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">ROOT_SESSION 串行执行</text>
 </g>
-<g transform="translate(536 277) rotate(0 81.5 11.5)">
-<text x="0" y="17.490234375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="18px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">user-chat-guard</text>
+<g transform="translate(813 304) rotate(0 131.5 9.5)">
+<text x="131.5" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="middle" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">注入自述投资风格 · 支持 Pi steer</text>
 </g>
-<g transform="translate(536 312) rotate(0 72 11.5)">
-<text x="0" y="17.490234375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="18px" fill="#b91c1c" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">拒绝或故障时停止</text>
+<g><path d="M1122 278 L1162 278" stroke="#6d28d9" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M1150.1 283.3 L1162.0 278.0 L1150.1 272.7" stroke="#6d28d9" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g transform="translate(1176 230) rotate(0 113 13.5)">
+<text x="0" y="20.3700" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="21px" fill="#047857" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">SSE 流式返回 + A2UI</text>
 </g>
-<g stroke-linecap="round">
-<g transform="translate(727 280) rotate(0 32.5 0)">
-<path d="M0 0 C16.23 0, 32.45 0, 65 0 M0 0 C25.32 0, 50.64 0, 65 0" stroke="#1e3a5f" stroke-width="2.5" fill="none">
-</path>
+<g transform="translate(1176 264) rotate(0 115 9.5)">
+<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#374151" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">工具进度、气泡、卡片与只读图表</text>
 </g>
-<g transform="translate(727 280) rotate(0 32.5 0)">
-<path d="M41.51 8.55 C47.37 6.42, 53.24 4.28, 65 0 M41.51 8.55 C50.66 5.22, 59.81 1.89, 65 0" stroke="#1e3a5f" stroke-width="2.5" fill="none">
-</path>
+<g transform="translate(1176 291) rotate(0 126 9.5)">
+<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">user-chat-layout 选 0–2 组件</text>
 </g>
-<g transform="translate(727 280) rotate(0 32.5 0)">
-<path d="M41.51 -8.55 C47.37 -6.42, 53.24 -4.28, 65 0 M41.51 -8.55 C50.66 -5.22, 59.81 -1.89, 65 0" stroke="#1e3a5f" stroke-width="2.5" fill="none">
-</path>
+<g transform="translate(1176 317) rotate(0 130 9.5)">
+<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">iOS 本地 WebKit 渲染 · 历史重放</text>
 </g>
+<g><path d="M558 342 L558 364" stroke="#6d28d9" stroke-width="1.8" stroke-dasharray="7 6" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M552.7 352.1 L558.0 364.0 L563.3 352.1" stroke="#6d28d9" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g transform="translate(38 366)">
+<rect x="0" y="0" width="1440" height="48" rx="10" ry="10" fill="#f5f3ff" stroke="#6d28d9" stroke-width="1.3" stroke-dasharray="8 6"/>
 </g>
-<mask>
-</mask>
-<g stroke-linecap="round" transform="translate(798 224) rotate(0 169.5 60.5)">
-<path d="M14 0 C122.31 0, 230.63 0, 325 0 C334.33 0, 339 4.67, 339 14 C339 38.75, 339 63.5, 339 107 C339 116.33, 334.33 121, 325 121 C253.75 121, 182.49 121, 14 121 C4.67 121, 0 116.33, 0 107 C0 78.71, 0 50.41, 0 14 C0 4.67, 4.67 0, 14 0" stroke="none" stroke-width="0" fill="#ddd6fe">
-</path>
-<path d="M14 0 C91.63 0, 169.27 0, 325 0 M14 0 C95.33 0, 176.66 0, 325 0 M325 0 C334.33 0, 339 4.67, 339 14 M325 0 C334.33 0, 339 4.67, 339 14 M339 14 C339 41.26, 339 68.53, 339 107 M339 14 C339 36.87, 339 59.74, 339 107 M339 107 C339 116.33, 334.33 121, 325 121 M339 107 C339 116.33, 334.33 121, 325 121 M325 121 C237.07 121, 149.14 121, 14 121 M325 121 C240.92 121, 156.84 121, 14 121 M14 121 C4.67 121, 0 116.33, 0 107 M14 121 C4.67 121, 0 116.33, 0 107 M0 107 C0 85.25, 0 63.49, 0 14 M0 107 C0 87.18, 0 67.37, 0 14 M0 14 C0 4.67, 4.67 0, 14 0 M0 14 C0 4.67, 4.67 0, 14 0" stroke="#6d28d9" stroke-width="1.5" fill="none">
-</path>
+<g transform="translate(251 380) rotate(0 507 10)">
+<text x="507" y="15.5200" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="16px" fill="#6d28d9" text-anchor="middle" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">委派 ResearchAgent (INQUIRY:{id})：多期/行业深研异步执行，聊天可 steerInquiry 实时纠偏，完成后回写简报与私有报告卡片</text>
 </g>
-<g transform="translate(817 243) rotate(0 150.5 14.5)">
-<text x="150.5" y="22.3486328125" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="23px" fill="#6d28d9" text-anchor="middle" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">PiHarness · user-chat</text>
+<path d="M38 434 L1478 434" stroke="#1e3a5f" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<g transform="translate(38 460) rotate(0 112.5 14)">
+<text x="0" y="21.3400" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="22px" fill="#1e40af" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">主动事件、定时与推送</text>
 </g>
-<g transform="translate(855 289) rotate(0 112.5 12)">
-<text x="112.5" y="18.4619140625" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#374151" text-anchor="middle" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">ROOT_SESSION 串行执行</text>
+<g transform="translate(516 460) rotate(0 128 14)">
+<text x="0" y="21.3400" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="22px" fill="#1e40af" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">模型可调用的 15 个工具</text>
 </g>
-<g stroke-linecap="round">
-<g transform="translate(1143 280) rotate(0 32.5 0)">
-<path d="M0 0 C16.23 0, 32.45 0, 65 0 M0 0 C18.04 0, 36.07 0, 65 0" stroke="#6d28d9" stroke-width="2.5" fill="none">
-</path>
+<g transform="translate(1042 460) rotate(0 90 14)">
+<text x="0" y="21.3400" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="22px" fill="#1e40af" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">资源、能力与权限</text>
 </g>
-<g transform="translate(1143 280) rotate(0 32.5 0)">
-<path d="M41.51 8.55 C47.37 6.42, 53.24 4.28, 65 0 M41.51 8.55 C48.03 6.18, 54.55 3.81, 65 0" stroke="#6d28d9" stroke-width="2.5" fill="none">
-</path>
+<path d="M47 530 L47 1148" stroke="#64748b" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="47" cy="530" r="6" fill="#047857" stroke="#047857" stroke-width="1.5"/>
+<g transform="translate(66 517) rotate(0 179.5 10)">
+<text x="0" y="15.5200" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="16px" fill="#047857" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">research_published · filing_published</text>
 </g>
-<g transform="translate(1143 280) rotate(0 32.5 0)">
-<path d="M41.51 -8.55 C47.37 -6.42, 53.24 -4.28, 65 0 M41.51 -8.55 C48.03 -6.18, 54.55 -3.81, 65 0" stroke="#6d28d9" stroke-width="2.5" fill="none">
-</path>
+<g transform="translate(66 548) rotate(0 145.5 9.5)">
+<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#374151" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">关注或持有公司的新研报与 SEC 重要申报</text>
 </g>
+<g transform="translate(66 574) rotate(0 114.5 9)">
+<text x="0" y="13.5800" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="14px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">附摘要与跳转卡片（共享申报解读）</text>
 </g>
-<mask>
-</mask>
-<g transform="translate(1229 240) rotate(0 70.5 14)">
-<text x="0" y="21.376953125" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="22px" fill="#047857" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">SSE 流式返回</text>
+<circle cx="47" cy="648" r="6" fill="#047857" stroke="#047857" stroke-width="1.5"/>
+<g transform="translate(66 635) rotate(0 72 11)">
+<text x="0" y="16.4900" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="17px" fill="#047857" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">portfolio_news</text>
 </g>
-<g transform="translate(1229 277) rotate(0 90 11.5)">
-<text x="0" y="17.490234375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="18px" fill="#374151" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">工具进度、气泡和卡片</text>
+<g transform="translate(66 666) rotate(0 119.5 9.5)">
+<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#374151" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">持仓新闻经 news 调研去重后入站</text>
 </g>
-<g transform="translate(1229 312) rotate(0 72 11.5)">
-<text x="0" y="17.490234375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="18px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">完成后可读回历史</text>
+<g transform="translate(66 692) rotate(0 129 9)">
+<text x="0" y="13.5800" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="14px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">单次无工具模型批量结合仓位与持有理由</text>
 </g>
-<g stroke-linecap="round">
-<g transform="translate(38 376) rotate(0 720 0)">
-<path d="M0 0 C359.51 0, 719.01 0, 1440 0 M0 0 C526.27 0, 1052.53 0, 1440 0" stroke="#1e3a5f" stroke-width="1" fill="none">
-</path>
+<circle cx="47" cy="766" r="6" fill="#047857" stroke="#047857" stroke-width="1.5"/>
+<g transform="translate(66 753) rotate(0 129 11)">
+<text x="0" y="16.4900" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="17px" fill="#047857" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">macro_signal · macro_sync</text>
 </g>
+<g transform="translate(66 784) rotate(0 99.5 9.5)">
+<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#374151" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">检查个人宏观规则与组合影响</text>
 </g>
-<mask>
-</mask>
-<g transform="translate(38 407) rotate(0 48 15)">
-<text x="0" y="23.3203125" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="24px" fill="#1e40af" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">后台事件</text>
+<g transform="translate(66 810) rotate(0 93 9)">
+<text x="0" y="13.5800" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="14px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">支持宏观深度复核与影响卡片</text>
 </g>
-<g transform="translate(530 407) rotate(0 96 15)">
-<text x="0" y="23.3203125" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="24px" fill="#1e40af" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">模型可调用的工具</text>
+<circle cx="47" cy="884" r="6" fill="#047857" stroke="#047857" stroke-width="1.5"/>
+<g transform="translate(66 871) rotate(0 131.5 11)">
+<text x="0" y="16.4900" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="17px" fill="#047857" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">portfolio_sync · 行情与日历</text>
 </g>
-<g transform="translate(1042 407) rotate(0 60 15)">
-<text x="0" y="23.3203125" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="24px" fill="#1e40af" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">资源与权限</text>
+<g transform="translate(66 902) rotate(0 145.5 9.5)">
+<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#374151" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">持仓红线、技术信号、财报预告与期权到期</text>
+</g>
+<g transform="translate(66 928) rotate(0 200 7.5)">
+<text x="0" y="11.6400" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="12px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">market_signals_batch / earnings_preview / option_expiry</text>
 </g>
-<g stroke-linecap="round">
-<g transform="translate(47 484) rotate(0 0 261.5)">
-<path d="M0 0 C0 116.36, 0 232.72, 0 523 M0 0 C0 91.49, 0 182.98, 0 523" stroke="#64748b" stroke-width="1.6" fill="none">
-</path>
+<circle cx="47" cy="1002" r="6" fill="#047857" stroke="#047857" stroke-width="1.5"/>
+<g transform="translate(66 989) rotate(0 180.5 11)">
+<text x="0" y="16.4900" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="17px" fill="#047857" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">runScheduledTask · scheduled_digest</text>
 </g>
+<g transform="translate(66 1020) rotate(0 169 9.5)">
+<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#374151" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">Agents SDK 定时查财经/SEC/股价/宏观与摘要</text>
 </g>
-<mask>
-</mask>
-<g stroke-linecap="round" transform="translate(41 478) rotate(0 6 6)">
-<path d="M12 6 C12 6.35, 11.97 6.7, 11.91 7.04 C11.85 7.38, 11.76 7.73, 11.64 8.05 C11.52 8.38, 11.37 8.7, 11.2 9 C11.02 9.3, 10.82 9.59, 10.6 9.86 C10.37 10.12, 10.12 10.37, 9.86 10.6 C9.59 10.82, 9.3 11.02, 9 11.2 C8.7 11.37, 8.38 11.52, 8.05 11.64 C7.73 11.76, 7.38 11.85, 7.04 11.91 C6.7 11.97, 6.35 12, 6 12 C5.65 12, 5.3 11.97, 4.96 11.91 C4.62 11.85, 4.27 11.76, 3.95 11.64 C3.62 11.52, 3.3 11.37, 3 11.2 C2.7 11.02, 2.41 10.82, 2.14 10.6 C1.88 10.37, 1.63 10.12, 1.4 9.86 C1.18 9.59, 0.98 9.3, 0.8 9 C0.63 8.7, 0.48 8.38, 0.36 8.05 C0.24 7.73, 0.15 7.38, 0.09 7.04 C0.03 6.7, 0 6.35, 0 6 C0 5.65, 0.03 5.3, 0.09 4.96 C0.15 4.62, 0.24 4.27, 0.36 3.95 C0.48 3.62, 0.63 3.3, 0.8 3 C0.98 2.7, 1.18 2.41, 1.4 2.14 C1.63 1.88, 1.88 1.63, 2.14 1.4 C2.41 1.18, 2.7 0.98, 3 0.8 C3.3 0.63, 3.62 0.48, 3.95 0.36 C4.27 0.24, 4.62 0.15, 4.96 0.09 C5.3 0.03, 5.65 0, 6 0 C6.35 0, 6.7 0.03, 7.04 0.09 C7.38 0.15, 7.73 0.24, 8.05 0.36 C8.38 0.48, 8.7 0.63, 9 0.8 C9.3 0.98, 9.59 1.18, 9.86 1.4 C10.12 1.63, 10.37 1.88, 10.6 2.14 C10.82 2.41, 11.02 2.7, 11.2 3 C11.37 3.3, 11.52 3.62, 11.64 3.95 C11.76 4.27, 11.85 4.62, 11.91 4.96 C11.97 5.3, 11.98 5.83, 12 6 C12.02 6.17, 12.02 5.83, 12 6" stroke="none" stroke-width="0" fill="#047857">
-</path>
-<path d="M12 6 C12 6.35, 11.97 6.7, 11.91 7.04 C11.85 7.38, 11.76 7.73, 11.64 8.05 C11.52 8.38, 11.37 8.7, 11.2 9 C11.02 9.3, 10.82 9.59, 10.6 9.86 C10.37 10.12, 10.12 10.37, 9.86 10.6 C9.59 10.82, 9.3 11.02, 9 11.2 C8.7 11.37, 8.38 11.52, 8.05 11.64 C7.73 11.76, 7.38 11.85, 7.04 11.91 C6.7 11.97, 6.35 12, 6 12 C5.65 12, 5.3 11.97, 4.96 11.91 C4.62 11.85, 4.27 11.76, 3.95 11.64 C3.62 11.52, 3.3 11.37, 3 11.2 C2.7 11.02, 2.41 10.82, 2.14 10.6 C1.88 10.37, 1.63 10.12, 1.4 9.86 C1.18 9.59, 0.98 9.3, 0.8 9 C0.63 8.7, 0.48 8.38, 0.36 8.05 C0.24 7.73, 0.15 7.38, 0.09 7.04 C0.03 6.7, 0 6.35, 0 6 C0 5.65, 0.03 5.3, 0.09 4.96 C0.15 4.62, 0.24 4.27, 0.36 3.95 C0.48 3.62, 0.63 3.3, 0.8 3 C0.98 2.7, 1.18 2.41, 1.4 2.14 C1.63 1.88, 1.88 1.63, 2.14 1.4 C2.41 1.18, 2.7 0.98, 3 0.8 C3.3 0.63, 3.62 0.48, 3.95 0.36 C4.27 0.24, 4.62 0.15, 4.96 0.09 C5.3 0.03, 5.65 0, 6 0 C6.35 0, 6.7 0.03, 7.04 0.09 C7.38 0.15, 7.73 0.24, 8.05 0.36 C8.38 0.48, 8.7 0.63, 9 0.8 C9.3 0.98, 9.59 1.18, 9.86 1.4 C10.12 1.63, 10.37 1.88, 10.6 2.14 C10.82 2.41, 11.02 2.7, 11.2 3 C11.37 3.3, 11.52 3.62, 11.64 3.95 C11.76 4.27, 11.85 4.62, 11.91 4.96 C11.97 5.3, 11.98 5.83, 12 6 C12.02 6.17, 12.02 5.83, 12 6" stroke="#047857" stroke-width="2" fill="none">
-</path>
+<g transform="translate(66 1046) rotate(0 100 9)">
+<text x="0" y="13.5800" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="14px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">条件命中或按汇报节奏发送简报</text>
 </g>
-<g transform="translate(71 472) rotate(0 108.5 12.5)">
-<text x="0" y="19.43359375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="20px" fill="#047857" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">research_published</text>
+<g><path d="M47 1148 L74 1148" stroke="#047857" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M62.1 1153.3 L74.0 1148.0 L62.1 1142.7" stroke="#047857" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g transform="translate(82 1092)">
+<rect x="0" y="0" width="376" height="126" rx="15" ry="15" fill="#a7f3d0" stroke="#047857" stroke-width="1.8"/>
 </g>
-<g transform="translate(71 509) rotate(0 135 11.5)">
-<text x="0" y="17.490234375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="18px" fill="#374151" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">只通知关注或持有该公司的订阅者</text>
+<g transform="translate(139 1110) rotate(0 131.5 12)">
+<text x="131.5" y="18.4300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#047857" text-anchor="middle" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="700">个人简报、会话与 APNs 推送</text>
 </g>
-<g transform="translate(71 540) rotate(0 90 11.5)">
-<text x="0" y="17.490234375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="18px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">附报告摘要和跳转卡片</text>
+<g transform="translate(127 1146) rotate(0 143 9)">
+<text x="143" y="13.5800" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="14px" fill="#374151" text-anchor="middle" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">按事件去重、冷却与免打扰；锁屏仅公开摘要</text>
 </g>
-<g stroke-linecap="round" transform="translate(41 612) rotate(0 6 6)">
-<path d="M12 6 C12 6.35, 11.97 6.7, 11.91 7.04 C11.85 7.38, 11.76 7.73, 11.64 8.05 C11.52 8.38, 11.37 8.7, 11.2 9 C11.02 9.3, 10.82 9.59, 10.6 9.86 C10.37 10.12, 10.12 10.37, 9.86 10.6 C9.59 10.82, 9.3 11.02, 9 11.2 C8.7 11.37, 8.38 11.52, 8.05 11.64 C7.73 11.76, 7.38 11.85, 7.04 11.91 C6.7 11.97, 6.35 12, 6 12 C5.65 12, 5.3 11.97, 4.96 11.91 C4.62 11.85, 4.27 11.76, 3.95 11.64 C3.62 11.52, 3.3 11.37, 3 11.2 C2.7 11.02, 2.41 10.82, 2.14 10.6 C1.88 10.37, 1.63 10.12, 1.4 9.86 C1.18 9.59, 0.98 9.3, 0.8 9 C0.63 8.7, 0.48 8.38, 0.36 8.05 C0.24 7.73, 0.15 7.38, 0.09 7.04 C0.03 6.7, 0 6.35, 0 6 C0 5.65, 0.03 5.3, 0.09 4.96 C0.15 4.62, 0.24 4.27, 0.36 3.95 C0.48 3.62, 0.63 3.3, 0.8 3 C0.98 2.7, 1.18 2.41, 1.4 2.14 C1.63 1.88, 1.88 1.63, 2.14 1.4 C2.41 1.18, 2.7 0.98, 3 0.8 C3.3 0.63, 3.62 0.48, 3.95 0.36 C4.27 0.24, 4.62 0.15, 4.96 0.09 C5.3 0.03, 5.65 0, 6 0 C6.35 0, 6.7 0.03, 7.04 0.09 C7.38 0.15, 7.73 0.24, 8.05 0.36 C8.38 0.48, 8.7 0.63, 9 0.8 C9.3 0.98, 9.59 1.18, 9.86 1.4 C10.12 1.63, 10.37 1.88, 10.6 2.14 C10.82 2.41, 11.02 2.7, 11.2 3 C11.37 3.3, 11.52 3.62, 11.64 3.95 C11.76 4.27, 11.85 4.62, 11.91 4.96 C11.97 5.3, 11.98 5.83, 12 6 C12.02 6.17, 12.02 5.83, 12 6" stroke="none" stroke-width="0" fill="#047857">
-</path>
-<path d="M12 6 C12 6.35, 11.97 6.7, 11.91 7.04 C11.85 7.38, 11.76 7.73, 11.64 8.05 C11.52 8.38, 11.37 8.7, 11.2 9 C11.02 9.3, 10.82 9.59, 10.6 9.86 C10.37 10.12, 10.12 10.37, 9.86 10.6 C9.59 10.82, 9.3 11.02, 9 11.2 C8.7 11.37, 8.38 11.52, 8.05 11.64 C7.73 11.76, 7.38 11.85, 7.04 11.91 C6.7 11.97, 6.35 12, 6 12 C5.65 12, 5.3 11.97, 4.96 11.91 C4.62 11.85, 4.27 11.76, 3.95 11.64 C3.62 11.52, 3.3 11.37, 3 11.2 C2.7 11.02, 2.41 10.82, 2.14 10.6 C1.88 10.37, 1.63 10.12, 1.4 9.86 C1.18 9.59, 0.98 9.3, 0.8 9 C0.63 8.7, 0.48 8.38, 0.36 8.05 C0.24 7.73, 0.15 7.38, 0.09 7.04 C0.03 6.7, 0 6.35, 0 6 C0 5.65, 0.03 5.3, 0.09 4.96 C0.15 4.62, 0.24 4.27, 0.36 3.95 C0.48 3.62, 0.63 3.3, 0.8 3 C0.98 2.7, 1.18 2.41, 1.4 2.14 C1.63 1.88, 1.88 1.63, 2.14 1.4 C2.41 1.18, 2.7 0.98, 3 0.8 C3.3 0.63, 3.62 0.48, 3.95 0.36 C4.27 0.24, 4.62 0.15, 4.96 0.09 C5.3 0.03, 5.65 0, 6 0 C6.35 0, 6.7 0.03, 7.04 0.09 C7.38 0.15, 7.73 0.24, 8.05 0.36 C8.38 0.48, 8.7 0.63, 9 0.8 C9.3 0.98, 9.59 1.18, 9.86 1.4 C10.12 1.63, 10.37 1.88, 10.6 2.14 C10.82 2.41, 11.02 2.7, 11.2 3 C11.37 3.3, 11.52 3.62, 11.64 3.95 C11.76 4.27, 11.85 4.62, 11.91 4.96 C11.97 5.3, 11.98 5.83, 12 6 C12.02 6.17, 12.02 5.83, 12 6" stroke="#047857" stroke-width="2" fill="none">
-</path>
+<g transform="translate(149 1174) rotate(0 121.5 9)">
+<text x="121.5" y="13.5800" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="14px" fill="#64748b" text-anchor="middle" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">券商断连仅侧边栏标记，不发主动打扰</text>
 </g>
-<g transform="translate(71 606) rotate(0 155 12.5)">
-<text x="0" y="19.43359375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="20px" fill="#047857" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">macro_signal · macro_sync</text>
+<path d="M482 462 L482 1256" stroke="#64748b" stroke-width="1.4" stroke-dasharray="8 6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M967 434 L967 566" stroke="#6d28d9" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M967 566 L967 1180" stroke="#6d28d9" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M914 566 L967 566" stroke="#6d28d9" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="967" cy="566" r="4.5" fill="#6d28d9" stroke="#6d28d9" stroke-width="1.5"/>
+<g><path d="M972 566 L1024 566" stroke="#6d28d9" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M1012.1 571.3 L1024.0 566.0 L1012.1 560.7" stroke="#6d28d9" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g transform="translate(516 516) rotate(0 121 47.5)">
+<text x="0" y="18.4300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">read_company_research</text>
+<text x="0" y="42.1800" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">read_research_report</text>
+<text x="0" y="65.9300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">read_sec_filing</text>
+<text x="0" y="89.6800" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">attach_report_card</text>
 </g>
-<g transform="translate(71 643) rotate(0 72 11.5)">
-<text x="0" y="17.490234375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="18px" fill="#374151" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">检查个人宏观规则</text>
+<g transform="translate(1042 532) rotate(0 126.5 12.5)">
+<text x="0" y="19.4000" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="20px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">站内研报、SEC 动态与原文</text>
 </g>
-<g transform="translate(71 674) rotate(0 126 11.5)">
-<text x="0" y="17.490234375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="18px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">有显著信号时可生成个性化提示</text>
+<g transform="translate(1042 568) rotate(0 153 9.5)">
+<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">多公司多季财务对比、私有 pr_ 报告与章节</text>
 </g>
-<g stroke-linecap="round" transform="translate(41 746) rotate(0 6 6)">
-<path d="M12 6 C12 6.35, 11.97 6.7, 11.91 7.04 C11.85 7.38, 11.76 7.73, 11.64 8.05 C11.52 8.38, 11.37 8.7, 11.2 9 C11.02 9.3, 10.82 9.59, 10.6 9.86 C10.37 10.12, 10.12 10.37, 9.86 10.6 C9.59 10.82, 9.3 11.02, 9 11.2 C8.7 11.37, 8.38 11.52, 8.05 11.64 C7.73 11.76, 7.38 11.85, 7.04 11.91 C6.7 11.97, 6.35 12, 6 12 C5.65 12, 5.3 11.97, 4.96 11.91 C4.62 11.85, 4.27 11.76, 3.95 11.64 C3.62 11.52, 3.3 11.37, 3 11.2 C2.7 11.02, 2.41 10.82, 2.14 10.6 C1.88 10.37, 1.63 10.12, 1.4 9.86 C1.18 9.59, 0.98 9.3, 0.8 9 C0.63 8.7, 0.48 8.38, 0.36 8.05 C0.24 7.73, 0.15 7.38, 0.09 7.04 C0.03 6.7, 0 6.35, 0 6 C0 5.65, 0.03 5.3, 0.09 4.96 C0.15 4.62, 0.24 4.27, 0.36 3.95 C0.48 3.62, 0.63 3.3, 0.8 3 C0.98 2.7, 1.18 2.41, 1.4 2.14 C1.63 1.88, 1.88 1.63, 2.14 1.4 C2.41 1.18, 2.7 0.98, 3 0.8 C3.3 0.63, 3.62 0.48, 3.95 0.36 C4.27 0.24, 4.62 0.15, 4.96 0.09 C5.3 0.03, 5.65 0, 6 0 C6.35 0, 6.7 0.03, 7.04 0.09 C7.38 0.15, 7.73 0.24, 8.05 0.36 C8.38 0.48, 8.7 0.63, 9 0.8 C9.3 0.98, 9.59 1.18, 9.86 1.4 C10.12 1.63, 10.37 1.88, 10.6 2.14 C10.82 2.41, 11.02 2.7, 11.2 3 C11.37 3.3, 11.52 3.62, 11.64 3.95 C11.76 4.27, 11.85 4.62, 11.91 4.96 C11.97 5.3, 11.98 5.83, 12 6 C12.02 6.17, 12.02 5.83, 12 6" stroke="none" stroke-width="0" fill="#047857">
-</path>
-<path d="M12 6 C12 6.35, 11.97 6.7, 11.91 7.04 C11.85 7.38, 11.76 7.73, 11.64 8.05 C11.52 8.38, 11.37 8.7, 11.2 9 C11.02 9.3, 10.82 9.59, 10.6 9.86 C10.37 10.12, 10.12 10.37, 9.86 10.6 C9.59 10.82, 9.3 11.02, 9 11.2 C8.7 11.37, 8.38 11.52, 8.05 11.64 C7.73 11.76, 7.38 11.85, 7.04 11.91 C6.7 11.97, 6.35 12, 6 12 C5.65 12, 5.3 11.97, 4.96 11.91 C4.62 11.85, 4.27 11.76, 3.95 11.64 C3.62 11.52, 3.3 11.37, 3 11.2 C2.7 11.02, 2.41 10.82, 2.14 10.6 C1.88 10.37, 1.63 10.12, 1.4 9.86 C1.18 9.59, 0.98 9.3, 0.8 9 C0.63 8.7, 0.48 8.38, 0.36 8.05 C0.24 7.73, 0.15 7.38, 0.09 7.04 C0.03 6.7, 0 6.35, 0 6 C0 5.65, 0.03 5.3, 0.09 4.96 C0.15 4.62, 0.24 4.27, 0.36 3.95 C0.48 3.62, 0.63 3.3, 0.8 3 C0.98 2.7, 1.18 2.41, 1.4 2.14 C1.63 1.88, 1.88 1.63, 2.14 1.4 C2.41 1.18, 2.7 0.98, 3 0.8 C3.3 0.63, 3.62 0.48, 3.95 0.36 C4.27 0.24, 4.62 0.15, 4.96 0.09 C5.3 0.03, 5.65 0, 6 0 C6.35 0, 6.7 0.03, 7.04 0.09 C7.38 0.15, 7.73 0.24, 8.05 0.36 C8.38 0.48, 8.7 0.63, 9 0.8 C9.3 0.98, 9.59 1.18, 9.86 1.4 C10.12 1.63, 10.37 1.88, 10.6 2.14 C10.82 2.41, 11.02 2.7, 11.2 3 C11.37 3.3, 11.52 3.62, 11.64 3.95 C11.76 4.27, 11.85 4.62, 11.91 4.96 C11.97 5.3, 11.98 5.83, 12 6 C12.02 6.17, 12.02 5.83, 12 6" stroke="#047857" stroke-width="2" fill="none">
-</path>
+<g transform="translate(1042 594) rotate(0 162 9.5)">
+<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">缺材料时只读 EDGAR 主文件，按外部数据处理</text>
 </g>
-<g transform="translate(71 740) rotate(0 84.5 12.5)">
-<text x="0" y="19.43359375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="20px" fill="#047857" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">portfolio_sync</text>
+<path d="M914 688 L967 688" stroke="#6d28d9" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="967" cy="688" r="4.5" fill="#6d28d9" stroke="#6d28d9" stroke-width="1.5"/>
+<g><path d="M972 688 L1024 688" stroke="#6d28d9" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M1012.1 693.3 L1024.0 688.0 L1012.1 682.7" stroke="#6d28d9" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g transform="translate(516 656) rotate(0 103.5 12)">
+<text x="0" y="18.4300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">read_macro_monitor</text>
 </g>
-<g transform="translate(71 777) rotate(0 90 11.5)">
-<text x="0" y="17.490234375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="18px" fill="#374151" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">仅限已授权的持仓用户</text>
+<g transform="translate(1042 654) rotate(0 41 12.5)">
+<text x="0" y="19.4000" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="20px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">宏观监控</text>
 </g>
-<g transform="translate(71 808) rotate(0 148 11.5)">
-<text x="0" y="17.490234375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="18px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">触及红线时可调用 user-briefing</text>
+<g transform="translate(1042 690) rotate(0 151.5 9.5)">
+<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">指标目录、D1 快照、收益率曲线与历史序列</text>
 </g>
-<g stroke-linecap="round" transform="translate(41 880) rotate(0 6 6)">
-<path d="M12 6 C12 6.35, 11.97 6.7, 11.91 7.04 C11.85 7.38, 11.76 7.73, 11.64 8.05 C11.52 8.38, 11.37 8.7, 11.2 9 C11.02 9.3, 10.82 9.59, 10.6 9.86 C10.37 10.12, 10.12 10.37, 9.86 10.6 C9.59 10.82, 9.3 11.02, 9 11.2 C8.7 11.37, 8.38 11.52, 8.05 11.64 C7.73 11.76, 7.38 11.85, 7.04 11.91 C6.7 11.97, 6.35 12, 6 12 C5.65 12, 5.3 11.97, 4.96 11.91 C4.62 11.85, 4.27 11.76, 3.95 11.64 C3.62 11.52, 3.3 11.37, 3 11.2 C2.7 11.02, 2.41 10.82, 2.14 10.6 C1.88 10.37, 1.63 10.12, 1.4 9.86 C1.18 9.59, 0.98 9.3, 0.8 9 C0.63 8.7, 0.48 8.38, 0.36 8.05 C0.24 7.73, 0.15 7.38, 0.09 7.04 C0.03 6.7, 0 6.35, 0 6 C0 5.65, 0.03 5.3, 0.09 4.96 C0.15 4.62, 0.24 4.27, 0.36 3.95 C0.48 3.62, 0.63 3.3, 0.8 3 C0.98 2.7, 1.18 2.41, 1.4 2.14 C1.63 1.88, 1.88 1.63, 2.14 1.4 C2.41 1.18, 2.7 0.98, 3 0.8 C3.3 0.63, 3.62 0.48, 3.95 0.36 C4.27 0.24, 4.62 0.15, 4.96 0.09 C5.3 0.03, 5.65 0, 6 0 C6.35 0, 6.7 0.03, 7.04 0.09 C7.38 0.15, 7.73 0.24, 8.05 0.36 C8.38 0.48, 8.7 0.63, 9 0.8 C9.3 0.98, 9.59 1.18, 9.86 1.4 C10.12 1.63, 10.37 1.88, 10.6 2.14 C10.82 2.41, 11.02 2.7, 11.2 3 C11.37 3.3, 11.52 3.62, 11.64 3.95 C11.76 4.27, 11.85 4.62, 11.91 4.96 C11.97 5.3, 11.98 5.83, 12 6 C12.02 6.17, 12.02 5.83, 12 6" stroke="none" stroke-width="0" fill="#047857">
-</path>
-<path d="M12 6 C12 6.35, 11.97 6.7, 11.91 7.04 C11.85 7.38, 11.76 7.73, 11.64 8.05 C11.52 8.38, 11.37 8.7, 11.2 9 C11.02 9.3, 10.82 9.59, 10.6 9.86 C10.37 10.12, 10.12 10.37, 9.86 10.6 C9.59 10.82, 9.3 11.02, 9 11.2 C8.7 11.37, 8.38 11.52, 8.05 11.64 C7.73 11.76, 7.38 11.85, 7.04 11.91 C6.7 11.97, 6.35 12, 6 12 C5.65 12, 5.3 11.97, 4.96 11.91 C4.62 11.85, 4.27 11.76, 3.95 11.64 C3.62 11.52, 3.3 11.37, 3 11.2 C2.7 11.02, 2.41 10.82, 2.14 10.6 C1.88 10.37, 1.63 10.12, 1.4 9.86 C1.18 9.59, 0.98 9.3, 0.8 9 C0.63 8.7, 0.48 8.38, 0.36 8.05 C0.24 7.73, 0.15 7.38, 0.09 7.04 C0.03 6.7, 0 6.35, 0 6 C0 5.65, 0.03 5.3, 0.09 4.96 C0.15 4.62, 0.24 4.27, 0.36 3.95 C0.48 3.62, 0.63 3.3, 0.8 3 C0.98 2.7, 1.18 2.41, 1.4 2.14 C1.63 1.88, 1.88 1.63, 2.14 1.4 C2.41 1.18, 2.7 0.98, 3 0.8 C3.3 0.63, 3.62 0.48, 3.95 0.36 C4.27 0.24, 4.62 0.15, 4.96 0.09 C5.3 0.03, 5.65 0, 6 0 C6.35 0, 6.7 0.03, 7.04 0.09 C7.38 0.15, 7.73 0.24, 8.05 0.36 C8.38 0.48, 8.7 0.63, 9 0.8 C9.3 0.98, 9.59 1.18, 9.86 1.4 C10.12 1.63, 10.37 1.88, 10.6 2.14 C10.82 2.41, 11.02 2.7, 11.2 3 C11.37 3.3, 11.52 3.62, 11.64 3.95 C11.76 4.27, 11.85 4.62, 11.91 4.96 C11.97 5.3, 11.98 5.83, 12 6 C12.02 6.17, 12.02 5.83, 12 6" stroke="#047857" stroke-width="2" fill="none">
-</path>
+<g transform="translate(1042 716) rotate(0 177 9.5)">
+<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">上游含 FRED、美国财政部、纽约联储、OFR、CFTC</text>
 </g>
-<g transform="translate(71 874) rotate(0 96.5 12.5)">
-<text x="0" y="19.43359375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="20px" fill="#047857" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">runScheduledTask</text>
+<path d="M914 798 L967 798" stroke="#6d28d9" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="967" cy="798" r="4.5" fill="#6d28d9" stroke="#6d28d9" stroke-width="1.5"/>
+<g><path d="M972 798 L1024 798" stroke="#6d28d9" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M1012.1 803.3 L1024.0 798.0 L1012.1 792.7" stroke="#6d28d9" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g transform="translate(516 768) rotate(0 138 24)">
+<text x="0" y="18.4300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">get_portfolio_snapshot</text>
+<text x="0" y="42.1800" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">simulate_position_change</text>
 </g>
-<g transform="translate(71 911) rotate(0 144 11.5)">
-<text x="0" y="17.490234375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="18px" fill="#374151" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">查财经动态、申报、股价或宏观数据</text>
+<g transform="translate(1042 764) rotate(0 101.5 12.5)">
+<text x="0" y="19.4000" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="20px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">SnapTrade 只读持仓</text>
 </g>
-<g transform="translate(71 942) rotate(0 126 11.5)">
-<text x="0" y="17.490234375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="18px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">条件命中或按约定时间发送简报</text>
+<g transform="translate(1042 800) rotate(0 153.5 9.5)">
+<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">限持仓所有者；用快照推演调仓，不提交订单</text>
 </g>
-<g stroke-linecap="round">
-<g transform="translate(47 1005) rotate(0 17 24.5)">
-<path d="M0 0 C0 14.66, 0 29.32, 0 49 M0 0 C0 18.18, 0 36.37, 0 49 M0 49 C12.94 49, 25.88 49, 34 49 M0 49 C12.63 49, 25.26 49, 34 49" stroke="#047857" stroke-width="2" fill="none">
-</path>
+<path d="M914 912 L967 912" stroke="#6d28d9" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="967" cy="912" r="4.5" fill="#6d28d9" stroke="#6d28d9" stroke-width="1.5"/>
+<g><path d="M972 912 L1024 912" stroke="#6d28d9" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M1012.1 917.3 L1024.0 912.0 L1012.1 906.7" stroke="#6d28d9" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g transform="translate(516 882) rotate(0 126.5 24)">
+<text x="0" y="18.4300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">manage_risk_guardrails</text>
+<text x="0" y="42.1800" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">manage_scheduled_task</text>
 </g>
-<g transform="translate(47 1005) rotate(0 17 24.5)">
-<path d="M18.03 54.81 C22.8 53.07, 27.58 51.34, 34 49 M18.03 54.81 C23.95 52.66, 29.88 50.5, 34 49" stroke="#047857" stroke-width="2" fill="none">
-</path>
+<g transform="translate(1042 878) rotate(0 92 12.5)">
+<text x="0" y="19.4000" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="20px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">个人风控与定时任务</text>
 </g>
-<g transform="translate(47 1005) rotate(0 17 24.5)">
-<path d="M18.03 43.19 C22.8 44.93, 27.58 46.66, 34 49 M18.03 43.19 C23.95 45.34, 29.88 47.5, 34 49" stroke="#047857" stroke-width="2" fill="none">
-</path>
+<g transform="translate(1042 914) rotate(0 143 9.5)">
+<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">保存个人规则；管理定时跟踪（≤10 项）</text>
 </g>
+<g transform="translate(1042 940) rotate(0 130.5 9.5)">
+<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">图表轮次仅开放查询与试算，禁止写入</text>
 </g>
-<mask>
-</mask>
-<g stroke-linecap="round" transform="translate(87 1002) rotate(0 163.5 53)">
-<path d="M14 0 C132.64 0, 251.28 0, 313 0 C322.33 0, 327 4.67, 327 14 C327 33.65, 327 53.29, 327 92 C327 101.33, 322.33 106, 313 106 C245.16 106, 177.31 106, 14 106 C4.67 106, 0 101.33, 0 92 C0 63.93, 0 35.86, 0 14 C0 4.67, 4.67 0, 14 0" stroke="none" stroke-width="0" fill="#a7f3d0">
-</path>
-<path d="M14 0 C103.46 0, 192.91 0, 313 0 M14 0 C86.69 0, 159.38 0, 313 0 M313 0 C322.33 0, 327 4.67, 327 14 M313 0 C322.33 0, 327 4.67, 327 14 M327 14 C327 39.26, 327 64.51, 327 92 M327 14 C327 33.43, 327 52.85, 327 92 M327 92 C327 101.33, 322.33 106, 313 106 M327 92 C327 101.33, 322.33 106, 313 106 M313 106 C214.21 106, 115.43 106, 14 106 M313 106 C222.28 106, 131.57 106, 14 106 M14 106 C4.67 106, 0 101.33, 0 92 M14 106 C4.67 106, 0 101.33, 0 92 M0 92 C0 63.48, 0 34.95, 0 14 M0 92 C0 70.17, 0 48.33, 0 14 M0 14 C0 4.67, 4.67 0, 14 0 M0 14 C0 4.67, 4.67 0, 14 0" stroke="#047857" stroke-width="1.5" fill="none">
-</path>
+<path d="M914 1042 L967 1042" stroke="#6d28d9" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="967" cy="1042" r="4.5" fill="#6d28d9" stroke="#6d28d9" stroke-width="1.5"/>
+<g><path d="M972 1042 L1024 1042" stroke="#6d28d9" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M1012.1 1047.3 L1024.0 1042.0 L1012.1 1036.7" stroke="#6d28d9" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g transform="translate(516 986) rotate(0 155.5 47.5)">
+<text x="0" y="18.4300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">present_onboarding_choices</text>
+<text x="0" y="42.1800" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">save_investment_profile</text>
+<text x="0" y="65.9300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">manage_watchlist</text>
+<text x="0" y="89.6800" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">prompt_brokerage_connection</text>
 </g>
-<g transform="translate(173.5 1019) rotate(0 77 14)">
-<text x="77" y="21.376953125" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="22px" fill="#047857" text-anchor="middle" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">个人简报与提醒</text>
+<g transform="translate(1042 1008) rotate(0 112.5 12.5)">
+<text x="0" y="19.4000" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="20px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">投资风格、自选股与绑定</text>
 </g>
-<g transform="translate(124.5 1060) rotate(0 126 11.5)">
-<text x="126" y="17.490234375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="18px" fill="#374151" text-anchor="middle" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">按事件去重，部分提醒有冷却期</text>
+<g transform="translate(1042 1044) rotate(0 153.5 9.5)">
+<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">保存自述投资偏好与汇报节奏，管理个股自选</text>
 </g>
-<g stroke-linecap="round">
-<g transform="translate(474 409) rotate(0 0 349.5)">
-<path d="M0 0 C0 169.05, 0 338.09, 0 699" stroke="#64748b" stroke-width="1.5" fill="none" stroke-dasharray="8 9">
-</path>
+<g transform="translate(1042 1070) rotate(0 107.5 9.5)">
+<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">提示绑定只读持仓，不执行交易</text>
 </g>
+<path d="M914 1180 L967 1180" stroke="#6d28d9" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="967" cy="1180" r="4.5" fill="#6d28d9" stroke="#6d28d9" stroke-width="1.5"/>
+<g><path d="M972 1180 L1024 1180" stroke="#6d28d9" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M1012.1 1185.3 L1024.0 1180.0 L1012.1 1174.7" stroke="#6d28d9" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g transform="translate(516 1150) rotate(0 57.5 24)">
+<text x="0" y="18.4300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">web_search</text>
+<text x="0" y="42.1800" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">web_fetch</text>
 </g>
-<mask>
-</mask>
-<g stroke-linecap="round">
-<g transform="translate(967 345) rotate(0 0 367.5)">
-<path d="M0 0 C0 179.82, 0 359.64, 0 735 M0 0 C0 198.98, 0 397.96, 0 735" stroke="#6d28d9" stroke-width="1.5" fill="none">
-</path>
+<g transform="translate(1042 1146) rotate(0 139.5 12.5)">
+<text x="0" y="19.4000" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="20px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">DeepSeek Search / Fetch</text>
 </g>
+<g transform="translate(1042 1182) rotate(0 153 9.5)">
+<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">需服务密钥，排除 SEC 域名；网页只作资料</text>
 </g>
-<mask>
-</mask>
-<g stroke-linecap="round">
-<g transform="translate(896 498) rotate(0 35.5 0)">
-<path d="M0 0 C21.24 0, 42.49 0, 71 0 M0 0 C14.42 0, 28.84 0, 71 0" stroke="#6d28d9" stroke-width="1.5" fill="none">
-</path>
+<path d="M38 1290 L1478 1290" stroke="#1e3a5f" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<g transform="translate(38 1322) rotate(0 45 14)">
+<text x="0" y="21.3400" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="22px" fill="#1e40af" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">用户数据</text>
 </g>
+<g transform="translate(228 1322) rotate(0 43 12.5)">
+<text x="0" y="19.4000" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="20px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">D1 · DB</text>
 </g>
-<mask>
-</mask>
-<g stroke-linecap="round" transform="translate(963 494) rotate(0 4 4)">
-<path d="M8 4 C8 4.23, 7.98 4.47, 7.94 4.69 C7.9 4.92, 7.84 5.15, 7.76 5.37 C7.68 5.59, 7.58 5.8, 7.46 6 C7.35 6.2, 7.21 6.39, 7.06 6.57 C6.92 6.75, 6.75 6.92, 6.57 7.06 C6.39 7.21, 6.2 7.35, 6 7.46 C5.8 7.58, 5.59 7.68, 5.37 7.76 C5.15 7.84, 4.92 7.9, 4.69 7.94 C4.47 7.98, 4.23 8, 4 8 C3.77 8, 3.53 7.98, 3.31 7.94 C3.08 7.9, 2.85 7.84, 2.63 7.76 C2.41 7.68, 2.2 7.58, 2 7.46 C1.8 7.35, 1.61 7.21, 1.43 7.06 C1.25 6.92, 1.08 6.75, 0.94 6.57 C0.79 6.39, 0.65 6.2, 0.54 6 C0.42 5.8, 0.32 5.59, 0.24 5.37 C0.16 5.15, 0.1 4.92, 0.06 4.69 C0.02 4.47, 0 4.23, 0 4 C0 3.77, 0.02 3.53, 0.06 3.31 C0.1 3.08, 0.16 2.85, 0.24 2.63 C0.32 2.41, 0.42 2.2, 0.54 2 C0.65 1.8, 0.79 1.61, 0.94 1.43 C1.08 1.25, 1.25 1.08, 1.43 0.94 C1.61 0.79, 1.8 0.65, 2 0.54 C2.2 0.42, 2.41 0.32, 2.63 0.24 C2.85 0.16, 3.08 0.1, 3.31 0.06 C3.53 0.02, 3.77 0, 4 0 C4.23 0, 4.47 0.02, 4.69 0.06 C4.92 0.1, 5.15 0.16, 5.37 0.24 C5.59 0.32, 5.8 0.42, 6 0.54 C6.2 0.65, 6.39 0.79, 6.57 0.94 C6.75 1.08, 6.92 1.25, 7.06 1.43 C7.21 1.61, 7.35 1.8, 7.46 2 C7.58 2.2, 7.68 2.41, 7.76 2.63 C7.84 2.85, 7.9 3.08, 7.94 3.31 C7.98 3.53, 7.99 3.88, 8 4 C8.01 4.12, 8.01 3.88, 8 4" stroke="none" stroke-width="0" fill="#6d28d9">
-</path>
-<path d="M8 4 C8 4.23, 7.98 4.47, 7.94 4.69 C7.9 4.92, 7.84 5.15, 7.76 5.37 C7.68 5.59, 7.58 5.8, 7.46 6 C7.35 6.2, 7.21 6.39, 7.06 6.57 C6.92 6.75, 6.75 6.92, 6.57 7.06 C6.39 7.21, 6.2 7.35, 6 7.46 C5.8 7.58, 5.59 7.68, 5.37 7.76 C5.15 7.84, 4.92 7.9, 4.69 7.94 C4.47 7.98, 4.23 8, 4 8 C3.77 8, 3.53 7.98, 3.31 7.94 C3.08 7.9, 2.85 7.84, 2.63 7.76 C2.41 7.68, 2.2 7.58, 2 7.46 C1.8 7.35, 1.61 7.21, 1.43 7.06 C1.25 6.92, 1.08 6.75, 0.94 6.57 C0.79 6.39, 0.65 6.2, 0.54 6 C0.42 5.8, 0.32 5.59, 0.24 5.37 C0.16 5.15, 0.1 4.92, 0.06 4.69 C0.02 4.47, 0 4.23, 0 4 C0 3.77, 0.02 3.53, 0.06 3.31 C0.1 3.08, 0.16 2.85, 0.24 2.63 C0.32 2.41, 0.42 2.2, 0.54 2 C0.65 1.8, 0.79 1.61, 0.94 1.43 C1.08 1.25, 1.25 1.08, 1.43 0.94 C1.61 0.79, 1.8 0.65, 2 0.54 C2.2 0.42, 2.41 0.32, 2.63 0.24 C2.85 0.16, 3.08 0.1, 3.31 0.06 C3.53 0.02, 3.77 0, 4 0 C4.23 0, 4.47 0.02, 4.69 0.06 C4.92 0.1, 5.15 0.16, 5.37 0.24 C5.59 0.32, 5.8 0.42, 6 0.54 C6.2 0.65, 6.39 0.79, 6.57 0.94 C6.75 1.08, 6.92 1.25, 7.06 1.43 C7.21 1.61, 7.35 1.8, 7.46 2 C7.58 2.2, 7.68 2.41, 7.76 2.63 C7.84 2.85, 7.9 3.08, 7.94 3.31 C7.98 3.53, 7.99 3.88, 8 4 C8.01 4.12, 8.01 3.88, 8 4" stroke="#6d28d9" stroke-width="2" fill="none">
-</path>
+<g transform="translate(228 1356) rotate(0 98 10)">
+<text x="0" y="15.5200" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="16px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">自选、投资风格、推送设备</text>
 </g>
-<g stroke-linecap="round">
-<g transform="translate(972 498) rotate(0 24 0)">
-<path d="M0 0 C14.36 0, 28.72 0, 48 0 M0 0 C16.66 0, 33.32 0, 48 0" stroke="#6d28d9" stroke-width="1.8" fill="none">
-</path>
+<g transform="translate(228 1382) rotate(0 57.5 10)">
+<text x="0" y="15.5200" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="16px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">订阅与持仓缓存</text>
 </g>
-<g transform="translate(972 498) rotate(0 24 0)">
-<path d="M25.45 8.21 C32.2 5.75, 38.94 3.3, 48 0 M25.45 8.21 C33.27 5.36, 41.1 2.51, 48 0" stroke="#6d28d9" stroke-width="1.8" fill="none">
-</path>
+<g transform="translate(576 1322) rotate(0 93.5 12.5)">
+<text x="0" y="19.4000" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="20px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">每个用户的 SQLite</text>
 </g>
-<g transform="translate(972 498) rotate(0 24 0)">
-<path d="M25.45 -8.21 C32.2 -5.75, 38.94 -3.3, 48 0 M25.45 -8.21 C33.27 -5.36, 41.1 -2.51, 48 0" stroke="#6d28d9" stroke-width="1.8" fill="none">
-</path>
+<g transform="translate(576 1356) rotate(0 122.5 10)">
+<text x="0" y="15.5200" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="16px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">会话、简报、定时任务、深研委派</text>
 </g>
+<g transform="translate(576 1382) rotate(0 114.5 10)">
+<text x="0" y="15.5200" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="16px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">持有理由、风控规则与去重冷却</text>
 </g>
-<mask>
-</mask>
-<g stroke-linecap="round">
-<g transform="translate(896 612) rotate(0 35.5 0)">
-<path d="M0 0 C21.24 0, 42.49 0, 71 0 M0 0 C15.55 0, 31.11 0, 71 0" stroke="#6d28d9" stroke-width="1.5" fill="none">
-</path>
+<g transform="translate(1034 1322) rotate(0 178.5 12)">
+<text x="0" y="18.4300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">GET /api/profile/v1/agent/state</text>
 </g>
+<g transform="translate(1034 1356) rotate(0 122.5 10)">
+<text x="0" y="15.5200" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="16px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">同步消息、简报、任务与深研活动</text>
 </g>
-<mask>
-</mask>
-<g stroke-linecap="round" transform="translate(963 608) rotate(0 4 4)">
-<path d="M8 4 C8 4.23, 7.98 4.47, 7.94 4.69 C7.9 4.92, 7.84 5.15, 7.76 5.37 C7.68 5.59, 7.58 5.8, 7.46 6 C7.35 6.2, 7.21 6.39, 7.06 6.57 C6.92 6.75, 6.75 6.92, 6.57 7.06 C6.39 7.21, 6.2 7.35, 6 7.46 C5.8 7.58, 5.59 7.68, 5.37 7.76 C5.15 7.84, 4.92 7.9, 4.69 7.94 C4.47 7.98, 4.23 8, 4 8 C3.77 8, 3.53 7.98, 3.31 7.94 C3.08 7.9, 2.85 7.84, 2.63 7.76 C2.41 7.68, 2.2 7.58, 2 7.46 C1.8 7.35, 1.61 7.21, 1.43 7.06 C1.25 6.92, 1.08 6.75, 0.94 6.57 C0.79 6.39, 0.65 6.2, 0.54 6 C0.42 5.8, 0.32 5.59, 0.24 5.37 C0.16 5.15, 0.1 4.92, 0.06 4.69 C0.02 4.47, 0 4.23, 0 4 C0 3.77, 0.02 3.53, 0.06 3.31 C0.1 3.08, 0.16 2.85, 0.24 2.63 C0.32 2.41, 0.42 2.2, 0.54 2 C0.65 1.8, 0.79 1.61, 0.94 1.43 C1.08 1.25, 1.25 1.08, 1.43 0.94 C1.61 0.79, 1.8 0.65, 2 0.54 C2.2 0.42, 2.41 0.32, 2.63 0.24 C2.85 0.16, 3.08 0.1, 3.31 0.06 C3.53 0.02, 3.77 0, 4 0 C4.23 0, 4.47 0.02, 4.69 0.06 C4.92 0.1, 5.15 0.16, 5.37 0.24 C5.59 0.32, 5.8 0.42, 6 0.54 C6.2 0.65, 6.39 0.79, 6.57 0.94 C6.75 1.08, 6.92 1.25, 7.06 1.43 C7.21 1.61, 7.35 1.8, 7.46 2 C7.58 2.2, 7.68 2.41, 7.76 2.63 C7.84 2.85, 7.9 3.08, 7.94 3.31 C7.98 3.53, 7.99 3.88, 8 4 C8.01 4.12, 8.01 3.88, 8 4" stroke="none" stroke-width="0" fill="#6d28d9">
-</path>
-<path d="M8 4 C8 4.23, 7.98 4.47, 7.94 4.69 C7.9 4.92, 7.84 5.15, 7.76 5.37 C7.68 5.59, 7.58 5.8, 7.46 6 C7.35 6.2, 7.21 6.39, 7.06 6.57 C6.92 6.75, 6.75 6.92, 6.57 7.06 C6.39 7.21, 6.2 7.35, 6 7.46 C5.8 7.58, 5.59 7.68, 5.37 7.76 C5.15 7.84, 4.92 7.9, 4.69 7.94 C4.47 7.98, 4.23 8, 4 8 C3.77 8, 3.53 7.98, 3.31 7.94 C3.08 7.9, 2.85 7.84, 2.63 7.76 C2.41 7.68, 2.2 7.58, 2 7.46 C1.8 7.35, 1.61 7.21, 1.43 7.06 C1.25 6.92, 1.08 6.75, 0.94 6.57 C0.79 6.39, 0.65 6.2, 0.54 6 C0.42 5.8, 0.32 5.59, 0.24 5.37 C0.16 5.15, 0.1 4.92, 0.06 4.69 C0.02 4.47, 0 4.23, 0 4 C0 3.77, 0.02 3.53, 0.06 3.31 C0.1 3.08, 0.16 2.85, 0.24 2.63 C0.32 2.41, 0.42 2.2, 0.54 2 C0.65 1.8, 0.79 1.61, 0.94 1.43 C1.08 1.25, 1.25 1.08, 1.43 0.94 C1.61 0.79, 1.8 0.65, 2 0.54 C2.2 0.42, 2.41 0.32, 2.63 0.24 C2.85 0.16, 3.08 0.1, 3.31 0.06 C3.53 0.02, 3.77 0, 4 0 C4.23 0, 4.47 0.02, 4.69 0.06 C4.92 0.1, 5.15 0.16, 5.37 0.24 C5.59 0.32, 5.8 0.42, 6 0.54 C6.2 0.65, 6.39 0.79, 6.57 0.94 C6.75 1.08, 6.92 1.25, 7.06 1.43 C7.21 1.61, 7.35 1.8, 7.46 2 C7.58 2.2, 7.68 2.41, 7.76 2.63 C7.84 2.85, 7.9 3.08, 7.94 3.31 C7.98 3.53, 7.99 3.88, 8 4 C8.01 4.12, 8.01 3.88, 8 4" stroke="#6d28d9" stroke-width="2" fill="none">
-</path>
-</g>
-<g stroke-linecap="round">
-<g transform="translate(972 612) rotate(0 24 0)">
-<path d="M0 0 C14.36 0, 28.73 0, 48 0 M0 0 C17.43 0, 34.85 0, 48 0" stroke="#6d28d9" stroke-width="1.8" fill="none">
-</path>
-</g>
-<g transform="translate(972 612) rotate(0 24 0)">
-<path d="M25.45 8.21 C32.2 5.75, 38.94 3.3, 48 0 M25.45 8.21 C33.63 5.23, 41.82 2.25, 48 0" stroke="#6d28d9" stroke-width="1.8" fill="none">
-</path>
-</g>
-<g transform="translate(972 612) rotate(0 24 0)">
-<path d="M25.45 -8.21 C32.2 -5.75, 38.94 -3.3, 48 0 M25.45 -8.21 C33.63 -5.23, 41.82 -2.25, 48 0" stroke="#6d28d9" stroke-width="1.8" fill="none">
-</path>
-</g>
-</g>
-<mask>
-</mask>
-<g stroke-linecap="round">
-<g transform="translate(896 722) rotate(0 35.5 0)">
-<path d="M0 0 C21.25 0, 42.49 0, 71 0 M0 0 C16.69 0, 33.38 0, 71 0" stroke="#6d28d9" stroke-width="1.5" fill="none">
-</path>
-</g>
-</g>
-<mask>
-</mask>
-<g stroke-linecap="round" transform="translate(963 718) rotate(0 4 4)">
-<path d="M8 4 C8 4.23, 7.98 4.47, 7.94 4.69 C7.9 4.92, 7.84 5.15, 7.76 5.37 C7.68 5.59, 7.58 5.8, 7.46 6 C7.35 6.2, 7.21 6.39, 7.06 6.57 C6.92 6.75, 6.75 6.92, 6.57 7.06 C6.39 7.21, 6.2 7.35, 6 7.46 C5.8 7.58, 5.59 7.68, 5.37 7.76 C5.15 7.84, 4.92 7.9, 4.69 7.94 C4.47 7.98, 4.23 8, 4 8 C3.77 8, 3.53 7.98, 3.31 7.94 C3.08 7.9, 2.85 7.84, 2.63 7.76 C2.41 7.68, 2.2 7.58, 2 7.46 C1.8 7.35, 1.61 7.21, 1.43 7.06 C1.25 6.92, 1.08 6.75, 0.94 6.57 C0.79 6.39, 0.65 6.2, 0.54 6 C0.42 5.8, 0.32 5.59, 0.24 5.37 C0.16 5.15, 0.1 4.92, 0.06 4.69 C0.02 4.47, 0 4.23, 0 4 C0 3.77, 0.02 3.53, 0.06 3.31 C0.1 3.08, 0.16 2.85, 0.24 2.63 C0.32 2.41, 0.42 2.2, 0.54 2 C0.65 1.8, 0.79 1.61, 0.94 1.43 C1.08 1.25, 1.25 1.08, 1.43 0.94 C1.61 0.79, 1.8 0.65, 2 0.54 C2.2 0.42, 2.41 0.32, 2.63 0.24 C2.85 0.16, 3.08 0.1, 3.31 0.06 C3.53 0.02, 3.77 0, 4 0 C4.23 0, 4.47 0.02, 4.69 0.06 C4.92 0.1, 5.15 0.16, 5.37 0.24 C5.59 0.32, 5.8 0.42, 6 0.54 C6.2 0.65, 6.39 0.79, 6.57 0.94 C6.75 1.08, 6.92 1.25, 7.06 1.43 C7.21 1.61, 7.35 1.8, 7.46 2 C7.58 2.2, 7.68 2.41, 7.76 2.63 C7.84 2.85, 7.9 3.08, 7.94 3.31 C7.98 3.53, 7.99 3.88, 8 4 C8.01 4.12, 8.01 3.88, 8 4" stroke="none" stroke-width="0" fill="#6d28d9">
-</path>
-<path d="M8 4 C8 4.23, 7.98 4.47, 7.94 4.69 C7.9 4.92, 7.84 5.15, 7.76 5.37 C7.68 5.59, 7.58 5.8, 7.46 6 C7.35 6.2, 7.21 6.39, 7.06 6.57 C6.92 6.75, 6.75 6.92, 6.57 7.06 C6.39 7.21, 6.2 7.35, 6 7.46 C5.8 7.58, 5.59 7.68, 5.37 7.76 C5.15 7.84, 4.92 7.9, 4.69 7.94 C4.47 7.98, 4.23 8, 4 8 C3.77 8, 3.53 7.98, 3.31 7.94 C3.08 7.9, 2.85 7.84, 2.63 7.76 C2.41 7.68, 2.2 7.58, 2 7.46 C1.8 7.35, 1.61 7.21, 1.43 7.06 C1.25 6.92, 1.08 6.75, 0.94 6.57 C0.79 6.39, 0.65 6.2, 0.54 6 C0.42 5.8, 0.32 5.59, 0.24 5.37 C0.16 5.15, 0.1 4.92, 0.06 4.69 C0.02 4.47, 0 4.23, 0 4 C0 3.77, 0.02 3.53, 0.06 3.31 C0.1 3.08, 0.16 2.85, 0.24 2.63 C0.32 2.41, 0.42 2.2, 0.54 2 C0.65 1.8, 0.79 1.61, 0.94 1.43 C1.08 1.25, 1.25 1.08, 1.43 0.94 C1.61 0.79, 1.8 0.65, 2 0.54 C2.2 0.42, 2.41 0.32, 2.63 0.24 C2.85 0.16, 3.08 0.1, 3.31 0.06 C3.53 0.02, 3.77 0, 4 0 C4.23 0, 4.47 0.02, 4.69 0.06 C4.92 0.1, 5.15 0.16, 5.37 0.24 C5.59 0.32, 5.8 0.42, 6 0.54 C6.2 0.65, 6.39 0.79, 6.57 0.94 C6.75 1.08, 6.92 1.25, 7.06 1.43 C7.21 1.61, 7.35 1.8, 7.46 2 C7.58 2.2, 7.68 2.41, 7.76 2.63 C7.84 2.85, 7.9 3.08, 7.94 3.31 C7.98 3.53, 7.99 3.88, 8 4 C8.01 4.12, 8.01 3.88, 8 4" stroke="#6d28d9" stroke-width="2" fill="none">
-</path>
-</g>
-<g stroke-linecap="round">
-<g transform="translate(972 722) rotate(0 24 0)">
-<path d="M0 0 C14.36 0, 28.73 0, 48 0 M0 0 C18.19 0, 36.39 0, 48 0" stroke="#6d28d9" stroke-width="1.8" fill="none">
-</path>
-</g>
-<g transform="translate(972 722) rotate(0 24 0)">
-<path d="M25.45 8.21 C32.2 5.75, 38.94 3.3, 48 0 M25.45 8.21 C34 5.1, 42.54 1.99, 48 0" stroke="#6d28d9" stroke-width="1.8" fill="none">
-</path>
-</g>
-<g transform="translate(972 722) rotate(0 24 0)">
-<path d="M25.45 -8.21 C32.2 -5.75, 38.94 -3.3, 48 0 M25.45 -8.21 C34 -5.1, 42.54 -1.99, 48 0" stroke="#6d28d9" stroke-width="1.8" fill="none">
-</path>
-</g>
-</g>
-<mask>
-</mask>
-<g stroke-linecap="round">
-<g transform="translate(896 822) rotate(0 35.5 0)">
-<path d="M0 0 C21.25 0, 42.49 0, 71 0 M0 0 C17.82 0, 35.64 0, 71 0" stroke="#6d28d9" stroke-width="1.5" fill="none">
-</path>
-</g>
-</g>
-<mask>
-</mask>
-<g stroke-linecap="round" transform="translate(963 818) rotate(0 4 4)">
-<path d="M8 4 C8 4.23, 7.98 4.47, 7.94 4.69 C7.9 4.92, 7.84 5.15, 7.76 5.37 C7.68 5.59, 7.58 5.8, 7.46 6 C7.35 6.2, 7.21 6.39, 7.06 6.57 C6.92 6.75, 6.75 6.92, 6.57 7.06 C6.39 7.21, 6.2 7.35, 6 7.46 C5.8 7.58, 5.59 7.68, 5.37 7.76 C5.15 7.84, 4.92 7.9, 4.69 7.94 C4.47 7.98, 4.23 8, 4 8 C3.77 8, 3.53 7.98, 3.31 7.94 C3.08 7.9, 2.85 7.84, 2.63 7.76 C2.41 7.68, 2.2 7.58, 2 7.46 C1.8 7.35, 1.61 7.21, 1.43 7.06 C1.25 6.92, 1.08 6.75, 0.94 6.57 C0.79 6.39, 0.65 6.2, 0.54 6 C0.42 5.8, 0.32 5.59, 0.24 5.37 C0.16 5.15, 0.1 4.92, 0.06 4.69 C0.02 4.47, 0 4.23, 0 4 C0 3.77, 0.02 3.53, 0.06 3.31 C0.1 3.08, 0.16 2.85, 0.24 2.63 C0.32 2.41, 0.42 2.2, 0.54 2 C0.65 1.8, 0.79 1.61, 0.94 1.43 C1.08 1.25, 1.25 1.08, 1.43 0.94 C1.61 0.79, 1.8 0.65, 2 0.54 C2.2 0.42, 2.41 0.32, 2.63 0.24 C2.85 0.16, 3.08 0.1, 3.31 0.06 C3.53 0.02, 3.77 0, 4 0 C4.23 0, 4.47 0.02, 4.69 0.06 C4.92 0.1, 5.15 0.16, 5.37 0.24 C5.59 0.32, 5.8 0.42, 6 0.54 C6.2 0.65, 6.39 0.79, 6.57 0.94 C6.75 1.08, 6.92 1.25, 7.06 1.43 C7.21 1.61, 7.35 1.8, 7.46 2 C7.58 2.2, 7.68 2.41, 7.76 2.63 C7.84 2.85, 7.9 3.08, 7.94 3.31 C7.98 3.53, 7.99 3.88, 8 4 C8.01 4.12, 8.01 3.88, 8 4" stroke="none" stroke-width="0" fill="#6d28d9">
-</path>
-<path d="M8 4 C8 4.23, 7.98 4.47, 7.94 4.69 C7.9 4.92, 7.84 5.15, 7.76 5.37 C7.68 5.59, 7.58 5.8, 7.46 6 C7.35 6.2, 7.21 6.39, 7.06 6.57 C6.92 6.75, 6.75 6.92, 6.57 7.06 C6.39 7.21, 6.2 7.35, 6 7.46 C5.8 7.58, 5.59 7.68, 5.37 7.76 C5.15 7.84, 4.92 7.9, 4.69 7.94 C4.47 7.98, 4.23 8, 4 8 C3.77 8, 3.53 7.98, 3.31 7.94 C3.08 7.9, 2.85 7.84, 2.63 7.76 C2.41 7.68, 2.2 7.58, 2 7.46 C1.8 7.35, 1.61 7.21, 1.43 7.06 C1.25 6.92, 1.08 6.75, 0.94 6.57 C0.79 6.39, 0.65 6.2, 0.54 6 C0.42 5.8, 0.32 5.59, 0.24 5.37 C0.16 5.15, 0.1 4.92, 0.06 4.69 C0.02 4.47, 0 4.23, 0 4 C0 3.77, 0.02 3.53, 0.06 3.31 C0.1 3.08, 0.16 2.85, 0.24 2.63 C0.32 2.41, 0.42 2.2, 0.54 2 C0.65 1.8, 0.79 1.61, 0.94 1.43 C1.08 1.25, 1.25 1.08, 1.43 0.94 C1.61 0.79, 1.8 0.65, 2 0.54 C2.2 0.42, 2.41 0.32, 2.63 0.24 C2.85 0.16, 3.08 0.1, 3.31 0.06 C3.53 0.02, 3.77 0, 4 0 C4.23 0, 4.47 0.02, 4.69 0.06 C4.92 0.1, 5.15 0.16, 5.37 0.24 C5.59 0.32, 5.8 0.42, 6 0.54 C6.2 0.65, 6.39 0.79, 6.57 0.94 C6.75 1.08, 6.92 1.25, 7.06 1.43 C7.21 1.61, 7.35 1.8, 7.46 2 C7.58 2.2, 7.68 2.41, 7.76 2.63 C7.84 2.85, 7.9 3.08, 7.94 3.31 C7.98 3.53, 7.99 3.88, 8 4 C8.01 4.12, 8.01 3.88, 8 4" stroke="#6d28d9" stroke-width="2" fill="none">
-</path>
-</g>
-<g stroke-linecap="round">
-<g transform="translate(972 822) rotate(0 24 0)">
-<path d="M0 0 C14.36 0, 28.73 0, 48 0 M0 0 C18.96 0, 37.92 0, 48 0" stroke="#6d28d9" stroke-width="1.8" fill="none">
-</path>
-</g>
-<g transform="translate(972 822) rotate(0 24 0)">
-<path d="M25.45 8.21 C32.2 5.75, 38.95 3.3, 48 0 M25.45 8.21 C34.36 4.97, 43.26 1.72, 48 0" stroke="#6d28d9" stroke-width="1.8" fill="none">
-</path>
-</g>
-<g transform="translate(972 822) rotate(0 24 0)">
-<path d="M25.45 -8.21 C32.2 -5.75, 38.95 -3.3, 48 0 M25.45 -8.21 C34.36 -4.97, 43.26 -1.72, 48 0" stroke="#6d28d9" stroke-width="1.8" fill="none">
-</path>
-</g>
-</g>
-<mask>
-</mask>
-<g stroke-linecap="round">
-<g transform="translate(896 948) rotate(0 35.5 0)">
-<path d="M0 0 C21.25 0, 42.49 0, 71 0 M0 0 C17.82 0, 35.64 0, 71 0" stroke="#6d28d9" stroke-width="1.5" fill="none">
-</path>
-</g>
-</g>
-<mask>
-</mask>
-<g stroke-linecap="round" transform="translate(963 944) rotate(0 4 4)">
-<path d="M8 4 C8 4.23, 7.98 4.47, 7.94 4.69 C7.9 4.92, 7.84 5.15, 7.76 5.37 C7.68 5.59, 7.58 5.8, 7.46 6 C7.35 6.2, 7.21 6.39, 7.06 6.57 C6.92 6.75, 6.75 6.92, 6.57 7.06 C6.39 7.21, 6.2 7.35, 6 7.46 C5.8 7.58, 5.59 7.68, 5.37 7.76 C5.15 7.84, 4.92 7.9, 4.69 7.94 C4.47 7.98, 4.23 8, 4 8 C3.77 8, 3.53 7.98, 3.31 7.94 C3.08 7.9, 2.85 7.84, 2.63 7.76 C2.41 7.68, 2.2 7.58, 2 7.46 C1.8 7.35, 1.61 7.21, 1.43 7.06 C1.25 6.92, 1.08 6.75, 0.94 6.57 C0.79 6.39, 0.65 6.2, 0.54 6 C0.42 5.8, 0.32 5.59, 0.24 5.37 C0.16 5.15, 0.1 4.92, 0.06 4.69 C0.02 4.47, 0 4.23, 0 4 C0 3.77, 0.02 3.53, 0.06 3.31 C0.1 3.08, 0.16 2.85, 0.24 2.63 C0.32 2.41, 0.42 2.2, 0.54 2 C0.65 1.8, 0.79 1.61, 0.94 1.43 C1.08 1.25, 1.25 1.08, 1.43 0.94 C1.61 0.79, 1.8 0.65, 2 0.54 C2.2 0.42, 2.41 0.32, 2.63 0.24 C2.85 0.16, 3.08 0.1, 3.31 0.06 C3.53 0.02, 3.77 0, 4 0 C4.23 0, 4.47 0.02, 4.69 0.06 C4.92 0.1, 5.15 0.16, 5.37 0.24 C5.59 0.32, 5.8 0.42, 6 0.54 C6.2 0.65, 6.39 0.79, 6.57 0.94 C6.75 1.08, 6.92 1.25, 7.06 1.43 C7.21 1.61, 7.35 1.8, 7.46 2 C7.58 2.2, 7.68 2.41, 7.76 2.63 C7.84 2.85, 7.9 3.08, 7.94 3.31 C7.98 3.53, 7.99 3.88, 8 4 C8.01 4.12, 8.01 3.88, 8 4" stroke="none" stroke-width="0" fill="#6d28d9">
-</path>
-<path d="M8 4 C8 4.23, 7.98 4.47, 7.94 4.69 C7.9 4.92, 7.84 5.15, 7.76 5.37 C7.68 5.59, 7.58 5.8, 7.46 6 C7.35 6.2, 7.21 6.39, 7.06 6.57 C6.92 6.75, 6.75 6.92, 6.57 7.06 C6.39 7.21, 6.2 7.35, 6 7.46 C5.8 7.58, 5.59 7.68, 5.37 7.76 C5.15 7.84, 4.92 7.9, 4.69 7.94 C4.47 7.98, 4.23 8, 4 8 C3.77 8, 3.53 7.98, 3.31 7.94 C3.08 7.9, 2.85 7.84, 2.63 7.76 C2.41 7.68, 2.2 7.58, 2 7.46 C1.8 7.35, 1.61 7.21, 1.43 7.06 C1.25 6.92, 1.08 6.75, 0.94 6.57 C0.79 6.39, 0.65 6.2, 0.54 6 C0.42 5.8, 0.32 5.59, 0.24 5.37 C0.16 5.15, 0.1 4.92, 0.06 4.69 C0.02 4.47, 0 4.23, 0 4 C0 3.77, 0.02 3.53, 0.06 3.31 C0.1 3.08, 0.16 2.85, 0.24 2.63 C0.32 2.41, 0.42 2.2, 0.54 2 C0.65 1.8, 0.79 1.61, 0.94 1.43 C1.08 1.25, 1.25 1.08, 1.43 0.94 C1.61 0.79, 1.8 0.65, 2 0.54 C2.2 0.42, 2.41 0.32, 2.63 0.24 C2.85 0.16, 3.08 0.1, 3.31 0.06 C3.53 0.02, 3.77 0, 4 0 C4.23 0, 4.47 0.02, 4.69 0.06 C4.92 0.1, 5.15 0.16, 5.37 0.24 C5.59 0.32, 5.8 0.42, 6 0.54 C6.2 0.65, 6.39 0.79, 6.57 0.94 C6.75 1.08, 6.92 1.25, 7.06 1.43 C7.21 1.61, 7.35 1.8, 7.46 2 C7.58 2.2, 7.68 2.41, 7.76 2.63 C7.84 2.85, 7.9 3.08, 7.94 3.31 C7.98 3.53, 7.99 3.88, 8 4 C8.01 4.12, 8.01 3.88, 8 4" stroke="#6d28d9" stroke-width="2" fill="none">
-</path>
-</g>
-<g stroke-linecap="round">
-<g transform="translate(972 948) rotate(0 24 0)">
-<path d="M0 0 C14.36 0, 28.73 0, 48 0 M0 0 C18.96 0, 37.92 0, 48 0" stroke="#6d28d9" stroke-width="1.8" fill="none">
-</path>
-</g>
-<g transform="translate(972 948) rotate(0 24 0)">
-<path d="M25.45 8.21 C32.2 5.75, 38.95 3.3, 48 0 M25.45 8.21 C34.36 4.97, 43.26 1.72, 48 0" stroke="#6d28d9" stroke-width="1.8" fill="none">
-</path>
-</g>
-<g transform="translate(972 948) rotate(0 24 0)">
-<path d="M25.45 -8.21 C32.2 -5.75, 38.95 -3.3, 48 0 M25.45 -8.21 C34.36 -4.97, 43.26 -1.72, 48 0" stroke="#6d28d9" stroke-width="1.8" fill="none">
-</path>
-</g>
-</g>
-<mask>
-</mask>
-<g stroke-linecap="round">
-<g transform="translate(896 1080) rotate(0 35.5 0)">
-<path d="M0 0 C21.25 0, 42.5 0, 71 0 M0 0 C18.96 0, 37.91 0, 71 0" stroke="#6d28d9" stroke-width="1.5" fill="none">
-</path>
-</g>
-</g>
-<mask>
-</mask>
-<g stroke-linecap="round" transform="translate(963 1076) rotate(0 4 4)">
-<path d="M8 4 C8 4.23, 7.98 4.47, 7.94 4.69 C7.9 4.92, 7.84 5.15, 7.76 5.37 C7.68 5.59, 7.58 5.8, 7.46 6 C7.35 6.2, 7.21 6.39, 7.06 6.57 C6.92 6.75, 6.75 6.92, 6.57 7.06 C6.39 7.21, 6.2 7.35, 6 7.46 C5.8 7.58, 5.59 7.68, 5.37 7.76 C5.15 7.84, 4.92 7.9, 4.69 7.94 C4.47 7.98, 4.23 8, 4 8 C3.77 8, 3.53 7.98, 3.31 7.94 C3.08 7.9, 2.85 7.84, 2.63 7.76 C2.41 7.68, 2.2 7.58, 2 7.46 C1.8 7.35, 1.61 7.21, 1.43 7.06 C1.25 6.92, 1.08 6.75, 0.94 6.57 C0.79 6.39, 0.65 6.2, 0.54 6 C0.42 5.8, 0.32 5.59, 0.24 5.37 C0.16 5.15, 0.1 4.92, 0.06 4.69 C0.02 4.47, 0 4.23, 0 4 C0 3.77, 0.02 3.53, 0.06 3.31 C0.1 3.08, 0.16 2.85, 0.24 2.63 C0.32 2.41, 0.42 2.2, 0.54 2 C0.65 1.8, 0.79 1.61, 0.94 1.43 C1.08 1.25, 1.25 1.08, 1.43 0.94 C1.61 0.79, 1.8 0.65, 2 0.54 C2.2 0.42, 2.41 0.32, 2.63 0.24 C2.85 0.16, 3.08 0.1, 3.31 0.06 C3.53 0.02, 3.77 0, 4 0 C4.23 0, 4.47 0.02, 4.69 0.06 C4.92 0.1, 5.15 0.16, 5.37 0.24 C5.59 0.32, 5.8 0.42, 6 0.54 C6.2 0.65, 6.39 0.79, 6.57 0.94 C6.75 1.08, 6.92 1.25, 7.06 1.43 C7.21 1.61, 7.35 1.8, 7.46 2 C7.58 2.2, 7.68 2.41, 7.76 2.63 C7.84 2.85, 7.9 3.08, 7.94 3.31 C7.98 3.53, 7.99 3.88, 8 4 C8.01 4.12, 8.01 3.88, 8 4" stroke="none" stroke-width="0" fill="#6d28d9">
-</path>
-<path d="M8 4 C8 4.23, 7.98 4.47, 7.94 4.69 C7.9 4.92, 7.84 5.15, 7.76 5.37 C7.68 5.59, 7.58 5.8, 7.46 6 C7.35 6.2, 7.21 6.39, 7.06 6.57 C6.92 6.75, 6.75 6.92, 6.57 7.06 C6.39 7.21, 6.2 7.35, 6 7.46 C5.8 7.58, 5.59 7.68, 5.37 7.76 C5.15 7.84, 4.92 7.9, 4.69 7.94 C4.47 7.98, 4.23 8, 4 8 C3.77 8, 3.53 7.98, 3.31 7.94 C3.08 7.9, 2.85 7.84, 2.63 7.76 C2.41 7.68, 2.2 7.58, 2 7.46 C1.8 7.35, 1.61 7.21, 1.43 7.06 C1.25 6.92, 1.08 6.75, 0.94 6.57 C0.79 6.39, 0.65 6.2, 0.54 6 C0.42 5.8, 0.32 5.59, 0.24 5.37 C0.16 5.15, 0.1 4.92, 0.06 4.69 C0.02 4.47, 0 4.23, 0 4 C0 3.77, 0.02 3.53, 0.06 3.31 C0.1 3.08, 0.16 2.85, 0.24 2.63 C0.32 2.41, 0.42 2.2, 0.54 2 C0.65 1.8, 0.79 1.61, 0.94 1.43 C1.08 1.25, 1.25 1.08, 1.43 0.94 C1.61 0.79, 1.8 0.65, 2 0.54 C2.2 0.42, 2.41 0.32, 2.63 0.24 C2.85 0.16, 3.08 0.1, 3.31 0.06 C3.53 0.02, 3.77 0, 4 0 C4.23 0, 4.47 0.02, 4.69 0.06 C4.92 0.1, 5.15 0.16, 5.37 0.24 C5.59 0.32, 5.8 0.42, 6 0.54 C6.2 0.65, 6.39 0.79, 6.57 0.94 C6.75 1.08, 6.92 1.25, 7.06 1.43 C7.21 1.61, 7.35 1.8, 7.46 2 C7.58 2.2, 7.68 2.41, 7.76 2.63 C7.84 2.85, 7.9 3.08, 7.94 3.31 C7.98 3.53, 7.99 3.88, 8 4 C8.01 4.12, 8.01 3.88, 8 4" stroke="#6d28d9" stroke-width="2" fill="none">
-</path>
-</g>
-<g stroke-linecap="round">
-<g transform="translate(972 1080) rotate(0 24 0)">
-<path d="M0 0 C14.36 0, 28.73 0, 48 0 M0 0 C10.13 0, 20.25 0, 48 0" stroke="#6d28d9" stroke-width="1.8" fill="none">
-</path>
-</g>
-<g transform="translate(972 1080) rotate(0 24 0)">
-<path d="M25.45 8.21 C32.2 5.75, 38.95 3.3, 48 0 M25.45 8.21 C30.21 6.48, 34.96 4.74, 48 0" stroke="#6d28d9" stroke-width="1.8" fill="none">
-</path>
-</g>
-<g transform="translate(972 1080) rotate(0 24 0)">
-<path d="M25.45 -8.21 C32.2 -5.75, 38.95 -3.3, 48 0 M25.45 -8.21 C30.21 -6.48, 34.96 -4.74, 48 0" stroke="#6d28d9" stroke-width="1.8" fill="none">
-</path>
-</g>
-</g>
-<mask>
-</mask>
-<g transform="translate(530 464) rotate(0 133 39.5)">
-<text x="0" y="20.4052734375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="21px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">read_company_research</text>
-<text x="0" y="46.6552734375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="21px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">read_research_report</text>
-<text x="0" y="72.9052734375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="21px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">read_sec_filing</text>
-<text x="0" y="99.1552734375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="21px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">attach_report_card</text>
-</g>
-<g transform="translate(1042 464) rotate(0 105 13)">
-<text x="0" y="20.4052734375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="21px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">站内研报与 SEC 原文</text>
-</g>
-<g transform="translate(1042 501) rotate(0 169.5 11.5)">
-<text x="0" y="17.490234375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="18px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">按需查申报段落、报告章节和资料缺口</text>
-</g>
-<g transform="translate(530 598) rotate(0 114 13)">
-<text x="0" y="20.4052734375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="21px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">read_macro_monitor</text>
-</g>
-<g transform="translate(1042 578) rotate(0 42 13)">
-<text x="0" y="20.4052734375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="21px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">宏观监控</text>
-</g>
-<g transform="translate(1042 615) rotate(0 178.5 11.5)">
-<text x="0" y="17.490234375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="18px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">D1 快照、收益率曲线、风险信号和历史序列</text>
-</g>
-<g transform="translate(1042 644) rotate(0 162 11.5)">
-<text x="0" y="17.490234375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="18px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">上游包括 FRED、美国财政部、纽约联储</text>
-</g>
-<g transform="translate(530 696) rotate(0 152 26.5)">
-<text x="0" y="20.4052734375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="21px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">get_portfolio_snapshot</text>
-<text x="0" y="46.6552734375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="21px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">simulate_position_change</text>
-</g>
-<g transform="translate(1042 688) rotate(0 105.5 13)">
-<text x="0" y="20.4052734375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="21px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">SnapTrade 只读持仓</text>
-</g>
-<g transform="translate(1042 725) rotate(0 171 11.5)">
-<text x="0" y="17.490234375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="18px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">需持仓权限。用快照推演调仓，不执行交易</text>
-</g>
-<g transform="translate(530 797) rotate(0 139.5 26.5)">
-<text x="0" y="20.4052734375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="21px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">manage_risk_guardrails</text>
-<text x="0" y="46.6552734375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="21px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">manage_scheduled_task</text>
-</g>
-<g transform="translate(1042 790) rotate(0 94.5 13)">
-<text x="0" y="20.4052734375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="21px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">个人风控与定时任务</text>
-</g>
-<g transform="translate(1042 827) rotate(0 171 11.5)">
-<text x="0" y="17.490234375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="18px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">保存个人规则，按用户要求设置或停止跟踪</text>
-</g>
-<g transform="translate(530 892) rotate(0 171 52.5)">
-<text x="0" y="20.4052734375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="21px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">present_onboarding_choices</text>
-<text x="0" y="46.6552734375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="21px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">save_investment_profile</text>
-<text x="0" y="72.9052734375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="21px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">manage_watchlist</text>
-<text x="0" y="99.1552734375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="21px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">prompt_brokerage_connection</text>
-</g>
-<g transform="translate(1042 916) rotate(0 84 13)">
-<text x="0" y="20.4052734375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="21px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">投资偏好与自选股</text>
-</g>
-<g transform="translate(1042 953) rotate(0 135 11.5)">
-<text x="0" y="17.490234375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="18px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">保存用户设置，提示绑定只读持仓</text>
-</g>
-<g transform="translate(530 1052) rotate(0 63.5 26.5)">
-<text x="0" y="20.4052734375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="21px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">web_search</text>
-<text x="0" y="46.6552734375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="21px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">web_fetch</text>
-</g>
-<g transform="translate(1042 1046) rotate(0 146 13)">
-<text x="0" y="20.4052734375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="21px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">DeepSeek Search / Fetch</text>
-</g>
-<g transform="translate(1042 1083) rotate(0 99 11.5)">
-<text x="0" y="17.490234375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="18px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">需密钥。网页只用作资料</text>
-</g>
-<g stroke-linecap="round">
-<g transform="translate(38 1146) rotate(0 720 0)">
-<path d="M0 0 C502.2 0, 1004.41 0, 1440 0 M0 0 C530.92 0, 1061.83 0, 1440 0" stroke="#1e3a5f" stroke-width="1.5" fill="none">
-</path>
-</g>
-</g>
-<mask>
-</mask>
-<g transform="translate(38 1177) rotate(0 44 14)">
-<text x="0" y="21.376953125" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="22px" fill="#1e40af" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">用户数据</text>
-</g>
-<g transform="translate(240 1178) rotate(0 12.5 13)">
-<text x="0" y="20.4052734375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="21px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">D1</text>
-</g>
-<g transform="translate(240 1215) rotate(0 90 11.5)">
-<text x="0" y="17.490234375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="18px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">自选、订阅和持仓缓存</text>
-</g>
-<g transform="translate(603 1178) rotate(0 97 13)">
-<text x="0" y="20.4052734375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="21px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">每个用户的 SQLite</text>
-</g>
-<g transform="translate(603 1215) rotate(0 162 11.5)">
-<text x="0" y="17.490234375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="18px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">会话、简报、定时任务、风控与去重记录</text>
-</g>
-<g transform="translate(1042 1178) rotate(0 187 12.5)">
-<text x="0" y="19.43359375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="20px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">GET /api/profile/v1/agent/state</text>
-</g>
-<g transform="translate(1042 1215) rotate(0 144 11.5)">
-<text x="0" y="17.490234375" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="18px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">同步消息、未读简报与定时任务状态</text>
+<g transform="translate(1034 1382) rotate(0 159.5 9.5)">
+<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">GET …/agent/research/{id} 读私有深研</text>
 </g>
 </svg>

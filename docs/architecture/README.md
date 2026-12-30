@@ -4,8 +4,8 @@
 
 ## 一份报告从哪里来
 
-1. [Worker](../../src/worker.ts) 的定时入口依次处理队列准备、SEC 发现、宏观更新、持仓预热和待发事件。已开启分析的公司每 2 分钟检查 SEC，其余任务保留 10 分钟的调度间隔。后台也可以通过 [研究管理接口](../../src/api/admin/research.ts) 手动发起研究。
-   新申报先按公司和申报编号写入 `sec_activity`，动态页先显示待分析状态。财报使用现有研究流程，自动分析失败且无已发布版本时，下次完整检查会安排基本解读。其他表单由[公告解读任务](../../src/pipeline/sec-activity.ts)读取归档正文，校验引文后发布。长文节选或存在未读取的附件时，正文会注明范围。首次启用补录过去 48 小时内的普通申报，不发送历史提醒。UserAgent 按申报编号引用同一份解读。
+1. [Worker](../../src/worker.ts) 的定时入口（`*/2 * * * *`）采用双频调度：每 2 分钟检查 SEC 新申报并写入 `sec_activity`；每 10 分钟执行队列准备、完整 SEC 发现、宏观更新、持仓预热、日频估值刷新、持仓新闻监控，以及行情、财报日历与期权到期事件分发。后台也可以通过 [研究管理接口](../../src/api/admin/research.ts) 手动发起研究，或对运行中的任务发送 `steer` 纠偏。
+   新申报先按公司和申报编号写入 `sec_activity`，动态页先显示待分析状态。随后由[初筛校验](../../src/pipeline/filing-triage.ts)与[公告解读任务](../../src/pipeline/sec-activity.ts)执行两阶段处理：第一阶段生成结构化简报（Form 4 在材料完整时优先走 `ownershipActivity` 确定性解析），判定重要性（`key` / `normal` / `routine`）与分流方向（`earnings` / `event` / `review` / `brief`）。`earnings` 触发既有 `research-earnings` 财报分析流程；`event` 与 `review` 再执行高推理强度的 `sec-review` 专项复核。长文节选或存在未读取的附件时，正文会注明范围。首次启用补录过去 48 小时内的普通申报，不发送历史提醒。UserAgent 按申报编号引用同一份解读。
 2. [SEC 归档层](../../src/foundation/sec-archive/index.ts) 统一接入 EDGAR。[事件写入器](../../src/pipeline/outbox.ts) 从 D1 的 `pipeline_outbox` 发送到 `PIPELINE_EVENTS`。[路由器](../../src/pipeline/router.ts) 按公司、任务和开关筛选并合并请求，再交给 `PIPELINE_TASKS` 执行。超过重试上限的消息进入 `spontra-pipeline-dlq`，消费者记录错误并确认消息。
 3. [任务订阅](../../src/pipeline/registry.ts) 决定哪些变化值得检查。[自动研究](../../src/pipeline/research-tasks.ts) 再检查资料、正在进行的任务和已完成的输入指纹。仅部署任务新版本不会让所有公司重新生成报告。
 4. 研究通过校验后，公开接口 `GET /api/business/v2/research` 返回报告列表，`GET /api/business/v2/research/{id}` 返回详情。公司动态、行情和宏观仍走 [v1 的对应路径](../../src/interface/http/public-gateway.ts)。旧的 `/api/business/v1/research` 返回暂停状态。
@@ -31,7 +31,14 @@
 
 [![从计划到发布，按技能查看可用的工具和资料](research-agent.excalidraw.svg)](research-agent.excalidraw.svg)
 
-[每个实例](../../src/agents/research/binding.ts) 名为 `RESEARCH:{runId}`。启动时记录技能版本，准备资料。长报告任务还会生成计划。生成计划失败时使用[预设问题](../../src/agents/research/planner.ts)。管理员可以先编辑并确认计划，等待确认的时间不计入执行预算。
+[每个实例](../../src/agents/research/binding.ts) 名为 `RESEARCH:{runId}`（私有深度研究使用 `INQUIRY:{id}`）。ResearchAgent 构建在 Agents、`@cloudflare/computer` 与 `@earendil-works/pi-durable`（`PiHarness`）之上，通过 `setState` 同步实时进度并支持管理员 `steer` 纠偏。启动时记录技能版本、准备资料，并在启用记忆的技能中按 `asOf` 时点载入公司历史研究记忆。长报告任务还会生成计划，失败时使用[预设问题](../../src/agents/research/planner.ts)。管理员可以先编辑并确认计划，等待确认的时间不计入执行预算。
+
+运行时核心扩展包括：
+- **只读子研究委派**：[子研究扩展](../../src/agents/research/runtime/subagent.ts) 注册 `delegate_research_subtask`，仅在公司业务、财报与市场预期技能开放。子会话使用 `codemode-readonly` 只读后端，禁止修改工作区文件或调用写操作方法，最多执行 8 轮，经 `SubmissionSettled` 信号只向主会话返回精炼摘要。
+- **结构化压缩**：[压缩扩展](../../src/agents/research/extensions/compaction.ts) 在 `CompactionTask.beforeCompact` 保留研究目标、预算、按时间顺序的 `steer` 指令、计划进度、已读 `sourceId`、已定位证据与待解决审查意见。
+- **工具护栏与熔断**：[护栏扩展](../../src/agents/research/extensions/guardrails.ts) 在 `ToolTask` 前后拦截已停止任务，监测空转与连续失败并在触发阈值时熔断保留上一版。
+- **时点研究记忆**：[记忆模块](../../src/agents/research/runtime/memory.ts) 在 D1 `sec_cache` 维护公司级已核实来源、业务分类、待解问题与验证信号，按 `dataAsOf` 与 `knownAt` 严格截断至当前 `asOf` 后挂载至 `/workspace/in/memory.json`。
+- **持久审查任务**：[审查任务](../../src/agents/research/runtime/review-tasks.ts) 实现 `BusinessReviewTask`（分批引文与反方审查）和 `ValuationReviewTask`，审查调用通过实例 SQLite 的 `research_review_accounting` 做幂等计量。
 
 | 技能 | 自动检查时机 | 工作区资料 | 可调用的 `codemode:sec` 方法 |
 | --- | --- | --- | --- |
@@ -59,7 +66,7 @@
 | `codemode:sec` | 见上表中的两套方法 | 仅转发到当前技能提供的方法。缺少授权的方法会拒绝执行，缺材料则按各方法返回状态 |
 | `codemode:business` | [`collectEvidence`](../../src/agents/research/skills/business/evidence.ts) | 仅公司业务研究可用。从已读网页、申报、电话会或补充材料定位引文。关闭联网后仍可核对本地材料 |
 
-[默认配置](../../src/agents/research/store/skills.ts) 允许业务研究执行 20 分钟、800 万 Token、20 次搜索，财报研究执行 25 分钟、1,000 万 Token、12 次搜索。市场预期研究默认执行 20 分钟、800 万 Token、16 次搜索。公司估值默认 20 分钟、200 万 Token、关闭联网。四者默认都允许补查 2 轮。新闻默认关闭深度推理，执行 90 秒、48,000 Token、3 次搜索和 3 次网页读取，最多 4 轮模型回复，单轮最多输出 2,400 Token，无额外计划或审稿轮次。实际任务采用 D1 中的技能版本和模型选择，可由后台调整。这些数值不代表线上实时设置或费用上限。
+[默认配置](../../src/agents/research/store/skills.ts) 允许业务研究执行 20 分钟、800 万 Token、20 次搜索，财报研究执行 25 分钟、1,000 万 Token、12 次搜索。市场预期研究默认执行 20 分钟、800 万 Token、16 次搜索。公司估值默认 20 分钟、400 万 Token、关闭联网。四者默认都允许补查 2 轮。新闻默认关闭深度推理，执行 90 秒、48,000 Token、3 次搜索和 3 次网页读取，最多 4 轮模型回复，研究轮单轮最多输出 2,400 Token，收尾轮关闭工具并预留至多 4,096 Token 合成结论，无额外计划或审稿轮次。实际任务采用 D1 中的技能版本和模型选择，可由后台调整。这些数值不代表线上实时设置或费用上限。
 
 [用量控制](../../src/ai/pi/request-budget.ts) 在模型 HTTP 请求发出前预留额度。执行预算包含缓存读取、缓存写入、普通输入和输出，未取得用量时保留预留额。运行列表里的 `tokensUsed` 不计缓存读取，不能直接用它判断还剩多少预算。
 
@@ -107,7 +114,7 @@
 | `web_search` | 检索公开财经信息 | DeepSeek Search，需要服务密钥，查询排除 SEC 域名 |
 | `web_fetch` | 获取公开网页正文节选 | DeepSeek Fetch，需要服务密钥。网页内容按不可信资料处理 |
 
-[主动简报](../../src/agents/user/chat/events.ts) 有四种来源。[持仓新闻](../portfolio-snaptrade.md#持仓新闻)按最新可用持仓和本人订阅匹配，UserAgent 结合持有理由、仓位和风险上限编排简报，写入私有会话后向已开启新闻提醒的设备发送股票代码、新闻标题和简介。同一报道只做一次公开调研。[UserAgent](../../src/agents/user/chat/news-impact.ts) 复用事件事实，在一次不调用检索工具的简报模型请求中分析相关股票，再在个人会话内补充仓位和持有理由。晚到分析更新原消息的同步序号，保留消息 ID 和已读状态。锁屏只显示相关代码、公开标题和简介。报告发布按自选或授权持仓筛选。宏观同步检查个人规则，有显著信号时还可以展示影响卡片。持仓预热成功后检查风控红线，触发新风险时可通过 `user-briefing` 生成解读。券商断连只在侧边栏的持仓旁标记，不生成主动消息或简报。并非每个事件都调用模型。分发会限制订阅者数量，个人实例还会去重并限制提醒频率。
+[主动简报](../../src/agents/user/chat/events.ts) 覆盖以下来源：新研报与新申报（`research_published`、`filing_published`，按自选或授权持仓筛选，共享 `sec_activity` 解读）、[持仓新闻](../portfolio-snaptrade.md#持仓新闻)（`portfolio_news`，同一报道经 `news` 技能调研一次后，由 [UserAgent](../../src/agents/user/chat/news-impact.ts) 在单次无检索工具的简报模型请求中批量结合仓位与持有理由，晚到分析保留原消息 ID 与已读状态）、宏观变化（`macro_signal`、`macro_sync`，检查个人规则并支持宏观深度复核与影响卡片）、持仓预热与行情日历（`portfolio_sync`、`market_signals_batch`、`earnings_preview`、`option_expiry`，触发风控红线、技术信号、财报预告与期权到期提醒），以及个人定时任务与周期汇报（`runScheduledTask`、`scheduled_digest`）。满足设备设置与免打扰时段时，经 [APNs 推送](../../src/agents/user/chat/macro-push.ts) 发送不含私人持仓细节的公开摘要；券商断连只在侧边栏的持仓旁标记，不生成主动消息或简报。并非每个事件都调用模型。分发会限制订阅者数量，个人实例还会去重并限制提醒频率。
 
 ### 个人定时任务
 

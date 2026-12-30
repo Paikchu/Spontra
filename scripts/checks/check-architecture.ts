@@ -9,6 +9,7 @@ import { SYSTEM_PROMPT_MD } from "../../src/agents/research/prompts-source.ts";
 import { SKILL_DEFAULTS } from "../../src/agents/research/store/skills.ts";
 import { RESEARCH_SKILLS } from "../../src/agents/research/skills/registry.ts";
 import { createResearchModules, createResearchPiTools } from "../../src/agents/research/tools/registry.ts";
+import { createResearchSubagentExtension } from "../../src/agents/research/runtime/subagent.ts";
 import { buildUserAgentTools, type UserAgentToolContext } from "../../src/agents/user/chat/tools.ts";
 import { createInMemoryWorkspace } from "../../src/ai/computer/fs-helpers.ts";
 import * as calculations from "../../src/ai/computer/utils.ts";
@@ -52,6 +53,7 @@ for (const { binding } of bindings) assert.ok(overviewWords.has(binding), `Missi
 const modules = createResearchModules(() => assert.fail("Checking names must not call host tools"));
 const workspace = createInMemoryWorkspace();
 const workspaceTools = createResearchPiTools(workspace as unknown as Workspace);
+const subagentTools = createResearchSubagentExtension().tools ?? [];
 const userTools = buildUserAgentTools({} as UserAgentToolContext);
 const lifecycle = new Set<string>(RESEARCH_RUN_STATUSES);
 const methodLabels = research
@@ -66,7 +68,12 @@ sameNames("research tools in the diagram", methodLabels, [
   ...Object.keys(calculations),
 ]);
 for (const key of Object.keys(modules)) assert.ok(research.some(line => line.startsWith(key)), `Missing ${key}`);
-const eventNames = new Set(["research_published", "portfolio_sync", "macro_signal", "macro_sync"]);
+for (const tool of subagentTools) assert.ok(research.includes(tool.name), `Missing subagent tool ${tool.name} in research diagram`);
+const eventNames = new Set([
+  "research_published", "filing_published", "portfolio_news",
+  "portfolio_sync", "macro_signal", "macro_sync",
+  "market_signals_batch", "earnings_preview", "option_expiry", "scheduled_digest",
+]);
 const userMethods = user.filter(line => /^[a-z]+(?:_[a-z]+)+$/.test(line) && !eventNames.has(line));
 sameNames("user tools in the diagram", userMethods, userTools.map(tool => tool.name));
 
