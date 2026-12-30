@@ -430,7 +430,7 @@ struct PortfolioStageView: View {
     ) -> some View {
         var cols: [(label: String, value: String, dot: Color?)] = []
         if let margin {
-            cols.append(("杠杆", String(format: "%.2fx", margin.leverageRatio), marginStatusColor(margin.status)))
+            cols.append(("杠杆", String(format: "%.2fx", margin.leverageRatio), nil))
         }
         if let beta = exposure?.factorExposures["portfolio_beta"], beta.isFinite {
             cols.append(("Beta", String(format: "%.2f", beta), nil))
@@ -443,7 +443,7 @@ struct PortfolioStageView: View {
             ))
         }
         if let margin {
-            cols.append(("安全边际", FinanceFormat.compactMoney(margin.excessLiquidity, currency: baseCurrency, compactThousands: true), nil))
+            cols.append(("安全边际", FinanceFormat.compactMoney(margin.excessLiquidity, currency: baseCurrency, compactThousands: true), marginStatusColor(margin.status)))
         } else if let exposure {
             cols.append(("总敞口", FinanceFormat.compactMoney(exposure.grossExposure, currency: baseCurrency, compactThousands: true), nil))
         }
@@ -562,13 +562,9 @@ struct PortfolioStageView: View {
         case "growth_tech_25": return "成长 −25%"
         case "systemic_crash_30": return "流动性 −30%"
         case "rates_up_vol_spike": return "利率 +100bp"
-        case "yield_curve_inversion_recession": return "倒挂衰退"
-        case "credit_spread_widening_repricing": return "信用利差"
-        default:
-            return item.label
-                .replacingOccurrences(of: "标普急跌 ", with: "标普 ")
-                .replacingOccurrences(of: "深度回撤 ", with: "深跌 ")
-                .replacingOccurrences(of: "风险偏好回升 ", with: "回升 ")
+        case "yield_curve_inversion_recession": return "股−20% 债+6%"
+        case "credit_spread_widening_repricing": return "利差 +220bp"
+        default: return item.label
         }
     }
 
@@ -950,14 +946,14 @@ struct PortfolioStageView: View {
             }
             Button {
                 store.askAgent(
-                    prompt: "如果我将 \(item.ticker) 的等效风险敞口从 \(PositionWeightIndicator.format(item.effectiveWeightPct)) 降至 25% 以内，请做一次只读调仓压测。",
+                    prompt: "我想对 \(item.ticker) 做一次只读调仓压测，当前等效风险敞口为 \(PositionWeightIndicator.format(item.effectiveWeightPct))。请先和我确认调整目标，再测算调整前后的变化。",
                     attachments: [
                         .init(kind: "ticker", ticker: item.ticker, label: item.ticker),
-                        .init(kind: "rebalance_request", ticker: nil, label: "调仓压测推演")
+                        .init(kind: "portfolio_snapshot", ticker: nil, label: "当前持仓快照")
                     ]
                 )
             } label: {
-                Label("推演 \(item.ticker) 降敞口压测", systemImage: "slider.horizontal.3")
+                Label("模拟 \(item.ticker) 调仓", systemImage: "slider.horizontal.3")
             }
         }
     }

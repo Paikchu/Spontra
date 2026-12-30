@@ -1701,7 +1701,7 @@ ${macroContextBlock}${proactiveBlock}
         case "guardrail_review":
           return "[用户附加动作：请检查并建议个人仓位及宏观风控红线，必要时用 manage_risk_guardrails 发出确认卡]";
         case "macro_monitor":
-          return "[用户附加动作：请先调用 read_macro_monitor(focus='all', emitCard=true) 核对最新美债收益率曲线倒挂与全部宏观监测信号，并结合持仓和覆盖公司估值说明影响]";
+          return "[用户附加动作：请先调用 read_macro_monitor(focus='all', emitCard=true) 核对最新美债收益率曲线和宏观监测数据，结合可用持仓和公司估值分析是否有影响]";
       }
     });
     return `${hints.join("\n")}\n\n${text || "请基于上述上下文给出核心建议。"}`;
@@ -2533,7 +2533,7 @@ ${macroContextBlock}${proactiveBlock}
           cardId: `psig_${crypto.randomUUID().slice(0, 8)}`,
           signalType: "technical_swing",
           severity: sig.severity,
-          badge: sig.direction === "bullish" ? "技术转强" : sig.direction === "bearish" ? "技术走弱" : "技术异动",
+          badge: "技术异动",
           title: sig.titleZh,
           summary: sig.summaryZh,
           ticker: sig.ticker,
@@ -2564,6 +2564,7 @@ ${macroContextBlock}${proactiveBlock}
   ): Promise<BriefingDelivery> {
     const windowLabel = event.daysUntil === 0 ? "今日" : `${event.daysUntil} 天后`;
     const epsNote = event.estimateEps !== null ? `，市场一致预期 EPS ${event.currency ? `${event.currency} ` : ""}${event.estimateEps}` : "";
+    const summary = `预计披露日 ${event.reportDate}${epsNote}。`;
     return this.emitCompanionProactive({
       caller,
       eventKey: event.eventKey,
@@ -2571,8 +2572,8 @@ ${macroContextBlock}${proactiveBlock}
       pushCategory: "earnings_preview",
       severity: event.daysUntil <= 1 ? "high" : "watch",
       detector: "earnings_preview",
-      title: `${event.ticker} ${windowLabel}发布财报`,
-      summary: `预计财报日期 ${event.reportDate}${epsNote}。建议提前检查仓位、期权跨财报风险与关键验证指标。`,
+      title: `${event.ticker} 预计${windowLabel}发布财报`,
+      summary,
       ticker: event.ticker,
       card: {
         kind: "proactive_signal",
@@ -2581,7 +2582,7 @@ ${macroContextBlock}${proactiveBlock}
         severity: event.daysUntil <= 1 ? "high" : "watch",
         badge: "财报前瞻",
         title: `${event.ticker} 财报窗口（${windowLabel}）`,
-        summary: `预计披露日 ${event.reportDate}${epsNote}。`,
+        summary,
         ticker: event.ticker,
         metrics: [
           { label: "财报日", value: event.reportDate },
@@ -2600,7 +2601,7 @@ ${macroContextBlock}${proactiveBlock}
     event: ProactiveEvent<"option_expiry">,
     nowIso: string,
   ): Promise<BriefingDelivery> {
-    const summary = `合约 ${event.contractLabel} 将在 ${event.daysToExpiry} 天后到期（名义敞口约 $${Math.round(event.notionalValue).toLocaleString("en-US")}），请确认展期、平仓或接货资金安排。`;
+    const summary = `合约 ${event.contractLabel} 将在 ${event.daysToExpiry} 天后到期（名义敞口约 $${Math.round(event.notionalValue).toLocaleString("en-US")}）。`;
     return this.emitCompanionProactive({
       caller,
       eventKey: event.eventKey,
@@ -2642,15 +2643,25 @@ ${macroContextBlock}${proactiveBlock}
     const delivery: BriefingDelivery = this.ctx.storage.transactionSync(() => {
       if (this.hasCooldownRecord(event.eventKey)) return { accepted: false };
       const buffered = this.db()
-        .exec<{ id: number; title: string; summary: string; ticker: string | null; severity: string }>(
-          "SELECT id, title, summary, ticker, severity FROM user_digest_buffer WHERE flushed_at IS NULL ORDER BY id ASC LIMIT 20",
+        .exec<{ id: number; detector: ProactiveDetector; title: string; summary: string; ticker: string | null; severity: string }>(
+          "SELECT id, detector, title, summary, ticker, severity FROM user_digest_buffer WHERE flushed_at IS NULL ORDER BY id ASC LIMIT 20",
         )
         .toArray();
       if (!buffered.length) return { accepted: false };
 
       const ids = buffered.map((r) => r.id);
       const digestTitle = policy.defaultCadence === "realtime_plus_daily" ? "伴投盘前快报" : "伴投周度复盘";
-      const lines = buffered.map((r) => `- **${r.title}**：${r.summary}`);
+      const lines = buffered.map((r) => {
+        // Pre-upgrade detector rows may still be waiting for the daily/weekly digest.
+        // Keep the measurements and discard only the old template suffixes.
+        let summary = r.summary;
+        if (r.detector === "earnings_preview") summary = summary.replace(/。建议.*$/u, "。");
+        if (r.detector === "option_expiry") summary = summary.replace(/），请确认.*$/u, "）。");
+        if (r.detector === "technical_swing") {
+          summary = summary.replace(/，(?:中期趋势|注意波段|短线可能|留意短线|建议检查).*$/u, "。");
+        }
+        return `- **${r.title}**：${summary}`;
+      });
       const summaryText = `共汇总 ${buffered.length} 条关注动态（按「${policy.styleLabelZh}」风格筛选）。`;
       const bodyText = `**${digestTitle}**（${buffered.length} 项）\n${lines.join("\n")}`;
 
@@ -2810,7 +2821,7 @@ ${macroContextBlock}${proactiveBlock}
 以下个人风控红线刚刚触发：
 ${breachSummary}
 
-请立即调用 \`get_portfolio_snapshot\` 核对实盘持仓，并针对触发项调用 \`simulate_position_change\` 给出一套具体可执行（只读建议）的降风险调仓推演方案，最后用 2–3 条 Dots 短气泡简明告知用户风险与可选操作。`;
+请调用 \`get_portfolio_snapshot\` 核对持仓与触发条件，基于实际数据分析影响和可选操作，用 2–3 条简短气泡说明依据。`;
 
     // The prompt uses the same ROOT_SESSION and per-turn hooks as user messages.
     const run = await this.enqueueTurn(() => this.runPiTurn({

@@ -26,7 +26,6 @@ export {
   type MacroSnapshotSummary,
   type MacroStressShockSpec,
   type MacroSyncRunRecord,
-  type MacroValuationChannel,
   type MacroValuationPack,
   type MacroValuationScenarioBridgeItem,
   type MacroYieldCurveAnalysis,

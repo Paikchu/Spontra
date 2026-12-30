@@ -80,6 +80,12 @@ struct TechnicalPriceChart: View {
             }
             if active != nil {
                 detail(point.bar)
+                if let rsi = point.displayedRSI {
+                    let mfi = point.displayedMFI.map { String(format: "%.1f", $0) } ?? "—"
+                    Text("当日指标 · 14 日  RSI \(String(format: "%.1f", rsi))   MFI \(mfi)")
+                        .font(DesignTokens.Typography.bodyCompactNumeric)
+                        .accessibilityIdentifier("technical.history.momentum")
+                }
             }
             averages(point)
             if active != nil {

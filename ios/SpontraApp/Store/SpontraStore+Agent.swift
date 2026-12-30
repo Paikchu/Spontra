@@ -179,9 +179,11 @@ struct BriefingAnalysisRoute: Identifiable, Equatable {
             return threadItemId.hasPrefix("cmp_") && !item.bubbles.isEmpty
         case .portfolioNews:
             let sections = ["fact", "impact", "sources"].map { "\(threadItemId)_\($0)" }
+            // The server keeps the impact bubble ID even when analysis is unavailable.
             return threadItemId.hasPrefix("news_") && item.cards.isEmpty &&
                 item.bubbles.map(\.bubbleId) == sections &&
-                item.bubbles.allSatisfy { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                item.bubbles.first?.text.trimmedNonEmpty != nil &&
+                item.bubbles.last?.text.trimmedNonEmpty != nil
         }
     }
 

@@ -452,7 +452,24 @@ test("a media-only story needs no exact quote or second source and must never ma
   assert.ok(result.accepted);
   const { items, briefings } = await agent.readState(owner);
   assert.match(briefings[0].title, /尚待官方确认/);
+  assert.ok(items[0].bubbles[1].text.includes(event.impact));
+  assert.doesNotMatch(items[0].bubbles[1].text, /接下来关注|下一次披露/);
   assert.match(items[0].bubbles[2].text, /报道 · news.example.org/);
+});
+
+test("empty analysis leaves only verified option details between the news and sources", async t => {
+  const { agent, snapshot } = await fixture(t);
+  snapshot([{ ...position, assetType: "option", optionDetails: {
+    underlyingTicker: "ALPHA", expirationDate: "2027-08-20", optionType: "call",
+  } }]);
+  const result = await agent.ingestProactiveEvent(owner, {
+    ...event, impact: " ", research: { ...event.research, watchFor: "" },
+  });
+  assert.ok(result.accepted);
+  const [fact, details, sources] = (await agent.readState(owner)).items[0].bubbles;
+  assert.ok(fact.text.includes(event.summary));
+  assert.equal(details.text, "**与你持仓的关系**\n你持有相关期权（看涨买方），最近到期日为 2027-08-20。");
+  assert.match(sources.text, /公司公告/);
 });
 
 test("the final subscription read catches a paused monitor or changed portfolio while delivery is awaiting D1", async t => {

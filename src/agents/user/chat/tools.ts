@@ -921,7 +921,7 @@ async function manageRiskGuardrails(ctx: UserAgentToolContext, args: z.output<ty
       kind: "guardrail_proposal",
       cardId: `grp_${crypto.randomUUID().slice(0, 8)}`,
       title: normalized.label,
-      rationale: args.rationale?.trim() || "基于当前宏观与持仓波动风险建议设定的风控红线。",
+      rationale: args.rationale?.trim() ?? "",
       guardrail: {
         kind: normalized.kind,
         ticker: normalized.ticker,
@@ -961,7 +961,7 @@ async function manageRiskGuardrails(ctx: UserAgentToolContext, args: z.output<ty
     kind: "guardrail_proposal",
     cardId: `grp_${crypto.randomUUID().slice(0, 8)}`,
     title: rule.label,
-    rationale: args.rationale?.trim() || (isMacroGuardrailKind(rule.kind) ? "已按你的指令生效，后续宏观数据同步时将自动监控。" : "已按你的指令生效，后续持仓同步时将自动监控。"),
+    rationale: args.rationale?.trim() ?? "",
     guardrail: {
       ruleId: rule.ruleId,
       kind: rule.kind,

@@ -299,9 +299,9 @@ private struct DriverSignal: View {
             VStack(alignment: .leading, spacing: 9) {
                 Text(driver.reason).foregroundStyle(DesignTokens.Colors.textSecondary)
                 Label(driver.upside, systemImage: "arrow.up.right").foregroundStyle(DesignTokens.Colors.financialUp)
-                    .accessibilityLabel("支持上调，\(driver.upside)")
+                    .accessibilityLabel("上调条件，\(driver.upside)")
                 Label(driver.downside, systemImage: "arrow.down.right").foregroundStyle(DesignTokens.Colors.financialDown)
-                    .accessibilityLabel("需要下调，\(driver.downside)")
+                    .accessibilityLabel("下调条件，\(driver.downside)")
                 Text(driver.reviewAt).font(DesignTokens.Typography.meta).foregroundStyle(DesignTokens.Colors.textSecondary)
             }
             .font(DesignTokens.Typography.bodyCompact)

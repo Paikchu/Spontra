@@ -338,7 +338,7 @@ struct CompanyStreamStageView: View {
     private func askAbout(_ item: CompanyStreamItem) {
         let ticker = store.selectedTicker
         let prompt = item.kind == .earningsReport
-            ? "请结合 \(ticker) 的「\(item.title)」财报要点，帮我解读核心超预期与风险信号。"
+            ? "请解读 \(ticker) 的「\(item.title)」财报要点。实际业绩与市场预期相比如何？有哪些风险值得关注？"
             : "请帮我评估 \(ticker) 这条动态的影响：\(item.title)（\(item.metaLine)）。"
         store.askAgent(prompt: prompt, attachments: [.init(kind: "ticker", ticker: ticker, label: ticker)])
     }

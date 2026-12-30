@@ -83,6 +83,9 @@ struct HomeUnreadTests {
         #expect(sections.details == "数据来源说明\n持仓日期")
         #expect(MacroSignalCardDTO.portfolioSections("仅有一行").summary == "仅有一行")
         #expect(MacroSignalCardDTO.portfolioSections("").details.isEmpty)
+        let sparse = MacroSignalCardDTO.portfolioSections("  \n 实际持仓数据 \n \t\n")
+        #expect(sparse.summary == "实际持仓数据")
+        #expect(sparse.details.isEmpty)
     }
 
     @Test func prefersExplicitConversationAndTrimsIDs() {
