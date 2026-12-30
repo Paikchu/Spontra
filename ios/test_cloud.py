@@ -1,4 +1,6 @@
 import json
+import re
+import xml.etree.ElementTree as ET
 import shutil
 import subprocess
 import tempfile
@@ -75,6 +77,24 @@ class CloudTests(unittest.TestCase):
         self.invoke(CI_BRANCH="main", ok=False)
         self.invoke(cloud.RELEASE, CI_TAG="ios-v1.0.4", ok=False)
         self.assertFalse((self.home / "Library").exists())
+
+    def test_shared_scheme_includes_guest_ui_and_unit_tests(self):
+        scheme = ROOT / "SpontraApp.xcodeproj/xcshareddata/xcschemes/SpontraApp.xcscheme"
+        action = ET.parse(scheme).find("TestAction")
+        self.assertEqual(action.get("language"), "zh-Hans")
+        targets = {item.find("BuildableReference").get("BlueprintName"): item
+                   for item in action.findall("Testables/TestableReference") if item.get("skipped") == "NO"}
+        self.assertIn("SpontraAppTests", targets)
+        ui = targets["SpontraAppUITests"]
+        self.assertEqual(ui.get("parallelizable"), "NO")
+        self.assertEqual(ui.get("useTestSelectionWhitelist"), "YES")
+        ids = [item.get("Identifier") for item in ui.findall("SelectedTests/Test")]
+        self.assertGreaterEqual(len(set(ids)), 6)
+        spec = (ROOT / "project.yml").read_text()
+        self.assertEqual(ids, re.findall(r"^ +- (GuestJourneyTests/.*)$", spec, re.M))
+        source = (ROOT / "SpontraAppUITests/GuestJourneyTests.swift").read_text()
+        for identifier in ids:
+            self.assertIn("func " + identifier.split("/")[1] + " {", source)
 
     def test_workflow(self):
         page = fixture()

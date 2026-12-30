@@ -37,6 +37,21 @@ final class GuestJourneyTests: XCTestCase {
         visible(app.buttons["登录受邀账号"])
     }
 
+    func testGuestScheduledTasksRequiresLogin() {
+        let app = launchGuest()
+        let header = app.buttons["home.scheduledTasks"]
+        visible(header)
+        XCTAssertEqual(header.label, "Spontra 金融智能体")
+        header.tap()
+        visible(app.buttons["account-email-sign-in"])
+        visible(app.staticTexts["仅限受邀邮箱。"])
+        XCTAssertFalse(app.navigationBars["定时任务"].exists)
+        capture("访客打开定时任务入口")
+        app.buttons["关闭"].tap()
+        visible(header)
+        visible(app.buttons["登录受邀账号"])
+    }
+
     func testPublicSearchAndClear() {
         let app = launchGuest()
         openSearch(app)
@@ -47,6 +62,7 @@ final class GuestJourneyTests: XCTestCase {
         XCTAssertEqual(field.value as? String, "NVDA")
         capture("G02 输入")
         let clear = app.buttons["company-search-clear"]
+        visible(clear)
         clear.tap()
         XCTAssertTrue(clear.waitForNonExistence(timeout: 5))
         XCTAssertEqual(field.value as? String, "输入 Ticker 或公司名")
@@ -70,10 +86,10 @@ final class GuestJourneyTests: XCTestCase {
         XCTAssertEqual(add.frame.midY, holdings.frame.midY, accuracy: 2)
         XCTAssertGreaterThan(add.frame.minX, watchlist.frame.maxX)
         holdings.tap()
-        XCTAssertTrue(holdings.isSelected)
+        XCTAssertTrue(holdings.wait(for: \.isSelected, toEqual: true, timeout: 5))
         XCTAssertTrue(add.waitForNonExistence(timeout: 3))
         watchlist.tap()
-        XCTAssertTrue(watchlist.isSelected)
+        XCTAssertTrue(watchlist.wait(for: \.isSelected, toEqual: true, timeout: 5))
         visible(add)
         add.tap()
         XCTAssertTrue(app.navigationBars["添加自选股"].waitForExistence(timeout: 6))
