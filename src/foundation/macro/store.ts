@@ -1,3 +1,4 @@
+import { anomalyFacts, packFacts, summaryFacts } from "./observations.ts";
 import { parseJson } from "../storage/d1-support.ts";
 import { MACRO_SERIES_CATALOG, macroSeriesById } from "./catalog.ts";
 import type { ComputedSeriesMetrics } from "./compute.ts";
@@ -615,7 +616,7 @@ export async function listRecentMacroSyncRuns(db: D1Database, limit = 12): Promi
     status: r.status,
     seriesSynced: r.series_synced,
     pointsUpserted: r.points_upserted,
-    anomalies: parseJson<MacroAnomalySignal[]>(r.anomalies_json, []),
+    anomalies: parseJson<MacroAnomalySignal[]>(r.anomalies_json, []).map(anomalyFacts),
     snapshotId: r.snapshot_id,
     scheduledReportId: r.scheduled_report_id,
     error: r.error,
@@ -664,6 +665,7 @@ export async function readLatestMacroSnapshotRecord(db: D1Database): Promise<Mac
   }>();
 
   if (!row) return null;
+  const summary = summaryFacts(JSON.parse(row.summary_json) as MacroSnapshotSummary);
   return {
     snapshotId: row.snapshot_id,
     ledgerHash: row.ledger_hash,
@@ -671,8 +673,8 @@ export async function readLatestMacroSnapshotRecord(db: D1Database): Promise<Mac
     asOf: row.as_of,
     regime: row.regime as MacroRegime,
     regimeConfidence: row.regime_confidence,
-    valuationPack: JSON.parse(row.valuation_pack_json) as MacroValuationPack,
-    summary: JSON.parse(row.summary_json) as MacroSnapshotSummary,
+    valuationPack: packFacts(JSON.parse(row.valuation_pack_json) as MacroValuationPack, summary),
+    summary,
     r2Key: row.r2_key,
     stageReportId: row.stage_report_id,
     stageVersion: row.stage_version,

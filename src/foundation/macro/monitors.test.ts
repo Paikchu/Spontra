@@ -4,6 +4,7 @@ import { MACRO_SERIES_CATALOG } from "./catalog.ts";
 import { decideMacroCronSyncAction } from "./collect.ts";
 import {
   YIELD_CURVE_INVERSION_RECESSION_SHOCK,
+  buildMacroSnapshotHighlights,
   buildMacroValuationPack,
   computeDeterministicErpPct,
   computeMacroMaterialityDiff,
@@ -87,6 +88,11 @@ function buildRowsFromPoints(pointsBySeriesId: Map<string, ProviderPoint[]>): Ma
   });
 }
 
+function assertObservationOnly(result: unknown) {
+  assert.doesNotMatch(JSON.stringify(result),
+    /whatItMeans|portfolioImpact|valuationImpact|portfolioStance|valuationChannels|预写|legacy commentary|去杠杆|建议仓位|避险|cash buffer|deleveraging risk/i);
+}
+
 function rateSignal(changeBps: number | null, realYield: number | null, harness = defaultMacroHarnessConfig(), previousSummary?: MacroSnapshotSummary) {
   const pts = new Map<string, ProviderPoint[]>();
   if (changeBps !== null) {
@@ -120,7 +126,7 @@ describe("10Y nominal yield moves and real yield levels", () => {
     }
   });
 
-  it("keeps the same alert boundaries for both directions but explains opposite discount effects", () => {
+  it("retains the alert boundaries and signed observations without investment interpretations", () => {
     for (const direction of [-1, 1]) {
       assert.equal(rateSignal(direction * 34, 1.8).severity, "normal");
       assert.equal(rateSignal(direction * 35, 1.8).severity, "alert");
@@ -130,20 +136,18 @@ describe("10Y nominal yield moves and real yield levels", () => {
     const down = rateSignal(-50, 1.8);
     assert.match(down.titleZh, /名义收益率.*下跌 50/);
     assert.match(down.titleEn, /nominal yield fell 50/i);
-    assert.match(down.whatItMeansZh, /降息预期.*避险/);
-    assert.match(down.whatItMeansEn, /rate cuts.*safety/i);
-    assert.match(down.portfolioImpactZh, /信用利差/);
-    assert.match(down.valuationImpactZh, /提高.*现值.*抵消/);
-    assert.match(down.valuationImpactEn, /raise.*present value.*offset/i);
-    assert.equal(down.portfolioStance, "cautious");
+    assert.match(down.summaryZh, /-50bps/);
+    assert.match(down.summaryEn, /-50bps/);
+    assertObservationOnly(down);
+    assertObservationOnly(toMacroSignalSummary(down));
     assert.equal(down.metrics[2]?.value, "-50bps");
 
     const up = rateSignal(50, 1.8);
     assert.match(up.titleZh, /名义收益率.*上涨 50/);
     assert.match(up.titleEn, /nominal yield rose 50/i);
-    assert.match(up.valuationImpactZh, /降低.*现值/);
-    assert.match(up.valuationImpactEn, /reduce.*present value/i);
-    assert.equal(up.portfolioStance, "defensive");
+    assert.match(up.summaryZh, /\+50bps/);
+    assert.match(up.summaryEn, /\+50bps/);
+    assertObservationOnly(up);
     assert.equal(up.metrics[2]?.value, "+50bps");
     assert.equal(down.signalId, up.signalId);
     assert.notEqual(down.invalidationConditionZh, up.invalidationConditionZh);
@@ -160,17 +164,17 @@ describe("10Y nominal yield moves and real yield levels", () => {
       assert.equal(both.nominal10yShock, direction === -1 ? "down" : "up");
       assert.match(both.titleZh, /45.*实际利率.*2\.40%/);
       assert.match(both.titleEn, /45.*real yield.*2\.40%/i);
-      assert.match(both.whatItMeansZh, /实际利率.*高位/);
-      assert.match(both.whatItMeansEn, /real yield.*elevated/i);
-      assert.match(both.invalidationConditionZh, /45.*2\.40%/);
-      assert.match(both.invalidationConditionEn, /45.*2\.40%/);
+      assert.match(both.summaryZh, /实际利率.*2\.40%/);
+      assert.match(both.summaryEn, /Real.*2\.40%/);
+      assert.match(both.invalidationConditionZh!, /45.*2\.40%/);
+      assert.match(both.invalidationConditionEn!, /45.*2\.40%/);
       assert.equal(rateSignal(direction * 44, 2.1, harness).severity, "normal");
       assert.equal(rateSignal(direction * 44, 2.4, harness).nominal10yShock, null);
     }
     const high = rateSignal(-10, 2.4, harness);
     assert.match(high.titleZh, /实际利率.*2\.40%/);
     assert.doesNotMatch(high.titleZh, /名义收益率/);
-    assert.match(high.invalidationConditionZh, /2\.40%/);
+    assert.match(high.invalidationConditionZh!, /2\.40%/);
   });
 
   it("does not infer high real yields or a nominal shock from an unavailable series", () => {
@@ -178,12 +182,13 @@ describe("10Y nominal yield moves and real yield levels", () => {
     assert.equal(nominalOnly.severity, "alert");
     assert.match(nominalOnly.titleZh, /下跌 40/);
     assert.doesNotMatch(nominalOnly.titleZh, /实际利率/);
-    assert.doesNotMatch(nominalOnly.whatItMeansZh, /高位/);
+    assert.doesNotMatch(nominalOnly.summaryZh, /高位/);
+    assert.equal(nominalOnly.metrics[0]?.value, "—");
     const realOnly = rateSignal(null, 2.6);
     assert.equal(realOnly.severity, "critical");
     assert.match(realOnly.titleZh, /实际利率.*2\.60%/);
     assert.doesNotMatch(realOnly.titleZh, /名义收益率/);
-    assert.doesNotMatch(realOnly.invalidationConditionZh, /5 日/);
+    assert.doesNotMatch(realOnly.invalidationConditionZh!, /5 日/);
     assert.equal(rateSignal(null, 2).severity, "watch");
   });
 });
@@ -266,9 +271,9 @@ describe("macro multi-signal monitor engine & yield curve inversion", () => {
     assert.ok(ycSignal);
     assert.equal(ycSignal.severity, "critical");
     assert.equal(ycSignal.active, true);
-    assert.ok(ycSignal.whatItMeansZh.length > 20);
-    assert.ok(ycSignal.portfolioImpactZh.length > 20);
-    assert.ok(ycSignal.valuationImpactZh.length > 20);
+    assert.match(ycSignal.titleZh, /倒挂.*-68bps/);
+    assert.match(ycSignal.summaryZh, /连续倒挂.*15/);
+    assertObservationOnly(res);
 
     assert.ok(selectNotableMacroSignals(res.signals).some((s) => s.category === "yield_curve"));
     assert.ok(res.anomalies.some((a) => a.seriesId === "macro_us_curve_10y_2y" && a.severity === "trigger"));
@@ -324,12 +329,6 @@ describe("macro multi-signal monitor engine & yield curve inversion", () => {
         spreads: [],
         headlineZh: "",
         headlineEn: "",
-        whatItMeansZh: "",
-        whatItMeansEn: "",
-        portfolioImpactZh: "",
-        portfolioImpactEn: "",
-        valuationImpactZh: "",
-        valuationImpactEn: "",
       },
       anomalies: [],
       highlights: [],
@@ -417,18 +416,8 @@ describe("macro multi-signal monitor engine & yield curve inversion", () => {
         titleEn: "Custom Energy Shock",
         summaryZh: "测试可扩展插件监控",
         summaryEn: "Custom pluggable monitor test",
-        whatItMeansZh: "验证新宏观监控器可以零改动接入。",
-        whatItMeansEn: "Verifies pluggable architecture.",
-        portfolioImpactZh: "控制能源敏感行业敞口。",
-        portfolioImpactEn: "Watch energy-sensitive positions.",
-        valuationImpactZh: "压制高耗能行业利润率。",
-        valuationImpactEn: "Compresses energy-intensive margins.",
-        invalidationConditionZh: "油价回落。",
-        invalidationConditionEn: "Oil cools.",
         metrics: [],
         relatedSeriesIds: [],
-        valuationChannels: ["earnings_cyclicality"],
-        portfolioStance: "cautious",
       }),
     };
 
@@ -537,12 +526,6 @@ describe("macro multi-signal monitor engine & yield curve inversion", () => {
         spreads: [],
         headlineZh: "",
         headlineEn: "",
-        whatItMeansZh: "",
-        whatItMeansEn: "",
-        portfolioImpactZh: "",
-        portfolioImpactEn: "",
-        valuationImpactZh: "",
-        valuationImpactEn: "",
       },
       signals: [
         {
@@ -558,18 +541,8 @@ describe("macro multi-signal monitor engine & yield curve inversion", () => {
           titleEn: "",
           summaryZh: "",
           summaryEn: "",
-          whatItMeansZh: "",
-          whatItMeansEn: "",
-          portfolioImpactZh: "",
-          portfolioImpactEn: "",
-          valuationImpactZh: "",
-          valuationImpactEn: "",
-          invalidationConditionZh: "",
-          invalidationConditionEn: "",
           metrics: [],
           relatedSeriesIds: [],
-          valuationChannels: [],
-          portfolioStance: "cautious",
         },
       ],
       anomalies: [],
@@ -622,7 +595,8 @@ describe("macro multi-signal monitor engine & yield curve inversion", () => {
       valuationPack: legacyPack,
     });
     assert.equal(hydrated.yieldCurveAnalysis?.isInverted, true);
-    assert.ok(hydrated.yieldCurveAnalysis?.whatItMeansZh.length);
+    assert.match(hydrated.yieldCurveAnalysis!.headlineZh, /倒挂/);
+    assertObservationOnly(hydrated);
     assert.ok(hydrated.signals.some((s) => s.category === "yield_curve" && s.severity === "critical"));
     assert.ok(hydrated.signals.some((s) => s.category === "credit_stress" && s.severity === "alert"));
     assert.ok(hydrated.signals.some((s) => s.category === "real_rates" && s.severity === "alert"));
@@ -660,12 +634,6 @@ describe("macro multi-signal monitor engine & yield curve inversion", () => {
         spreads: [],
         headlineZh: "",
         headlineEn: "",
-        whatItMeansZh: "",
-        whatItMeansEn: "",
-        portfolioImpactZh: "",
-        portfolioImpactEn: "",
-        valuationImpactZh: "",
-        valuationImpactEn: "",
       },
       anomalies: [],
       highlights: [],
@@ -1182,5 +1150,136 @@ describe("macro multi-signal monitor engine & yield curve inversion", () => {
       }),
       { action: "run", reason: "interval_elapsed" },
     );
+  });
+});
+
+describe("VIX observations and historic macro records", () => {
+  const asOf = "2026-10-06";
+  function evaluate(vix: number | null, ratio: number | null, ratioThreshold = 1.02, vixThreshold = 28) {
+    const points = new Map<string, ProviderPoint[]>();
+    if (vix !== null) points.set("macro_us_vix_proxy", [{ date: asOf, value: vix }]);
+    if (ratio !== null) points.set("macro_pos_vix_term_ratio", [{ date: asOf, value: ratio }]);
+    const rows = buildRowsFromPoints(points);
+    const config = defaultMacroHarnessConfig();
+    config.anomalyTrigger.vixTermRatioThreshold = ratioThreshold;
+    config.anomalyTrigger.vixThreshold = vixThreshold;
+    const result = evaluateMacroRegimeAndAnomalies(rows, points, config, { asOf });
+    return { ...result, signal: result.signals.find(s => s.category === "volatility_positioning") };
+  }
+
+  it("alerts on VIX levels independently of backwardation and never invents a missing level", () => {
+    assert.equal(evaluate(null, null, 0.95, 15).signal, undefined);
+    assert.deepEqual(evaluate(null, null, 0.95, 15).anomalies, []);
+    for (const [level, severity] of [[21.99, "normal"], [22, "alert"], [28, "critical"]] as const) {
+      for (const ratio of [null, 0.95, 0, -1, NaN]) {
+        const { signal } = evaluate(level, ratio);
+        assert.equal(signal?.severity, severity);
+        assert.doesNotMatch(JSON.stringify(signal), /倒挂|backwardation|contango|去杠杆/i);
+        assert.equal(signal?.metrics[1]?.value, ratio === 0.95 ? "0.95" : "—");
+      }
+    }
+    assert.equal(evaluate(20, null, 1.02, 20).signal?.severity, "critical");
+  });
+
+  it("uses a strict ratio > 1 for backwardation and preserves the measured precision around all thresholds", () => {
+    for (const [ratio, severity] of [
+      [0.9599, "normal"], [0.96, "watch"], [0.9999, "watch"], [1, "watch"],
+      [1.0001, "watch"], [1.0199, "watch"], [1.02, "alert"], [1.0599, "alert"], [1.06, "critical"],
+    ] as const) {
+      const { signal, pillarScores } = evaluate(null, ratio);
+      assert.ok(signal);
+      assert.equal(signal.severity, severity);
+      assert.equal(signal.titleZh.includes("倒挂"), ratio > 1);
+      assert.equal(signal.titleEn.includes("Backwardation"), ratio > 1);
+      assert.equal(signal.metrics[1]?.value, String(ratio));
+      for (const label of [signal.titleZh, signal.titleEn, signal.summaryZh, signal.summaryEn, pillarScores.positioning.headlineZh]) {
+        assert.ok(label.includes(String(ratio)));
+      }
+      assertObservationOnly(signal);
+    }
+  });
+
+  it("keeps a low configured threshold actionable without mislabeling the ratio or synthesizing VIX", () => {
+    for (const ratio of [0.95, 0.99, 1]) {
+      const result = evaluate(null, ratio, 0.95, 15);
+      assert.equal(result.signal?.severity, ratio < 0.99 ? "alert" : "critical");
+      assert.equal(result.anomalies.length, 1);
+      assert.equal(result.anomalies[0]!.seriesId, "macro_pos_vix_term_ratio");
+      assert.match(result.anomalies[0]!.reason, /0\.95/);
+      assert.doesNotMatch(JSON.stringify(result), /倒挂|inverted|backwardation/i);
+    }
+  });
+
+  it("keeps a custom Treasury warning separate from the sign of the spread", () => {
+    const config = defaultMacroHarnessConfig();
+    config.anomalyTrigger.curve10y2yInversionBpsThreshold = 10;
+    for (const value of [5, 0, -0.1]) {
+      const points = new Map([["macro_us_curve_10y_2y", [{ date: asOf, value }]]]);
+      const result = evaluateMacroRegimeAndAnomalies(buildRowsFromPoints(points), points, config, { asOf });
+      assert.equal(result.yieldCurveAnalysis?.isInverted, value < 0);
+      assert.equal(result.signals[0]?.severity, "alert");
+      assert.equal(result.signals[0]?.titleZh.includes("倒挂"), value < 0);
+      assert.equal(result.signals[0]?.summaryZh.includes("倒挂"), value < 0);
+      assert.ok(result.anomalies.some(a => a.seriesId === "macro_us_curve_10y_2y"));
+    }
+  });
+
+  it("preserves saved alert state but rebuilds stale curve, signal, scenario and anomaly text on every read path", async () => {
+    const points = new Map<string, ProviderPoint[]>([
+      ["macro_us_ust_10y", [{ date: asOf, value: 4.2 }]],
+      ["macro_us_ust_2y", [{ date: asOf, value: 4.7 }]],
+      ["macro_us_vix_proxy", [{ date: asOf, value: 29 }]],
+      ["macro_pos_vix_term_ratio", [{ date: asOf, value: 0.9999 }]],
+      ["macro_us_hy_oas", [{ date: asOf, value: 530 }]],
+      ["macro_liq_sofr_iorb_spread", [{ date: asOf, value: 14 }]],
+      ["macro_us_core_pce_yoy", [{ date: asOf, value: 3.8 }]],
+      ["macro_us_real_gdp_qoq", [{ date: asOf, value: 0.25 }]],
+    ]);
+    const rows = buildRowsFromPoints(points);
+    const harness = defaultMacroHarnessConfig();
+    const result = evaluateMacroRegimeAndAnomalies(rows, points, harness, { asOf });
+    assert.equal(result.signals.length, 7);
+    assertObservationOnly(result);
+    const { pack } = await buildMacroValuationPack({
+      snapshotId: "old", asOf, ledgerHash: "abc", rows, harness, ...result,
+    });
+    const packedAlert = hydrateMacroValuationPack({ pack }).activeSignals?.find(s => s.category === "volatility_positioning");
+    assert.match(packedAlert!.titleZh, /0\.9999/);
+    assert.doesNotMatch(packedAlert!.titleZh, /倒挂/);
+    const legacy = { whatItMeansZh: "预写", portfolioStance: "defensive", valuationImpactEn: "legacy commentary" };
+    const curve = { ...result.yieldCurveAnalysis!, ...legacy, headlineZh: "预写" };
+    const summary: MacroSnapshotSummary = {
+      ...result, snapshotId: pack.snapshotId, asOf, createdAt: asOf, ledgerHash: "abc", materialAnchorHash: pack.materialAnchorHash,
+      yieldCurveAnalysis: curve, stageReportId: null, stageVersion: null, highlights: buildMacroSnapshotHighlights(rows),
+      anomalies: result.anomalies.map(a => ({ ...a, reason: "legacy commentary" })),
+      signals: result.signals.map(s => ({
+        ...s, ...legacy, titleZh: "预写", summaryEn: "legacy commentary", transition: "persisting",
+        metrics: s.metrics.map(m => m.seriesId === "macro_pos_vix_term_ratio" ? { ...m, value: "1.00" } : m),
+      })),
+    };
+    const oldPack = {
+      ...pack,
+      activeSignals: pack.activeSignals!.map(s => ({ ...s, metrics: undefined, ...legacy, titleZh: "预写" })),
+      discountAnchors: { ...pack.discountAnchors, yieldCurveAnalysis: curve },
+      scenarioBridge: { ...pack.scenarioBridge, downside: { ...pack.scenarioBridge.downside, summaryZh: "预写" } },
+      stressShocks: pack.stressShocks.map(s => ({ ...s, labelZh: "预写" })),
+    };
+    const db = { prepare: () => ({ first: async () => ({
+      summary_json: JSON.stringify(summary), valuation_pack_json: JSON.stringify(oldPack), as_of: asOf,
+    }) }) } as unknown as D1Database;
+    const record = await readLatestMacroSnapshotRecord(db);
+    assert.ok(record);
+    const hydrated = hydrateMacroSignalsFromSnapshot({ asOf, summary, valuationPack: oldPack });
+    for (const output of [record, hydrated, hydrateMacroValuationPack({ pack: oldPack }), hydrateMacroValuationPack({ pack: oldPack, summary })]) {
+      assertObservationOnly(output);
+    }
+    for (const signals of [hydrated.signals, record.summary.signals!, record.valuationPack.activeSignals!]) {
+      const vol = signals.find(s => s.category === "volatility_positioning")!;
+      assert.equal(vol.transition, "persisting");
+      assert.equal(vol.severity, "critical");
+      assert.match(vol.titleZh, /0\.9999/);
+      assert.doesNotMatch(vol.titleZh, /倒挂/);
+    }
+    assert.equal(summary.signals![0]?.titleZh, "预写");
   });
 });

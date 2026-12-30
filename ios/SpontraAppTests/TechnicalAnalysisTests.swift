@@ -25,6 +25,7 @@ struct TechnicalAnalysisTests {
         #expect(snapshot.points.count == 364)
         #expect(snapshot.fullYear)
         #expect(snapshot.points[0].averages[200] == 237.5)
+        #expect(snapshot.points[0].mfi == 100)
         #expect(snapshot.latest.averages[20] == 690.5)
         #expect(snapshot.latest.averages[50] == 675.5)
         #expect(snapshot.latest.averages[200] == 600.5)
@@ -34,7 +35,8 @@ struct TechnicalAnalysisTests {
         #expect(snapshot.window.high == 701)
         #expect(snapshot.twenty?.low == 680)
         #expect(snapshot.sixty?.low == 640)
-        #expect(snapshot.trend.title == "趋势偏多")
+        let question = TechnicalFormat.question(for: "EX.A", analysis: snapshot, currency: "USD")
+        #expect(question.hasPrefix("EX.A 在 \(snapshot.latest.id) 的收盘价为 $700.00，20 日均线 $690.50，50 日均线 $675.50，200 日均线 $600.50，14 日 RSI 100.0，14 日 MFI 100.0。请"))
         #expect(snapshot.alignment == "50 日线高于 200 日线")
         #expect(snapshot.rsi == 100)
     }
@@ -52,7 +54,11 @@ struct TechnicalAnalysisTests {
         #expect(snapshot.latest.averages[20] == 200)
         #expect(snapshot.volumeDays == 25)
         #expect(snapshot.rsi == 50)
-        #expect(snapshot.trend.title == "走势持平")
+        #expect(snapshot.mfi == nil)
+        let question = TechnicalFormat.question(for: "EX.A", analysis: snapshot, currency: "USD")
+        #expect(question.contains("2024-01-25 的收盘价为 $200.00"))
+        #expect(question.contains("14 日 RSI 50.0。"))
+        #expect(!question.contains("MFI"))
         #expect(TechnicalAnalysis(market([data[0]], partial: true)) == nil)
         #expect(TechnicalAnalysis(market([])) == nil)
     }
@@ -81,6 +87,73 @@ struct TechnicalAnalysisTests {
         #expect(TechnicalAnalysis(market(try bars((2...16).reversed().map(Double.init))))?.rsi == 0)
         let labels = [29.9, 30, 45, 55, 70, 70.1].map(TechnicalAnalysis.strengthLabel)
         #expect(labels == ["超卖", "偏弱", "中性", "偏强", "偏强", "超买"])
+    }
+
+    @Test func mfiWeightsTypicalPricesByVolumeAndRollsOverFourteenChanges() throws {
+        var data = try bars(Array(repeating: 10.0, count: 17))
+        // The close falls, but the typical price rises to 12, then returns to 10.
+        data[1] = DailyPriceBarDTO(time: data[1].time, open: 10, high: 19, low: 8, close: 9, volume: 250)
+        let snapshot = try #require(TechnicalAnalysis(market(data)))
+        #expect(snapshot.points[13].moneyFlow == .insufficientHistory)
+        #expect(snapshot.points[14].mfi == 75) // 12 × 250 positive, 10 × 100 negative.
+        #expect(snapshot.points[15].mfi == 0)
+        #expect(snapshot.latest.moneyFlow == .noDirectionalFlow) // Only unchanged prices remain.
+    }
+
+    @Test func mfiRequiresValidVolumeOnlyForTheFourteenFlowDays() throws {
+        let prices = (2...17).map(Double.init)
+        var data = try bars(prices)
+        for volume in [nil, -1, Double.nan, Double.infinity] as [Double?] {
+            data[1] = DailyPriceBarDTO(time: data[1].time, open: 3, high: 4, low: 2, close: 3, volume: volume)
+            let snapshot = try #require(TechnicalAnalysis(market(data)))
+            #expect(snapshot.points[14].moneyFlow == .missingVolume)
+            #expect(snapshot.mfi == 100) // The first bar now supplies only the baseline price.
+        }
+        #expect(TechnicalAnalysis(market(try bars(prices, volume: 0)))?.mfi == nil)
+    }
+
+    @Test func mfiUsesItsOwnOverboughtAndOversoldBoundaries() throws {
+        let labels = [10, 10.1, 19.9, 20, 80, 80.1, 89.9, 90].map(TechnicalAnalysis.moneyFlowLabel)
+        #expect(labels == ["极端超卖", "超卖", "超卖", "中性", "中性", "超买", "超买", "极端超买"])
+        let bar = try #require(try bars([10]).first)
+        let point = TechnicalAnalysis.Point(bar: bar, averages: [:], rsi: 70.01, moneyFlow: .value(80.02))
+        #expect(point.displayedMFI == 80)
+        #expect(point.displayedRSI == 70)
+    }
+
+    @Test func mfiTracksHistoricalClosesAndRespondsToVolumeIndependentlyOfRsi() throws {
+        let rising = (100...119).map(Double.init)
+        var data = try bars(rising + [118, 120])
+        let regular = try #require(TechnicalAnalysis(market(data)))
+        #expect(regular.points[19].mfi == 100)
+        #expect(regular.latest.displayedMFI == 92.6)
+
+        // One high-volume down day reverses the balance of flow without moving RSI.
+        data[20] = DailyPriceBarDTO(time: data[20].time, open: 118, high: 119, low: 117, close: 118, volume: 10_000)
+        let heavy = try #require(TechnicalAnalysis(market(data)))
+        #expect(heavy.rsi == regular.rsi)
+        #expect(heavy.latest.displayedMFI == 11.2)
+        let partial = try #require(TechnicalAnalysis(market(data, partial: true)))
+        #expect(partial.latest.displayedMFI == 11.1)
+        #expect(partial.mfi == heavy.points[20].mfi)
+
+        let falling = Array(rising.reversed())
+        var bearData = try bars(falling + [101, 99])
+        bearData[20] = DailyPriceBarDTO(time: bearData[20].time, open: 101, high: 102, low: 100, close: 101, volume: 10_000)
+        let bounce = try #require(TechnicalAnalysis(market(bearData)))
+        #expect(bounce.points[19].mfi == 0)
+        #expect(bounce.latest.displayedMFI == 88.1)
+    }
+
+    @Test func mfiRecoversAsSoonAsMissingVolumeLeavesTheWindow() throws {
+        let rising = (100...119).map(Double.init)
+        var data = try bars(rising + [118, 120])
+        let complete = try #require(TechnicalAnalysis(market(data)))
+        data[6] = DailyPriceBarDTO(time: data[6].time, open: 106, high: 107, low: 105, close: 106, volume: nil)
+        let snapshot = try #require(TechnicalAnalysis(market(data)))
+        #expect(snapshot.points[19].moneyFlow == .missingVolume)
+        #expect(snapshot.points[20].mfi == complete.points[20].mfi)
+        #expect(snapshot.mfi == complete.mfi)
     }
 
     @Test func volumeBinsUseClosingPriceIncludeTopEdgeAndBreakTiesFromLowToHigh() throws {
@@ -124,7 +197,8 @@ struct TechnicalAnalysisTests {
         #expect(crossUp.alignment?.contains("金叉") == true)
         #expect(nextDay.alignment == "50 日线高于 200 日线")
         #expect(crossDown.alignment?.contains("死叉") == true)
-        #expect(crossDown.trend.title == "趋势偏弱")
+        let question = TechnicalFormat.question(for: "EX.A", analysis: crossDown, currency: "USD")
+        #expect(question.contains("收盘价为 $40.00，20 日均线 $49.50，50 日均线 $49.80，200 日均线 $49.95，14 日 RSI 0.0，14 日 MFI 0.0。"))
     }
 
     @Test func oldResponseDecodesWithoutVolumeAndInvalidSeriesAreRejected() throws {

@@ -538,7 +538,7 @@ struct MacroSignalCardDTO: Codable, Equatable, Sendable {
     let target: UserBriefingTargetDTO
 
     static func portfolioSections(_ text: String) -> (summary: String, details: String) {
-        var lines = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        var lines = text.split(whereSeparator: \.isNewline).compactMap { String($0).trimmedNonEmpty }
         guard !lines.isEmpty else { return ("", "") }
         let index = lines.firstIndex { $0.contains("假设情景") } ?? 0
         let summary = lines.remove(at: index)

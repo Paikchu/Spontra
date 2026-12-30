@@ -17,7 +17,8 @@ import {
 } from "./contract.ts";
 import { evaluateMacroSignalMonitors, toMacroSignalSummary } from "./monitors.ts";
 import type { ProviderPoint } from "./providers/types.ts";
-import { daysBetween, fiveDayDelta, lookbackDelta, round, rowVal } from "./series-math.ts";
+import { anomalyFacts, curveFacts, pillarFacts, scenarioFacts, shockFacts } from "./observations.ts";
+import { daysBetween, fiveDayDelta, lookbackDelta, positiveRatio, round, rowVal } from "./series-math.ts";
 
 export function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -365,13 +366,13 @@ export function evaluateMacroRegimeAndAnomalies(
   const unrate = rowVal(byId, "macro_us_unemployment_rate") ?? 4.1;
   const corePce = rowVal(byId, "macro_us_core_pce_yoy") ?? 2.6;
   const breakeven10y = rowVal(byId, "macro_us_breakeven_10y") ?? 2.3;
-  const ust10y = rowVal(byId, "macro_us_ust_10y") ?? 4.25;
+  const ust10y = rowVal(byId, "macro_us_ust_10y");
   const real10y = rowVal(byId, "macro_us_tips_10y_real") ?? 1.9;
   const slope10y2y = rowVal(byId, "macro_us_curve_10y_2y") ?? 15;
   const slope10y3m = rowVal(byId, "macro_us_curve_10y_3m");
   const hyOas = rowVal(byId, "macro_us_hy_oas") ?? 340;
   const nfci = rowVal(byId, "macro_us_nfci") ?? -0.35;
-  const vix = rowVal(byId, "macro_us_vix_proxy") ?? 17;
+  const vix = rowVal(byId, "macro_us_vix_proxy");
   const dxy = rowVal(byId, "macro_fx_broad_usd") ?? 103;
   const effr = rowVal(byId, "macro_policy_effr") ?? 4.33;
 
@@ -382,8 +383,7 @@ export function evaluateMacroRegimeAndAnomalies(
   const sofrIorbSpread = rowVal(byId, "macro_liq_sofr_iorb_spread");
   const stableMcap = rowVal(byId, "macro_liq_stablecoin_mcap");
   const stableMint7d = rowVal(byId, "macro_liq_stablecoin_mint_7d");
-  const vixTermRatio = rowVal(byId, "macro_pos_vix_term_ratio");
-  const sponsoredRepo = rowVal(byId, "macro_pos_ofr_sponsored_repo");
+  const vixTermRatio = positiveRatio(rowVal(byId, "macro_pos_vix_term_ratio"));
   const breadthRatio = rowVal(byId, "macro_pos_breadth_rsp_spy");
   const dHy5d = fiveDayDelta(pointsBySeriesId.get("macro_us_hy_oas"));
 
@@ -400,7 +400,7 @@ export function evaluateMacroRegimeAndAnomalies(
     Math.round(
       (vixTermRatio !== null ? (1.0 - vixTermRatio) * 200 : 0)
       + (breadthRatio !== null ? (breadthRatio - 0.3) * 40 : 0)
-      - Math.max(0, vix - 20) * 2,
+      - Math.max(0, (vix ?? 0) - 20) * 2,
     ),
     -100,
     100,
@@ -419,74 +419,17 @@ export function evaluateMacroRegimeAndAnomalies(
   const growthScore = clamp(Math.round((gdp - 1.8) * 28 - Math.max(0, unrate - 4.3) * 24), -100, 100);
   const inflationScore = clamp(Math.round((2.4 - corePce) * 35 + (2.35 - breakeven10y) * 25), -100, 100);
   const ratesScore = clamp(Math.round((2.0 - real10y) * 30 + curvePenalty), -100, 100);
-  const creditScore = clamp(Math.round((380 - hyOas) * 0.25 - nfci * 45 - Math.max(0, vix - 20) * 2.5), -100, 100);
+  const creditScore = clamp(Math.round((380 - hyOas) * 0.25 - nfci * 45 - Math.max(0, (vix ?? 0) - 20) * 2.5), -100, 100);
   const fxScore = clamp(Math.round((104 - dxy) * 4), -100, 100);
   const policyScore = clamp(Math.round((4.5 - effr) * 18 + (real10y > 2.1 ? -15 : 10)), -100, 100);
 
-  const stanceOf = (score: number): "supportive" | "neutral" | "headwind" =>
-    score >= 15 ? "supportive" : score <= -15 ? "headwind" : "neutral";
-
-  const curveTagZh = yieldCurveAnalysis?.isInverted
-    ? "（倒挂预警）"
-    : yieldCurveAnalysis?.status === "bull_steepening_uninvert"
-      ? "（牛陡解倒挂）"
-      : "";
-  const curveTagEn = yieldCurveAnalysis?.isInverted
-    ? " (Inverted)"
-    : yieldCurveAnalysis?.status === "bull_steepening_uninvert"
-      ? " (Bull-Steepening Un-inversion)"
-      : "";
-
-  const pillarScores: MacroSnapshotSummary["pillarScores"] = {
-    growth: {
-      score: growthScore,
-      stance: stanceOf(growthScore),
-      headlineEn: `Real GDP ${gdp.toFixed(1)}%, Unemployment ${unrate.toFixed(1)}%`,
-      headlineZh: `实际 GDP ${gdp.toFixed(1)}%，失业率 ${unrate.toFixed(1)}%`,
-    },
-    inflation: {
-      score: inflationScore,
-      stance: stanceOf(inflationScore),
-      headlineEn: `Core PCE ${corePce.toFixed(2)}%, 10Y BE ${breakeven10y.toFixed(2)}%`,
-      headlineZh: `核心 PCE ${corePce.toFixed(2)}%，10Y 盈亏平衡 ${breakeven10y.toFixed(2)}%`,
-    },
-    rates: {
-      score: ratesScore,
-      stance: stanceOf(ratesScore),
-      headlineEn: `10Y UST ${ust10y.toFixed(2)}%, 10Y-2Y ${Math.round(slope10y2y)}bps${slope10y3m !== null ? `, 10Y-3M ${Math.round(slope10y3m)}bps` : ""}${curveTagEn}`,
-      headlineZh: `10Y 美债 ${ust10y.toFixed(2)}%，10Y-2Y ${Math.round(slope10y2y)}bps${slope10y3m !== null ? `，10Y-3M ${Math.round(slope10y3m)}bps` : ""}${curveTagZh}`,
-    },
-    credit: {
-      score: creditScore,
-      stance: stanceOf(creditScore),
-      headlineEn: `HY OAS ${Math.round(hyOas)}bps, NFCI ${nfci.toFixed(2)}`,
-      headlineZh: `高收益利差 ${Math.round(hyOas)}bps，NFCI ${nfci.toFixed(2)}`,
-    },
-    fx_commodities: {
-      score: fxScore,
-      stance: stanceOf(fxScore),
-      headlineEn: `USD proxy ${dxy.toFixed(1)}`,
-      headlineZh: `美元指数代理 ${dxy.toFixed(1)}`,
-    },
-    policy: {
-      score: policyScore,
-      stance: stanceOf(policyScore),
-      headlineEn: `EFFR ${effr.toFixed(2)}%, Real 10Y ${real10y.toFixed(2)}%`,
-      headlineZh: `EFFR ${effr.toFixed(2)}%，10Y 实际利率 ${real10y.toFixed(2)}%`,
-    },
-    liquidity: {
-      score: liquidityScore,
-      stance: stanceOf(liquidityScore),
-      headlineEn: `Net Liq ${netLiq !== null ? `$${(netLiq / 1000).toFixed(2)}T` : "--"}, SOFR-IORB ${sofrIorbSpread !== null ? `${sofrIorbSpread.toFixed(1)}bps` : "--"}`,
-      headlineZh: `净流动性 ${netLiq !== null ? `$${(netLiq / 1000).toFixed(2)}T` : "--"}，SOFR-IORB ${sofrIorbSpread !== null ? `${sofrIorbSpread.toFixed(1)}bps` : "--"}`,
-    },
-    positioning: {
-      score: positioningScore,
-      stance: stanceOf(positioningScore),
-      headlineEn: `VIX/VIX3M ${vixTermRatio !== null ? vixTermRatio.toFixed(2) : "--"}, FICC Repo ${sponsoredRepo !== null ? `$${Math.round(sponsoredRepo)}B` : "--"}`,
-      headlineZh: `VIX/VIX3M ${vixTermRatio !== null ? vixTermRatio.toFixed(2) : "--"}，FICC 回购 ${sponsoredRepo !== null ? `$${Math.round(sponsoredRepo)}B` : "--"}`,
-    },
-  };
+  // Keep scoring defaults out of the observed series shown to users.
+  const pillarScores = pillarFacts({
+    growth: { score: growthScore }, inflation: { score: inflationScore },
+    rates: { score: ratesScore }, credit: { score: creditScore },
+    fx_commodities: { score: fxScore }, policy: { score: policyScore },
+    liquidity: { score: liquidityScore }, positioning: { score: positioningScore },
+  }, rows, yieldCurveAnalysis);
 
   let liquidityRegime: MacroLiquidityRegime = "neutral_mixed";
   const liquidityObserved = [netLiq, drainTotal, sofrIorbSpread, vixTermRatio].filter(v => v !== null).length;
@@ -507,7 +450,7 @@ export function evaluateMacroRegimeAndAnomalies(
     liquidityRegime = "tightening_fragile";
   } else if (
     ((netLiqDelta4w !== null && netLiqDelta4w >= 50) || (drainDelta4w !== null && drainDelta4w <= -50))
-    && vix < 20
+    && vix !== null && vix < 20
   ) {
     liquidityRegime = "risk_on_easing";
   }
@@ -541,46 +484,48 @@ export function evaluateMacroRegimeAndAnomalies(
   const anomalies: MacroAnomalySignal[] = [];
   if (harness.anomalyTrigger.enabled) {
     const t = harness.anomalyTrigger;
-    const addTrigger = (seriesId: string, pillar: MacroAnomalySignal["pillar"], reason: string, value: number, threshold: number, deltaAbs?: number | null) => {
+    const addTrigger = (seriesId: string, pillar: MacroAnomalySignal["pillar"], threshold: number, deltaAbs?: number | null) => {
       const row = byId.get(seriesId);
-      anomalies.push({ seriesId, pillar, reason, severity: "trigger", value, threshold, deltaAbs: deltaAbs ?? row?.deltaAbs ?? null, zScore3y: row?.zScore3y ?? null });
+      const value = rowVal(byId, seriesId);
+      if (value === null) return;
+      anomalies.push(anomalyFacts({ seriesId, pillar, severity: "trigger", value, threshold,
+        deltaAbs: deltaAbs ?? row?.deltaAbs ?? null, zScore3y: row?.zScore3y ?? null }));
     };
     const d10y = fiveDayDelta(pointsBySeriesId.get("macro_us_ust_10y"));
     const slope10y2yActual = rowVal(byId, "macro_us_curve_10y_2y");
     const sahmVal = rowVal(byId, "macro_us_sahm_indicator");
-    if (d10y !== null && Math.abs(d10y) * 100 >= t.ust10y5dChangeBpsThreshold)
-      addTrigger("macro_us_ust_10y", "rates", `10Y Treasury moved ${round(d10y * 100, 1)} bps over 5d`, ust10y, t.ust10y5dChangeBpsThreshold, round(d10y * 100, 1));
+    if (ust10y !== null && d10y !== null && Math.abs(d10y) * 100 >= t.ust10y5dChangeBpsThreshold)
+      addTrigger("macro_us_ust_10y", "rates", t.ust10y5dChangeBpsThreshold, round(d10y * 100, 1));
     if (dHy5d !== null && Math.abs(dHy5d) >= t.hyOas5dChangeBpsThreshold)
-      addTrigger("macro_us_hy_oas", "credit", `HY OAS shifted ${round(dHy5d, 1)} bps over 5d`, hyOas, t.hyOas5dChangeBpsThreshold, round(dHy5d, 1));
-    if (vix >= t.vixThreshold)
-      addTrigger("macro_us_vix_proxy", "credit", `Implied equity volatility reached ${vix.toFixed(1)}`, vix, t.vixThreshold);
+      addTrigger("macro_us_hy_oas", "credit", t.hyOas5dChangeBpsThreshold, round(dHy5d, 1));
+    if (vix !== null && vix >= t.vixThreshold)
+      addTrigger("macro_us_vix_proxy", "credit", t.vixThreshold);
     if (netLiq !== null && netLiqDelta4w !== null && Math.abs(netLiqDelta4w) >= t.netLiquidity4wChangeBnThreshold)
-      addTrigger("macro_liq_net_liquidity", "liquidity", `Fed Net Liquidity shifted ${round(netLiqDelta4w, 1)} USD Bn over 4w`, netLiq, t.netLiquidity4wChangeBnThreshold, round(netLiqDelta4w, 1));
+      addTrigger("macro_liq_net_liquidity", "liquidity", t.netLiquidity4wChangeBnThreshold, round(netLiqDelta4w, 1));
     if (sofrIorbSpread !== null && sofrIorbSpread >= t.sofrIorbSpreadBpsThreshold)
-      addTrigger("macro_liq_sofr_iorb_spread", "liquidity", `SOFR-IORB funding spread widened to ${sofrIorbSpread.toFixed(1)} bps`, sofrIorbSpread, t.sofrIorbSpreadBpsThreshold);
+      addTrigger("macro_liq_sofr_iorb_spread", "liquidity", t.sofrIorbSpreadBpsThreshold);
     if (vixTermRatio !== null && vixTermRatio >= t.vixTermRatioThreshold)
-      addTrigger("macro_pos_vix_term_ratio", "positioning", `VIX/VIX3M term structure inverted to ${vixTermRatio.toFixed(3)}`, vixTermRatio, t.vixTermRatioThreshold);
+      addTrigger("macro_pos_vix_term_ratio", "positioning", t.vixTermRatioThreshold);
     if (slope10y2yActual !== null && slope10y2yActual < t.curve10y2yInversionBpsThreshold)
-      addTrigger("macro_us_curve_10y_2y", "rates", `US Treasury 10Y-2Y curve inverted at ${round(slope10y2yActual, 1)} bps`, slope10y2yActual, t.curve10y2yInversionBpsThreshold);
+      addTrigger("macro_us_curve_10y_2y", "rates", t.curve10y2yInversionBpsThreshold);
     if (slope10y3m !== null && slope10y3m < t.curve10y3mInversionBpsThreshold)
-      addTrigger("macro_us_curve_10y_3m", "rates", `US Treasury 10Y-3M curve inverted at ${round(slope10y3m, 1)} bps`, slope10y3m, t.curve10y3mInversionBpsThreshold);
+      addTrigger("macro_us_curve_10y_3m", "rates", t.curve10y3mInversionBpsThreshold);
     if (yieldCurveAnalysis?.status === "bull_steepening_uninvert")
-      addTrigger("macro_us_curve_10y_2y", "rates", `Yield curve un-inverted via bull steepening (10Y-2Y ${round(slope10y2yActual ?? 0, 1)} bps)`, slope10y2yActual ?? 0, 0);
+      addTrigger(slope10y2yActual !== null ? "macro_us_curve_10y_2y" : "macro_us_curve_10y_3m", "rates", 0);
     if (sahmVal !== null && sahmVal >= t.sahmRuleThresholdPp)
-      addTrigger("macro_us_sahm_indicator", "growth", `Sahm Rule indicator reached ${sahmVal.toFixed(2)}pp (>= ${t.sahmRuleThresholdPp.toFixed(2)}pp)`, sahmVal, t.sahmRuleThresholdPp);
+      addTrigger("macro_us_sahm_indicator", "growth", t.sahmRuleThresholdPp);
 
     for (const row of rows) {
-      if (row.zScore3y !== null && Math.abs(row.zScore3y) >= t.zScoreThreshold && !anomalies.some(a => a.seriesId === row.seriesId)) {
-        anomalies.push({
+      if (row.latestValue !== null && row.zScore3y !== null && Math.abs(row.zScore3y) >= t.zScoreThreshold && !anomalies.some(a => a.seriesId === row.seriesId)) {
+        anomalies.push(anomalyFacts({
           seriesId: row.seriesId,
           pillar: row.pillar,
-          reason: `3Y z-score extreme (${row.zScore3y.toFixed(2)}σ)`,
           severity: "watch",
-          value: row.latestValue ?? 0,
+          value: row.latestValue,
           threshold: t.zScoreThreshold,
           deltaAbs: row.deltaAbs,
           zScore3y: row.zScore3y,
-        });
+        }));
       }
     }
   }
@@ -597,15 +542,13 @@ export function evaluateMacroRegimeAndAnomalies(
   };
 }
 
-export const YIELD_CURVE_INVERSION_RECESSION_SHOCK: MacroStressShockSpec = {
+export const YIELD_CURVE_INVERSION_RECESSION_SHOCK: MacroStressShockSpec = shockFacts({
   id: "yield_curve_inversion_recession",
-  labelEn: "Yield Curve Inversion Recession (-85bps Rf / +160bps ERP)",
-  labelZh: "收益率倒挂衰退传导 (-85bps Rf / +160bps ERP)",
   rfDeltaBps: -85,
   erpDeltaBps: 160,
   hyOasDeltaBps: 260,
   growthDeltaBps: -90,
-};
+});
 
 export async function buildMacroValuationPack(params: {
   snapshotId: string;
@@ -690,15 +633,6 @@ export async function buildMacroValuationPack(params: {
     ? round(riskFree10y + (creditSpreadBps ?? 160) / 10_000, 5)
     : null;
 
-  const hyRow = byId.get("macro_us_hy_oas");
-  const hyDelta = hyRow?.deltaAbs ?? 0;
-  const waccSpreadSignal: MacroValuationPack["discountAnchors"]["waccSpreadSignal"] =
-    (hyOasBps !== null && hyOasBps >= 440) || hyDelta >= 25
-      ? "widening"
-      : (hyOasBps !== null && hyOasBps <= 320) || hyDelta <= -20
-        ? "tightening"
-        : "neutral";
-
   const potGdpPct = rowVal(byId, "macro_us_potential_real_gdp_yoy");
   const realGdpPct = rowVal(byId, "macro_us_real_gdp_qoq");
   const longRunRealGdp = round(
@@ -716,14 +650,6 @@ export async function buildMacroValuationPack(params: {
   const longRunNominalGrowth = round(clamp(longRunRealGdp + longRunInflation, 0.028, 0.062), 4);
   const terminalGrowthCeiling = round(clamp(longRunNominalGrowth + 0.005, 0.035, 0.068), 4);
 
-  const growthScore = byId.get("macro_us_real_gdp_qoq")?.zScore3y ?? 0;
-  const corporateProfitShareRegime: MacroValuationPack["growthAnchors"]["corporateProfitShareRegime"] =
-    params.regime === "goldilocks" || growthScore > 0.4
-      ? "expanding"
-      : params.regime === "stagflation" || params.regime === "recession_risk"
-        ? "compressing"
-        : "stable";
-
   const isCurveInverted = Boolean(params.yieldCurveAnalysis?.isInverted);
   const isUninverting = params.yieldCurveAnalysis?.status === "bull_steepening_uninvert";
   const downsideElevated = params.regime === "recession_risk" || params.regime === "stagflation" || isCurveInverted || isUninverting;
@@ -732,76 +658,54 @@ export async function buildMacroValuationPack(params: {
   const baseProb = round(1 - upsideProb - downsideProb, 2);
 
   const scenarioBridge: MacroValuationPack["scenarioBridge"] = {
-    upside: {
+    upside: scenarioFacts({
       id: "upside",
-      labelEn: "Disinflationary Soft Landing",
-      labelZh: "温和去通胀软着陆",
       probability: upsideProb,
       rfDeltaBps: -45,
       erpDeltaBps: -35,
       growthDeltaBps: 30,
       waccShiftBps: -80,
-      summaryEn: "Long-end yields ease 45bps on anchored inflation expectations while credit spreads compress.",
-      summaryZh: "通胀预期稳住带动长端利率下行 45bps、风险溢价温和收敛 35bps，估值中枢抬升。",
-    },
-    base: {
+    }),
+    base: scenarioFacts({
       id: "base",
-      labelEn: "Anchored Macro Baseline",
-      labelZh: "宏观基准定锚情景",
       probability: baseProb,
       rfDeltaBps: 0,
       erpDeltaBps: 0,
       growthDeltaBps: 0,
       waccShiftBps: 0,
-      summaryEn: "DCF discount rate and terminal growth ceiling anchor directly to live Treasury and breakeven curves.",
-      summaryZh: "折现率无风险利率与永续增长上限直接锚定当前美债与长期通胀定价。",
-    },
-    downside: {
+    }),
+    downside: scenarioFacts({
       id: "downside",
-      labelEn: isCurveInverted || isUninverting ? "Curve Inversion / Growth Slowdown" : "Credit Tightening / Stagflation",
-      labelZh: isCurveInverted || isUninverting ? "收益率倒挂传导 / 信用收缩" : "信用收紧或二次通胀压力",
       probability: downsideProb,
       rfDeltaBps: params.regime === "recession_risk" || isCurveInverted || isUninverting ? -70 : 75,
       erpDeltaBps: isCurveInverted || isUninverting ? 140 : 120,
       growthDeltaBps: isCurveInverted || isUninverting ? -80 : -60,
       waccShiftBps: params.regime === "recession_risk" || isCurveInverted || isUninverting ? 70 : 195,
-      summaryEn: isCurveInverted || isUninverting
-        ? "Yield curve inversion tightens credit creation; ERP widens +140bps and growth slows -80bps, outweighing -70bps lower risk-free rate."
-        : "Equity risk premium widens +120bps and nominal growth cools -60bps under tighter credit.",
-      summaryZh: isCurveInverted || isUninverting
-        ? "收益率曲线倒挂向信贷与盈利传导：尽管长端无风险利率回落 70bps，但股权风险溢价跳升 +140bps 且名义增长下修 -80bps，周期与高杠杆公司估值承压。"
-        : "金融条件收紧推升股权风险溢价 +120bps，名义增长承压 -60bps，压缩高久期估值。",
-    },
+    }),
   };
 
   const stressShocks: MacroStressShockSpec[] = [
-    {
+    shockFacts({
       id: "rates_higher_for_longer",
-      labelEn: "Higher-for-Longer (+75bps Rf)",
-      labelZh: "高利率持续 (+75bps Rf)",
       rfDeltaBps: 75,
       erpDeltaBps: 25,
       hyOasDeltaBps: 50,
       growthDeltaBps: 0,
-    },
-    {
+    }),
+    shockFacts({
       id: "credit_crunch_risk_off",
-      labelEn: "Credit Risk-Off (+150bps ERP)",
-      labelZh: "信用风险偏好骤降 (+150bps ERP)",
       rfDeltaBps: -50,
       erpDeltaBps: 150,
       hyOasDeltaBps: 225,
       growthDeltaBps: -70,
-    },
-    {
+    }),
+    shockFacts({
       id: "stagflation_double_squeeze",
-      labelEn: "Stagflation Double Squeeze",
-      labelZh: "滞胀双杀 (+100bps Rf / +100bps ERP)",
       rfDeltaBps: 100,
       erpDeltaBps: 100,
       hyOasDeltaBps: 175,
       growthDeltaBps: -50,
-    },
+    }),
     YIELD_CURVE_INVERSION_RECESSION_SHOCK,
   ];
 
@@ -843,16 +747,14 @@ export async function buildMacroValuationPack(params: {
       hyOasBps,
       policyRateBps,
       effectiveCostOfDebtAnchor,
-      waccSpreadSignal,
       yieldCurve,
-      yieldCurveAnalysis: params.yieldCurveAnalysis ?? null,
+      yieldCurveAnalysis: params.yieldCurveAnalysis ? curveFacts(params.yieldCurveAnalysis) : null,
     },
     growthAnchors: {
       longRunRealGdp,
       longRunInflation,
       longRunNominalGrowth,
       terminalGrowthCeiling,
-      corporateProfitShareRegime,
     },
     scenarioBridge,
     stressShocks,
@@ -974,6 +876,8 @@ export function buildMacroSnapshotHighlights(rows: MacroSeriesRow[]): MacroSnaps
     "macro_us_core_pce_yoy",
     "macro_us_breakeven_10y",
     "macro_us_hy_oas",
+    "macro_us_vix_proxy",
+    "macro_us_nfci",
     "macro_us_implied_erp",
     "macro_us_real_gdp_qoq",
     "macro_us_unemployment_rate",
@@ -986,7 +890,7 @@ export function buildMacroSnapshotHighlights(rows: MacroSeriesRow[]): MacroSnaps
   ]);
   const selected = rows.filter(r => priorityIds.has(r.seriesId) || MACRO_PILLARS.includes(r.pillar));
   const ordered = selected.sort((a, b) => Number(priorityIds.has(b.seriesId)) - Number(priorityIds.has(a.seriesId)));
-  return ordered.slice(0, 20).map(r => ({
+  return ordered.slice(0, priorityIds.size).map(r => ({
     seriesId: r.seriesId,
     pillar: r.pillar,
     titleEn: r.titleEn,

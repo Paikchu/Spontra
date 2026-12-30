@@ -11,6 +11,10 @@ export function rowVal(byId: Map<string, MacroSeriesRow>, seriesId: string): num
   return row && typeof row.latestValue === "number" && Number.isFinite(row.latestValue) ? row.latestValue : null;
 }
 
+export function positiveRatio(value: number | null): number | null {
+  return value !== null && Number.isFinite(value) && value > 0 ? value : null;
+}
+
 export function toUtcDayMs(iso: string): number {
   return Date.parse(`${iso.slice(0, 10)}T00:00:00Z`);
 }

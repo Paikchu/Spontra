@@ -56,6 +56,24 @@ describe("market-signals earnings calendar & technical indicators", () => {
       { ...curr, livePrice: 100, changePct: 0, moveAtrMultiple: 0.4 },
       { ...curr, livePrice: 112, prevClose: 100, changePct: 12, atr14: 4, moveAtrMultiple: 3 },
     );
-    assert.ok(spikeSignals.some((s) => s.kind === "atr_spike" && s.direction === "bullish"));
+    const spike = spikeSignals.find((s) => s.kind === "atr_spike");
+    assert.equal(spike?.titleZh, "EXMPLA 单日波动达 3× ATR（+12%）");
+    assert.equal(spike.summaryZh, "现价 $112，ATR14 $4。");
+  });
+
+  it("reports both MA and RSI thresholds without inferring market direction", () => {
+    const flat = computeTechnicalIndicators(buildBars(Array(55).fill(100)));
+    assert.ok(flat);
+    for (const [ma20, rsi14, cross, threshold] of [
+      [101, 30, "上穿", "≤ 30"],
+      [99, 72, "跌破", "≥ 72"],
+    ] as const) {
+      const signals = detectTechnicalSwingSignals("EXMPLA", flat, { ...flat, ma20, rsi14 });
+      assert.deepEqual(signals.map(s => s.summaryZh), [
+        `现价 $100，20 日均线（$${ma20}）${cross} 50 日均线（$100）。`,
+        `现价 $100，RSI14 ${rsi14}（${threshold}）。`,
+      ]);
+      assert.ok(signals.every(s => !("direction" in s)));
+    }
   });
 });

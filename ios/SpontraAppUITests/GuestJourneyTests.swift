@@ -279,6 +279,44 @@ final class GuestJourneyTests: XCTestCase {
         XCTAssertFalse(title.isHittable)
     }
 
+    func testTechnicalMoneyFlow() {
+        let app = launchGuest()
+        openSearch(app)
+        let field = app.textFields["company-search-field"]
+        field.tap()
+        field.typeText("NVDA")
+        let hit = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "NVDA,")).firstMatch
+        visible(hit)
+        hit.tap()
+        let tab = app.buttons["技术面"].firstMatch
+        visible(tab)
+        tab.tap()
+        let elements = app.descendants(matching: .any)
+        visible(elements["当前公司：NVDA"])
+        let chart = elements["日线走势，轻点或横向滑动查看历史"]
+        XCTAssertTrue(chart.waitForExistence(timeout: 20))
+        chart.tap()
+        let historical = app.staticTexts["technical.history.momentum"]
+        visible(historical)
+        XCTAssertTrue(historical.label.contains("RSI"))
+        XCTAssertTrue(historical.label.contains("MFI"))
+        capture("技术面 · 历史量价对照")
+        app.buttons["返回最新收盘"].tap()
+        XCTAssertTrue(historical.waitForNonExistence(timeout: 5))
+
+        let mfi = elements["technical.mfi"]
+        for _ in 0..<3 where !mfi.isHittable { app.swipeUp(velocity: .slow) }
+        visible(mfi)
+        XCTAssertTrue(app.staticTexts["均线与动能"].exists)
+        for verdict in ["趋势偏多", "趋势偏弱", "中期震荡", "中期承压", "弱势反弹", "短期偏强"] {
+            XCTAssertFalse(app.staticTexts[verdict].exists)
+        }
+        XCTAssertTrue(mfi.label.contains("14 日 MFI"))
+        XCTAssertTrue(mfi.label.contains("低于 20 超卖，高于 80 超买"))
+        XCTAssertGreaterThan(mfi.frame.minY, elements["technical.rsi"].frame.minY)
+        capture("技术面 · 最新收盘动能")
+    }
+
     func testNoResultsAndRecovery() {
         let app = launchGuest()
         openSearch(app)

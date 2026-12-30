@@ -114,7 +114,7 @@ test("APNs uses the right environment, valid ES256 signatures and only non-sensi
       new TextEncoder().encode(`${header}.${claims}`),
     ));
     assert.deepEqual(await request.json(), {
-      aps: { alert: { title: "通胀", body: "宏观提醒已更新，点开查看分析。" }, sound: "default", "thread-id": "macro" },
+      aps: { alert: { title: "通胀", body: "宏观提醒已更新，点开查看数据。" }, sound: "default", "thread-id": "macro" },
       kind: "macro_signal", accountTag: receipt.accountTag, briefingId: alert.briefingId, threadItemId: alert.threadItemId,
     });
   }

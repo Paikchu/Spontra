@@ -1,3 +1,4 @@
+import { packFacts } from "./observations.ts";
 import { sha256 } from "../../lib/sha256.ts";
 import {
   YIELD_CURVE_INVERSION_RECESSION_SHOCK,
@@ -174,8 +175,9 @@ export function hydrateMacroValuationPack(input: {
   summary?: MacroSnapshotSummary | null;
   asOf?: string;
 }): MacroValuationPack {
-  const safeAsOf = input.asOf ?? input.pack.asOf;
-  const d = input.pack.discountAnchors;
+  const pack = packFacts(input.pack, input.summary);
+  const safeAsOf = input.asOf ?? pack.asOf;
+  const d = pack.discountAnchors;
   const hasCurveTenors = (d.yieldCurve?.length ?? 0) >= 2;
   const needsSlopeBackfill =
     hasCurveTenors
@@ -185,21 +187,21 @@ export function hydrateMacroValuationPack(input: {
       || d.curveSlope2y3mBps == null);
   const needsSignalHydration =
     !d.yieldCurveAnalysis
-    || input.pack.activeSignals === undefined
+    || pack.activeSignals === undefined
     || needsSlopeBackfill;
-  const hasInversionShock = input.pack.stressShocks.some(
+  const hasInversionShock = pack.stressShocks.some(
     s => s.id === YIELD_CURVE_INVERSION_RECESSION_SHOCK.id,
   );
 
-  if (!needsSignalHydration && hasInversionShock && safeAsOf === input.pack.asOf) {
-    return input.pack;
+  if (!needsSignalHydration && hasInversionShock && safeAsOf === pack.asOf) {
+    return pack;
   }
 
   const hydrated = needsSignalHydration
     ? hydrateMacroSignalsFromSnapshot({
         asOf: safeAsOf,
         summary: input.summary ?? null,
-        valuationPack: input.pack,
+        valuationPack: pack,
       })
     : null;
 
@@ -211,17 +213,17 @@ export function hydrateMacroValuationPack(input: {
     (resolvedYieldCurveAnalysis?.spreads ?? []).map(sp => [sp.pair, sp.spreadBps]),
   );
   const resolvedActiveSignals =
-    input.pack.activeSignals !== undefined
-      ? input.pack.activeSignals
+    pack.activeSignals !== undefined
+      ? pack.activeSignals
       : (hydrated?.signals ?? [])
           .filter(s => s.active || s.severity !== "normal")
           .map(toMacroSignalSummary);
   const resolvedStressShocks = hasInversionShock
-    ? input.pack.stressShocks
-    : [...input.pack.stressShocks, YIELD_CURVE_INVERSION_RECESSION_SHOCK];
+    ? pack.stressShocks
+    : [...pack.stressShocks, YIELD_CURVE_INVERSION_RECESSION_SHOCK];
 
   return {
-    ...input.pack,
+    ...pack,
     asOf: safeAsOf,
     discountAnchors: {
       ...d,

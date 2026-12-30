@@ -556,6 +556,69 @@ test("scheduled notices link to the inbox without consuming risk alerts or passi
   assert.ok(!quote.context.text.includes("example.org"));
 });
 
+test("technical, earnings and expiry cards retain data without directional badges or advice", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-05-07T04:00:00Z") });
+  const { agent } = await fixture(t);
+  const date = "2026-05-07";
+  const ticker = "ALPHA";
+  const { detectTechnicalSwingSignals, computeTechnicalIndicators } = await import("../../../foundation/market-signals/technicals.ts");
+  const bars = Array.from({ length: 52 }, () => ({ time: date, high: 101, low: 99, open: 100, close: 100 }));
+  const curr = computeTechnicalIndicators(bars);
+  assert.ok(curr);
+  const signals = detectTechnicalSwingSignals(ticker, curr, { ...curr, ma20: 101 });
+  await agent.ingestProactiveEvent(caller, {
+    kind: "market_signals_batch", eventKey: "signals", asOfDate: date, pricesByTicker: {}, signals,
+  });
+  await agent.ingestProactiveEvent(caller, {
+    kind: "earnings_preview", eventKey: "report", ticker, daysUntil: 1, reportDate: "2026-05-08", estimateEps: 2.5, currency: "USD",
+  });
+  await agent.ingestProactiveEvent(caller, {
+    kind: "option_expiry", eventKey: "expiry", ticker, daysToExpiry: 3,
+    contractLabel: "ALPHA Call", expirationDate: "2026-05-10", notionalValue: 12300,
+  });
+  const { items, briefings } = await agent.readState(caller);
+  assert.equal(items.length, 3);
+  const expected = new Map([
+    ["技术异动", "现价 $100，20 日均线（$101）上穿 50 日均线（$100）。"],
+    ["财报前瞻", "预计披露日 2026-05-08，市场一致预期 EPS USD 2.5。"],
+    ["期权到期", "合约 ALPHA Call 将在 3 天后到期（名义敞口约 $12,300）。"],
+  ]);
+  for (const item of items) {
+    const card = item.cards[0];
+    assert.equal(card?.kind, "proactive_signal");
+    assert.equal(card.summary, expected.get(card.badge));
+    assert.equal(briefings.find(b => b.threadItemId === item.itemId)?.summary, card.summary);
+    assert.ok(item.bubbles[0].text.endsWith("\n" + card.summary));
+    expected.delete(card.badge);
+  }
+  assert.equal(expected.size, 0);
+});
+
+test("a pending digest drops legacy detector recommendations and preserves the facts", async t => {
+  const { agent, db } = await fixture(t);
+  await agent.readState(caller);
+  const add = db.prepare(`INSERT INTO user_digest_buffer
+    (event_key, detector, severity, ticker, title, summary, created_at, flushed_at)
+    VALUES (?, ?, 'watch', 'ALPHA', ?, ?, ?, NULL)`);
+  for (const [detector, summary] of [
+    ["earnings_preview", "预计财报日期 2026-05-08。建议提前检查仓位。"],
+    ["option_expiry", "合约将在 7 天后到期（名义敞口约 $1,200），请确认展期、平仓或接货资金安排。"],
+    ["technical_swing", "现价 $100，RSI14 回落至 29，短线可能出现情绪出清或技术反抽窗口。"],
+  ]) add.run(detector, detector, detector, summary, new Date().toISOString());
+  const digest = await agent.ingestProactiveEvent(caller, {
+    kind: "scheduled_digest", eventKey: "digest:legacy", windowKey: "legacy", cadence: "realtime_plus_daily",
+  });
+  const state = await agent.readState(caller);
+  assert.equal(state.briefings.find(b => b.threadItemId === digest.threadItemId)?.ticker, "ALPHA");
+  const message = state.items.find(i => i.itemId === digest.threadItemId);
+  assert.ok(message);
+  const text = message.bubbles[0].text;
+  assert.match(text, /2026-05-08。/);
+  assert.match(text, /1,200）。/);
+  assert.match(text, /RSI14 回落至 29。/);
+  assert.doesNotMatch(text, /建议|展期|反抽/);
+});
+
 test("digest displays every acknowledged item, preserves overflow, and does not consume immediate budget", async (t) => {
   const { agent, db } = await fixture(t);
   await agent.readState(caller);

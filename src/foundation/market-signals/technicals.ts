@@ -24,7 +24,6 @@ export type TechnicalSwingSignal = {
   signalKey: string;
   kind: "ma_golden_cross" | "ma_death_cross" | "breakout_20d" | "breakdown_20d" | "rsi_oversold" | "rsi_overbought" | "atr_spike";
   severity: "watch" | "high";
-  direction: "bullish" | "bearish" | "neutral";
   titleZh: string;
   summaryZh: string;
   asOfDate: string;
@@ -134,9 +133,8 @@ export function detectTechnicalSwingSignals(
         signalKey: `tech:${ticker}:ma_golden_cross:${date}`,
         kind: "ma_golden_cross",
         severity: "high",
-        direction: "bullish",
         titleZh: `${ticker} MA20 上穿 MA50（金叉）`,
-        summaryZh: `现价 $${price}，20 日均线（$${curr.ma20}）上穿 50 日均线（$${curr.ma50}），中期趋势转强。`,
+        summaryZh: `现价 $${price}，20 日均线（$${curr.ma20}）上穿 50 日均线（$${curr.ma50}）。`,
         asOfDate: date,
         price,
       });
@@ -146,9 +144,8 @@ export function detectTechnicalSwingSignals(
         signalKey: `tech:${ticker}:ma_death_cross:${date}`,
         kind: "ma_death_cross",
         severity: "high",
-        direction: "bearish",
         titleZh: `${ticker} MA20 下穿 MA50（死叉）`,
-        summaryZh: `现价 $${price}，20 日均线（$${curr.ma20}）跌破 50 日均线（$${curr.ma50}），注意波段下行风险。`,
+        summaryZh: `现价 $${price}，20 日均线（$${curr.ma20}）跌破 50 日均线（$${curr.ma50}）。`,
         asOfDate: date,
         price,
       });
@@ -161,7 +158,6 @@ export function detectTechnicalSwingSignals(
       signalKey: `tech:${ticker}:breakout_20d:${date}`,
       kind: "breakout_20d",
       severity: "watch",
-      direction: "bullish",
       titleZh: `${ticker} 突破 20 日高点`,
       summaryZh: `现价 $${price} 突破近 20 日高点 $${curr.high20d}${curr.rsi14 != null ? `，RSI14 为 ${curr.rsi14}` : ""}。`,
       asOfDate: date,
@@ -173,7 +169,6 @@ export function detectTechnicalSwingSignals(
       signalKey: `tech:${ticker}:breakdown_20d:${date}`,
       kind: "breakdown_20d",
       severity: "watch",
-      direction: "bearish",
       titleZh: `${ticker} 跌破 20 日低点`,
       summaryZh: `现价 $${price} 跌破近 20 日低点 $${curr.low20d}${curr.rsi14 != null ? `，RSI14 为 ${curr.rsi14}` : ""}。`,
       asOfDate: date,
@@ -188,9 +183,8 @@ export function detectTechnicalSwingSignals(
         signalKey: `tech:${ticker}:rsi_oversold:${date}`,
         kind: "rsi_oversold",
         severity: "watch",
-        direction: "bullish",
-        titleZh: `${ticker} RSI14 进入超卖区（${curr.rsi14}）`,
-        summaryZh: `现价 $${price}，RSI14 回落至 ${curr.rsi14}，短线可能出现情绪出清或技术反抽窗口。`,
+        titleZh: `${ticker} RSI14 超卖（${curr.rsi14}）`,
+        summaryZh: `现价 $${price}，RSI14 ${curr.rsi14}（≤ 30）。`,
         asOfDate: date,
         price,
       });
@@ -200,9 +194,8 @@ export function detectTechnicalSwingSignals(
         signalKey: `tech:${ticker}:rsi_overbought:${date}`,
         kind: "rsi_overbought",
         severity: "watch",
-        direction: "bearish",
-        titleZh: `${ticker} RSI14 进入超买区（${curr.rsi14}）`,
-        summaryZh: `现价 $${price}，RSI14 升至 ${curr.rsi14}，留意短线追高与获利回吐风险。`,
+        titleZh: `${ticker} RSI14 超买（${curr.rsi14}）`,
+        summaryZh: `现价 $${price}，RSI14 ${curr.rsi14}（≥ 72）。`,
         asOfDate: date,
         price,
       });
@@ -210,15 +203,13 @@ export function detectTechnicalSwingSignals(
   }
 
   if (curr.moveAtrMultiple != null && curr.moveAtrMultiple >= 2.2 && curr.changePct != null) {
-    const dir = curr.changePct >= 0 ? "bullish" : "bearish";
     out.push({
       ticker,
       signalKey: `tech:${ticker}:atr_spike:${date}`,
       kind: "atr_spike",
       severity: "high",
-      direction: dir,
       titleZh: `${ticker} 单日波动达 ${curr.moveAtrMultiple}× ATR（${curr.changePct > 0 ? "+" : ""}${curr.changePct}%）`,
-      summaryZh: `现价 $${price}，显著超出近期 14 日日均波幅（$${curr.atr14 ?? "--"}），建议检查消息面与仓位风险。`,
+      summaryZh: `现价 $${price}，ATR14 ${curr.atr14 == null ? "—" : `$${curr.atr14}`}。`,
       asOfDate: date,
       price,
     });

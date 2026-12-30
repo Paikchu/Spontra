@@ -236,25 +236,19 @@ export type PortfolioMacroSignalItem = {
   transition: string;
   titleZh: string;
   summaryZh: string;
-  whatItMeansZh: string;
-  portfolioImpactZh: string;
-  valuationImpactZh: string;
-  portfolioStance: "defensive" | "cautious" | "neutral" | "opportunistic";
 };
 
 export type PortfolioMarketContext = {
   macroRegime: string | null;
   macroAsOf: string | null;
   liquidityRegime: string | null;
+  macroReadings?: Array<{ seriesId: string; titleZh: string; value: number; unit: string; asOf: string | null }>;
   yieldCurveStatus?: string | null;
   yieldCurveInverted?: boolean;
   curveSlope10y2yBps?: number | null;
   curveSlope10y3mBps?: number | null;
   curveInversionDays?: number | null;
   yieldCurveHeadlineZh?: string | null;
-  yieldCurveWhatItMeansZh?: string | null;
-  yieldCurvePortfolioImpactZh?: string | null;
-  yieldCurveValuationImpactZh?: string | null;
   activeMacroSignals?: PortfolioMacroSignalItem[];
   macroStressTests?: StressTestResult[];
 };
