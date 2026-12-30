@@ -39,7 +39,8 @@ final class HomeChatScroll {
     private var movement: Task<Void, Never>?
     private var check: Task<Void, Never>?
     private var readingNewMessage = false
-    private var phase: ScrollPhase = .idle
+    @ObservationIgnored private var phase: ScrollPhase = .idle
+    private(set) var isSettled = true
     @ObservationIgnored private var viewport: ChatViewport?
     @ObservationIgnored private var hasShownEnd = false
     private(set) var following = true
@@ -69,6 +70,7 @@ final class HomeChatScroll {
 
     func phaseChanged(from old: ScrollPhase, to next: ScrollPhase, geometry: ScrollGeometry) {
         phase = next
+        if isSettled != (next == .idle) { isSettled = next == .idle }
         if next == .interacting {
             pause()
         } else if next == .idle && (old == .interacting || old == .decelerating) {

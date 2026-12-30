@@ -7,8 +7,36 @@ final class HomeChatDraft {
     var replyTo: UserChatReplyDTO?
     var validationError: String?
 
+    struct Suggestion {
+        let text: String
+        let attachments: [UserChatAttachmentDTO]
+    }
+
+    var pendingSuggestion: Suggestion?
+
+    func suggest(_ prompt: String, attachments incoming: [UserChatAttachmentDTO]) {
+        let suggestion = Suggestion(text: prompt, attachments: incoming)
+        if hasPayload || replyTo != nil {
+            guard text != prompt || attachments != incoming || replyTo != nil else { return }
+            pendingSuggestion = suggestion
+        } else {
+            replace(with: suggestion)
+        }
+    }
+
+    func replace(with suggestion: Suggestion) {
+        pendingSuggestion = nil
+        validationError = AgentOutgoingMessage.validationError(text: suggestion.text, attachments: suggestion.attachments)
+        guard validationError == nil else { return }
+        text = suggestion.text
+        attachments = suggestion.attachments
+        replyTo = nil
+    }
+
+    var hasText: Bool { text.contains { !$0.isWhitespace } }
+
     var hasPayload: Bool {
-        !attachments.isEmpty || text.contains { !$0.isWhitespace }
+        !attachments.isEmpty || hasText
     }
 
     var utf16Count: Int {
@@ -67,7 +95,7 @@ struct HomeMessageComposer: View {
                         ForEach(draft.attachments) { att in
                             HStack(spacing: 6) {
                                 AttachmentBadgeIcon(attachment: att, size: 13)
-                                Text(att.label)
+                                Text(att.displayLabel)
                                     .font(DesignTokens.Typography.pillLabelSelected)
                                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                                     .lineLimit(1)
@@ -78,11 +106,11 @@ struct HomeMessageComposer: View {
                                     Image(systemName: "xmark.circle.fill")
                                         .font(DesignTokens.Typography.meta)
                                         .foregroundStyle(DesignTokens.Colors.textSecondary)
-                                        .frame(minWidth: 32, minHeight: 36)
+                                        .frame(minWidth: 44, minHeight: 44)
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityLabel("移除 \(att.label)")
+                                .accessibilityLabel("移除 \(att.displayLabel)")
                             }
                             .padding(.leading, 10)
                             .padding(.trailing, 4)
@@ -129,6 +157,18 @@ struct HomeMessageComposer: View {
             .padding(.top, 4)
         }
         .animation(reduceMotion ? nil : Self.resizeAnimation, value: draft.attachments.count)
+        .alert("替换当前草稿？", isPresented: Binding(
+            get: { draft.pendingSuggestion != nil },
+            set: { if !$0 { draft.pendingSuggestion = nil } }
+        ), presenting: draft.pendingSuggestion) { suggestion in
+            Button("保留草稿", role: .cancel) { draft.pendingSuggestion = nil }
+            Button("替换草稿", role: .destructive) {
+                draft.replace(with: suggestion)
+                store.shouldFocusHomeComposer = true
+            }
+        } message: { suggestion in
+            Text("原有文字、引用和附件将被替换。新问题不会自动发送。\n\n\(suggestion.text)")
+        }
         .alert("暂时无法发送", isPresented: Binding(
             get: { draft.validationError != nil },
             set: { if !$0 { draft.validationError = nil } }
@@ -253,7 +293,6 @@ struct HomeMessageComposer: View {
 
     @ViewBuilder
     private var composerActions: some View {
-        let hasPayload = draft.hasPayload
         if store.isAgentStreaming {
             Button {
                 store.cancelAgentStream()
@@ -270,26 +309,19 @@ struct HomeMessageComposer: View {
             .buttonStyle(LiquidGlassPressStyle())
             .accessibilityLabel("停止生成")
         }
-        // 保留按钮位置并在未输入时呈现克制的待机态，避免尾部出现视觉空洞。
-        if hasPayload || !store.isAgentStreaming {
+        if draft.hasText && !draft.isOverCharacterLimit {
             Button(action: submit) {
                 Image(systemName: "arrow.up")
                     .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(hasPayload ? .white : DesignTokens.Colors.textTertiary)
+                    .foregroundStyle(.white)
                     .frame(width: 34, height: 34)
-                    .background(
-                        hasPayload ? DesignTokens.Colors.techBlue : DesignTokens.Colors.elevated,
-                        in: Circle()
-                    )
+                    .background(DesignTokens.Colors.techBlue, in: Circle())
                     .frame(width: Self.controlSize, height: Self.controlSize)
                     .contentShape(Circle())
             }
             .buttonStyle(LiquidGlassPressStyle())
-            .scaleEffect(reduceMotion ? 1 : (hasPayload ? 1 : 0.92))
-            .animation(DesignTokens.Motion.resolved(DesignTokens.Motion.pressSpring, reduceMotion: reduceMotion), value: hasPayload)
-            .disabled(!hasPayload || draft.isOverCharacterLimit)
             .accessibilityLabel("发送消息")
-            .accessibilityHint(hasPayload ? "发送给 Spontra" : "输入消息或附加金融上下文后即可发送")
+            .accessibilityHint("发送给 Spontra")
         }
     }
 }

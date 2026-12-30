@@ -4,6 +4,22 @@ import Testing
 
 @MainActor
 struct CompanyStreamTests {
+    @Test func ownershipTitlesDistinguishFilingsWithoutInventingTrades() throws {
+        let events = try JSONDecoder().decode([CompanyEventDTO].self, from: Data(#"""
+        [
+          {"id":"0000000001-26-000123","form":"4","filedAt":"2026-12-11","title":"4 申报"},
+          {"id":"0000000002-26-000123","form":"4","filedAt":"2026-12-11","title":"4 申报"},
+          {"id":"0000000002-26-000124","form":"4/A","filedAt":"2026-12-11","insider":{"ownerName":"Example"}},
+          {"id":"0000000002-26-000125","form":"4","filedAt":"2026-12-11","summary":{"headline":"董事赠出股份"}}
+        ]
+        """#.utf8))
+        let items = SpontraStore.buildStreamBlocks(filings: [], events: events, companyName: "Test").flatMap(\.items)
+        #expect(Set(items.map(\.title)).count == 4)
+        #expect(items.allSatisfy { $0.category == .management && !$0.title.contains("4 申报") })
+        #expect(items.contains { $0.title == "Example · #000124" })
+        #expect(items.contains { $0.title == "董事赠出股份" })
+    }
+
     private func filing(_ id: String, publication: String? = nil) throws -> PublicFilingDigestDTO {
         var item: [String: Any] = [
             "accessionNumber": id, "form": "10-Q", "filingDate": "2026-12-15",

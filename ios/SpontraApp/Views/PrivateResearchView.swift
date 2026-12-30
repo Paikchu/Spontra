@@ -10,6 +10,15 @@ struct PrivateResearchView: View {
     @Environment(SpontraStore.self) private var store
     let route: PrivateResearchRoute
     @State private var report: PrivateResearchReport?
+    @State private var requestID = UUID()
+
+    private var visibleReport: PrivateResearchReport? {
+        guard isCurrent else { return nil }
+        if let report, report.id == route.id { return report }
+        guard let cached = store.lastPrivateReport, cached.owner == store.normalizedAccountOwner,
+              cached.generation == route.generation, cached.report.id == route.id else { return nil }
+        return cached.report
+    }
     @State private var error: String?
     @State private var retry = 0
 
@@ -20,13 +29,20 @@ struct PrivateResearchView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if isCurrent, let report {
+                if let report = visibleReport {
                     PrivateResearchReader(report: report) {
                         dismiss()
                         store.askAgent(
                             prompt: "针对刚刚的深度研究《\(report.title)》，帮我进一步推演最关键的变量和验证节点。",
                             attachments: []
                         )
+                    }
+                    .refreshable { await load() }
+                    .safeAreaInset(edge: .bottom) {
+                        if error != nil {
+                            Button("刷新失败，显示上次内容 · 重试") { retry += 1 }
+                                .font(.footnote).frame(minHeight: 44)
+                        }
                     }
                 } else if let error {
                     ContentUnavailableView {
@@ -45,7 +61,7 @@ struct PrivateResearchView: View {
             .navigationTitle("深度研究")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if let report {
+                if let report = visibleReport {
                     ToolbarItem(placement: .topBarLeading) {
                         ShareLink(item: Self.shareText(for: report), subject: Text(report.title)) {
                             Image(systemName: "square.and.arrow.up")
@@ -61,19 +77,33 @@ struct PrivateResearchView: View {
         .onChange(of: isCurrent, initial: true) { _, current in
             if !current { dismiss() }
         }
-        .task(id: retry) {
-            guard isCurrent else { return }
-            error = nil
-            do {
-                let result = try await store.account.fetchPrivateResearch(id: route.id)
-                guard isCurrent, !Task.isCancelled else { return }
-                report = result
-            } catch {
-                guard isCurrent, !Task.isCancelled else { return }
-                self.error = error.localizedDescription
+        .task(id: retry) { await load() }
+    }
+
+    private func load() async {
+        guard isCurrent else { return }
+        let token = UUID()
+        requestID = token
+        let owner = store.normalizedAccountOwner
+        error = nil
+        do {
+            let result = try await store.account.fetchPrivateResearch(id: route.id)
+            guard token == requestID, isCurrent, !Task.isCancelled, owner == store.normalizedAccountOwner else { return }
+            report = result
+            if let owner { store.lastPrivateReport = (route.generation, owner, result) }
+        } catch {
+            guard token == requestID, isCurrent, !Task.isCancelled, owner == store.normalizedAccountOwner else { return }
+            switch error {
+            case is URLError, ProfileLoginError.http(500...599), ProfileLoginError.serverMessage(500...599, _):
+                break
+            default:
+                report = nil
+                if store.lastPrivateReport?.report.id == route.id { store.lastPrivateReport = nil }
             }
+            self.error = error.localizedDescription
         }
     }
+
     private static func shareText(for report: PrivateResearchReport) -> String {
         var lines: [String] = [report.title, "", report.summary]
         for item in report.findings {

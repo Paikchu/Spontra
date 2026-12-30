@@ -224,7 +224,7 @@ enum DesignTokens {
         static let minimumStageWidth: CGFloat = 430
         static let menuBottomClearance: CGFloat = 88
         static let topSafeClearance: CGFloat = 64
-        static let drawerSidebarTopOffset: CGFloat = 44
+        static let drawerSidebarTopOffset: CGFloat = 12
         static let dockedSidebarTopOffset: CGFloat = 24
     }
 

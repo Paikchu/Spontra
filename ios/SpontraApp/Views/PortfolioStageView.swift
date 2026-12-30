@@ -356,9 +356,7 @@ struct PortfolioStageView: View {
                         .minimumScaleFactor(0.70)
                         .contentTransition(.numericText(value: exposure?.netEquity ?? 0))
 
-                    if store.isRefreshingPortfolioInBackground || store.isLoadingPortfolio {
-                        ProgressView().controlSize(.mini)
-                    } else if hasSyncError {
+                    if hasSyncError {
                         Circle()
                             .fill(DesignTokens.Colors.financialShift)
                             .frame(width: 6, height: 6)

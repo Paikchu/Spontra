@@ -58,6 +58,7 @@ struct AgentBriefingChanges {
     private(set) var confirmed: [UserBriefingItemDTO]?
     private(set) var revision = 0
     var nextID: String? { queue.first?.id }
+    func contains(_ id: String) -> Bool { queue.contains { $0.id == id } }
 
     mutating func enqueue(_ read: Read, current: [UserBriefingItemDTO]) -> [UserBriefingItemDTO] {
         if queue.isEmpty { confirmed = current }

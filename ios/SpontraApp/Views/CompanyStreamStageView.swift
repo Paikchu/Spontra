@@ -81,7 +81,7 @@ struct CompanyStreamStageView: View {
                         case .failed:
                             ActivityFeedNotice(feed: feed, failed: true)
                         case .loading, nil:
-                            if !store.hasCachedData(feed) { ActivityFeedNotice(feed: feed, failed: false) }
+                            if visibleBlocks.isEmpty && !store.hasCachedData(feed) { ActivityFeedNotice(feed: feed, failed: false) }
                         case .ready:
                             EmptyView()
                         }

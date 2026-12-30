@@ -16,6 +16,10 @@ Web 与 API 后端在同一仓库根目录维护：
 
 `ci_scripts/ci_post_clone.sh` 校验标签并在云端构建副本中设置 MARKETING_VERSION。例如 `ios-v1.0.10` 对应 TestFlight 版本 `1.0.10`。构建号由 Xcode Cloud 继续分配。重试同一标签不增加版本号。
 
+## 模拟用户操作验收
+
+在仓库根目录运行 `./ios/run-ui-tests.sh`，或在 Xcode 选择 SpontraUI 和全新 iPhone 模拟器按 ⌘U。详见[新需求验收和回归清单](UI-TESTING.md)。下面的模拟服务仅用于开发调试，不计入这套验收。
+
 ## 只读图表的本地验收
 
 SpontraApp 的消息列表和输入框使用 SwiftUI。新图表在只读的 WKWebView 中使用 A2UI React 和项目的 shadcn/ui 组件。应用随包提供离线文件，Xcode 构建不依赖网络上的前端资源。已有 SwiftUI 图表记录仍由固定版本的 Swift SDK 校验。首次构建时可在 Xcode 检查并允许依赖的 A2UISchemaGeneratorPlugin。

@@ -2,11 +2,19 @@ import Foundation
 import SwiftUI
 
 @MainActor
-enum HomeUnread {
-    // 只收起点击时已有的提醒。序号覆盖翻页补出的旧消息，ID 兼容没有序号的缓存。
-    struct Batch: Equatable {
-        var through = 0
-        var ids: Set<String> = []
+struct HomeUnread {
+    let targets: [String: [String]]
+    let shortcut: Shortcut?
+
+    init(briefings: [UserBriefingItemDTO], items: [UserThreadItemDTO], firstRowIDs: [String: String]) {
+        let pending = Self.candidates(briefings, items: items)
+        var rows: [String: [String]] = [:]
+        for candidate in pending {
+            guard let row = firstRowIDs[candidate.id] else { continue }
+            rows[row, default: []].append(candidate.briefing.id)
+        }
+        targets = rows
+        shortcut = Self.firstShortcut(pending)
     }
 
     struct Shortcut {
@@ -15,24 +23,30 @@ enum HomeUnread {
         let request: ConversationJump
     }
 
-    static func shortcut(
-        in briefings: [UserBriefingItemDTO], items: [UserThreadItemDTO],
-        lastSeq: Int = 0, after dismissed: Batch = Batch()
-    ) -> Shortcut? {
-        var batch = Batch(through: max(lastSeq, dismissed.through))
-        var candidates: [(briefing: UserBriefingItemDTO, id: String, seq: Int?)] = []
-        for briefing in briefings where briefing.isUnread && briefing.dismissedAt == nil {
-            guard let id = briefing.conversationItemId, briefing.threadItemUnavailable != true,
-                  !briefing.isBrokerDisconnectionNotice else { continue }
-            let item = briefing.threadSeq == nil || briefing.category == "portfolio_risk"
-                ? items.last { $0.itemId == id } : nil
-            guard !briefing.isUnrelatedWelcome(item), item?.isBrokerDisconnectionNotice != true else { continue }
-            let seq = briefing.threadSeq ?? item?.seq
-            batch.through = max(batch.through, seq ?? 0)
-            batch.ids.insert(briefing.id)
-            guard !dismissed.ids.contains(briefing.id), seq.map({ $0 > dismissed.through }) ?? true else { continue }
-            candidates.append((briefing, id, seq))
+    private struct Candidate {
+        let briefing: UserBriefingItemDTO
+        let id: String
+        let seq: Int?
+    }
+
+    private static func candidates(_ briefings: [UserBriefingItemDTO], items: [UserThreadItemDTO]) -> [Candidate] {
+        guard briefings.contains(where: { $0.isUnread && $0.dismissedAt == nil }) else { return [] }
+        let byID = Dictionary(items.map { ($0.itemId, $0) }, uniquingKeysWith: { _, last in last })
+        return briefings.compactMap { briefing in
+            guard briefing.isUnread, briefing.dismissedAt == nil,
+                  let id = briefing.conversationItemId, briefing.threadItemUnavailable != true,
+                  !briefing.isBrokerDisconnectionNotice else { return nil }
+            let item = byID[id]
+            guard !briefing.isUnrelatedWelcome(item), item?.isBrokerDisconnectionNotice != true else { return nil }
+            return Candidate(briefing: briefing, id: id, seq: briefing.threadSeq ?? item?.seq)
         }
+    }
+
+    static func shortcut(in briefings: [UserBriefingItemDTO], items: [UserThreadItemDTO]) -> Shortcut? {
+        firstShortcut(candidates(briefings, items: items))
+    }
+
+    private static func firstShortcut(_ candidates: [Candidate]) -> Shortcut? {
         // 对话按消息序号排列。旧版简报缺序号且正文尚未载入时，统一按时间比较。
         let useDates = candidates.contains { $0.seq == nil }
         let first = candidates.min { a, b in
@@ -44,7 +58,7 @@ enum HomeUnread {
             return (a.seq ?? 0, a.briefing.id) < (b.seq ?? 0, b.briefing.id)
         }
         guard let first else { return nil }
-        let request = ConversationJump(itemId: first.id, briefingId: first.briefing.id, unreadBatch: batch)
+        let request = ConversationJump(itemId: first.id, briefingId: first.briefing.id)
         return Shortcut(first: first.briefing, count: candidates.count, request: request)
     }
 
@@ -99,14 +113,12 @@ struct ConversationJump: Equatable {
     let itemId: String
     let briefingId: String?
     let notification: BriefingAnalysisRoute?
-    let unreadBatch: HomeUnread.Batch?
     private(set) var isQuote = false
 
-    init(itemId: String, briefingId: String? = nil, unreadBatch: HomeUnread.Batch? = nil) {
+    init(itemId: String, briefingId: String? = nil) {
         self.itemId = itemId
         self.briefingId = briefingId
         self.notification = nil
-        self.unreadBatch = unreadBatch
     }
 
     init?(notification news: BriefingAnalysisRoute) {
@@ -114,7 +126,6 @@ struct ConversationJump: Equatable {
         self.itemId = news.threadItemId
         self.briefingId = news.briefingId
         self.notification = news
-        self.unreadBatch = nil
     }
 
     init(quote: UserChatReplyDTO) {
@@ -134,7 +145,7 @@ struct ConversationJump: Equatable {
         guard notification == nil, let briefingId else { return true }
         return briefings.contains {
             $0.id == briefingId && $0.isUnread && $0.dismissedAt == nil && $0.conversationItemId == itemId
-                && (unreadBatch == nil || $0.threadItemUnavailable != true)
+                && $0.threadItemUnavailable != true
         }
     }
 }
@@ -200,13 +211,14 @@ extension SpontraStore {
         streamingClientMessageId = nil
         agentItems = []
         agentBriefings = []
-        dismissedUnreadBatch = HomeUnread.Batch()
+        failedAutomaticReads.removeAll()
         briefingWriter?.cancel()
         briefingWriter = nil
         briefingChanges = AgentBriefingChanges()
         requestedConversationJump = nil
         briefingAnalysis = nil
         privateResearch = nil
+        lastPrivateReport = nil
         homeSheet = nil
         agentGuardrails = []
         agentScheduledTasks = nil
@@ -275,7 +287,11 @@ extension SpontraStore {
         if SpontraAccount.isAgentPreview {
             agentScheduledTasks = AgentPreviewFixtures.scheduledTasks
             if agentItems.isEmpty {
-                agentItems = AgentPreviewFixtures.initialItems
+                if ProcessInfo.processInfo.arguments.contains("-unreadHistory") {
+                    (agentItems, agentBriefings) = AgentPreviewFixtures.unreadHistory()
+                } else {
+                    agentItems = AgentPreviewFixtures.initialItems
+                }
                 agentLastSeq = agentItems.last?.seq ?? 0
                 agentHasPortfolioAccess = true
             }
@@ -699,7 +715,7 @@ extension SpontraStore {
     }
 
     func submitBriefingRead(_ id: String) {
-        guard account.isSignedIn else { return }
+        guard account.isSignedIn, !briefingChanges.contains(id) else { return }
         let read = AgentBriefingChanges.Read(id: id, time: FinanceFormat.isoNow())
         #if DEBUG
         if SpontraAccount.isAgentPreview {
@@ -719,6 +735,12 @@ extension SpontraStore {
                 guard !Task.isCancelled, self.account.sessionGeneration == generation else { return }
                 let response = try? await self.account.markAgentBriefingRead(briefingId: id)
                 guard !Task.isCancelled, self.account.sessionGeneration == generation else { return }
+                // A failed optimistic read restores the unread row. Do not start a retry loop while it stays visible.
+                if response == nil {
+                    self.failedAutomaticReads.insert(id)
+                } else {
+                    self.failedAutomaticReads.remove(id)
+                }
                 self.agentBriefings = self.briefingChanges.finish(
                     response: response?.briefings.filter { !$0.isBrokerDisconnectionNotice }
                 )
@@ -756,8 +778,7 @@ extension SpontraStore {
     /// 若用户未登录，打开登录面板并保留意图。
     func askAgent(
         prompt: String,
-        attachments: [UserChatAttachmentDTO] = [],
-        autoSend: Bool = false
+        attachments: [UserChatAttachmentDTO] = []
     ) {
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachments.isEmpty else { return }
@@ -777,18 +798,8 @@ extension SpontraStore {
             return
         }
         activeDestination = .home
-        if autoSend {
-            _ = sendAgentMessage(text: trimmed, attachments: attachments)
-            return
-        }
-        for att in attachments {
-            homeChatDraft.append(att)
-        }
-        if !trimmed.isEmpty {
-            homeChatDraft.replyTo = nil
-            homeChatDraft.text = trimmed
-        }
-        shouldFocusHomeComposer = true
+        homeChatDraft.suggest(trimmed, attachments: attachments)
+        shouldFocusHomeComposer = homeChatDraft.pendingSuggestion == nil
     }
 
     func openBriefingTarget(_ target: UserBriefingTargetDTO) {

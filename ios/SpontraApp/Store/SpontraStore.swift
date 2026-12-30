@@ -132,12 +132,15 @@ final class SpontraStore {
     var companies: [HomeCompanyDTO] = []
     var selectedTicker: String = ""
     let account = SpontraAccount()
+    private var pendingRemovals: [String: Int] = [:]
+    @ObservationIgnored private var watchlistWrite: Task<Void, Never>?
+
     var watchlistTickers: [String] {
         Self.filterIndividualStockWatchlist(
             account.watchlist,
             coveredTickers: Set(companies.map { $0.ticker.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() }),
             excludedPortfolioTickers: nonIndividualStockTickersInPortfolio
-        )
+        ).filter { pendingRemovals[$0] != account.sessionGeneration }
     }
 
     static func filterIndividualStockWatchlist(
@@ -172,9 +175,18 @@ final class SpontraStore {
 
     func refreshAgentTimeline() {
         agentTimeline = HomeChatTimeline(items: agentItems)
+        refreshUnread()
     }
-    var agentBriefings: [UserBriefingItemDTO] = []
-    var dismissedUnreadBatch = HomeUnread.Batch()
+    var agentBriefings: [UserBriefingItemDTO] = [] {
+        didSet { refreshUnread() }
+    }
+    private(set) var homeUnread = HomeUnread(briefings: [], items: [], firstRowIDs: [:])
+
+    private func refreshUnread() {
+        homeUnread = HomeUnread(briefings: agentBriefings, items: agentItems, firstRowIDs: agentTimeline.firstRowIDs)
+    }
+
+    var failedAutomaticReads: Set<String> = []
     var agentGuardrails: [UserRiskGuardrailDTO] = []
     var agentScheduledTasks: [UserScheduledTaskDTO]?
     var agentTaskSyncFailed = false
@@ -198,6 +210,7 @@ final class SpontraStore {
     var briefingAnalysis: BriefingAnalysisRoute?
     var homeSheet: HomeSheet?
     var activeResearchPublicationId: String?
+    var lastPrivateReport: (generation: Int, owner: String, report: PrivateResearchReport)?
     var privateResearch: PrivateResearchRoute?
     var archivedReportAlertMessage: String?
     var pendingOpenAccession: PendingFilingTarget?
@@ -225,12 +238,11 @@ final class SpontraStore {
     }
 
     var unreadConversationShortcut: HomeUnread.Shortcut? {
-        HomeUnread.shortcut(in: agentBriefings, items: agentItems, lastSeq: agentLastSeq, after: dismissedUnreadBatch)
+        homeUnread.shortcut
     }
 
     var portfolioDashboard: PortfolioDashboardDTO?
     var isLoadingPortfolio: Bool = false
-    var isRefreshingPortfolioInBackground: Bool = false
     var isDiagnosingPortfolio: Bool = false
     var portfolioError: String?
     var portfolioSyncFailed: Bool = false
@@ -287,6 +299,9 @@ final class SpontraStore {
     var lastRevisionCheckByTicker: [String: Date] = [:]
 
     let api = SpontraAPIClient.shared
+    @ObservationIgnored var researchPages: [ResearchKey: ResearchPage] = [:]
+    @ObservationIgnored var researchPageOrder: [ResearchKey] = []
+    var researchCacheGeneration = 0
     let diskCache = LocalDiskCache.shared
     let privateCache = LocalDiskCache.privateAccount
 
@@ -327,7 +342,11 @@ final class SpontraStore {
     }
 
     func clearPublicDiskCache() async {
+        researchPages.values.forEach { $0.cancel() }
+        researchPages.removeAll()
+        researchPageOrder.removeAll()
         await diskCache.clearAll()
+        researchCacheGeneration += 1
         filingDetailsByKey.removeAll()
         lastRevisionCheckByTicker.removeAll()
         showToast("已清理本地研究与行情缓存")
@@ -731,6 +750,12 @@ final class SpontraStore {
     }
     #endif
 
+    func resetWatchlistWrites() {
+        watchlistWrite?.cancel()
+        watchlistWrite = nil
+        pendingRemovals.removeAll()
+    }
+
     func toggleWatchlist(_ ticker: String) {
         setWatched(!isWatched(ticker), ticker: ticker)
     }
@@ -747,20 +772,27 @@ final class SpontraStore {
         }
         let revealWatchlist = adding && companyLookupSheet == .manage
         let generation = account.sessionGeneration
-        Task {
-            guard generation == account.sessionGeneration else { return }
-            await account.setWatched(adding, ticker: normalized)
-            guard generation == account.sessionGeneration else { return }
-            if revealWatchlist, account.error == nil, isWatched(normalized) {
-                sidebarListSelection = .watchlist
-            }
-            if let error = account.error {
-                if companyLookupSheet == nil {
-                    showToast(error, icon: "exclamationmark.circle")
+        guard pendingRemovals[normalized] != generation else { return }
+        if !adding {
+            pendingRemovals[normalized] = generation
+            DesignTokens.lightImpact()
+        }
+        // The server returns a full watchlist snapshot. Serialize writes while hiding pending removals immediately.
+        let previous = watchlistWrite
+        watchlistWrite = Task { [weak self] in
+            await previous?.value
+            guard let self, !Task.isCancelled, generation == self.account.sessionGeneration else { return }
+            let saved = await self.account.setWatched(adding, ticker: normalized)
+            guard generation == self.account.sessionGeneration else { return }
+            self.pendingRemovals[normalized] = nil
+            if !saved {
+                if self.companyLookupSheet == nil {
+                    self.showToast(self.account.error ?? "自选股更新失败，请重试", icon: "exclamationmark.circle")
                 }
-            } else {
-                DesignTokens.lightImpact()
+                return
             }
+            if revealWatchlist && self.isWatched(normalized) { self.sidebarListSelection = .watchlist }
+            if adding { DesignTokens.lightImpact() }
         }
     }
 
@@ -852,9 +884,8 @@ final class SpontraStore {
     func loadPrivateCache<T: Decodable>(_ type: T.Type, forKey key: String) -> (value: T, meta: DiskCacheMeta)? {
         guard let cached = privateCache.load(type, forKey: key) else { return nil }
         let cachedOwner = cached.meta.owner?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if let cachedOwner, !cachedOwner.isEmpty,
-           let currentOwner = normalizedAccountOwner,
-           cachedOwner != currentOwner {
+        guard let currentOwner = normalizedAccountOwner else { return nil }
+        guard cachedOwner == currentOwner else {
             privateCache.remove(forKey: key)
             return nil
         }

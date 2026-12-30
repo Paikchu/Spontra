@@ -321,6 +321,14 @@ extension SpontraStore {
             ))
         }
 
+        // SEC sequence numbers can repeat across owners. Only expand the ID for ambiguous rows.
+        func ownershipKey(_ event: CompanyEventDTO) -> String {
+            let owner = event.insider?.ownerName.trimmedNonEmpty ?? ""
+            return "\(event.filedAt.prefix(10))|\(owner)|\(event.id.suffix(6))"
+        }
+        let form4Numbers = Dictionary(
+            grouping: events.filter { $0.form == "4" || $0.form == "4/A" }, by: ownershipKey
+        )
         for e in events where !seenAccessions.contains(e.id) {
             if let insider = e.insider, (insider.sold?.shares ?? 0) > 0 || (insider.bought?.shares ?? 0) > 0 {
                 let soldShares = insider.sold?.shares ?? 0
@@ -377,14 +385,26 @@ extension SpontraStore {
                 let matchingFiling = filingsByAccession[e.id]
                 let security = e.items?.contains("1.05") == true
                 let fallback = security ? "重大网络安全事件" : e.form + " 申报"
-                let name = e.summary?.headline.trimmedNonEmpty ?? matchingFiling?.headline.trimmedNonEmpty
-                    ?? e.title.trimmedNonEmpty ?? fallback
+                let isOwnership = e.form == "4" || e.form == "4/A"
+                let generic = [fallback, "Form " + e.form + " 申报", e.form, "Form " + e.form]
+                let title = [e.summary?.headline, matchingFiling?.headline, e.title]
+                    .compactMap { $0.trimmedNonEmpty }
+                    .first { !isOwnership || !generic.contains($0) }
+                let name: String
+                if isOwnership && title == nil {
+                    let suffix = e.id.suffix(6)
+                    let number = form4Numbers[ownershipKey(e)]?.count == 1 ? String(suffix) : e.id
+                    let owner = e.insider?.ownerName.trimmedNonEmpty ?? "内部人持股变动"
+                    name = "\(owner) · #\(number)"
+                } else {
+                    name = title ?? fallback
+                }
                 let status = e.analysisStatus == "pending" ? " · 分析中" : (e.analysisStatus == "unavailable" ? " · 解读暂不可用" : "")
                 let headline = name + status
 
                 seenAccessions.insert(e.id)
-                let isMgmt = e.eventClass == "executive" || e.eventClass == "insider"
-                let classWord = security ? "网络安全" : eventClassLabel(e.eventClass)
+                let isMgmt = isOwnership || e.eventClass == "executive" || e.eventClass == "insider"
+                let classWord = isOwnership ? "持股变动" : (security ? "网络安全" : eventClassLabel(e.eventClass))
                 let quarter = inferQuarterHeading(from: e.eventDate ?? e.filedAt)
 
                 let detailBody: String
