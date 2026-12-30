@@ -258,5 +258,13 @@ struct AgentAppPolishTests {
         let lightMaLong = UIColor(DesignTokens.Colors.chartMaLong).resolvedColor(with: lightTraits)
         let darkMaLong = UIColor(DesignTokens.Colors.chartMaLong).resolvedColor(with: darkTraits)
         #expect(lightMaLong != darkMaLong)
+
+        let lightTabIndicator = UIColor(DesignTokens.Colors.sidebarTabIndicator).resolvedColor(with: lightTraits)
+        let darkTabIndicator = UIColor(DesignTokens.Colors.sidebarTabIndicator).resolvedColor(with: darkTraits)
+        #expect(lightTabIndicator != darkTabIndicator)
+
+        let lightMeterFill = UIColor(DesignTokens.Colors.sidebarMeterFill).resolvedColor(with: lightTraits)
+        let darkMeterFill = UIColor(DesignTokens.Colors.sidebarMeterFill).resolvedColor(with: darkTraits)
+        #expect(lightMeterFill != darkMeterFill)
     }
 }
