@@ -20,6 +20,34 @@ struct CompanyStreamTests {
         #expect(items.contains { $0.title == "董事赠出股份" })
     }
 
+    @Test func filterRebuildsGroupsFromVisibleDisclosures() throws {
+        let raw = #"""
+        [
+          {"id":"a","form":"4","filedAt":"2026-12-15","importance":"routine","subtype":"withholding","group":{"key":"F","owner":"1","shares":123.166,"director":false},"summary":{"headline":"甲以股份缴税"}},
+          {"id":"b","form":"4","filedAt":"2026-12-15","importance":"routine","subtype":"withholding","group":{"key":"F","owner":"2","shares":35.943,"director":false},"summary":{"headline":"乙以股份缴税"}},
+          {"id":"c","form":"4","filedAt":"2026-12-11","importance":"normal","subtype":"gift","summary":{"headline":"高管赠与股份"}},
+          {"id":"d","form":"8-K","filedAt":"2026-12-09","importance":"key","summary":{"headline":"公司披露重大收购"}},
+          {"id":"e","form":"8-K","filedAt":"2026-12-08","title":"8-K filing","analysisStatus":"unavailable"}
+        ]
+        """#
+        let events = try JSONDecoder().decode([CompanyEventDTO].self, from: Data(raw.utf8))
+        let blocks = SpontraStore.buildStreamBlocks(filings: [], events: events + events, companyName: "Example")
+        let all = Set(StreamFilterCategory.allCases)
+        var filter = StreamFilter()
+        let initial = filter.blocks(blocks, categories: all)
+        #expect(initial.count == 3)
+        #expect(StreamFilter.groupTitle(initial[0].items).contains("159.109"))
+        #expect(blocks.flatMap(\.items).filter(\.needsVerification).count == 1)
+        filter.hidden = ["withholding"]
+        #expect(filter.blocks(blocks, categories: all).count == 2)
+        filter.level = .excludeRoutine
+        #expect(filter.blocks(blocks, categories: [.management]).count == 1)
+        filter.level = .key
+        #expect(filter.blocks(blocks, categories: [.management]).isEmpty)
+        #expect(filter.blocks(blocks, categories: all).flatMap(\.items).map(\.title) == ["公司披露重大收购"])
+        #expect(try JSONDecoder().decode(StreamFilter.self, from: JSONEncoder().encode(filter)) == filter)
+    }
+
     private func filing(_ id: String, publication: String? = nil) throws -> PublicFilingDigestDTO {
         var item: [String: Any] = [
             "accessionNumber": id, "form": "10-Q", "filingDate": "2026-12-15",

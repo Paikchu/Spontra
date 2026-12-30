@@ -1,3 +1,6 @@
+import { sourcePassages, verifiedBrief, triagePrompt } from "./filing-triage.ts";
+import { ownershipBrief, usefulTitle } from "../foundation/sec-filings/sec-events/brief.ts";
+import type { EventSummary } from "../foundation/sec-filings/sec-events/events-contract.ts";
 import { z } from "zod";
 import { callWorkerSecModel, type AnalysisEnv } from "../operations.ts";
 import { getActiveResearchSkill } from "../agents/research/index.ts";
@@ -39,7 +42,7 @@ const schema = z.object({
 export function checkedActivity(raw: unknown, text: string, partial: boolean, now: string) {
   const report = schema.parse(raw);
   if (!report.evidence.every((q) => text.includes(q))) throw new Error("Missing SEC evidence");
-  const bullets = [
+  const bullets: EventSummary["bullets"] = [
     { label: "披露事实", detail: report.facts, importance: "high" },
     { label: "影响分析", detail: report.impact, importance: "high" },
     { label: "后续关注", detail: report.watch, importance: "medium" },
@@ -55,70 +58,11 @@ export function checkedActivity(raw: unknown, text: string, partial: boolean, no
   };
 }
 
-// SEC Form 4, General Instruction 8. Only describe unambiguous single-line
-// common share transactions. Holdings after a transfer are specific to that row.
 export function ownershipActivity(f: Pick<MaterialFiling, "form" | "cik">, xml: string, at: string) {
-  if (
-    f.form !== "4" ||
-    xml.match(/<reportingOwner>/g)?.length !== 1 ||
-    xml.match(/<nonDerivativeTransaction>/g)?.length !== 1 ||
-    /<derivativeTransaction>/.test(xml)
-  )
-    return null;
-  const insider = parseForm4(xml);
-  if (
-    !insider ||
-    !insider.issuerCik ||
-    Number(insider.issuerCik) !== Number(f.cik) ||
-    !/common (stock|shares)/i.test(insider.securityTitle) ||
-    !/^(?:[^<>]{1,160})$/.test(insider.ownerName)
-  )
-    return null;
-  const [line] = insider.lines;
-  if (
-    !line ||
-    line.derivative ||
-    !(line.shares > 0) ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(line.date) ||
-    !/<directOrIndirectOwnership>\s*<value>[DI]<\/value>/.test(xml)
-  )
-    return null;
-  const out = line.acquiredDisposed === "D";
-  const action =
-    line.code === "G"
-      ? out
-        ? "赠出"
-        : "获赠"
-      : line.code === "S" && out
-        ? "卖出"
-        : line.code === "P" && !out
-          ? "买入"
-          : null;
-  if (!action) return null;
-  const amount = line.shares.toLocaleString("zh-CN", { maximumFractionDigits: 10 });
-  const owner = insider.ownerName;
-  const holding = line.ownership === "I" ? "间接" : "直接";
-  const after =
-    line.ownedAfter == null
-      ? ""
-      : "变动后，该行披露的" +
-        holding +
-        "持股为" +
-        line.ownedAfter.toLocaleString("zh-CN", { maximumFractionDigits: 10 }) +
-        " 股。";
-  const headline = owner + " " + action + " " + amount + " 股普通股";
-  const facts = line.date + "，" + headline + "，申报交易代码为 " + line.code + "。" + after;
-  const impact =
-    line.code === "G"
-      ? "这笔赠与改变了股票归属。仅凭这笔记录无法认定有市场抛售、现金套现或对公司前景的判断。"
-      : "这项交易改变了申报人的持股敞口。该代码可涵盖公开市场或私下交易，仅凭这笔申报无法确定交易动机。";
-  const watch = "关注后续申报中的实际买卖及持股变化。直接持股和通过信托等方式间接持有的股份需分开核对。";
-  const evidence = [
-    /<transactionCode>[^<]+<\/transactionCode>/.exec(xml)?.[0],
-    /<transactionShares>\s*<value>[^<]+<\/value>/.exec(xml)?.[0],
-  ];
-  if (!evidence.every(Boolean) || headline.length > 100) return null;
-  return checkedActivity({ headline, facts, impact, watch, evidence }, xml, true, at);
+  if (f.form !== "4") return null;
+  const i = parseForm4(xml);
+  if (!i?.completeTransaction || Number(i.issuerCik) !== Number(f.cik)) return null;
+  return ownershipBrief(i, at);
 }
 
 // Legacy snapshots point to the SEC stylesheet view, but also archive the
@@ -152,7 +96,15 @@ export function matchesActivityDocument(
   );
 }
 
-type Row = { filing: string; material: string; attempts: number; fallback: number };
+type Row = {
+  filing: string;
+  material: string;
+  attempts: number;
+  reprocessing: number;
+  summary: string | null;
+  historical: number;
+  review_attempts: number;
+};
 export async function analyzeActivity(
   env: AnalysisEnv,
   ticker: string,
@@ -161,15 +113,16 @@ export async function analyzeActivity(
   const db = env.DB!;
   const claim = crypto.randomUUID();
   const now = Date.now();
+  const changed = "a.material_version IS NOT NULL AND a.material_version <> json_extract(m.payload,'$.ref.version')";
+  const available = `((a.summary IS NULL OR (${changed})) AND a.attempts<4 OR
+      a.historical=0 AND a.review IS NULL AND a.review_attempts<4
+        AND a.material_version=json_extract(m.payload,'$.ref.version') AND json_extract(a.summary,'$.decision.route') IN ('event','review'))`;
   const pending = `FROM sec_activity a JOIN sec_cache m ON m.cache_key='filing-material:state:v1:'||a.ticker||':'||a.accession
-    WHERE a.ticker=? AND (a.financial=0 OR (a.fallback=1 AND NOT EXISTS (
-      SELECT 1 FROM research_current_publications c WHERE c.subject_key='earnings:'||a.ticker||':'||a.accession)))
-    AND a.summary IS NULL AND a.attempts<4
-      AND json_extract(m.payload,'$.status')='ready'`;
+    WHERE a.ticker=? AND ${available} AND json_extract(m.payload,'$.status')='ready'`;
   const row = await db
     .prepare(
-      `SELECT a.filing, m.payload material, a.attempts, a.fallback ${pending}
-    AND a.retry_at<=? ORDER BY a.notify DESC,a.filed_at DESC,a.accepted_at DESC LIMIT 1`,
+      `SELECT a.filing, m.payload material, a.attempts, (${changed}) AS reprocessing, a.summary, a.historical, a.review_attempts ${pending}
+    AND a.retry_at<=? ORDER BY a.historical,a.notify DESC,a.summary IS NOT NULL,a.filed_at DESC,a.accepted_at DESC LIMIT 1`,
     )
     .bind(ticker, now)
     .first<Row>();
@@ -181,12 +134,15 @@ export async function analyzeActivity(
     return next?.retry ? { status: "later", afterMs: Math.max(1000, next.retry - now) } : { status: "done" };
   }
   const f: MaterialFiling = JSON.parse(row.filing);
+  const reviewing = row.summary !== null && !row.reprocessing;
+  const attempts = reviewing ? row.review_attempts : row.attempts;
   const lock = await db
     .prepare(
       `UPDATE sec_activity SET claim=?, retry_at=? WHERE ticker=? AND accession=?
-    AND summary IS NULL AND attempts=? AND retry_at<=? RETURNING accession`,
+    AND ${reviewing ? "summary IS NOT NULL AND review IS NULL AND review_attempts" : "attempts"}=?
+    AND summary IS ? AND retry_at<=? RETURNING accession`,
     )
-    .bind(claim, now + 240_000, ticker, f.accession, row.attempts, now)
+    .bind(claim, now + 240_000, ticker, f.accession, attempts, row.summary, now)
     .first();
   if (!lock) return { status: "later", afterMs: 2000 };
   try {
@@ -233,7 +189,7 @@ export async function analyzeActivity(
     const sections = [main];
     let complete = 0;
     const fetcher = boundedEdgarFetch(fetch, { maxBytes: 2_000_000 });
-    for (const entry of exhibits.slice(0, 2)) {
+    for (const entry of exhibits.slice(0, reviewing ? 6 : 2)) {
       const result = await readFilingAttachment(env, snap, { attachmentId: entry.id, maxChars: 24000, fetcher }).catch(
         () => null,
       );
@@ -246,12 +202,15 @@ export async function analyzeActivity(
             .join("\n")
             .replace(/\s+/g, " "),
       );
-      if (!result.nextCursor) complete++;
+      if (!result.nextCursor && rank(entry.type) === 0) complete++;
     }
     const body = sections.join("\n\n");
     // Keep the opening and sample the rest, including the closing terms.
-    const limit = 96000;
-    const partial = body.length > limit || complete < (snap.attachments?.length ?? 0);
+    const limit = reviewing ? 192000 : 96000;
+    const stride = (limit - 32000) / 8;
+    const partial =
+      body.length > limit ||
+      complete < (snap.attachments ?? []).filter((a) => a.tier === "lazy-exhibit" && rank(a.type) === 0).length;
     const text =
       body.length <= limit
         ? body
@@ -259,52 +218,81 @@ export async function analyzeActivity(
             body.slice(0, 32000),
             ...Array.from({ length: 8 }, (_, i) => {
               const end = Math.floor(32000 + ((body.length - 32000) * (i + 1)) / 8);
-              return body.slice(end - 8000, end);
+              return body.slice(end - stride, end);
             }),
           ].join("\n[…节选…]\n");
-    const structured = ownershipActivity(f, main, new Date().toISOString());
+    const structured = !reviewing && !partial ? ownershipActivity(f, main, new Date().toISOString()) : null;
     const generate = async () => {
       const skill = await getActiveResearchSkill(db, env, "earnings");
-      const instruction = row.attempts
-        ? prompt + "\n上次处理未完成。请精简中文解读，确保 JSON 有效。引文选取连续原文，避开双引号、换行和反斜杠。"
-        : prompt;
+      const instruction =
+        (reviewing
+          ? prompt + "\n专项复核所有事项及关键附件，定量评估规模和风险。材料不足时明确指出缺失内容。"
+          : triagePrompt) + (attempts ? "\n上次输出未通过验证。请使用精确连续原文、简洁中文和合法 JSON。" : "");
       const raw = await call(
         env,
         fetch,
-        "sec-activity",
+        reviewing ? "sec-review" : "sec-activity",
         instruction,
-        { filing: f, partial, text },
+        {
+          filing: f,
+          partial,
+          text: reviewing
+            ? text
+            : sourcePassages(text)
+                .map((p, i) => "#" + (i + 1) + " " + p)
+                .join("\n"),
+          ...(reviewing ? { brief: JSON.parse(row.summary!) } : {}),
+        },
         skill.modelId,
         90_000,
         {
           ticker,
           providerId: skill.providerId ?? undefined,
-          reasoning: "low",
-          maxTokens: 4096,
-          runId: "sec-activity:" + ticker + ":" + f.accession,
+          reasoning: reviewing ? "high" : "off",
+          maxTokens: reviewing ? 8192 : 4096,
+          runId: (reviewing ? "sec-review:" : "sec-activity:") + ticker + ":" + f.accession + ":" + state.ref.version,
           kind: "sec-activity",
         },
       );
-      return checkedActivity(raw, text, partial, new Date().toISOString());
+      const now = new Date().toISOString();
+      if (!reviewing) return verifiedBrief(f, raw, text, partial, now);
+      const result = checkedActivity(raw, text, partial, now);
+      if (!usefulTitle(result.headline, f.form)) throw new Error("Missing concrete headline");
+      return result;
     };
-    const summary =
-      structured && row.attempts > 0
-        ? structured
-        : await generate().catch((error) => {
-            if (structured) return structured;
-            throw error;
-          });
+    const summary: EventSummary = structured ?? (await generate());
     const at = summary.generatedAt;
-    if (row.fallback) summary.analystView = "以下为基本解读，完整财报分析暂不可用。\n\n" + summary.analystView;
+    const update = reviewing ? "review=?" : "summary=?,financial=?,review=NULL,review_attempts=0,attempts=0";
+    const result = [JSON.stringify(summary), ...(reviewing ? [] : [Number(summary.decision?.route === "earnings")])];
     await db.batch([
       db
         .prepare(
-          "UPDATE sec_activity SET summary=?, claim=NULL,last_error=NULL WHERE ticker=? AND accession=? AND claim=?",
+          `UPDATE sec_activity SET ${update}, material_version=?,claim=NULL,last_error=NULL,retry_at=0
+         WHERE ticker=? AND accession=? AND claim=? AND EXISTS (
+          SELECT 1 FROM sec_cache WHERE cache_key=? AND json_extract(payload,'$.ref.version')=? AND json_extract(payload,'$.status')='ready')`,
         )
-        .bind(JSON.stringify(summary), ticker, f.accession, claim),
+        .bind(
+          ...result,
+          state.ref.version,
+          ticker,
+          f.accession,
+          claim,
+          "filing-material:state:v1:" + ticker + ":" + f.accession,
+          state.ref.version,
+        ),
       outboxStatement(
         db,
-        { type: "activity.published", ticker, detail: { accession: f.accession, form: f.form } },
+        {
+          type: "activity.published",
+          ticker,
+          detail: {
+            accession: f.accession,
+            form: f.form,
+            historical: !!row.historical,
+            mode: reviewing || row.historical || row.reprocessing ? "accession-only" : undefined,
+            skillId: summary.decision?.route === "earnings" ? "earnings" : undefined,
+          },
+        },
         at,
         { sql: "changes()>0", binds: [] },
       ),
@@ -321,14 +309,14 @@ export async function analyzeActivity(
     await db.batch([
       db
         .prepare(
-          `UPDATE sec_activity SET attempts=attempts+1,claim=NULL,last_error=?,retry_at=?
+          `UPDATE sec_activity SET ${reviewing ? "review_attempts=review_attempts+1" : "attempts=attempts+1"},claim=NULL,last_error=?,retry_at=?
       WHERE ticker=? AND accession=? AND claim=?`,
         )
-        .bind(reason, Date.now() + 60_000 * 4 ** row.attempts, ticker, f.accession, claim),
-      ...(row.attempts >= 3 ? [outboxStatement(db, { type: "events.published", ticker })] : []),
+        .bind(reason, Date.now() + 60_000 * 4 ** attempts, ticker, f.accession, claim),
+      ...(attempts >= 3 ? [outboxStatement(db, { type: "events.published", ticker })] : []),
     ]);
     console.warn(
-      JSON.stringify({ event: "sec-activity-retry", ticker, accession: f.accession, attempt: row.attempts + 1 }),
+      JSON.stringify({ event: "sec-activity-retry", ticker, accession: f.accession, attempt: attempts + 1 }),
     );
   }
   return { status: "later", afterMs: 1000 };

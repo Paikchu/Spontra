@@ -68,7 +68,7 @@ export const TASKS: Record<TaskName, TaskMeta> = {
   "sec-activity": { emits: ["activity.published", "events.published"], debounceMs: SECOND, maxWaitMs: 5 * SECOND, scope: "filings" },
   "collect": { emits: ["financials.published", "filing.archived", "archive.superseded", "presentation.unresolved"], debounceMs: 30 * SECOND, maxWaitMs: 5 * MINUTE, scope: "map" },
   "archive": { emits: ["filing.material.requested"], debounceMs: 30 * SECOND, maxWaitMs: 5 * MINUTE, scope: "map" },
-  "filing-material": { emits: ["filing.material.ready", "events.published"], debounceMs: SECOND, maxWaitMs: MINUTE, scope: "publication" },
+  "filing-material": { emits: ["filing.material.ready", "events.published", "activity.indexed"], debounceMs: SECOND, maxWaitMs: MINUTE, scope: "publication" },
   "history": { emits: ["filing.archived", "archive.superseded"], debounceMs: MINUTE, maxWaitMs: 10 * MINUTE, scope: "map" },
   "reproject": { emits: ["filing.archived", "archive.superseded"], debounceMs: 0, maxWaitMs: 0, scope: "map" },
   "maintenance": { emits: ["financials.published", "filing.archived", "archive.superseded"], debounceMs: 0, maxWaitMs: 0, scope: "global" },
@@ -93,6 +93,7 @@ const ANNUAL = /^(?:10-K|20-F|40-F)(?:\/A)?$/;
 export type Subscription = { task: TaskName; when?: (event: PipelineEvent) => boolean };
 export const SUBSCRIPTIONS: Partial<Record<EventType, readonly Subscription[]>> = {
   "activity.indexed": [{ task: "sec-activity" }],
+  "activity.published": [{ task:"research-earnings", when:e => !e.detail?.historical && e.detail?.skillId === "earnings" }],
   "filing.discovered": [
     { task: "events", when: (e) => PERIODIC.test(form(e)) || /^(?:8-K|6-K|4)(?:\/A)?$/.test(form(e)) || isOfferingForm(form(e)) || isProxyForm(form(e)) },
   ],

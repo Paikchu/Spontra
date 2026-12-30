@@ -301,3 +301,73 @@ final class GuestJourneyTests: XCTestCase {
         }
     }
 }
+
+extension GuestJourneyTests {
+    func testSECReplay() async throws {
+        let origin = "http://127.0.0.1:18742"
+        let endpoint = try XCTUnwrap(URL(string: origin + "/api/business/v1/companies/MSFT/events"))
+        guard let (data, _) = try? await URLSession.shared.data(from: endpoint),
+              String(decoding: data, as: UTF8.self).contains("0001193125-26-492053") else {
+            throw XCTSkip("Run the isolated SEC replay server to exercise the frozen issuer sample.")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-tab","stream","-ticker","MSFT"]
+        app.launchEnvironment = ["SPONTRA_API_ORIGIN": origin, "SPONTRA_PROFILE_ORIGIN": origin]
+        app.launch()
+        func row(_ part: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch
+        }
+        func filters() {
+            visible(app.buttons["动态筛选"])
+            app.buttons["动态筛选"].tap()
+            visible(app.buttons["完成"])
+        }
+        filters()
+        app.buttons["重置"].tap()
+        app.buttons["完成"].tap()
+        visible(row("159.109"))
+        visible(row("10 名董事"))
+        visible(row("22,117"))
+        visible(row("股东大会"))
+        XCTAssertFalse(row("4 申报").exists)
+        capture("01-MSFT")
+        filters()
+        capture("02-Filter")
+        row("隐藏日常事项").tap()
+        app.buttons["完成"].tap()
+        visible(row("22,117"))
+        XCTAssertFalse(row("10 名董事").exists)
+        XCTAssertFalse(row("股东大会").exists)
+        capture("03-Filtered")
+        app.terminate()
+        app.launch()
+        visible(row("22,117"))
+        XCTAssertFalse(row("159.109").exists)
+        filters()
+        row("仅看重大动态").tap()
+        app.buttons["完成"].tap()
+        visible(app.buttons["显示全部"])
+        capture("04-Empty")
+        app.buttons["显示全部"].tap()
+        visible(row("159.109"))
+        row("159.109").tap()
+        visible(row("123.166"))
+        visible(row("35.943"))
+        capture("05-Expanded")
+        row("123.166").tap()
+        visible(app.links["在 SEC EDGAR 查看原始文件"])
+        capture("06-Detail")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.13)).tap()
+        visible(row("10 名董事"))
+        row("10 名董事").tap()
+        visible(row("3.387"))
+        capture("07-Dividend")
+        row("3.387").tap()
+        let source = app.links["在 SEC EDGAR 查看原始文件"]
+        XCTAssertTrue(source.waitForExistence(timeout: 5))
+        if !source.isHittable { app.swipeUp() }
+        source.tap()
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 8) || app.state == .runningBackgroundSuspended)
+    }
+}

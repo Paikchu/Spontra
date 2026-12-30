@@ -164,10 +164,8 @@ export function eventImportance(event: CompanyEvent, events?: readonly CompanyEv
     if (events && isProgramIssuer(events)) return "routine";
     return isProspectusSupplement(event.form) ? "key" : "normal";
   }
-  if (event.class === "earnings" || event.class === "guidance" || event.class === "executive" || event.class === "vote") return "key";
-  const current = event.form.startsWith("8-K") || event.form.startsWith("6-K");
-  if (current && event.summary?.headline) return "key";
-  if (current && !event.summary?.headline && !filingDocumentTitle(event)) return "routine";
+  if (event.class === "earnings" || event.class === "guidance" || event.class === "executive" ||
+    event.items.some(item => ["1.03", "1.05", "2.01", "2.04", "4.02"].includes(item))) return "key";
   return "normal";
 }
 
@@ -188,6 +186,7 @@ const insiderLine = z.object({
   ownership: z.enum(["D", "I"]), derivative: z.boolean(),
 });
 const insider = z.object({
+  completeTransaction: z.boolean().optional(),
   issuerCik: z.string().regex(/^\d{1,10}$/).nullable().optional(), issuerTradingSymbol: text(20).nullable().optional(),
   ownerCik: text(20), ownerName: text(160), title: text(120).nullable(), isDirector: z.boolean(), isOfficer: z.boolean(), isTenPercentOwner: z.boolean(),
   rule10b51: z.boolean().nullable(), planAdoptedOn: date.nullable(), securityTitle: text(120), lines: z.array(insiderLine).max(200),

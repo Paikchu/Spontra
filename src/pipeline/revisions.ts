@@ -9,7 +9,7 @@ const REVISES: Partial<Record<EventType, readonly MapResource[]>> = {
   "filings.indexed": ["filings"],
   "feature.settings": ["company", "filings", "events", "valuation"],
   "activity.indexed": ["events"],
-  "activity.published": ["events"],
+  "activity.published": ["events", "filings"],
   "events.published": ["events"],
 };
 

@@ -39,6 +39,7 @@ export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & MacroPushEnv & {
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
   PROFILE_ACCESS_AUD?: string;
+  SEC_BRIEF_BACKFILL?: string;
   PRESENTATION_DAILY_CALLS?: string;
   READ_NOTE_DAILY_CALLS?: string;
   BROWSER?: import("@cloudflare/puppeteer").BrowserWorker;
