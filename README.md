@@ -41,6 +41,14 @@ Spontra 把上市公司的公开资料整理成中文研究报告。登录后，
 
 [私有深度研究](docs/architecture/README.md#私有深度研究) · [消息入口](src/interface/http/profile-router.ts) → [个人会话](src/agents/user/chat/durable-agent.ts) → [工具清单](src/agents/user/chat/tools.ts) · [主动简报](src/agents/user/chat/events.ts) · [持仓接入](docs/portfolio-snaptrade.md)
 
+## Codex Cloud 初始化
+
+在仓库根目录运行 `npm run setup:cloud`。仓库的 [安装配置](.agents/environment.json) 使用同一条命令。若在 Codex Cloud 环境编辑器中单独设置了 Install script，请在该命令合入后也使用它。后台同步代码可能不会重新执行安装脚本，更新分支后可以再次运行此命令。
+
+首次运行按锁文件安装依赖。再次运行时，脚本核对 Node、npm、系统平台、依赖清单、锁文件和已安装的直接依赖。通过后跳过重装。每次都会构建网页、检查 iOS 离线聊天资源，并用 Wrangler 补齐本地 D1 迁移。已有数据库会保留，不连接生产数据库。完成后用 `npm run dev` 启动本地服务。
+
+如依赖文件损坏，运行 `npm run setup:cloud -- --reinstall` 强制重装。完整测试仍按下方步骤单独执行。
+
 ## 本地验证
 
 使用 Node.js 22.13 或以上版本。以下命令在仓库根目录运行，不发布到生产环境。
