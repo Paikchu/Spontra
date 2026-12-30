@@ -161,16 +161,8 @@ export function resolveBeforeRequestSteer(input: {
   readingPass?: ReadingPass;
 }): { steer?: string; readingUpdated: boolean } {
   const { row, skill, sql, turn, elapsedMs, hasDraft, readingPass } = input;
-  if (skill.skillId === "news") {
-    const remaining = readMeterStatus(sql, row.run_id, skill.maxTokens).remainingCalls;
-    const mustWrap = row.model_calls + 1 >= NEWS_TURNS
-      || elapsedMs >= skill.maxWallMs * 0.7
-      || (remaining !== null && remaining <= 1);
-    return {
-      steer: mustWrap ? "本轮直接给出结论 JSON。停止所有工具调用，证据不足请注明。" : undefined,
-      readingUpdated: false,
-    };
-  }
+  // News uses its own request admission plan, not long-form report steering.
+  if (skill.skillId === "news") return { readingUpdated: false };
 
   let steer = input.progressSteer;
   const remainingTimeMs = Math.max(0, skill.maxWallMs - elapsedMs);

@@ -127,12 +127,27 @@ const runtime = new Miniflare(
       const followup = !analysis && !compare && messages.includes(increase);
       const investigate = !analysis && !compare && !followup && messages.includes("New supply agreement");
       const looping = messages.includes("Loop fixture");
+      const budgetCase = ["AMZN", "SPCX", "SPCX-tight", "AVGO"].find(name => messages.includes("Budget " + name + " fixture"));
+      const finalOnly = input.tool_choice === "none";
+      const budgetTurn = budgetCase ? requests.filter(r => JSON.stringify(r.messages).includes("Budget " + budgetCase + " fixture")).length : 0;
+      // Sanitized production usage shapes. Force the old 2400-token final cap to truncate:
+      // a compliant provider returns tools during research and a complete JSON only in final mode.
+      const traces = {
+        AMZN: [[6172,358], [7682,456], [9546,470], [14387,2400]],
+        SPCX: [[6465,186], [11368,372], [12681,398], [13349,2400]],
+        "SPCX-tight": [[6465,191], [13656,1008], [17723,2400]],
+        AVGO: [[6305,455], [10201,481], [16820,2400]],
+      };
+      const cap = input.max_tokens ?? input.max_completion_tokens;
+      const budgetTruncated = Boolean(budgetCase && finalOnly && cap < 2800);
       const malformed = messages.includes("Malformed fixture");
       const alwaysMalformed = messages.includes("Always malformed fixture");
       const brokenJson = alwaysMalformed || (malformed && !messages.includes("上次结论 JSON 不完整或格式有误"));
-      const needsTool = looping || (investigate && !input.messages.some((m) => m.role === "tool"));
+      const needsTool = looping || (budgetCase && !finalOnly) || (investigate && !input.messages.some((m) => m.role === "tool"));
       const command = looping
-        ? "export default async function () { return 1; }"
+        ? finalOnly
+          ? 'import { search } from "codemode:web"; export default async function () { return await search("this must not execute in final mode"); }'
+          : "export default async function () { return 1; }"
         : 'import { search, read } from "codemode:web"; export default async function () { const { hits } = await search("DEMO supply agreement"); return await read(hits[0].id); }';
       const action = {
         index: 0,
@@ -154,7 +169,7 @@ const runtime = new Miniflare(
             { ticker: "XBUY", relevant: true, impact: "采购承诺可能压缩短期现金流。", watchFor: "采购付款节奏" },
             { ticker: "DEMO", relevant: true, impact: "供应方的收入将随交付确认。", watchFor: "首批交付时间" },
           ],
-        } : investigate ? {
+        } : investigate || budgetCase ? {
           story, verdict: "confirmed", freshness: { sourceId: issuer, basis: "disclosure" },
           participants: [{ticker:"DEMO",role:"供应商"},{ticker:"XBUY",role:"采购方"}],
           title: "公司签订供应合同",
@@ -167,14 +182,18 @@ const runtime = new Miniflare(
       );
       const delta = needsTool
         ? { role: "assistant", tool_calls: [action] }
-        : { role: "assistant", content: brokenJson ? '{"verdict":"unchanged","summary":"' : content };
+        : { role: "assistant", content: brokenJson || budgetTruncated ? '{"verdict":"unchanged","summary":"' : content };
       const chunk = {
         id: "offline",
         object: "chat.completion.chunk",
         created: Math.floor(Date.now() / 1000),
         model: input.model,
-        choices: [{ index: 0, delta, finish_reason: needsTool ? "tool_calls" : brokenJson ? "length" : "stop" }],
-        usage: { prompt_tokens: 125, completion_tokens: 60, total_tokens: 185 },
+        choices: [{ index: 0, delta, finish_reason: needsTool ? "tool_calls" : brokenJson || budgetTruncated ? "length" : "stop" }],
+        usage: budgetCase ? {
+          prompt_tokens: traces[budgetCase][Math.min(budgetTurn - 1, traces[budgetCase].length - 1)][0],
+          completion_tokens: needsTool ? traces[budgetCase][Math.min(budgetTurn - 1, traces[budgetCase].length - 1)][1] : budgetTruncated ? cap : 600,
+          prompt_tokens_details: { cached_tokens: 3840 },
+        } : { prompt_tokens: 125, completion_tokens: 60, total_tokens: 185 },
       };
       return new Response("data: " + JSON.stringify(chunk) + "\n\ndata: [DONE]\n\n", {
         headers: { "content-type": "text/event-stream" },
@@ -384,9 +403,12 @@ try {
   assert.notEqual(manual.run_id, run.run_id);
   assert.equal((await db.prepare("SELECT count(*) n FROM pipeline_outbox WHERE type='news.researched'").first()).n, 2);
   const before = requests.length;
+  const webBeforeLoop = webRequests.length;
   const capped = await wait((await launch({ ...news, title: "Loop fixture", url: url + "-loop" })).run.runId);
   assert.equal(capped.status, "failed", JSON.stringify(capped));
   assert.ok(requests.length > before && requests.length - before <= 4);
+  assert.equal(requests.at(-1).tool_choice, "none");
+  assert.equal(webRequests.length, webBeforeLoop);
   assert.equal((await db.prepare("SELECT count(*) n FROM pipeline_outbox WHERE type='news.researched'").first()).n, 2);
   console.log(
     "Limits: manual request isolated, looping model stopped without delivery after",
@@ -436,7 +458,33 @@ try {
   assert.equal(requests.length - brokenStart, 2);
   assert.match(broken.error_message, /JSON 不完整或格式无效/);
   assert.equal((await db.prepare("SELECT count(*) n FROM research_news_results WHERE run_id=?").bind(broken.run_id).first()).n, 0);
+  assert.equal(requests[repairStart + 1].tool_choice, "none");
+  assert.ok((requests[repairStart + 1].max_tokens ?? requests[repairStart + 1].max_completion_tokens) > 2400);
   console.log("Truncated output: one bounded repair; persistent malformed output fails closed without publication.");
+  for (const ticker of ["AMZN", "SPCX", "SPCX-tight", "AVGO"]) {
+    const start = requests.length;
+    const job = await wait((await launch({ ...news, title: "Budget " + ticker + " fixture", url: url + "-budget-" + ticker }, "admin")).run.runId);
+    const calls = requests.slice(start);
+    assert.equal(job.status, "completed", JSON.stringify(job));
+    assert.ok(calls.length >= 2 && calls.length <= 4);
+    assert.equal(calls.at(-1).tool_choice, "none");
+    assert.ok((calls.at(-1).max_tokens ?? calls.at(-1).max_completion_tokens) >= 2800);
+    assert.equal(calls.slice(0, -1).every(c => c.tool_choice !== "none"), true);
+    const saved = await db.prepare("SELECT result_json FROM research_news_results WHERE run_id=?").bind(job.run_id).first();
+    assert.ok(saved);
+    const checked = JSON.parse(saved.result_json);
+    assert.equal(checked.research.verdict, "confirmed");
+    assert.equal(checked.research.sources[0]?.url, issuer);
+    assert.equal(checked.research.sources[0]?.quote, excerpt);
+    const trace = await db.prepare("SELECT detail_json FROM research_steps WHERE run_id=? AND step_type='tool_activity' AND json_extract(detail_json,'$.stopReason') IS NOT NULL ORDER BY seq").bind(job.run_id).all();
+    const last = JSON.parse(trace.results.at(-1).detail_json);
+    assert.equal(last.plan.phase, "final");
+    assert.equal(last.stopReason, "stop");
+    assert.ok(last.inputTokens > 6000);
+    const billed = await db.prepare("SELECT sum(input_tokens+output_tokens) AS n FROM ai_usage WHERE run_id=? AND stage LIKE 'research-news-t%'").bind(job.run_id).first();
+    assert.ok(billed.n <= 48000, JSON.stringify(billed));
+    console.log("Production-shaped budget fixture", ticker, calls.length, last.requestedOutputCap, last.plan.reason);
+  }
 } finally {
   await runtime.dispose();
 }

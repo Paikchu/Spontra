@@ -1,21 +1,22 @@
-import type { AssistantMessage, Models } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Context, Models } from "@earendil-works/pi-ai";
 import { estimateContextTokens, estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
 
 const MIN_COMPLETION_TOKENS = 256;
 const OUTPUT_HEADROOM_TOKENS = 512;
 
-export type ProviderRequestGate = (estimate: number) => Promise<(message: Pick<AssistantMessage, "usage" | "stopReason">) => void>;
+export type ProviderRequestGate = (estimate: number, reserveAfter?: number) => Promise<(message: Pick<AssistantMessage, "usage" | "stopReason">) => void>;
 
 export type MeterStatus = {
   spent: number;
+  calls: number;
   last: number;
   remainingCalls: number | null;
   ratio: number;
 };
 
 export function readMeterStatus(sql: SqlStorage, operation: string, limit: number): MeterStatus {
-  const usage = sql.exec<{ spent: number; last: number | null }>(
-    `SELECT COALESCE(SUM(COALESCE(input+output,reserved)),0) AS spent,
+  const usage = sql.exec<{ spent: number; calls: number; last: number | null }>(
+    `SELECT COALESCE(SUM(COALESCE(input+output,reserved)),0) AS spent, COUNT(*) AS calls,
        (SELECT reserved FROM pi_request_meter WHERE operation_id=? ORDER BY id DESC LIMIT 1) AS last
        FROM pi_request_meter WHERE operation_id=?`,
     operation,
@@ -25,7 +26,7 @@ export function readMeterStatus(sql: SqlStorage, operation: string, limit: numbe
   const last = Math.max(0, Number(usage?.last ?? 0));
   const ratio = limit > 0 ? spent / limit : 0;
   const remainingCalls = last > 0 ? Math.floor((limit - spent) / last) : null;
-  return { spent, last, remainingCalls, ratio };
+  return { spent, calls: Math.max(0, Number(usage?.calls ?? 0)), last, remainingCalls, ratio };
 }
 
 export function researchBudgetNotice(sql: SqlStorage, operation: string, limit: number): string | undefined {
@@ -41,38 +42,54 @@ export function researchBudgetNotice(sql: SqlStorage, operation: string, limit: 
   return undefined;
 }
 
+export function estimateRequestInput(context: Context): number {
+  const estimate = estimateContextTokens(context.messages);
+  return Math.ceil(
+    estimate.tokens + (estimate.lastUsageIndex === null
+      ? estimateTextTokens(JSON.stringify([context.systemPrompt, context.tools]))
+      : 0),
+  );
+}
+
+export type RequestBudgetPolicy = {
+  maxOutputTokens: number;
+  reserveAfter?: number;
+  toolChoice?: "none";
+};
+
 export function installProviderRequestGate(
   models: Models,
   resolve: (sessionId: string | undefined) => Promise<ProviderRequestGate>,
   maxOutputTokens: () => number = () => 16384,
+  requestPolicy?: (input: number) => RequestBudgetPolicy | undefined,
 ) {
   const stream = models.streamSimple.bind(models);
   models.streamSimple = (model, context, options) => {
     const send = options?.fetch ?? globalThis.fetch;
-    const estimate = estimateContextTokens(context.messages);
-    const input = Math.ceil(
-      estimate.tokens + (estimate.lastUsageIndex === null
-        ? estimateTextTokens(JSON.stringify([context.systemPrompt, context.tools]))
-        : 0),
-    );
+    const input = estimateRequestInput(context);
+    const policy = requestPolicy?.(input);
     const remainingWindow = model.contextWindow - input - OUTPUT_HEADROOM_TOKENS;
-    const desiredMax = Math.min(options?.maxTokens ?? model.maxTokens, model.maxTokens, maxOutputTokens());
-    const maxTokens = remainingWindow >= MIN_COMPLETION_TOKENS
-      ? Math.max(MIN_COMPLETION_TOKENS, Math.min(desiredMax, remainingWindow))
-      : 0;
+    const desiredMax = Math.min(options?.maxTokens ?? model.maxTokens, model.maxTokens, policy?.maxOutputTokens ?? maxOutputTokens());
+    const available = Math.min(desiredMax, remainingWindow);
+    const maxTokens = remainingWindow >= MIN_COMPLETION_TOKENS && (!policy || available >= MIN_COMPLETION_TOKENS)
+      ? Math.max(MIN_COMPLETION_TOKENS, available) : 0;
     const settlements: Array<(msg: Pick<AssistantMessage, "usage" | "stopReason">) => void> = [];
     const result = stream(model, context, {
       ...options,
       maxTokens: Math.max(MIN_COMPLETION_TOKENS, maxTokens),
       transport: "sse",
+      ...(policy?.toolChoice ? { toolChoice: policy.toolChoice } : {}),
       fetch: async (request, init) => {
+        if (policy && desiredMax < MIN_COMPLETION_TOKENS) {
+          throw new Error("已无足够 Token 预算生成完整结论");
+        }
         if (maxTokens < MIN_COMPLETION_TOKENS) {
           throw new Error(
             `Context window exhausted: estimated input (${input}) exceeds safe limit for ${model.id} (${model.contextWindow})`,
           );
         }
         const gate = await resolve(options?.sessionId);
-        const settle = await gate(input + maxTokens);
+        const settle = await gate(input + maxTokens, policy?.reserveAfter);
         settlements.push(settle);
         return send(request, init);
       },

@@ -4,6 +4,7 @@ import {
   AssistantEntry,
   createRegistry,
   GenerationTask,
+  ToolTask,
   Harness,
   hook,
   type EntryRecord,
@@ -81,6 +82,9 @@ import { pendingReviewIssue, type StoredReview } from "./skills/business/review.
 import { extractValuationDrivers, valuationGuide } from "./skills/business/valuation.ts";
 import { NEWS_TURNS, type NewsContext } from "./skills/news/index.ts";
 import { newsDraftNeedsRepair, newsFinding } from "./skills/news/result.ts";
+import {
+  boundNewsTranscript, NEWS_FINAL_INSTRUCTION, newsOutputAllowance, planNewsRequest, type NewsRequestPlan,
+} from "./skills/news/budget.ts";
 import { SecModelOutputError } from "../../ai/model-stream.ts";
 import { getResearchSkill, skillTools } from "./skills/registry.ts";
 import { VALUATION_PATH } from "./skills/valuation/index.ts";
@@ -335,7 +339,7 @@ export class ResearchAgent extends Agent<Env> {
         }
         const skill = parseJson<ResearchSkillConfig>(current.skill_json, {} as ResearchSkillConfig);
         const attempt = current.operation_id || current.run_id;
-        return async (estimate) => {
+        return async (estimate, reserveAfter = 0) => {
           const latest = this.readState();
           if (!latest || latest.run_id !== current.run_id || latest.stopped === 1 || latest.status !== "running") {
             throw new Error("研究任务已停止或未处于执行状态");
@@ -351,8 +355,8 @@ export class ResearchAgent extends Agent<Env> {
             latest.run_id,
             attempt,
             estimate,
-            skill.maxTokens,
-            skill.skillId === "news" ? NEWS_TURNS : undefined,
+            skill.maxTokens - reserveAfter,
+            skill.skillId === "news" ? NEWS_TURNS - (reserveAfter > 0 ? 1 : 0) : undefined,
           );
           if (!settle) {
             throw new Error(
@@ -368,7 +372,27 @@ export class ResearchAgent extends Agent<Env> {
         const skillId = current ? (JSON.parse(current.spec_json) as { skillId?: string }).skillId : undefined;
         return getSkillAdapter(skillId).maxOutputTokens;
       },
+      (input) => {
+        const current = this.readState();
+        if (!current) return undefined;
+        const skill = parseJson<ResearchSkillConfig>(current.skill_json, {} as ResearchSkillConfig);
+        if (skill.skillId !== "news") return undefined;
+        const plan = this.newsRequestPlan(current);
+        if (!plan) return { maxOutputTokens: 0 };
+        const { spent } = readMeterStatus(this.db(), current.run_id, skill.maxTokens);
+        const maxOutputTokens = newsOutputAllowance(plan, skill.maxTokens, spent, input);
+        this.skillJournal().putOnce("news-request-cap:" + current.run_id + ":" + current.model_calls, String(maxOutputTokens));
+        return {
+          maxOutputTokens,
+          reserveAfter: plan.reserveAfter,
+          ...(plan.phase === "final" ? { toolChoice: "none" as const } : {}),
+        };
+      },
     );
+  }
+
+  private newsRequestPlan(row: StateRow): NewsRequestPlan | null {
+    return parseJson<NewsRequestPlan | null>(this.skillJournal().get("news-request-plan:" + row.run_id + ":" + row.model_calls), null);
   }
 
   // A harness abort from a tool hook need not produce afterRun. Settle the
@@ -489,6 +513,17 @@ export class ResearchAgent extends Agent<Env> {
       name: "spontra.research.runtime",
       tasks: [BusinessReviewTask, ValuationReviewTask],
       hooks: [
+        hook(ToolTask, {
+          beforeTool: (_call, api) => {
+            const row = this.readState();
+            if (!row || !this.isRootConversation(row, api.conversationId)) return undefined;
+            const skill = parseJson<ResearchSkillConfig>(row.skill_json, {} as ResearchSkillConfig);
+            if (skill.skillId === "news" && this.skillJournal().get("news-finalizing:" + row.run_id)) {
+              return { block: "新闻已进入结论阶段，不再执行工具。" };
+            }
+            return undefined;
+          },
+        }),
         hook(GenerationTask, {
           beforeRequest: async (req, api) => {
             const row = this.readState();
@@ -504,21 +539,26 @@ export class ResearchAgent extends Agent<Env> {
             this.db().exec("UPDATE research_state SET model_calls = model_calls + 1, updated_at = ? WHERE k = 1", Date.now());
             if (!this.isRootConversation(row, api.conversationId)) return undefined;
             if (skill.skillId === "news") {
-              const { steer } = resolveBeforeRequestSteer({
-                row,
-                skill,
-                sql: this.db(),
+              const messages = boundNewsTranscript(req.messages);
+              const meter = readMeterStatus(this.db(), row.run_id, skill.maxTokens);
+              const journal = this.skillJournal();
+              const plan = planNewsRequest({
+                messages,
+                spent: meter.spent,
+                calls: meter.calls,
                 turn: row.model_calls + 1,
                 elapsedMs: elapsed,
-                hasDraft: false,
+                maxWallMs: skill.maxWallMs,
+                maxTokens: skill.maxTokens,
+                finalizing: Boolean(journal.get("news-finalizing:" + row.run_id)),
+                repair: Boolean(await this.ctx.storage.get("news-output-repair:" + row.run_id)),
               });
-              if (!steer) return undefined;
-              return {
-                messages: [
-                  ...req.messages,
-                  { role: "user", content: [{ type: "text", text: steer }], timestamp: Date.now() },
-                ] as Message[],
-              };
+              journal.putOnce("news-request-plan:" + row.run_id + ":" + (row.model_calls + 1), JSON.stringify(plan));
+              if (plan.phase === "final") {
+                journal.putOnce("news-finalizing:" + row.run_id, plan.reason);
+                messages.push({ role: "user", content: [{ type: "text", text: NEWS_FINAL_INSTRUCTION }], timestamp: Date.now() });
+              }
+              return { messages };
             }
 
             const outDigest = await computeWorkspaceOutDigest(this.workspace.fs);
@@ -593,6 +633,15 @@ export class ResearchAgent extends Agent<Env> {
             if (isRoot) {
               this.lastModelError = stageError ?? null;
             }
+            if (isRoot && skill.skillId === "news" && this.analysisEnv.DB) {
+              const plan = this.newsRequestPlan(row);
+              const requestedOutputCap = Number(this.skillJournal().get("news-request-cap:" + row.run_id + ":" + row.model_calls) ?? 0);
+              await appendResearchStep(this.analysisEnv.DB, {
+                runId: row.run_id, phase: "research", stepType: "tool_activity",
+                summary: `新闻模型第 ${row.model_calls} 次：${plan?.phase ?? "unknown"} / ${message.stopReason}`,
+                detail: { plan, requestedOutputCap, stopReason: message.stopReason, inputTokens, outputTokens },
+              }).catch(() => undefined);
+            }
             await recordAiUsage(
               this.analysisEnv,
               aiUsageFromMetrics(
@@ -624,12 +673,24 @@ export class ResearchAgent extends Agent<Env> {
             if (!row || !this.isRootConversation(row, api.conversationId)) return undefined;
             const skill = parseJson<ResearchSkillConfig>(row.skill_json, {} as ResearchSkillConfig);
             if (skill.skillId === "news") {
-              // A single repair uses an existing turn, never expands the physical request cap.
-              const remaining = readMeterStatus(this.db(), row.run_id, skill.maxTokens).remainingCalls;
+              // One format repair only, using an existing physical turn and enough budget for
+              // the prior context, the incomplete output and another complete conclusion.
               if (row.stopped || row.status !== "running" || this.lastModelError
-                  || row.model_calls >= NEWS_TURNS || (remaining !== null && remaining < 1)
-                  || !row.execution_started_at || Date.now() - row.execution_started_at >= skill.maxWallMs - 15_000
                   || !newsDraftNeedsRepair(answer.content.flatMap(part => part.type === "text" ? [part.text] : []).join("\n"))) {
+                return undefined;
+              }
+              const meter = readMeterStatus(this.db(), row.run_id, skill.maxTokens);
+              const usage = answer.usage;
+              const nextInput = Math.max(meter.last, (usage?.input ?? 0) + (usage?.cacheRead ?? 0) + (usage?.cacheWrite ?? 0) + (usage?.output ?? 0)) + 512;
+              const reason = row.model_calls >= NEWS_TURNS || meter.calls >= NEWS_TURNS ? "call_limit"
+                : !row.execution_started_at || Date.now() - row.execution_started_at >= skill.maxWallMs - 15_000 ? "time"
+                  : skill.maxTokens - meter.spent < nextInput + 1200 ? "token_reserve" : null;
+              if (reason) {
+                if (this.analysisEnv.DB) await appendResearchStep(this.analysisEnv.DB, {
+                  runId: row.run_id, phase: "research", stepType: "tool_activity",
+                  summary: "新闻格式修复未发起：预算不足",
+                  detail: { reason, spent: meter.spent, physicalCalls: meter.calls, estimatedNextInput: nextInput },
+                }).catch(() => undefined);
                 return undefined;
               }
               const repaired = await this.ctx.storage.transaction(async tx => {
