@@ -23,37 +23,38 @@ struct ValuationStageView: View {
 
     @State private var section: Section = .valuation
     @State private var selectedCase = 1
-    @State private var publication: ResearchPublicationDetailDTO?
+    @State private var selectedVersion: Int?
     @State private var showing: Sheet?
-    @State private var loading = true
-    @State private var error: String?
-    @State private var requestID = UUID()
-    @Namespace private var tabNamespace
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var page: ResearchPage {
+        store.researchPage(section == .valuation ? .valuation(ticker, selectedVersion) : .expectations(ticker))
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
+        let current = page
+        return VStack(spacing: 0) {
             navigation
             Group {
-                if loading {
-                    StageLoadingRow("正在读取\(section.label)…", axis: .vertical, verticalPadding: 0)
-                } else if let error {
+                if let publication = current.document {
+                    if section == .valuation, let view = publication.valuationView {
+                        valuation(publication, view)
+                            .cachedReportNotice(current)
+                    } else {
+                        ResearchMarkdownView(publication: publication)
+                            .refreshable { await current.load(force: true) }
+                            .cachedReportNotice(current)
+                    }
+                } else if let error = current.error {
                     ContentUnavailableView {
                         Label("暂时无法读取\(section.label)", systemImage: "exclamationmark.circle")
                     } description: {
                         Text(error)
                     } actions: {
-                        Button("重新获取") { Task { await load() } }
+                        Button("重新获取") { Task { await current.load(force: true) } }
                     }
-                } else if let publication, publication.skillId == section.rawValue, publication.ticker == ticker {
-                    if section == .valuation, let view = publication.valuationView {
-                        valuation(publication, view)
-                            .id(publication.publicationId)
-                    } else {
-                        ResearchMarkdownView(publication: publication, onSelectVersion: selectVersion)
-                            .refreshable { await load() }
-                    }
+                } else if !current.missing {
+                    ReportPlaceholder(topPadding: 16)
                 } else {
                     ContentUnavailableView {
                         Label("暂无\(section.label)报告", systemImage: "doc.text.magnifyingglass")
@@ -70,14 +71,13 @@ struct ValuationStageView: View {
                             let name = store.selectedCompany?.displayName ?? ticker
                             store.askAgent(
                                 prompt: "帮我从独立估值和市场隐含预期的角度，分析 \(ticker)（\(name)）当前股价隐含了怎样的经营增速与利润率假设。",
-                                attachments: [.init(kind: "ticker", ticker: ticker, label: ticker)],
-                                autoSend: true
+                                attachments: [.init(kind: "ticker", ticker: ticker, label: ticker)]
                             )
                         } label: {
                             Label("让 Spontra 解读估值", systemImage: "sparkles")
                         }
                         Button("查看财报与动态") { store.companySubView = .stream }
-                        Button("刷新") { Task { await load() } }
+                        Button("刷新") { Task { await current.load(force: true) } }
                     }
                 }
             }
@@ -85,11 +85,13 @@ struct ValuationStageView: View {
         }
         .padding(.top, DesignTokens.Layout.topSafeClearance)
         .background(DesignTokens.Colors.canvas.ignoresSafeArea())
-        .task(id: "\(ticker)-\(section.rawValue)-\(store.valuationRefreshID)") { await load() }
+        .task(id: ObjectIdentifier(current)) { await current.load() }
+        .onChange(of: store.valuationRefreshID) { _, _ in
+            Task { await current.load(force: true) }
+        }
         .onChange(of: scenePhase) { _, phase in
-            guard phase == .active, !loading, publication?.isCurrent == true,
-                  store.companySubView == .valuation else { return }
-            Task { await load() }
+            guard phase == .active, store.companySubView == .valuation else { return }
+            Task { await current.load() }
         }
         .sheet(item: $showing) { sheet in
             switch sheet {
@@ -104,36 +106,9 @@ struct ValuationStageView: View {
 
     private func selectVersion(_ version: Int) {
         showing = nil
-        Task { await load(version: version) }
-    }
-
-    private func load(version: Int? = nil) async {
-        let token = UUID()
-        requestID = token
-        let selected = section
-        loading = version != nil || publication?.skillId != selected.rawValue || publication?.ticker != ticker
-        error = nil
-        defer { if requestID == token { loading = false } }
-        do {
-            let result: ResearchPublicationDetailDTO
-            if selected == .valuation {
-                result = try await store.api.fetchValuation(ticker: ticker, version: version)
-            } else {
-                result = try await store.loadResearchPublicationDetail(publicationId: "expectations:\(ticker)", version: version)
-            }
-            guard requestID == token, selected == section, !Task.isCancelled else { return }
-            guard result.matchesCompanyResearch(ticker: ticker, skill: selected.rawValue, version: version) else {
-                throw SpontraAPIError.decodingFailed("研究版本与当前公司不一致")
-            }
-            if result.publicationId != publication?.publicationId { selectedCase = 1 }
-            publication = result
-        } catch SpontraAPIError.httpStatus(404) where version == nil {
-            if requestID == token { publication = nil }
-        } catch {
-            if requestID == token, !Task.isCancelled {
-                self.error = error.localizedDescription
-            }
-        }
+        selectedCase = 1
+        let latest = store.researchPage(.valuation(ticker, nil)).document
+        selectedVersion = latest?.versionNumber == version ? nil : version
     }
 
     private var navigation: some View {
@@ -142,28 +117,29 @@ struct ValuationStageView: View {
                 Button {
                     if tab != section {
                         DesignTokens.selectionTick()
-                        withAnimation(DesignTokens.Motion.resolved(DesignTokens.Motion.snappySpring, reduceMotion: reduceMotion)) {
-                            section = tab
-                        }
+                        selectedVersion = nil
+                        selectedCase = 1
+                        section = tab
                     }
                 } label: {
                     Text(tab.label)
                         .font(tab == section ? DesignTokens.Typography.rowTitleStrong : DesignTokens.Typography.rowTitle)
                         .foregroundStyle(tab == section ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
                         .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                         .overlay(alignment: .bottom) {
-                            if tab == section {
-                                Capsule()
-                                    .fill(DesignTokens.Colors.financialUp)
-                                    .frame(height: 2.5)
-                                    .matchedGeometryEffect(id: "valuationTabUnderline", in: tabNamespace)
-                            }
+                            Capsule()
+                                .fill(DesignTokens.Colors.financialUp)
+                                .frame(height: 2.5)
+                                .opacity(tab == section ? 1 : 0)
+                                .allowsHitTesting(false)
                         }
                 }
+                .accessibilityIdentifier("valuation.tab." + tab.rawValue)
                 .accessibilityAddTraits(tab == section ? .isSelected : [])
             }
             Spacer(minLength: 0)
-            if let publication, section == .valuation, publication.skillId == section.rawValue, !loading {
+            if section == .valuation, let publication = page.document {
                 Button {
                     showing = .history(publication)
                 } label: {
@@ -188,7 +164,7 @@ struct ValuationStageView: View {
                     HStack {
                         Text("回看 \(ValuationHistory.timestamp(report.publishedAt))")
                         Spacer()
-                        Button("返回最新") { Task { await load() } }
+                        Button("返回最新") { selectedVersion = nil; selectedCase = 1 }
                     }
                     .font(DesignTokens.Typography.bodyCompactEmphasis)
                     .foregroundStyle(DesignTokens.Colors.financialShift)
@@ -226,7 +202,7 @@ struct ValuationStageView: View {
             .padding(.bottom, DesignTokens.Layout.menuBottomClearance)
             .foregroundStyle(DesignTokens.Colors.textPrimary)
         }
-        .refreshable { await load() }
+        .refreshable { await page.load(force: true) }
     }
 
     private func verification(_ view: ValuationViewDTO) -> some View {

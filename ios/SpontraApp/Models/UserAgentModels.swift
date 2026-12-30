@@ -6,6 +6,18 @@ struct UserChatAttachmentDTO: Codable, Equatable, Sendable, Identifiable {
     let label: String
 
     var id: String { "\(kind):\(ticker ?? ""):\(label)" }
+
+    var displayLabel: String {
+        guard kind == "onboarding_choice" else { return label }
+        // The user's bubble already contains the option. Only display its category here.
+        switch label.prefix(while: { $0 != ":" }) {
+        case "style": return "投资方式"
+        case "horizon": return "持有周期"
+        case "risk": return "风险偏好"
+        case "cadence": return "汇报频率"
+        default: return "投资偏好"
+        }
+    }
 }
 
 struct UserChatReplyDTO: Codable, Equatable, Sendable {
@@ -198,7 +210,6 @@ struct UserBriefingItemDTO: Codable, Equatable, Sendable, Identifiable {
 
     var id: String { briefingId }
     var isUnread: Bool { readAt == nil }
-    var isRiskBriefing: Bool { category == "macro_signal" || category == "guardrail_breach" }
     var isMacroBriefing: Bool {
         category == "macro_signal" || (category == "guardrail_breach" && eventKey?.hasPrefix("macro-guardrail:") == true)
     }
@@ -974,6 +985,31 @@ enum AgentPreviewFixtures {
     static var research: PrivateResearchReport? {
         guard let data = ProcessInfo.processInfo.environment["SPONTRA_PREVIEW_RESEARCH"]?.data(using: .utf8) else { return nil }
         return try? JSONDecoder().decode(PrivateResearchReport.self, from: data)
+    }
+
+    // Debug only. Keep the two unread rows more than a screen apart.
+    static func unreadHistory() -> (items: [UserThreadItemDTO], briefings: [UserBriefingItemDTO]) {
+        var items: [UserThreadItemDTO] = []
+        var briefings: [UserBriefingItemDTO] = []
+        for seq in 1...24 {
+            let id = "sample_\(seq)"
+            let date = iso(minutesAgo: Double(25 - seq))
+            let unread = seq == 1 || seq == 14
+            let title = unread ? "市场提醒第\(seq)条" : "历史消息第\(seq)条"
+            let body = title + "。本周关注通胀、利率与企业盈利变化。比较数据时，请确认时间范围与统计口径一致。"
+            items.append(UserThreadItemDTO(
+                seq: seq, itemId: id, clientMessageId: nil, role: "assistant", status: "completed",
+                bubbles: [.init(bubbleId: id, text: body, emphasis: nil)], cards: [], attachments: [], createdAt: date
+            ))
+            if unread {
+                briefings.append(UserBriefingItemDTO(
+                    briefingId: "brief_\(seq)", category: "macro_signal", severity: "high", title: title,
+                    summary: body, ticker: nil, target: .threadItem(threadItemId: id), threadItemId: id,
+                    threadSeq: seq, readAt: nil, dismissedAt: nil, createdAt: date
+                ))
+            }
+        }
+        return (items, briefings)
     }
 
     static var initialItems: [UserThreadItemDTO] {

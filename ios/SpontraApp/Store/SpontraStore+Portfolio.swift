@@ -82,7 +82,6 @@ extension SpontraStore {
         portfolioFollowUpAttempts = 0
         portfolioRequestToken += 1
         isLoadingPortfolio = false
-        isRefreshingPortfolioInBackground = false
         portfolioDashboard = nil
         portfolioError = nil
         portfolioSyncFailed = false
@@ -92,6 +91,7 @@ extension SpontraStore {
     }
 
     func handleAccountSignInChanged(_ signedIn: Bool) {
+        resetWatchlistWrites()
         sidebarListSelection = nil
         if !signedIn {
             clearPortfolioState()
@@ -133,7 +133,6 @@ extension SpontraStore {
         if shouldRequestRemoteRefresh {
             portfolioFollowUpTask?.cancel()
             portfolioFollowUpTask = nil
-            isRefreshingPortfolioInBackground = false
         }
 
         if let existing = inFlightPortfolioTask {
@@ -168,8 +167,6 @@ extension SpontraStore {
         if isForegroundLoad {
             isLoadingPortfolio = true
             portfolioError = nil
-        } else {
-            isRefreshingPortfolioInBackground = true
         }
         inFlightPortfolioDiagnosisId = diagnosisId
         inFlightPortfolioRemoteRefresh = shouldRequestRemoteRefresh
@@ -182,9 +179,6 @@ extension SpontraStore {
                     self.inFlightPortfolioTask = nil
                     self.inFlightPortfolioDiagnosisId = nil
                     self.inFlightPortfolioRemoteRefresh = false
-                    if self.portfolioFollowUpTask == nil {
-                        self.isRefreshingPortfolioInBackground = false
-                    }
                 }
             }
             do {
@@ -226,13 +220,11 @@ extension SpontraStore {
                             self.portfolioFollowUpTask?.cancel()
                             self.portfolioFollowUpTask = nil
                             self.portfolioFollowUpAttempts = 0
-                            self.isRefreshingPortfolioInBackground = false
                         }
                     } else {
                         self.portfolioFollowUpTask?.cancel()
                         self.portfolioFollowUpTask = nil
                         self.portfolioFollowUpAttempts = 0
-                        self.isRefreshingPortfolioInBackground = false
                     }
                 case .notModified(let etag, let serverRefreshing):
                     self.portfolioLoadedAt = Date()
@@ -254,7 +246,6 @@ extension SpontraStore {
                         self.portfolioFollowUpTask?.cancel()
                         self.portfolioFollowUpTask = nil
                         self.portfolioFollowUpAttempts = 0
-                        self.isRefreshingPortfolioInBackground = false
                     }
                 }
             } catch is CancellationError {
@@ -278,13 +269,11 @@ extension SpontraStore {
     func schedulePortfolioSWRFollowUp() {
         guard portfolioFollowUpAttempts < 2 else {
             portfolioFollowUpTask = nil
-            isRefreshingPortfolioInBackground = false
             return
         }
         portfolioFollowUpAttempts += 1
         let delaySeconds: TimeInterval = portfolioFollowUpAttempts == 1 ? 3.5 : 5.0
         portfolioFollowUpTask?.cancel()
-        isRefreshingPortfolioInBackground = true
         portfolioFollowUpTask = Task<Void, Never> { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(delaySeconds))
             guard let self, !Task.isCancelled else { return }
@@ -292,7 +281,6 @@ extension SpontraStore {
             guard self.account.isSignedIn,
                   self.activeDestination == .portfolio || self.activeDestination == .home else {
                 self.portfolioFollowUpAttempts = 0
-                self.isRefreshingPortfolioInBackground = false
                 return
             }
             await self.loadPortfolio(force: false, diagnosisId: nil, bypassLocalTTLOnly: true)

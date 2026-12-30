@@ -69,7 +69,26 @@ targets:
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Spontra.app/Spontra"
         SWIFT_VERSION: "6.0"
 
+  SpontraAppUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [SpontraAppUITests]
+    dependencies:
+      - target: SpontraApp
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: SpontraApp
+        SWIFT_VERSION: "6.0"
+
 schemes:
+  SpontraUI:
+    build:
+      targets:
+        SpontraApp: all
+    test:
+      targets: [SpontraAppUITests]
+
   SpontraApp:
     build:
       targets:

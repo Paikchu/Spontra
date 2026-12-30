@@ -10,7 +10,11 @@ export const MATERIAL_TASKS = {
       const available = await listFilingMaterials(env, ticker);
       const states = available.filter(state => state.status !== "ready" || state.preparationVersion !== MATERIAL_PREPARATION_VERSION);
       if (!states.length) return { status: "done", detail: { waiting: 0 } };
-      const first = states.find(state => state.status === "preparing") ?? states.at(-1)!;
+      const history = await env.DB!.prepare("SELECT accession FROM sec_activity WHERE ticker=? AND historical=1 AND summary IS NULL")
+        .bind(ticker).all<{accession:string}>();
+      const deferred = new Set(history.results.map(r=>r.accession));
+      const first = states.find(state => state.status === "preparing" && !deferred.has(state.filing.accession))
+        ?? states.find(state => state.status === "preparing") ?? states.at(-1)!;
       const result = await prepareFilingMaterial(env, first.filing, { causeId });
       if (result.status === "blocked" && first.status !== "blocked") {
         await emit(env, [{ type: "events.published", ticker, causeId }]);

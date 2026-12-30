@@ -70,11 +70,6 @@ struct RootWorkspaceView: View {
                     }
                 }
             }
-            .overlay(alignment: .bottom) {
-                if !usesSplitLayout {
-                    WorkspaceBottomBar(progress: progress, isDrawerOpen: isDrawerOpen)
-                }
-            }
             .padding(.top, UIDevice.current.userInterfaceIdiom == .pad && !usesSplitLayout ? max(0, 32 - geo.safeAreaInsets.top) : 0)
             .background(DesignTokens.Colors.canvas.ignoresSafeArea())
             .onChange(of: usesSplitLayout) { _, _ in
@@ -136,6 +131,12 @@ struct RootWorkspaceView: View {
             if owner != nil, store.account.macroPush.enabled {
                 Task { await store.account.macroPush.refresh(account: store.account) }
             }
+        }
+        .task(id: store.activeDestination == .company ? store.selectedTicker : nil) {
+            let ticker = store.selectedTicker
+            guard store.activeDestination == .company, store.isCoveredCompany(ticker) else { return }
+            do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+            await store.researchPage(.business(ticker)).load()
         }
         .task {
             await store.bootstrap()
@@ -248,10 +249,26 @@ struct RootWorkspaceView: View {
         ZStack(alignment: .top) {
             DesignTokens.Colors.canvas.ignoresSafeArea()
 
+            // Keep the chat's native scroll position, including offsets inside long messages.
+            let home = store.activeDestination == .home
+            if home || store.account.isSignedIn {
+                HomeStageView(header: Group {
+                    if home {
+                        topFloatingHeader(docked: docked)
+                    } else {
+                        Color.clear.frame(height: DesignTokens.Layout.floatingButtonSize + (docked ? 4 : 2))
+                    }
+                })
+                .opacity(home ? 1 : 0)
+                .allowsHitTesting(home)
+                .accessibilityElement(children: .contain)
+                .accessibilityHidden(!home)
+            }
+
             Group {
                 switch store.activeDestination {
                 case .home:
-                    HomeStageView(header: topFloatingHeader(docked: docked))
+                    EmptyView()
                 case .portfolio:
                     PortfolioStageView()
                 case .company:
@@ -426,7 +443,20 @@ struct RootWorkspaceView: View {
 
             Spacer()
 
-            if isCompany {
+            if store.activeDestination == .home {
+                Button {
+                    store.companyLookupSheet = .profile
+                } label: {
+                    ProfileAvatar(profile: store.account.profile, size: 38)
+                        .frame(width: DesignTokens.Layout.floatingButtonSize,
+                               height: DesignTokens.Layout.floatingButtonSize)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(LiquidGlassPressStyle())
+                .accessibilityLabel("设置")
+                .accessibilityValue(store.account.profile?.name ?? "")
+                .accessibilityIdentifier("account-profile")
+            } else if isCompany {
                 Button {
                     store.toggleWatchlist(currentTicker)
                 } label: {
@@ -735,25 +765,6 @@ private struct NativeTabBarMinimizeModifier: ViewModifier {
         } else {
             content
         }
-    }
-}
-
-private struct WorkspaceBottomBar: View, @MainActor Animatable {
-    var progress: CGFloat
-    let isDrawerOpen: Bool
-
-    var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
-    }
-
-    var body: some View {
-        let progress = min(max(progress, 0), 1)
-        MenuBottomFloatingBar()
-            .padding(.horizontal, 26)
-            .opacity(min(1, progress / 0.68))
-            .allowsHitTesting(isDrawerOpen)
-            .accessibilityHidden(!isDrawerOpen)
     }
 }
 

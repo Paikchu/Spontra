@@ -38,6 +38,11 @@ struct AgentAppPolishTests {
         draft.append(macro)
         #expect(draft.attachments.count == 2)
         #expect(draft.hasPayload)
+        #expect(!draft.hasText)
+        draft.text = "  \n\t"
+        #expect(!draft.hasText)
+        draft.text = "  你好 "
+        #expect(draft.hasText)
 
         draft.text = String(repeating: "a", count: 4_499)
         #expect(!draft.showsCharacterCounter)
@@ -50,6 +55,23 @@ struct AgentAppPolishTests {
         draft.text = String(repeating: "a", count: 6_001)
         #expect(draft.showsCharacterCounter)
         #expect(draft.isOverCharacterLimit)
+    }
+
+    @Test func suggestionsRespectDraftQuoteAndAttachments() throws {
+        let draft = HomeChatDraft()
+        let original = UserChatAttachmentDTO(kind: "ticker", ticker: "MSFT", label: "MSFT")
+        let proposal = UserChatAttachmentDTO(kind: "ticker", ticker: "NVDA", label: "NVDA")
+        draft.text = "原来的问题"
+        draft.append(original)
+        draft.replyTo = UserChatReplyDTO(itemId: "origin", role: "assistant", text: "原文")
+        draft.suggest("新问题", attachments: [proposal])
+        #expect(draft.text == "原来的问题" && draft.attachments == [original])
+        #expect(draft.replyTo?.itemId == "origin")
+        draft.replace(with: try #require(draft.pendingSuggestion))
+        #expect(draft.text == "新问题" && draft.attachments == [proposal])
+        #expect(draft.replyTo == nil && draft.pendingSuggestion == nil)
+        draft.suggest("新问题", attachments: [proposal])
+        #expect(draft.pendingSuggestion == nil)
     }
 
     @Test func askAgentRoutesSignedOutUsersToProfileAndClearsModals() {
@@ -170,7 +192,6 @@ struct AgentAppPolishTests {
             runId: "run_1",
             title: "测试报告",
             summary: "摘要",
-            toc: [.init(index: 1, level: 2, title: "核心结论", anchor: "sec-core")],
             dataAsOf: "2026-12-27",
             publishedAt: "2026-12-27",
             isCurrent: true,
@@ -184,7 +205,7 @@ struct AgentAppPolishTests {
         let first = MarkdownBlockCache.shared.blocks(for: pub)
         let second = MarkdownBlockCache.shared.blocks(for: pub)
         #expect(first.map(\.id) == second.map(\.id))
-        #expect(first.contains { if case .heading(let id, 2, "核心结论") = $0 { id == "sec-core" } else { false } })
+        #expect(first.contains { if case .heading(_, 2, "核心结论") = $0 { true } else { false } })
         #expect(first.contains { if case .table(_, let headers, _, let rows) = $0 { headers.count == 2 && rows.count == 1 } else { false } })
 
         let sanitized = MarkdownBlockParser.safeInlineAttributed("见 [安全](https://sec.gov) 和 [拦截](http://sec.gov)")
@@ -222,14 +243,31 @@ struct AgentAppPolishTests {
             let image = UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { _ in
                 view.drawHierarchy(in: view.bounds, afterScreenUpdates: true)
             }
-            return try #require(image.cgImage?.dataProvider?.data) as Data
+            let bitmap = try #require(image.cgImage)
+            let bytes = try #require(bitmap.dataProvider?.data) as Data
+            // Raster row padding is not part of the rendered sidebar.
+            let rowSize = bitmap.width * bitmap.bitsPerPixel / 8
+            var pixels = Data(capacity: rowSize * bitmap.height)
+            for y in 0..<bitmap.height {
+                let offset = y * bitmap.bytesPerRow
+                pixels.append(bytes[offset..<(offset + rowSize)])
+            }
+            return pixels
         }
 
         let home = try render(.home)
+        let repeatHome = try render(.home)
         func matchesHome(_ destination: WorkspaceDestination) throws -> Bool {
             let pixels = try render(destination)
-            // 仓位刻度的 Canvas 抗锯齿会产生 1 级色差。
-            return home.count == pixels.count && zip(home, pixels).allSatisfy { abs(Int($0) - Int($1)) <= 1 }
+            guard home.count == pixels.count, repeatHome.count == pixels.count else { return false }
+            // SE 上相同的 Canvas 连续绘制会在刻度边缘交替出现两种抗锯齿结果。
+            // 只在基准图自身变化的位置接受第二次采样，仍限制每个通道的最大偏差。
+            return home.indices.allSatisfy { i in
+                let delta = abs(Int(home[i]) - Int(pixels[i]))
+                if delta <= 1 { return true }
+                return delta <= 3 && home[i] != repeatHome[i]
+                    && abs(Int(repeatHome[i]) - Int(pixels[i])) <= 1
+            }
         }
 
         #expect(try matchesHome(.portfolio))

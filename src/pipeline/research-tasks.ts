@@ -53,7 +53,7 @@ export const RESEARCH_TASKS = {
       const pending = await db.prepare(`SELECT a.accession FROM sec_activity a
         JOIN sec_filings f ON f.ticker=a.ticker AND f.accession_number=a.accession
         JOIN sec_cache m ON m.cache_key='filing-material:state:v1:'||a.ticker||':'||a.accession
-        WHERE a.ticker=? AND a.financial=1 AND json_extract(m.payload,'$.status')='ready'
+        WHERE a.ticker=? AND a.historical=0 AND a.financial=1 AND json_extract(m.payload,'$.status')='ready'
           AND NOT EXISTS (SELECT 1 FROM research_runs r WHERE r.subject_key='earnings:'||a.ticker||':'||a.accession)
         ORDER BY a.filed_at DESC,a.accepted_at DESC LIMIT 1`).bind(ticker).first<{accession:string}>();
       const resolved = await earningsTarget(db, ticker, pending?.accession);

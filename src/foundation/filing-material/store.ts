@@ -78,10 +78,12 @@ export async function requestFilingMaterial(env: Pick<AnalysisEnv, "DB">, filing
 
 export async function publishMaterialState(env: Pick<AnalysisEnv, "DB">, state: Extract<MaterialState, { status: "ready" }>, owner: string, causeId?: string, accessionOnly = false): Promise<boolean> {
   const db = env.DB!, at = state.preparedAt, filing = state.filing;
+  const history = !accessionOnly && await db.prepare("SELECT 1 FROM sec_activity WHERE ticker=? AND accession=? AND historical=1")
+    .bind(filing.ticker,filing.accession).first();
   const results = await db.batch([
     db.prepare("INSERT INTO sec_cache (cache_key, payload, fetched_at) SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM sec_cache WHERE cache_key = ? AND json_extract(payload, '$.owner') = ? AND json_extract(payload, '$.expiresAt') > ?) ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at")
       .bind(materialStateKey(filing.ticker, filing.accession), JSON.stringify(state), at, leaseKey(filing), owner, Date.now()),
-    ...(!accessionOnly ? [outboxStatement(db, { type: "filing.material.ready", ticker: filing.ticker, cik: filing.cik, causeId,
+    ...(!accessionOnly ? [outboxStatement(db, { type: history ? "activity.indexed" : "filing.material.ready", ticker: filing.ticker, cik: filing.cik, causeId,
       detail: { accession: filing.accession, form: filing.form } }, at, { sql: "changes() > 0", binds: [] })] : []),
   ]);
   return (results[0]?.meta?.changes ?? 0) > 0;

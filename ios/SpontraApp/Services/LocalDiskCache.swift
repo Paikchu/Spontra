@@ -54,6 +54,19 @@ final class LocalDiskCache: @unchecked Sendable {
         }
     }
 
+    func latestBusinessReport(ticker: String) async -> ResearchPublicationDetailDTO? {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                let files = (try? FileManager.default.contentsOfDirectory(atPath: self.directory.path)) ?? []
+                let prefix = "research_v2_pub_business_\(ticker)_"
+                let reports = files.lazy.filter { $0.hasPrefix(prefix) && $0.hasSuffix(".json") && !$0.hasSuffix(".meta.json") }
+                    .compactMap { self.loadUnlocked(ResearchPublicationDetailDTO.self, forKey: String($0.dropLast(5)))?.value }
+                    .filter { ResearchKey.business(ticker).accepts($0) }
+                continuation.resume(returning: reports.max { $0.versionNumber < $1.versionNumber })
+            }
+        }
+    }
+
     func meta(forKey key: String) -> DiskCacheMeta? {
         queue.sync {
             metaUnlocked(forKey: key)

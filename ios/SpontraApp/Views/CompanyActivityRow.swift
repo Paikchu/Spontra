@@ -232,7 +232,7 @@ struct CompanyActivityRow: View {
     }
 }
 
-struct InsiderPurchaseGroup: View {
+struct StreamDisclosureGroup: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let day: String
     let trades: [CompanyStreamItem]
@@ -244,7 +244,7 @@ struct InsiderPurchaseGroup: View {
         guard let first = trades.first, trades.allSatisfy({ $0.disclosure.form == first.disclosure.form }) else {
             return "内部人交易"
         }
-        return first.disclosure.descriptor
+        return first.disclosure.descriptor + " · \(trades.count) 份申报"
     }
 
     var body: some View {
@@ -254,8 +254,8 @@ struct InsiderPurchaseGroup: View {
             }
         } label: {
             ActivityHeader(
-                kind: .insiderPurchase,
-                title: "\(trades.count) 条内部人买入",
+                kind: trades.first?.kind ?? .other,
+                title: StreamFilter.groupTitle(trades),
                 metadata: ActivityMetadata(date: FinanceFormat.dotDate(day), descriptor: descriptor),
                 expanded: expanded
             )

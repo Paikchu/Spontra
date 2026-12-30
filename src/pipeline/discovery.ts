@@ -62,7 +62,7 @@ export async function runSecDiscovery(env: AnalysisEnv, now = new Date(), fetche
     }
     if (!cik) { result.unknown.push(ticker); continue; }
     try {
-      const submissions = await listings.submissions(cik) as { fiscalYearEnd?: unknown; name?: unknown } | null;
+      const submissions = await listings.submissions(cik) as { fiscalYearEnd?: unknown; name?: unknown; filings?: {files?: {name?: string}[]} } | null;
       const filings = recentFilings(submissions);
       if (!filings.length) throw new Error("EMPTY_SUBMISSIONS");
       const previous = (await repository.getCache<DiscoveryState>(discoveryStateKey(ticker)))?.payload;
@@ -70,17 +70,50 @@ export async function runSecDiscovery(env: AnalysisEnv, now = new Date(), fetche
       if (previous && previous.checkedAt > at) continue;
       const known = new Set(previous?.accessions ?? []);
       const remembered = filings.slice(0, REMEMBERED);
-      const fresh = previous && !previous.baselinePending && announcing ? remembered.filter(f => !known.has(f.accession) && f.form && f.form.length <= 64) : [];
+      // Bridge a burst larger than the normal discovery window.
+      const overlap = filings.findIndex(f => known.has(f.accession));
+      const candidates = overlap >= REMEMBERED ? filings.slice(0, overlap) : remembered;
+      const fresh = previous && !previous.baselinePending && announcing ? candidates.filter(f => !known.has(f.accession) && f.form && f.form.length <= 64) : [];
       // Seed recent notices once on upgrade, without sending historical alerts.
       const seed = announcing && !previous?.activityV1 ? remembered.filter(f =>
-        f.form && !fresh.includes(f) && !isEarningsFiling(f) &&
+        f.form && !fresh.includes(f) && (!isEarningsFiling(f) || /^6-K/.test(f.form)) &&
         Date.parse(f.acceptedAt || f.filingDate) >= now.getTime() - 48 * 3600_000) : [];
       if (options.activityOnly && (!previous || !fresh.length)) {
         result.checked++;
         continue;
       }
       const activity = [];
-      for (const filing of [...fresh, ...seed]) {
+      const history: Filing[] = [];
+      let historyPage = previous?.briefPage;
+      const scope = env.SEC_BRIEF_BACKFILL?.split(",").map(s => s.trim().toUpperCase()) ?? [];
+      if (announcing && !options.activityOnly && (scope.includes(ticker) || scope.includes("*"))) {
+        // The existing ledger is also the cursor. Never restart a historical publication.
+        const tracked = await db.prepare(`SELECT accession id FROM sec_activity WHERE ticker=?
+          UNION SELECT accession_number id FROM research_current_publications WHERE ticker=? AND skill_id='earnings'`)
+          .bind(ticker,ticker).all<{id:string}>();
+        const skip = new Set([...tracked.results.map(r=>r.id), ...fresh.map(f=>f.accession), ...seed.map(f=>f.accession)]);
+        const visible = (await repository.getCache<{events?:{id:string}[]}>(`events:v1:${ticker}`))?.payload.events ?? [];
+        const front = new Set(visible.map(e=>e.id));
+        const backlog = filings.filter(f=>f.form && f.form.length<=64 && !skip.has(f.accession));
+        backlog.sort((a,b)=>Number(front.has(b.accession))-Number(front.has(a.accession)));
+        history.push(...backlog.slice(0,3));
+        if (!history.length) {
+          const pages = (submissions?.filings?.files ?? []).flatMap(file =>
+            typeof file.name === "string" && /^CIK\d+-submissions-\d+\.json$/.test(file.name) ? [file.name] : []);
+          const current = historyPage && pages.includes(historyPage) ? historyPage : pages[0];
+          if (current && historyPage !== "done") {
+            try {
+              const older = recentFilings({filings:{recent: await listings.submissions(cik,current)}});
+              const batch = older.filter(f=>f.form && f.form.length<=64 && !skip.has(f.accession));
+              history.push(...batch.slice(0,3));
+              historyPage = batch.length>3 ? current : pages[pages.indexOf(current)+1] ?? "done";
+            } catch {
+              console.warn("SEC history page deferred",ticker,current);
+            }
+          }
+        }
+      }
+      for (const filing of [...fresh, ...seed, ...history]) {
         const root = secArchiveRoot(Number(cik), filing.accession);
         const primaryDocument = /^[\w.-]+$/.test(filing.primaryDocument) && !/^\.{1,2}$/.test(filing.primaryDocument)
           ? filing.primaryDocument : filing.accession + ".txt";
@@ -90,11 +123,20 @@ export async function runSecDiscovery(env: AnalysisEnv, now = new Date(), fetche
           companyName: typeof submissions?.name === "string" ? submissions.name : ticker,
           primaryDocument, documentUrl: secArchiveDocumentUrl(root, primaryDocument),
           indexUrl: secArchiveDocumentUrl(root, filing.accession + "-index.htm") };
-        await requestFilingMaterial(env, material);
+        // A failed request leaves a durable row. The repair scan below retries it independently.
+        try { await requestFilingMaterial(env, material); }
+        catch { console.warn("SEC material request deferred",ticker,filing.accession); }
         activity.push(db.prepare(`INSERT OR IGNORE INTO sec_activity
-          (ticker, accession, filing, filed_at, accepted_at, financial, notify)
-          VALUES (?, ?, ?, ?, ?, ?, ?)`).bind(ticker, filing.accession, JSON.stringify(material), filing.filingDate,
-          material.acceptedAt ?? null, Number(isEarningsFiling(filing)), Number(fresh.includes(filing))));
+          (ticker, accession, filing, filed_at, accepted_at, financial, notify, historical)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).bind(ticker, filing.accession, JSON.stringify(material), filing.filingDate,
+          material.acceptedAt ?? null, Number(/^(10-Q|10-K|20-F|40-F)$/.test(filing.form)), Number(fresh.includes(filing)), Number(history.includes(filing))));
+      }
+      if (announcing && !options.activityOnly) {
+        const missing = await db.prepare(`SELECT a.filing FROM sec_activity a LEFT JOIN sec_cache m
+          ON m.cache_key='filing-material:state:v1:'||a.ticker||':'||a.accession
+          WHERE a.ticker=? AND a.summary IS NULL AND m.cache_key IS NULL ORDER BY a.historical,a.filed_at DESC LIMIT 3`)
+          .bind(ticker).all<{filing:string}>();
+        for (const row of missing.results) await requestFilingMaterial(env, JSON.parse(row.filing)).catch(()=>null);
       }
       const collectable = filings.filter(COLLECTED).slice(0, 20);
       const collected = collectable.filter(f => /^[\w.-]+\.html?$/i.test(f.primaryDocument)).map(f => ({ accession: f.accession, form: f.form, filedAt: f.filingDate,
@@ -115,7 +157,7 @@ export async function runSecDiscovery(env: AnalysisEnv, now = new Date(), fetche
           { sql: "changes()>0", binds: [] })] : []),
         ...(activity.length ? [outboxStatement(db, { type: "activity.indexed", ticker, cik }, at)] : []),
         db.prepare("INSERT INTO sec_cache (cache_key, payload, fetched_at) VALUES (?, ?, ?) ON CONFLICT(cache_key) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at")
-          .bind(discoveryStateKey(ticker), JSON.stringify({ cik, activityV1: announcing || previous?.activityV1, accessions: announcing ? remembered.map(f => f.accession) : previous?.accessions ?? [], baselinePending: !announcing && (!previous || previous.baselinePending === true), checkedAt: at, collectable: collectable.map(f => f.accession), collected,
+          .bind(discoveryStateKey(ticker), JSON.stringify({ cik, briefPage: historyPage, activityV1: announcing || previous?.activityV1, accessions: announcing ? remembered.map(f => f.accession) : previous?.accessions ?? [], baselinePending: !announcing && (!previous || previous.baselinePending === true), checkedAt: at, collectable: collectable.map(f => f.accession), collected,
             fiscalYearEnd: typeof submissions?.fiscalYearEnd === "string" && /^\d{4}$/.test(submissions.fiscalYearEnd) ? submissions.fiscalYearEnd : null,
             name: typeof submissions?.name === "string" && submissions.name.trim() ? submissions.name.trim() : null, annualForm: annualForm(submissions),
             current: [...filings.filter(f => reportedForm(f.form)).slice(0, 40), ...filings.filter(f => isProspectusSupplement(f.form)).slice(0, 40)].map(f => ({ accession: f.accession, form: f.form, items: f.items, filingDate: f.filingDate, reportDate: f.reportDate, document: f.primaryDocument, acceptedAt: f.acceptedAt })) } satisfies DiscoveryState), at),

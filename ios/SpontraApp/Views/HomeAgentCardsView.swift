@@ -63,7 +63,7 @@ struct HomeAgentCardView: View {
         case .macroSignal(let macroCard):
             MacroSignalCardView(card: macroCard, onExpand: onExpand, onPromptFollowUp: onPromptFollowUp)
         case .onboardingChoice(let choice):
-            OnboardingChoiceCardView(card: choice, onPromptFollowUp: onPromptFollowUp)
+            OnboardingChoiceCardView(card: choice)
         case .watchlistSync(let syncCard):
             WatchlistSyncCardView(card: syncCard)
         case .brokerageConnect(let connectCard):
@@ -207,6 +207,7 @@ private struct GuardrailProposalCardView: View {
     }
 
     private func applyGuardrail() {
+        guard !isSaving else { return }
         isSaving = true
         Task {
             defer { isSaving = false }
@@ -387,7 +388,7 @@ struct BriefingAnalysisDetailView: View {
                                     ForEach(item.cards) { card in
                                         HomeAgentCardView(card: card, onExpand: {}) { prompt in
                                             guard store.isCurrentAnalysis(route) else { return }
-                                            if store.sendAgentMessage(text: prompt) { store.briefingAnalysis = nil }
+                                            store.askAgent(prompt: prompt)
                                         }
                                     }
                                 }
@@ -397,7 +398,7 @@ struct BriefingAnalysisDetailView: View {
                                 ForEach(cards, id: \.cardId) { card in
                                     MacroSignalCardView(card: card, isDetail: true, onExpand: {}) { prompt in
                                         guard store.isCurrentAnalysis(route) else { return }
-                                        if store.sendAgentMessage(text: prompt) { store.briefingAnalysis = nil }
+                                        store.askAgent(prompt: prompt)
                                     }
                                     .onScrollVisibilityChange(threshold: 0.01) { visible in
                                         if card.cardId == cards.first?.cardId { firstCardVisible = visible }
@@ -569,24 +570,30 @@ private struct MacroSignalCardView: View {
             }
 
             if !card.suggestedFollowUps.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(card.suggestedFollowUps.prefix(3), id: \.self) { prompt in
-                            Button {
-                                DesignTokens.selectionTick()
-                                onPromptFollowUp(prompt)
-                            } label: {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(card.suggestedFollowUps.prefix(3), id: \.self) { prompt in
+                        Button {
+                            onPromptFollowUp(prompt)
+                        } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Text(prompt)
-                                    .font(DesignTokens.Typography.pillLabel)
-                                    .foregroundStyle(DesignTokens.Colors.techBlue)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 7)
-                                    .background(DesignTokens.Colors.techBlue.opacity(0.12), in: Capsule())
-                                    .frame(minHeight: 44)
-                                    .contentShape(Rectangle())
+                                    .font(DesignTokens.Typography.bodyCompactEmphasis)
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Image(systemName: "arrow.up.left")
+                                    .font(.caption.weight(.semibold))
+                                    .accessibilityHidden(true)
                             }
-                            .buttonStyle(.plain)
+                            .foregroundStyle(DesignTokens.Colors.techBlue)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                            .frame(minHeight: 44)
+                            .background(DesignTokens.Colors.techBlue.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(LiquidGlassPressStyle())
+                        .accessibilityHint("填入输入框，可编辑后发送")
                     }
                 }
             }
@@ -724,7 +731,6 @@ private struct MacroCompanyDisclosure: View {
 private struct OnboardingChoiceCardView: View {
     @Environment(SpontraStore.self) private var store
     let card: OnboardingChoiceCardDTO
-    let onPromptFollowUp: (String) -> Void
     @State private var chosenValue: String?
 
     var body: some View {
@@ -743,11 +749,12 @@ private struct OnboardingChoiceCardView: View {
 
             VStack(spacing: 8) {
                 ForEach(card.options) { option in
-                    let isSelected = chosenValue == option.value || (card.selectedValues?.contains(option.value) ?? false)
+                    let original = card.selectedValues?.contains(option.value) ?? false
+                    let isSelected = card.multiSelect ? original || chosenValue == option.value
+                        : chosenValue.map { $0 == option.value } ?? original
                     Button {
-                        chosenValue = option.value
-                        DesignTokens.lightImpact()
-                        store.sendAgentMessage(
+                        guard !isSelected else { return }
+                        if store.sendAgentMessage(
                             text: "我选择：\(option.label)",
                             attachments: [
                                 UserChatAttachmentDTO(
@@ -756,7 +763,9 @@ private struct OnboardingChoiceCardView: View {
                                     label: "\(card.step):\(option.value)（\(option.label)）"
                                 )
                             ]
-                        )
+                        ) {
+                            chosenValue = option.value
+                        }
                     } label: {
                         HStack(spacing: 10) {
                             VStack(alignment: .leading, spacing: 2) {
@@ -791,6 +800,9 @@ private struct OnboardingChoiceCardView: View {
                         )
                     }
                     .buttonStyle(.plain)
+                    .disabled(isSelected)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    .accessibilityHint(isSelected ? "当前选择" : "发送这项选择")
                 }
             }
         }

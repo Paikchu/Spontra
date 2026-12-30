@@ -63,7 +63,7 @@ export function AppStream({
         if (!n.analysisStatus || prior?.publicationId) continue;
         entries.set(n.id, {
           accessionNumber: n.id, form: n.form, filingDate: n.filedAt, reportDate: n.eventDate, acceptedAt: n.acceptedAt,
-          description: n.summary?.headline ?? n.title ?? n.form, reportVersion: null, edgarUrl: n.edgarUrl, notice: n,
+          description: n.summary?.headline ?? n.title ?? "等待核实原文", reportVersion: null, edgarUrl: n.edgarUrl, notice: n,
         });
       }
       const list = [...entries.values()].sort((a,b) => b.filingDate.localeCompare(a.filingDate)
@@ -210,7 +210,7 @@ export function AppStream({
                   <ArrowRight2 size={14} className="text-muted-foreground lg:hidden" aria-hidden="true" />
                 </span>
               </div>
-              <div className="line-clamp-2 text-[13px] leading-snug text-foreground/90">{f.publicationTitle || f.description || f.form}</div>
+              <div className="line-clamp-2 text-[13px] leading-snug text-foreground/90">{f.publicationTitle || f.notice?.summary?.headline || (f.description && /[一-龥]/.test(f.description) ? f.description : "等待核实原文")}</div>
               <EarningsHighlights points={f.highlights} compact />
               <div className="text-xs text-muted-foreground tabular-nums">披露 {f.filingDate} · 报告期 {f.reportDate || "--"}</div>
             </button>

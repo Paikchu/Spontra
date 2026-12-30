@@ -107,7 +107,6 @@ struct HomeUnreadTests {
         let quote = try #require(source.replyReference)
         let jump = ConversationJump(quote: quote)
         #expect(jump.isQuote && jump.stillAvailable(in: []))
-        #expect(jump.unreadBatch == nil)
         #expect(jump.briefingToMarkRead(in: [unread]) == nil)
         let ordinary = ConversationJump(itemId: source.itemId)
         #expect(jump != ordinary)
@@ -145,36 +144,34 @@ struct HomeUnreadTests {
         #expect(!shortcut.request.stillAvailable(in: [first, second]))
     }
 
-    @Test func closingTheShortcutDoesNotReadOtherMessagesOrReopenForAnOlderPage() throws {
+    @Test func readingOneMessageKeepsTheNextAndBackfilledMessagesReachable() throws {
         var first = briefing("first")
         first.threadSeq = 3
         var other = briefing("other")
         other.threadSeq = 22
         let initial = [other, first]
-        let shortcut = try #require(HomeUnread.shortcut(in: initial, items: [], lastSeq: 70))
-        let batch = try #require(shortcut.request.unreadBatch)
+        let shortcut = try #require(HomeUnread.shortcut(in: initial, items: []))
+        #expect(shortcut.count == 2)
+        #expect(shortcut.request.briefingToMarkRead(in: initial) == first)
         let read = AgentBriefingChanges.Read(id: first.id, time: "seen").applying(to: initial)
-        #expect(read.filter(\.isUnread) == [other])
-        #expect(HomeUnread.shortcut(in: read, items: [], after: batch) == nil)
-        #expect(HomeUnread.shortcut(in: initial, items: [], after: batch) == nil)
-        var nextOld = briefing("backfill")
-        nextOld.threadSeq = 23
-        #expect(HomeUnread.shortcut(in: [nextOld, other], items: [], after: batch) == nil)
-        #expect(ConversationJump(itemId: "other", briefingId: other.id).unreadBatch == nil)
-
-        // A simultaneous new arrival must not be swallowed by the pending jump.
-        var incoming = briefing("incoming")
-        incoming.threadSeq = 71
-        let newBatch = try #require(HomeUnread.shortcut(in: [incoming, other, first], items: [], after: batch))
-        #expect(newBatch.first == incoming && newBatch.count == 1)
+        let next = try #require(HomeUnread.shortcut(in: read, items: []))
+        #expect(next.count == 1 && next.first == other)
+        var backfill = briefing("backfill")
+        backfill.threadSeq = 2
+        #expect(HomeUnread.shortcut(in: read + [backfill], items: [])?.first == backfill)
     }
 
-    @Test func legacyNotificationsUseIdentityEvenWhenTheUnreadCountDoesNotChange() throws {
-        let initial = [briefing("first"), briefing("second")]
-        let batch = try #require(HomeUnread.shortcut(in: initial, items: [])?.request.unreadBatch)
-        #expect(HomeUnread.shortcut(in: initial.reversed(), items: [], after: batch) == nil)
-        let changed = [briefing("second"), briefing("third")]
-        #expect(HomeUnread.shortcut(in: changed, items: [], after: batch)?.first == briefing("third"))
+    @Test func naturalReadingOnlyTargetsAvailableUnreadContentRows() {
+        let items = [message("a", seq: 1), message("b", seq: 2), message("c", seq: 3)]
+        let rows = HomeChatTimeline(items: items).firstRowIDs
+        var hidden = briefing("c")
+        hidden.threadItemUnavailable = true
+        let targets = HomeUnread(
+            briefings: [briefing("a"), briefing("b", read: true), hidden, briefing("missing")],
+            items: items, firstRowIDs: rows
+        ).targets
+        #expect(targets.count == 1)
+        #expect(targets[rows["a"] ?? ""] == ["brf_a"])
     }
 
     @Test func invalidDatesRemainReachableAfterValidOnes() {

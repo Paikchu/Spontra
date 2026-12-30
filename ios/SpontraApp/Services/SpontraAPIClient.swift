@@ -60,45 +60,18 @@ actor SpontraAPIClient {
         return res.value.items
     }
 
-    func fetchResearchPublications(
-        skill: String? = nil,
-        ticker: String? = nil,
-        accessionNumber: String? = nil,
-        limit: Int = 50
-    ) async throws -> (value: ResearchPublicationsListResponseDTO, data: Data) {
-        var items: [String] = ["limit=\(limit)"]
-        if let skill, !skill.isEmpty { items.append("skill=\(skill)") }
-        if let ticker, !ticker.isEmpty,
-           let encoded = ticker.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
-            items.append("ticker=\(encoded)")
-        }
-        if let accessionNumber, !accessionNumber.isEmpty,
-           let encoded = accessionNumber.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
-            items.append("accessionNumber=\(encoded)")
-        }
-        return try await request("/api/business/v2/research?\(items.joined(separator: "&"))")
-    }
-
-    func fetchResearchPublicationDetail(
-        publicationId: String,
-        version: Int? = nil
-    ) async throws -> (value: ResearchPublicationDetailDTO, data: Data) {
+    func fetchResearchPublicationDetail(publicationId: String) async throws -> (value: ResearchPublicationDetailDTO, data: Data) {
         let encoded = publicationId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? publicationId
-        var path = "/api/business/v2/research/\(encoded)"
-        if let version, version > 0 {
-            path += "?version=\(version)"
-        }
-        return try await request(path)
+        return try await request("/api/business/v2/research/\(encoded)")
     }
 
-    func fetchValuation(ticker: String, version: Int?) async throws -> ResearchPublicationDetailDTO {
+    func fetchValuation(ticker: String, version: Int?) async throws -> (value: ResearchPublicationDetailDTO, data: Data) {
         guard ticker.range(of: "^[A-Z][A-Z0-9.-]{0,11}$", options: .regularExpression) != nil else {
             throw SpontraAPIError.invalidURL
         }
         let path = "/api/business/v2/companies/\(ticker)/valuation"
         let query = version.map { "?version=\($0)" } ?? ""
-        let response: (value: ResearchPublicationDetailDTO, data: Data) = try await request(path + query)
-        return response.value
+        return try await request(path + query)
     }
 
     func fetchRevisions(ticker: String) async throws -> CompanyRevisionsResponse {

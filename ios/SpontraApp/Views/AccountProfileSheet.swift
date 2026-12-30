@@ -206,6 +206,10 @@ struct AccountProfileSheet: View {
             }
             if store.account.isBusy {
                 ProgressView().accessibilityLabel("正在同步账号")
+            } else if store.account.profile != nil && store.account.profileRefreshFailed {
+                Text("刷新失败，当前显示上次资料。下拉可重试。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
         }
     }

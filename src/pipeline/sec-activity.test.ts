@@ -190,10 +190,9 @@ test("all new SEC forms reach activity independently, and scheduled checks reuse
   const run = () =>
     analyzeActivity(env, ticker, async () => {
       calls++;
-      return { ...report, evidence: [...report.evidence, exhibit] };
+      return { ...report, type: "other", reason: "安全风险需要进一步核实。", importance: "key", evidenceIds: [1] };
     });
   await Promise.all([run(), run()]);
-  await run();
   assert.equal(calls, 1);
   const ready = (await recent())[0]!;
   assert.equal(ready.summary?.headline, report.headline);
@@ -221,6 +220,27 @@ test("all new SEC forms reach activity independently, and scheduled checks reuse
   assert.ok(alert?.kind === "filing_published");
   assert.equal(alert.accessionNumber, accession);
   assert.equal(alert.summary, ready.summary?.analystView);
+  assert.equal(ready.reviewStatus, "pending");
+  await analyzeActivity(env, ticker, async () => {
+    throw new Error("review timeout");
+  });
+  assert.equal((await recent())[0].summary?.headline, report.headline);
+  assert.equal(
+    sql.prepare("SELECT review_attempts FROM sec_activity WHERE accession=?").get(accession)?.review_attempts,
+    1,
+  );
+  sql.prepare("UPDATE sec_activity SET retry_at=0 WHERE accession=?").run(accession);
+  await analyzeActivity(env, ticker, async () => ({ ...report, evidence: [...report.evidence, exhibit] }));
+  assert.equal((await recent())[0].reviewStatus, "ready");
+  assert.match((await recent())[0].summary!.analystView, /影响分析/);
+  assert.equal(
+    sql
+      .prepare(
+        "SELECT COUNT(*) n FROM pipeline_outbox WHERE type='activity.published' AND json_extract(detail,'$.mode') IS NULL",
+      )
+      .get()?.n,
+    1,
+  );
   sql.exec("UPDATE sec_activity SET notify=0");
   assert.equal((await deliver()).dispatched, 0);
   const task = await watch(early.observation);
@@ -283,4 +303,44 @@ test("verified Form 4 gifts remain transfers and ambiguous ownership never gets 
   assert.equal(ownershipActivity({ ...f, cik: "13" }, xml, "today"), null);
   assert.equal(ownershipActivity(f, xml + "<derivativeTransaction>", "today"), null);
   assert.equal(ownershipActivity(f, xml.replace(">G<", ">M<"), "today"), null);
+});
+
+test("opt-in historical batches are bounded, idempotent and never start fresh alerts", async (t) => {
+  const sql = new DatabaseSync(":memory:");
+  t.after(() => sql.close());
+  const DB = migratedDatabase(sql);
+  const cache = new D1CacheStore(DB);
+  const ticker = "TEST",
+    cik = "0000000011",
+    now = new Date("2026-12-28T00:00:00Z");
+  sql.exec(
+    "DELETE FROM financial_company_settings; INSERT INTO financial_company_settings (ticker,enabled,updated_at) VALUES ('TEST',1,'now')",
+  );
+  await cache.setCache("catalog:issuer-directory:v2", [[ticker, "Example", "Test", cik]], now.toISOString());
+  await cache.setCache("catalog:listings:v1", [], now.toISOString());
+  const ids = [5, 4, 3, 2, 1].map((n) => cik + "-26-00000" + n);
+  const fetcher = async () =>
+    Response.json({
+      name: "Example",
+      filings: {
+        recent: {
+          accessionNumber: ids,
+          form: ["6-K", "4", "4", "8-K", "10-Q"],
+          primaryDocument: ids.map(() => "filing.htm"),
+          filingDate: ids.map(() => "2026-11-01"),
+        },
+      },
+    });
+  const env = { DB, SEC_USER_AGENT: "test", SEC_BRIEF_BACKFILL: "" } as AnalysisEnv;
+  await runSecDiscovery(env, now, fetcher);
+  const rows = () => sql.prepare("SELECT notify,historical FROM sec_activity").all();
+  assert.equal(rows().length, 0);
+  env.SEC_BRIEF_BACKFILL = ticker;
+  await runSecDiscovery(env, now, fetcher);
+  assert.equal(rows().length, 3);
+  await runSecDiscovery(env, now, fetcher);
+  await runSecDiscovery(env, now, fetcher);
+  assert.equal(rows().length, 5);
+  assert.ok(rows().every((r) => r.notify === 0 && r.historical === 1));
+  assert.equal(sql.prepare("SELECT count(*) n FROM pipeline_outbox WHERE type='filing.discovered'").get()?.n, 0);
 });

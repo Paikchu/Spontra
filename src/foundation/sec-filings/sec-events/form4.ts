@@ -78,6 +78,11 @@ export function parseForm4(xml: string): InsiderTransaction | null {
   const adopted = footnotes.map(f => /adopted\s+(?:on\s+)?([A-Z][a-z]+ \d{1,2}, \d{4}|\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{4})/.exec(f)?.[1]).find(Boolean) ?? null;
   const planFlag = flag(field(xml, "aff10b5One"));
   return {
+    completeTransaction: blocks(xml, "reportingOwner").length === 1 &&
+      (xml.match(/<(?:nonDerivative|derivative)Transaction\b/g) ?? []).length === 1 &&
+      /<directOrIndirectOwnership>\s*<value>[DI]<\/value>/.test(xml) &&
+      /<securityTitle>\s*<value>[^<]+<\/value>/.test(xml) &&
+      (!lines[0]?.derivative || /<derivativeTransaction>\s*<securityTitle>\s*<value>restricted stock units?<\/value>/i.test(xml)),
     issuerCik, issuerTradingSymbol, ownerCik, ownerName, title: field(relationship, "officerTitle"),
     isDirector: flag(field(relationship, "isDirector")) === true, isOfficer: flag(field(relationship, "isOfficer")) === true, isTenPercentOwner: flag(field(relationship, "isTenPercentOwner")) === true,
     rule10b51: planFlag ?? (footnotes.some(f => /10b5-1/i.test(f)) ? true : null),

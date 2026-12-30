@@ -9,7 +9,7 @@ import type { TaskImplementation, TaskOutcome } from "./tasks.ts";
 const SECOND = 1000, MINUTE = 60 * SECOND;
 
 export const SEC_TASKS = {
-  "sec-activity": { version: "sec-activity.v1", run: (env,ticker) => analyzeActivity(env,ticker) },
+  "sec-activity": { version: "sec-activity.v2", run: (env,ticker) => analyzeActivity(env,ticker) },
   fundamentals: {
     version: "fundamentals.v2",
     async run(env, ticker, { now, causeId }): Promise<TaskOutcome> {

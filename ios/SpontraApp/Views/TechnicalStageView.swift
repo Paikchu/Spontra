@@ -24,8 +24,6 @@ struct TechnicalStageView: View {
                                 .frame(minWidth: 44, minHeight: 44)
                                 .accessibilityIdentifier("technical.retry")
                         }
-                    } else if status == .loading {
-                        StageLoadingRow("正在更新行情…", verticalPadding: 0)
                     }
                     TechnicalPriceChart(analysis: analysis, currency: market.currency ?? "USD")
                     TechnicalIndicators(
