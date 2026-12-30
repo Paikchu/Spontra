@@ -8,6 +8,32 @@ Web 与 API 后端在同一仓库根目录维护：
 - **Cloudflare Workers Builds**：监听仓库根目录并排除 `ios/*`，负责后端与 Web 自动构建部署。
 - **Xcode Cloud** 的 `iOS Tag to TestFlight` 工作流只监听以 `ios-v1.0.` 开头的标签。推送到 `main` 不会自动分发。归档后仍分发给「Spontra 内部测试」组。
 
+## Xcode Cloud 日常测试
+
+先将本次脚本合入 GitHub 的 main，再在 [App Store Connect](https://appstoreconnect.apple.com/) 中打开 Spontra → Xcode Cloud → Workflows。工作流保存在苹果后台，合入脚本本身不会创建工作流。以下两种方式任选一种。
+
+### 在网页创建
+
+1. 新建空白工作流，名称必须为 `iOS Main Tests`。保留现有 `iOS Tag to TestFlight`。选择同一个仓库、`ios/SpontraApp.xcodeproj` 和相同的 Xcode、macOS 版本。
+2. Start Conditions 选择 Branch Changes，分支精确匹配 `main`。Files and Folders 指定 `ios` 文件夹中的任意改动，开启 Auto-cancel。这里使用提交触发，无定时任务。
+3. Actions 只保留 Test，选择 iOS、`SpontraApp`、Use Scheme Settings 和一台 iOS 18 或更新版本的 iPhone 模拟器，要求测试通过。Test 会先编译 App 和测试包。不要添加 Archive、TestFlight 或分发操作。
+4. 保存并启用。首次在该工作流选择 Start Build，分支选 main。检查日志中有 `Testing main without changing MARKETING_VERSION`，测试报告包含 `SpontraAppTests` 且通过，无归档或分发。若需暂停，单独停用此工作流。
+
+### 通过苹果 API 创建
+
+在已安全配置短期 App Store Connect API 令牌 `ASC_TOKEN` 的环境中，从仓库根目录运行以下命令。不要把令牌写入仓库或聊天记录。
+
+```sh
+python3 ios/setup_cloud_tests.py
+python3 ios/setup_cloud_tests.py --create
+```
+
+第一条只读并打印配置。第二条创建并启用测试工作流，已存在同名工作流时会停止。脚本按 `com.spontra.ios` 查找 App，复用发布工作流的仓库和构建环境，从苹果返回的可用设备中选取系统版本最高的 iPhone 模拟器。创建后按上方第 4 步验收。
+
+### 本地回归检查
+
+运行 `python3 -B ios/test_cloud.py` 验证工作流配置、归档限制、标签校验及 A2UI 插件信任逻辑。测试使用临时副本，不访问苹果服务。工作流名称用于识别日常测试，改名需要同步修改脚本。其他工作流仍要求有效的发布标签。
+
 ## 发布到 TestFlight
 
 在仓库根目录执行 `python3 ios/release.py` 预览下一版。确认要发布时，在与远端 main 一致的干净工作区执行 `python3 ios/release.py --push`。它只推送一个新标签。不要移动或删除已发布的标签。

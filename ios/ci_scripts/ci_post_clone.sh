@@ -16,16 +16,25 @@ from pathlib import Path
 from release import version
 
 ref = os.environ.get("CI_GIT_REF", "")
-tag = os.environ.get("CI_TAG") or ref.removeprefix("refs/tags/")
-if ref and ref != f"refs/tags/{tag}":
-    raise SystemExit("TestFlight requires a matching Git tag")
-marketing = version(tag)
-project = Path("SpontraApp.xcodeproj/project.pbxproj")
-updated, count = re.subn(r"MARKETING_VERSION = [^;]+;", f"MARKETING_VERSION = {marketing};", project.read_text())
-if count != 2:
-    raise SystemExit("Expected one marketing version each for Debug and Release")
-project.write_text(updated)
-print(f"TestFlight: {tag} -> {marketing}")
+if os.environ.get("CI_WORKFLOW") == "iOS Main Tests":
+    if os.environ.get("CI_TAG") or (ref and ref != "refs/heads/main"):
+        raise SystemExit("iOS Main Tests only accepts main")
+    branch = os.environ.get("CI_BRANCH") or ref.removeprefix("refs/heads/")
+    if branch != "main":
+        raise SystemExit("Expected the main branch")
+    print("Testing main without changing MARKETING_VERSION")
+else:
+    # Keep the original tag requirement for releases and unknown workflows.
+    tag = os.environ.get("CI_TAG") or ref.removeprefix("refs/tags/")
+    if ref and ref != f"refs/tags/{tag}":
+        raise SystemExit("TestFlight requires a matching Git tag")
+    marketing = version(tag)
+    project = Path("SpontraApp.xcodeproj/project.pbxproj")
+    updated, count = re.subn(r"MARKETING_VERSION = [^;]+;", f"MARKETING_VERSION = {marketing};", project.read_text())
+    if count != 2:
+        raise SystemExit("Expected one marketing version each for Debug and Release")
+    project.write_text(updated)
+    print(f"TestFlight: {tag} -> {marketing}")
 
 # Review the generator again when updating the Swift SDK. Never approve an
 # arbitrary revision from Package.resolved or disable validation for other tools.
