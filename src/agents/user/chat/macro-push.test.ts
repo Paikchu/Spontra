@@ -75,6 +75,17 @@ test("device rotations and account switches replace the previous binding without
   assert.deepEqual(rows(), []);
 });
 
+test("expired installations are removed before delivery", async t => {
+  const { db, sql } = database(t);
+  const { env } = await credentials(db);
+  await updateMacroPushDevice(env, db, alert.userId, "PUT", device("a1"));
+  sql.exec("UPDATE macro_push_devices SET registered_at = 0");
+  let attempted = false;
+  await sendMacroPush(env, alert, async () => { attempted = true; return new Response(); });
+  assert.equal(attempted, false);
+  assert.deepEqual(sql.prepare("SELECT * FROM macro_push_devices").all(), []);
+});
+
 test("APNs uses the right environment, valid ES256 signatures and only non-sensitive lock screen fields", async (t) => {
   const { db } = database(t);
   const { env, publicKey } = await credentials(db);

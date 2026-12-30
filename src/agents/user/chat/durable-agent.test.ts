@@ -768,3 +768,16 @@ test("ordinary messages route in order while a new question waits behind an acti
   assert.match(await next, /reply next/);
   assert.deepEqual(submitted, ["original", "next"]);
 });
+
+test("concurrent proposal confirmations share an ID and a late retry cannot re-enable a disabled rule", async t => {
+  const { agent, db } = await fixture(t);
+  const input = { ruleId: "gr_proposal_1", kind: "min_cash_pct" as const, threshold: 10 };
+  const save = () => agent.upsertGuardrailRpc(caller, input);
+  await Promise.all([save(), save()]);
+  const rows = () => db.prepare("SELECT rule_id FROM user_risk_guardrails").all();
+  assert.equal(rows().length, 1);
+  db.prepare("UPDATE user_risk_guardrails SET enabled = 0 WHERE rule_id = ?").run(input.ruleId);
+  assert.equal((await save()).guardrail.enabled, false);
+  await agent.upsertGuardrailRpc(caller, { ...input, ruleId: "gr_proposal_2" });
+  assert.equal(rows().length, 2);
+});

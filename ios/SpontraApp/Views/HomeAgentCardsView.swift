@@ -131,7 +131,10 @@ private struct GuardrailProposalCardView: View {
     @State private var isSaving = false
 
     private var effectiveDecision: String {
-        store.guardrailCardDecisions[card.cardId] ?? card.decision
+        if let rule = store.agentGuardrails.first(where: { $0.ruleId == card.confirmation.ruleId }) {
+            return rule.enabled ? "accepted" : "disabled"
+        }
+        return store.guardrailCardDecisions[card.cardId] ?? card.decision
     }
 
     var body: some View {
@@ -151,6 +154,8 @@ private struct GuardrailProposalCardView: View {
                     Label("已生效", systemImage: "checkmark.circle.fill")
                         .font(DesignTokens.Typography.badge)
                         .foregroundStyle(DesignTokens.Colors.financialUp)
+                } else if effectiveDecision == "disabled" {
+                    Text("已停用").font(DesignTokens.Typography.badge)
                 } else if effectiveDecision == "dismissed" {
                     Text("已忽略")
                         .font(DesignTokens.Typography.badge)
@@ -213,11 +218,8 @@ private struct GuardrailProposalCardView: View {
         isSaving = true
         Task {
             defer { isSaving = false }
-            if await store.saveGuardrail(card.guardrail) {
+            if await store.saveGuardrail(card.confirmation) {
                 DesignTokens.notifySuccess()
-                withAnimation(.easeOut(duration: 0.2)) {
-                    store.guardrailCardDecisions[card.cardId] = "accepted"
-                }
             }
         }
     }

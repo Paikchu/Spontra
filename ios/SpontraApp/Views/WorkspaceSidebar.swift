@@ -190,7 +190,9 @@ struct WorkspaceSidebar: View {
             : store.account.isBusy && store.account.profile == nil
         let hasSnapshot = list == .holdings ? dashboard != nil : store.account.profile != nil
         Group {
-            if !hasSnapshot && (store.isBootstrapping || loading) {
+            if list == .holdings && store.portfolioDenied {
+                Label("暂无持仓访问权限", systemImage: "lock.shield")
+            } else if !hasSnapshot && (store.isBootstrapping || loading) {
                 StageLoadingRow("加载\(list.rawValue)…", verticalPadding: 4)
             } else if !signedIn && !(list == .holdings && store.isPortfolioPreviewActive) {
                 Button {
@@ -891,7 +893,13 @@ struct TickerWatchlistManagerSheet: View {
                 if let error = store.account.error {
                     Text(error).font(DesignTokens.Typography.bodyCompact).foregroundStyle(DesignTokens.Colors.financialDown)
                 }
-                if filteredCompanies.isEmpty && remoteOnlyHits.isEmpty && !isSearchingRemote {
+                if store.catalogPhase == .failed {
+                    Button("公司目录加载失败，重新加载") { Task { await store.loadCatalog(force: true) } }
+                        .accessibilityIdentifier("retry-catalog")
+                }
+                if store.companies.isEmpty && store.catalogPhase == .loading {
+                    ProgressView("加载公司目录…")
+                } else if filteredCompanies.isEmpty && remoteOnlyHits.isEmpty && !isSearchingRemote && store.catalogPhase != .failed {
                     VStack(spacing: 8) {
                         Image(systemName: searchFailed ? "wifi.exclamationmark" : "magnifyingglass")
                             .font(.title2)

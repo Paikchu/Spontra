@@ -239,6 +239,11 @@ async function sendPush(
       briefingId: input.briefingId,
       threadItemId: input.threadItemId,
     });
+    // Installations renew on foreground registration. A device that signs out offline
+    // must not remain a delivery target indefinitely.
+    const oldestRegistration = Date.now() - 30 * 86_400_000;
+    await db.prepare("DELETE FROM macro_push_devices WHERE user_sub = ? AND registered_at < ?")
+      .bind(input.userId, oldestRegistration).run();
     const { results } = await db.prepare(
       `SELECT device_token, environment, binding_id, registered_at FROM macro_push_devices
        WHERE user_sub = ? AND ${column} = 1

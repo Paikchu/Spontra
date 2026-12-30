@@ -196,6 +196,16 @@ struct AgentSendTests {
         #expect(retried.token != attempt.token)
     }
 
+    @Test func legacyProposalsHaveIndependentStableRuleIDs() {
+        let input = UserRiskGuardrailInputDTO(ruleId: nil, kind: "min_cash_pct", ticker: nil,
+                                               label: "现金", threshold: 10, enabled: true)
+        func card(_ id: String) -> GuardrailProposalCardDTO {
+            .init(cardId: id, title: "", rationale: "", guardrail: input, decision: "pending")
+        }
+        #expect(card("a").confirmation.ruleId == "gr_proposal_a")
+        #expect(card("a").confirmation.ruleId != card("b").confirmation.ruleId)
+    }
+
     @Test func accountCacheKeysAreStableAndIsolated() {
         let a = AgentOutbox.cacheKey(owner: "Person@EXAMPLE.com ")
         #expect(a == AgentOutbox.cacheKey(owner: "person@example.com"))

@@ -337,6 +337,13 @@ struct GuardrailProposalCardDTO: Codable, Equatable, Sendable {
     let rationale: String
     let guardrail: UserRiskGuardrailInputDTO
     let decision: String
+
+    var confirmation: UserRiskGuardrailInputDTO {
+        guard guardrail.ruleId == nil else { return guardrail }
+        // Before proposal IDs were persisted, each historical card still had a stable ID.
+        return .init(ruleId: "gr_proposal_" + cardId, kind: guardrail.kind, ticker: guardrail.ticker,
+                     label: guardrail.label, threshold: guardrail.threshold, enabled: guardrail.enabled)
+    }
 }
 
 struct PrivateResearchReport: Decodable, Sendable, Identifiable {

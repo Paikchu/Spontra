@@ -80,6 +80,7 @@ export type PortfolioPosition = {
   weightPct: number;
   currency: string;
   fxRateToBase: number;
+  fxRateUnavailable?: boolean;
   sector: string | null;
   beta: number | null;
   cashEquivalent: boolean;
@@ -180,6 +181,9 @@ export type PortfolioAccountSummary = {
   buyingPower: PortfolioBuyingPowerEntry[] | null;
   marginLoans: PortfolioCurrencyAmount[] | null;
   estimatedBaseNetValue: number | null;
+  baseCash?: number | null;
+  baseMarginDebt?: number | null;
+  baseNetValueUnavailable?: boolean;
   allocationPct: number | null;
   positionsCount: number;
   balancesAsOf: string | null;

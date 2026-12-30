@@ -27,16 +27,10 @@ struct TechnicalStageView: View {
                     }
                     TechnicalPriceChart(analysis: analysis, currency: market.currency ?? "USD")
                     TechnicalIndicators(
-                        symbol: symbol,
                         analysis: analysis,
                         currency: market.currency ?? "USD",
                         rules: priceRules(currency: market.currency)
-                    ) {
-                        store.askAgent(
-                            prompt: TechnicalFormat.question(for: symbol, analysis: analysis, currency: market.currency ?? "USD"),
-                            attachments: [.init(kind: "ticker", ticker: symbol, label: symbol)]
-                        )
-                    }
+                    )
                 } else if status == .failed || status == .ready {
                     ContentUnavailableView {
                         Label("暂无可用收盘数据", systemImage: "chart.xyaxis.line")
@@ -79,19 +73,6 @@ struct TechnicalStageView: View {
 }
 
 enum TechnicalFormat {
-    static func question(for ticker: String, analysis: TechnicalAnalysis, currency: String) -> String {
-        let point = analysis.latest
-        var readings = ["\(ticker) 在 \(point.id) 的收盘价为 \(price(analysis.close, currency: currency))"]
-        for days in analysis.periods {
-            if let average = point.averages[days] {
-                readings.append("\(days) 日均线 \(price(average, currency: currency))")
-            }
-        }
-        if let rsi = point.displayedRSI { readings.append(String(format: "14 日 RSI %.1f", rsi)) }
-        if let mfi = point.displayedMFI { readings.append(String(format: "14 日 MFI %.1f", mfi)) }
-        return readings.joined(separator: "，") + "。请结合基本面和关键支撑阻力位，帮我评估技术面节奏与风险收益比。"
-    }
-
     static func price(_ price: Double, currency: String) -> String {
         // Round decimal half-cents consistently even after summing hundreds of binary prices.
         let scale = price < 1 ? 10_000.0 : 100.0
@@ -113,11 +94,9 @@ enum TechnicalFormat {
 
 private struct TechnicalIndicators: View {
     private typealias C = DesignTokens.Colors
-    let symbol: String
     let analysis: TechnicalAnalysis
     let currency: String
     let rules: [UserRiskGuardrailDTO]
-    let onAskAgent: () -> Void
     @State private var showMethod = false
 
     private func money(_ value: Double) -> String {
@@ -129,23 +108,6 @@ private struct TechnicalIndicators: View {
         ranges
         levels
         TechnicalVolumeProfile(analysis: analysis, currency: currency)
-
-        Button(action: onAskAgent) {
-            HStack(spacing: 8) {
-                Image(systemName: "sparkles")
-                    .font(DesignTokens.Typography.metaEmphasis)
-                Text("让 Spontra 结合基本面解读 \(symbol) 技术面")
-                    .font(DesignTokens.Typography.ctaLabel)
-                Spacer()
-                Image(systemName: "arrow.up.right")
-                    .font(DesignTokens.Typography.meta)
-            }
-            .foregroundStyle(DesignTokens.Colors.techBlue)
-            .padding(.horizontal, 14)
-            .frame(minHeight: 48)
-            .cardSurface(stroke: DesignTokens.Colors.techBlue.opacity(0.28), radius: DesignTokens.Layout.subCardRadius)
-        }
-        .buttonStyle(LiquidGlassPressStyle())
 
         DisclosureGroup("数据来源与计算方法", isExpanded: $showMethod) {
             VStack(alignment: .leading, spacing: 9) {

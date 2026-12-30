@@ -1,6 +1,7 @@
 import Foundation
 
 struct HomeDigestResponse: Decodable, Sendable {
+    var status: String? = nil
     let companies: [HomeCompanyDTO]
 }
 

@@ -285,10 +285,16 @@ final class SpontraAccount: PushAccount {
         }
     }
 
+    func revokePush(installationId: String) async throws {
+        _ = try await withAuthorizedSession { session in
+            try await client.updateMacroPush(session: session, installationId: installationId, deviceToken: nil, topics: [])
+        }
+    }
+
     func disableMacroPush() {
         macroPush.disable { [client, session] installation in
-            guard let session else { return }
-            _ = try? await client.updateMacroPush(session: session, installationId: installation, deviceToken: nil, topics: [])
+            guard let session else { throw ProfileLoginError.expired }
+            _ = try await client.updateMacroPush(session: session, installationId: installation, deviceToken: nil, topics: [])
         }
     }
 

@@ -919,10 +919,11 @@ async function manageRiskGuardrails(ctx: UserAgentToolContext, args: z.output<ty
     const normalized = normalizeGuardrailInput(inputRule, nowIso);
     const card: GuardrailProposalCard = {
       kind: "guardrail_proposal",
-      cardId: `grp_${crypto.randomUUID().slice(0, 8)}`,
+      cardId: `grp_${crypto.randomUUID()}`,
       title: normalized.label,
       rationale: args.rationale?.trim() ?? "",
       guardrail: {
+        ruleId: "gr_proposal_" + crypto.randomUUID(),
         kind: normalized.kind,
         ticker: normalized.ticker,
         label: normalized.label,

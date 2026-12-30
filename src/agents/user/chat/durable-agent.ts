@@ -2114,6 +2114,13 @@ ${macroContextBlock}${proactiveBlock}
         if (ev.nextState === "breached") rule.lastTriggeredAt = nowIso;
       }
     }
+    // A delayed second confirmation must not replace a rule edited since the first tap.
+    // Keep this check and the write in the same synchronous Durable Object turn.
+    if (rule.ruleId.startsWith("gr_proposal_")) {
+      const guardrails = this.listGuardrails();
+      const existing = guardrails.find(item => item.ruleId === rule.ruleId);
+      if (existing) return { guardrail: existing, guardrails };
+    }
     this.upsertGuardrail(rule);
     return { guardrail: rule, guardrails: this.listGuardrails() };
   }

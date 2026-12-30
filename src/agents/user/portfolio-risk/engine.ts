@@ -514,6 +514,7 @@ export function normalizePersonalPortfolio(input: NormalizePersonalPortfolioInpu
         weightPct: 0,
         currency: posCurrency,
         fxRateToBase: rate,
+        fxRateUnavailable: usedFallbacks.has(posCurrency),
         sector,
         beta,
         cashEquivalent: Boolean(raw.cash_equivalent),
@@ -571,6 +572,11 @@ export function normalizePersonalPortfolio(input: NormalizePersonalPortfolioInpu
       buyingPower,
       marginLoans,
       estimatedBaseNetValue,
+      baseCash: cashBalances.length && cashBalances.length >= (balances?.cash?.length ?? 0)
+        && cashBalances.every(b => !usedFallbacks.has(b.currency)) ? roundMoney(accountCashBase) : null,
+      baseMarginDebt: marginLoans && marginLoans.length === balances?.margin?.loan_balances?.length
+        && marginLoans.every(b => !usedFallbacks.has(b.currency)) ? roundMoney(accountMarginDebtBase) : null,
+      baseNetValueUnavailable: reportedNetValue ? usedFallbacks.has(primaryCurrency) : usedFallbacks.size > 0,
       allocationPct: null,
       positionsCount: nonCashPositionsCount,
       balancesAsOf,
