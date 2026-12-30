@@ -30,6 +30,7 @@ describe("company cross-run research memory", () => {
         publicationId: "p1",
         title: "业务初研",
         dataAsOf: "2026-10-01",
+        publishedAt: "2026-10-01T12:00:00Z",
         plan: {
           summary: "s",
           businessLines: [{ line: "核心软件", industry: "software", models: ["subscription"] }],
@@ -50,6 +51,7 @@ describe("company cross-run research memory", () => {
         publicationId: "p2",
         title: "三季报分析",
         dataAsOf: "2026-11-15",
+        publishedAt: "2026-11-15T12:00:00Z",
         sourcesRead: [
           { title: "Source 24 updated", sourceType: "web", url: "https://example.org/s24", readAt: "2026-11-15T00:00:00Z" },
         ],
@@ -67,6 +69,7 @@ describe("company cross-run research memory", () => {
         publicationId: "p-news",
         title: "news",
         dataAsOf: "2026-11-20",
+        publishedAt: "2026-11-20T12:00:00Z",
       });
 
       const full = await readCompanyResearchMemory(db, "DEMO", "2026-12-01");
@@ -101,6 +104,7 @@ describe("company cross-run research memory", () => {
         publicationId: "p-old",
         title: "早期业务初研",
         dataAsOf: "2026-06-01",
+        publishedAt: "2026-06-01T12:00:00Z",
         plan: {
           summary: "old",
           businessLines: [{ line: "LineA", industry: "software", models: ["subscription"] }],
@@ -114,6 +118,7 @@ describe("company cross-run research memory", () => {
         publicationId: "p-new",
         title: "后期业务更新",
         dataAsOf: "2026-11-01",
+        publishedAt: "2026-11-01T12:00:00Z",
         plan: {
           summary: "new",
           businessLines: [
@@ -149,6 +154,7 @@ describe("company cross-run research memory", () => {
         publicationId: "p-oct",
         title: "十月业务报告",
         dataAsOf: "2026-10-01",
+        publishedAt: "2026-10-01T12:00:00Z",
         sourcesRead: [{ title: "十月官网定价", sourceType: "web", url: "https://example.org/pricing", readAt: "2026-10-01T00:00:00Z" }],
         valuationDrivers: {
           ticker: "DEMO",
@@ -175,6 +181,7 @@ describe("company cross-run research memory", () => {
         publicationId: "p-dec",
         title: "十二月业务更新",
         dataAsOf: "2026-12-01",
+        publishedAt: "2026-12-01T12:00:00Z",
         sourcesRead: [{ title: "十二月新定价页", sourceType: "web", url: "https://example.org/pricing", readAt: "2026-12-01T00:00:00Z" }],
         valuationDrivers: {
           ticker: "DEMO",
@@ -214,6 +221,67 @@ describe("company cross-run research memory", () => {
     } finally {
       sql.close();
     }
+  });
+
+  it("never uses knowledge published after the cutoff, even with an earlier data date", async () => {
+    const { db, sql } = makeCacheD1();
+    try {
+      const base = {
+        ticker: "DEMO", skillId: "business" as const,
+        plan: { summary: "s", items: [], businessLines: [{ line: "Original", industry: "software" as const, models: ["subscription" as const] }] },
+      };
+      await recordCompanyResearchMemory(db, {
+        ...base, runId: "old", publicationId: "p-old", title: "Known",
+        dataAsOf: "2026-12-02", publishedAt: "2026-12-02T10:00:00Z",
+        sourcesRead: [{ title: "Known source", sourceType: "web", url: "https://example.org/known", readAt: "2026-12-02T09:00:00Z" }],
+      });
+      await recordCompanyResearchMemory(db, {
+        ...base, runId: "late", publicationId: "p-late", title: "Future conclusion",
+        dataAsOf: "2026-12-02", publishedAt: "2026-12-29T10:00:00Z",
+        plan: {
+          summary: "late",
+          businessLines: [{ line: "Future line", industry: "software", models: ["subscription"] }],
+          items: [{ id: "q", goal: "g", status: "done", findings: [], openQuestions: ["Future question"], sources: [] }],
+        },
+        sourcesRead: [{ title: "Future source", sourceType: "web", url: "https://example.org/future", readAt: "2026-12-29T09:00:00Z" }],
+        valuationDrivers: { drivers: [{ variable: "growth", hypothesis: "Future hypothesis", indicator: "May", reviewAt: "2027 Q1" }] } as never,
+      });
+      const past = await readCompanyResearchMemory(db, "DEMO", "2026-12-03");
+      assert.ok(past);
+      assert.deepEqual(past.recentRuns.map(r => r.runId), ["old"]);
+      assert.deepEqual(past.verifiedSources.map(r => r.title), ["Known source"]);
+      assert.deepEqual(past.businessLines, []);
+      assert.deepEqual(past.openQuestions, []);
+      assert.deepEqual(past.watchSignals, []);
+      assert.deepEqual((await readCompanyResearchMemory(db, "DEMO", "2026-12-29T09:59:59Z"))?.recentRuns.map(r => r.runId), ["old"]);
+      const now = await readCompanyResearchMemory(db, "DEMO", "2026-12-29T10:00:00Z");
+      assert.ok(now);
+      assert.equal(now.businessLines[0]?.line, "Future line");
+      assert.equal(now.openQuestions[0]?.question, "Future question");
+      assert.equal(now.watchSignals[0]?.hypothesis, "Future hypothesis");
+      assert.equal(now.recentRuns.length, 2);
+    } finally { sql.close(); }
+  });
+
+  it("treats legacy entries without provenance as known only at the snapshot time", async () => {
+    const { db, sql } = makeCacheD1();
+    try {
+      const updatedAt = "2026-12-29T10:00:00Z";
+      const raw = {
+        version: 1, ticker: "DEMO", updatedAt,
+        businessLines: [{ line: "Legacy", industry: "software", models: ["subscription"] }],
+        businessLinesAsOf: "2026-12-01",
+        verifiedSources: [{ title: "Legacy source", sourceType: "web", dataAsOf: "2026-12-01" }],
+        openQuestions: [{ question: "Legacy question", skillId: "business", dataAsOf: "2026-12-01" }],
+        watchSignals: [],
+        recentRuns: [{ runId: "legacy", publicationId: "p", skillId: "business", title: "Legacy", dataAsOf: "2026-12-01", publishedAt: updatedAt }],
+      };
+      sql.prepare("INSERT INTO sec_cache VALUES (?, ?, ?)").run("research:memory:v1:DEMO", JSON.stringify(raw), updatedAt);
+      assert.equal(await readCompanyResearchMemory(db, "DEMO", "2026-12-03"), null);
+      const now = await readCompanyResearchMemory(db, "DEMO", updatedAt);
+      assert.equal(now?.verifiedSources.length, 1);
+      assert.equal(now?.businessLines.length, 1);
+    } finally { sql.close(); }
   });
 
   it("degrades gracefully when DB is missing or sec_cache does not exist", async () => {

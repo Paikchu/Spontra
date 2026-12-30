@@ -127,6 +127,9 @@ const runtime = new Miniflare(
       const followup = !analysis && !compare && messages.includes(increase);
       const investigate = !analysis && !compare && !followup && messages.includes("New supply agreement");
       const looping = messages.includes("Loop fixture");
+      const malformed = messages.includes("Malformed fixture");
+      const alwaysMalformed = messages.includes("Always malformed fixture");
+      const brokenJson = alwaysMalformed || (malformed && !messages.includes("上次结论 JSON 不完整或格式有误"));
       const needsTool = looping || (investigate && !input.messages.some((m) => m.role === "tool"));
       const command = looping
         ? "export default async function () { return 1; }"
@@ -162,13 +165,15 @@ const runtime = new Miniflare(
           sources: [{ id: issuer, quote: excerpt }],
         } : { verdict: "unchanged", summary: "本次报道复述已披露结果，没有新增事实。" },
       );
-      const delta = needsTool ? { role: "assistant", tool_calls: [action] } : { role: "assistant", content };
+      const delta = needsTool
+        ? { role: "assistant", tool_calls: [action] }
+        : { role: "assistant", content: brokenJson ? '{"verdict":"unchanged","summary":"' : content };
       const chunk = {
         id: "offline",
         object: "chat.completion.chunk",
         created: Math.floor(Date.now() / 1000),
         model: input.model,
-        choices: [{ index: 0, delta, finish_reason: needsTool ? "tool_calls" : "stop" }],
+        choices: [{ index: 0, delta, finish_reason: needsTool ? "tool_calls" : brokenJson ? "length" : "stop" }],
         usage: { prompt_tokens: 125, completion_tokens: 60, total_tokens: 185 },
       };
       return new Response("data: " + JSON.stringify(chunk) + "\n\ndata: [DONE]\n\n", {
@@ -420,6 +425,18 @@ try {
   assert.match((await ask("read")).items.at(-1).bubbles[0],/本次变化.*两倍/);
   assert.deepEqual(webRequests, ["search", "read"]);
   console.log("Intake: two media versions shared a single investigation; only the new contract terms triggered a one-turn follow-up.");
+  const repairStart = requests.length;
+  const repaired = await wait((await launch({ ...news, title: "Malformed fixture", url: url + "-malformed" }, "admin")).run.runId);
+  assert.equal(repaired.status, "completed", JSON.stringify(repaired));
+  assert.equal(requests.length - repairStart, 2);
+  assert.equal((await db.prepare("SELECT count(*) n FROM research_news_results WHERE run_id=?").bind(repaired.run_id).first()).n, 1);
+  const brokenStart = requests.length;
+  const broken = await wait((await launch({ ...news, title: "Always malformed fixture", url: url + "-always-malformed" }, "admin")).run.runId);
+  assert.equal(broken.status, "failed", JSON.stringify(broken));
+  assert.equal(requests.length - brokenStart, 2);
+  assert.match(broken.error_message, /JSON 不完整或格式无效/);
+  assert.equal((await db.prepare("SELECT count(*) n FROM research_news_results WHERE run_id=?").bind(broken.run_id).first()).n, 0);
+  console.log("Truncated output: one bounded repair; persistent malformed output fails closed without publication.");
 } finally {
   await runtime.dispose();
 }

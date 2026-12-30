@@ -14,12 +14,14 @@ export type MemorySourceEntry = {
   sourceType: ResearchSourceRead["sourceType"];
   url?: string;
   dataAsOf: string;
+  knownAt?: string;
 };
 
 export type MemoryQuestionEntry = {
   question: string;
   skillId: ResearchSkillId;
   dataAsOf: string;
+  knownAt?: string;
 };
 
 export type MemoryWatchEntry = {
@@ -28,6 +30,7 @@ export type MemoryWatchEntry = {
   indicator: string;
   reviewAt: string;
   dataAsOf: string;
+  knownAt?: string;
 };
 
 export type MemoryRunEntry = {
@@ -45,6 +48,7 @@ export type CompanyResearchMemory = {
   updatedAt: string;
   businessLines: BusinessLine[];
   businessLinesAsOf?: string;
+  businessLinesKnownAt?: string;
   verifiedSources: MemorySourceEntry[];
   openQuestions: MemoryQuestionEntry[];
   watchSignals: MemoryWatchEntry[];
@@ -61,9 +65,20 @@ function asOfDay(value: string): string {
   return value.slice(0, 10);
 }
 
+function timestamp(value: string, endOfDay = false): number {
+  if (!value) return NaN;
+  return Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(value)
+    ? value + (endOfDay ? "T23:59:59.999Z" : "T00:00:00.000Z")
+    : value);
+}
+
 function isOnOrBefore(entryDate: string, cutoff: string): boolean {
-  if (!entryDate || !cutoff) return false;
-  return asOfDay(entryDate) <= asOfDay(cutoff);
+  return timestamp(entryDate) <= timestamp(cutoff, true);
+}
+
+function visible(entry: { dataAsOf: string; knownAt?: string }, cutoff: string): boolean {
+  return isOnOrBefore(entry.dataAsOf, cutoff)
+    && isOnOrBefore(entry.knownAt ?? "", cutoff);
 }
 
 function emptyMemory(ticker: string, now: string): CompanyResearchMemory {
@@ -88,15 +103,21 @@ async function readRawMemory(db: D1Database, ticker: string): Promise<CompanyRes
     if (!row?.payload) return null;
     const parsed = JSON.parse(row.payload) as Partial<CompanyResearchMemory>;
     if (parsed.version !== 1 || typeof parsed.ticker !== "string") return null;
+    const updatedAt = typeof parsed.updatedAt === "string" ? parsed.updatedAt : "";
+    // Legacy entries have no individual publication provenance. We can only
+    // prove they were available when the entire mutable snapshot was written.
+    const withKnownAt = <T extends { knownAt?: string }>(entries: T[] | undefined): T[] =>
+      Array.isArray(entries) ? entries.map(entry => ({ ...entry, knownAt: entry.knownAt ?? updatedAt })) : [];
     return {
       version: 1,
       ticker: parsed.ticker,
-      updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : "",
+      updatedAt,
       businessLines: Array.isArray(parsed.businessLines) ? parsed.businessLines : [],
       ...(typeof parsed.businessLinesAsOf === "string" ? { businessLinesAsOf: parsed.businessLinesAsOf } : {}),
-      verifiedSources: Array.isArray(parsed.verifiedSources) ? parsed.verifiedSources : [],
-      openQuestions: Array.isArray(parsed.openQuestions) ? parsed.openQuestions : [],
-      watchSignals: Array.isArray(parsed.watchSignals) ? parsed.watchSignals : [],
+      businessLinesKnownAt: parsed.businessLinesKnownAt ?? updatedAt,
+      verifiedSources: withKnownAt(parsed.verifiedSources),
+      openQuestions: withKnownAt(parsed.openQuestions),
+      watchSignals: withKnownAt(parsed.watchSignals),
       recentRuns: Array.isArray(parsed.recentRuns) ? parsed.recentRuns : [],
     };
   } catch {
@@ -114,32 +135,32 @@ export async function readCompanyResearchMemory(
   if (!raw) return null;
 
   const recentRuns = dedupeLatestVisible(
-    raw.recentRuns.filter((run) => isOnOrBefore(run.dataAsOf, asOf)),
+    raw.recentRuns.filter((run) => visible({ ...run, knownAt: run.publishedAt }, asOf)),
     (run) => run.runId,
     MAX_RECENT_RUNS,
   );
   const verifiedSources = dedupeLatestVisible(
-    raw.verifiedSources.filter((src) => isOnOrBefore(src.dataAsOf, asOf)),
+    raw.verifiedSources.filter((src) => visible(src, asOf)),
     (src) => src.url || src.title,
     MAX_VERIFIED_SOURCES,
   );
   const openQuestions = dedupeLatestVisible(
-    raw.openQuestions.filter((item) => isOnOrBefore(item.dataAsOf, asOf)),
+    raw.openQuestions.filter((item) => visible(item, asOf)),
     (item) => item.question,
     MAX_OPEN_QUESTIONS,
   );
   const watchSignals = dedupeLatestVisible(
-    raw.watchSignals.filter((sig) => isOnOrBefore(sig.dataAsOf, asOf)),
+    raw.watchSignals.filter((sig) => visible(sig, asOf)),
     (sig) => `${sig.variable}:${sig.hypothesis}`,
     MAX_WATCH_SIGNALS,
   );
   // Suppress businessLines whenever their snapshot date is newer than asOf (with legacy fallback).
   const hasVisibleBusinessRun = raw.recentRuns.some(
-    (run) => run.skillId === "business" && isOnOrBefore(run.dataAsOf, asOf),
+    (run) => run.skillId === "business" && visible({ ...run, knownAt: run.publishedAt }, asOf),
   );
-  const businessLines = raw.businessLinesAsOf
-    ? (isOnOrBefore(raw.businessLinesAsOf, asOf) ? raw.businessLines : [])
-    : (hasVisibleBusinessRun ? raw.businessLines : []);
+  const businessLines = isOnOrBefore(raw.businessLinesKnownAt ?? "", asOf)
+    && (raw.businessLinesAsOf ? isOnOrBefore(raw.businessLinesAsOf, asOf) : hasVisibleBusinessRun)
+    ? raw.businessLines : [];
 
   if (!recentRuns.length && !verifiedSources.length && !openQuestions.length && !watchSignals.length && !businessLines.length) {
     return null;
@@ -148,9 +169,14 @@ export async function readCompanyResearchMemory(
   return {
     version: 1,
     ticker: raw.ticker,
-    updatedAt: raw.updatedAt,
+    updatedAt: [
+      ...recentRuns.map(run => run.publishedAt),
+      ...[...verifiedSources, ...openQuestions, ...watchSignals].map(entry => entry.knownAt ?? ""),
+      ...(businessLines.length ? [raw.businessLinesKnownAt ?? ""] : []),
+    ].filter(Boolean).sort((a, b) => timestamp(a) - timestamp(b)).at(-1) ?? "",
     businessLines,
     ...(businessLines.length && raw.businessLinesAsOf ? { businessLinesAsOf: raw.businessLinesAsOf } : {}),
+    ...(businessLines.length ? { businessLinesKnownAt: raw.businessLinesKnownAt } : {}),
     verifiedSources,
     openQuestions,
     watchSignals,
@@ -158,28 +184,27 @@ export async function readCompanyResearchMemory(
   };
 }
 
-function dedupeExactContent<T extends { dataAsOf: string }>(
+function dedupeExactContent<T extends { dataAsOf: string; knownAt?: string; publishedAt?: string }>(
   items: T[],
   contentKeyOf: (item: T) => string,
   limit: number,
 ): T[] {
-  const byContent = new Map<string, T>();
+  // Never combine an old data date and a newer publication into a fabricated
+  // earlier observation. Keep both if neither observation dominates the other.
+  const byContent = new Map<string, T[]>();
+  const knownAt = (item: T) => item.knownAt ?? item.publishedAt ?? "";
+  const dominates = (a: T, b: T) =>
+    isOnOrBefore(a.dataAsOf, b.dataAsOf) && isOnOrBefore(knownAt(a), knownAt(b));
   for (const item of items) {
     const key = contentKeyOf(item);
     if (!key) continue;
-    const prev = byContent.get(key);
-    if (!prev) {
-      byContent.set(key, item);
-      continue;
-    }
-    const earliest = !prev.dataAsOf || (item.dataAsOf && asOfDay(item.dataAsOf) < asOfDay(prev.dataAsOf))
-      ? item.dataAsOf
-      : prev.dataAsOf;
-    // Content is identical, so keeping the earliest observation date stays point-in-time accurate.
-    byContent.set(key, { ...prev, dataAsOf: earliest });
+    const previous = byContent.get(key) ?? [];
+    if (previous.some(entry => dominates(entry, item))) continue;
+    byContent.set(key, [...previous.filter(entry => !dominates(item, entry)), item]);
   }
-  return [...byContent.values()]
-    .sort((a, b) => asOfDay(a.dataAsOf).localeCompare(asOfDay(b.dataAsOf)))
+  return [...byContent.values()].flat()
+    .sort((a, b) => timestamp(a.dataAsOf) - timestamp(b.dataAsOf)
+      || timestamp(knownAt(a)) - timestamp(knownAt(b)))
     .slice(-limit);
 }
 
@@ -220,6 +245,7 @@ export async function recordCompanyResearchMemory(
     const ticker = input.ticker.trim().toUpperCase();
     const now = new Date().toISOString();
     const current = (await readRawMemory(db, ticker)) ?? emptyMemory(ticker, now);
+    const knownAt = input.publishedAt ?? now;
 
     const newSources: MemorySourceEntry[] = (input.sourcesRead ?? [])
       .filter((src) => Boolean(src.title?.trim()))
@@ -228,6 +254,7 @@ export async function recordCompanyResearchMemory(
         sourceType: src.sourceType,
         ...(src.url ? { url: src.url } : {}),
         dataAsOf: input.dataAsOf,
+        knownAt,
       }));
 
     const newQuestions: MemoryQuestionEntry[] = (input.plan?.items ?? [])
@@ -238,6 +265,7 @@ export async function recordCompanyResearchMemory(
         question: question.slice(0, 220),
         skillId: input.skillId,
         dataAsOf: input.dataAsOf,
+        knownAt,
       }));
 
     const newWatchSignals: MemoryWatchEntry[] = (input.valuationDrivers?.drivers ?? []).map((driver) => ({
@@ -246,6 +274,7 @@ export async function recordCompanyResearchMemory(
       indicator: driver.indicator.slice(0, 120),
       reviewAt: driver.reviewAt.slice(0, 80),
       dataAsOf: input.dataAsOf,
+      knownAt,
     }));
 
     const updateBusinessLines =
@@ -259,10 +288,11 @@ export async function recordCompanyResearchMemory(
       updatedAt: now,
       businessLines: updateBusinessLines ? input.plan!.businessLines! : current.businessLines,
       ...(updateBusinessLines
-        ? { businessLinesAsOf: input.dataAsOf }
-        : current.businessLinesAsOf
-          ? { businessLinesAsOf: current.businessLinesAsOf }
-          : {}),
+        ? { businessLinesAsOf: input.dataAsOf, businessLinesKnownAt: knownAt }
+        : {
+            ...(current.businessLinesAsOf ? { businessLinesAsOf: current.businessLinesAsOf } : {}),
+            ...(current.businessLinesKnownAt ? { businessLinesKnownAt: current.businessLinesKnownAt } : {}),
+          }),
       verifiedSources: dedupeExactContent(
         [...current.verifiedSources, ...newSources],
         (src) => `${src.sourceType}\0${src.url ?? ""}\0${src.title}`,
@@ -287,7 +317,7 @@ export async function recordCompanyResearchMemory(
             skillId: input.skillId,
             title: input.title.slice(0, 140),
             dataAsOf: input.dataAsOf,
-            publishedAt: input.publishedAt ?? now,
+            publishedAt: knownAt,
           },
         ],
         (run) => `${run.runId}\0${run.publicationId}\0${run.skillId}\0${run.title}`,

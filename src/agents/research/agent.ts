@@ -80,7 +80,8 @@ import { usesBuiltInBusinessReport } from "./skills/business/report.ts";
 import { pendingReviewIssue, type StoredReview } from "./skills/business/review.ts";
 import { extractValuationDrivers, valuationGuide } from "./skills/business/valuation.ts";
 import { NEWS_TURNS, type NewsContext } from "./skills/news/index.ts";
-import { newsFinding } from "./skills/news/result.ts";
+import { newsDraftNeedsRepair, newsFinding } from "./skills/news/result.ts";
+import { SecModelOutputError } from "../../ai/model-stream.ts";
 import { getResearchSkill, skillTools } from "./skills/registry.ts";
 import { VALUATION_PATH } from "./skills/valuation/index.ts";
 import { prepareDraft, type ReviewedModel } from "./skills/valuation/model.ts";
@@ -618,10 +619,30 @@ export class ResearchAgent extends Agent<Env> {
               ),
             ).catch(() => undefined);
           },
-          onYield: async (_answer, api) => {
+          onYield: async (answer, api) => {
             const row = this.readState();
             if (!row || !this.isRootConversation(row, api.conversationId)) return undefined;
             const skill = parseJson<ResearchSkillConfig>(row.skill_json, {} as ResearchSkillConfig);
+            if (skill.skillId === "news") {
+              // A single repair uses an existing turn, never expands the physical request cap.
+              const remaining = readMeterStatus(this.db(), row.run_id, skill.maxTokens).remainingCalls;
+              if (row.stopped || row.status !== "running" || this.lastModelError
+                  || row.model_calls >= NEWS_TURNS || (remaining !== null && remaining < 1)
+                  || !row.execution_started_at || Date.now() - row.execution_started_at >= skill.maxWallMs - 15_000
+                  || !newsDraftNeedsRepair(answer.content.flatMap(part => part.type === "text" ? [part.text] : []).join("\n"))) {
+                return undefined;
+              }
+              const repaired = await this.ctx.storage.transaction(async tx => {
+                const key = "news-output-repair:" + row.run_id;
+                if (await tx.get(key)) return false;
+                await tx.put(key, true);
+                return true;
+              });
+              return repaired ? {
+                kind: "continue",
+                continue: "上次结论 JSON 不完整或格式有误。只用已读证据，停止调用工具，直接输出一个完整精简 JSON。摘要不超过 480 字，来源最多 5 个；未核实的事实明确保留不确定性。",
+              } : undefined;
+            }
             return resolveYieldDecision({
               row,
               skill,
@@ -1341,7 +1362,9 @@ export class ResearchAgent extends Agent<Env> {
           this.emitLiveState(this.readState());
           await saveNewsFinding(db, spec, finding, elapsed);
         } catch (cause) {
-          error = cause instanceof SyntaxError ? "新闻结论格式无效。" : "未能保存新闻调研结论，请重试。";
+          error = cause instanceof SyntaxError || (cause instanceof SecModelOutputError && cause.code === "invalid_json")
+            ? "新闻结论 JSON 不完整或格式无效。"
+            : "未能保存新闻调研结论，请重试。";
         }
         saved = await readNewsResult(db, row.run_id);
       }
