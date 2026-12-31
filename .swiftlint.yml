@@ -1,0 +1,18 @@
+included:
+  - ios/SpontraApp/Views
+
+only_rules:
+  - custom_rules
+
+custom_rules:
+  hardcoded_corner_radius:
+    name: "Hardcoded Corner Radius"
+    regex: 'RoundedRectangle\s*\(\s*cornerRadius\s*:\s*[0-9]+(?:\.[0-9]+)?\b|\.cardSurface\s*\([^\)]*radius\s*:\s*[0-9]+(?:\.[0-9]+)?\b'
+    message: "Use DesignTokens.Layout.* corner-radius tokens instead of numeric literals in Views."
+    severity: error
+
+  fixed_system_font:
+    name: "Fixed System Font Size"
+    regex: '\.font\s*\(\s*\.system\s*\(\s*size\s*:'
+    message: "Use DesignTokens.Typography.* or .scaledFont(...) so text scales with Dynamic Type. Add '// swiftlint:disable:this fixed_system_font' only for intentional proportional icon/monogram sizing."
+    severity: error
