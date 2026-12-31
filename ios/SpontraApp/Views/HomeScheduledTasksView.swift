@@ -20,7 +20,7 @@ struct HomeScheduledTasksView: View {
                     } description: {
                         Text("请稍后再试。")
                     } actions: {
-                        Button("重新加载") { Task { await store.loadAgentState() } }
+                        SpontraRetryAction("重新加载", style: .bordered) { Task { await store.loadAgentState() } }
                     }
                 } else if store.agentScheduledTasks == nil {
                     ProgressView("正在获取任务…")
@@ -185,7 +185,7 @@ private struct ScheduledTaskRow: View {
                 if !dynamicTypeSize.isAccessibilitySize {
                     let accent = task.isPaused ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.techBlue
                     Image(systemName: icon)
-                        .font(.system(size: 16, weight: .medium))
+                        .scaledFont(size: 16, relativeTo: .callout, weight: .medium)
                         .foregroundStyle(accent)
                         .frame(width: 34, height: 34)
                         .background(accent.opacity(0.09), in: Circle())

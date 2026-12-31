@@ -35,7 +35,7 @@ struct ChatBubbleReply<MenuItems: View>: ViewModifier {
                 content
             }
         }
-        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous))
         .gesture(BubbleLongPress(enabled: reference != nil && actions != nil && !selected) { y in
             guard let reference, let actions else { return }
             DesignTokens.lightImpact()
@@ -43,7 +43,7 @@ struct ChatBubbleReply<MenuItems: View>: ViewModifier {
         })
         .overlay {
             if selected {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous)
                     .strokeBorder(DesignTokens.Colors.techBlue.opacity(0.38), lineWidth: 1.5)
                     .allowsHitTesting(false)
             }
@@ -60,7 +60,7 @@ struct ChatBubbleReply<MenuItems: View>: ViewModifier {
                         actions.quote(reference)
                     } label: {
                         Image(systemName: "arrowshape.turn.up.left.fill")
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(DesignTokens.Typography.cardTitle)
                             .foregroundStyle(DesignTokens.Colors.techBlue)
                             .frame(width: 36, height: 36)
                             .background(DesignTokens.Colors.card, in: Circle())
@@ -138,9 +138,9 @@ struct ChatDraftReplyBar: View {
             .accessibilityLabel("取消引用")
         }
         .padding(.trailing, 3)
-        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.sheetFieldRadius, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: DesignTokens.Layout.sheetFieldRadius, style: .continuous)
                 .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 0.5)
                 .allowsHitTesting(false)
         }

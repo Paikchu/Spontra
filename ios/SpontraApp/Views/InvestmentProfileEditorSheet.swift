@@ -42,7 +42,7 @@ struct InvestmentProfileEditorSheet: View {
                     }
                     .padding(12)
                     .frame(minHeight: 120, maxHeight: 280)
-                    .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: 16))
+                    .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.sheetFieldRadius, style: .continuous))
                     .disabled(isSaving)
                     .accessibilityLabel("投资风格和风控红线")
                     .accessibilityIdentifier("investment-style-text")

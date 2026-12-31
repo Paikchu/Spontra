@@ -220,9 +220,9 @@ struct HomeStageView<Header: View>: View {
                             .resizable()
                             .scaledToFill()
                             .frame(width: 42, height: 42)
-                            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Layout.insetRadius, style: .continuous))
                             .overlay {
-                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                RoundedRectangle(cornerRadius: DesignTokens.Layout.insetRadius, style: .continuous)
                                     .strokeBorder(DesignTokens.Colors.glassBorder, lineWidth: 0.75)
                             }
 
@@ -257,7 +257,7 @@ struct HomeStageView<Header: View>: View {
                         )
                     }
                     .padding(12)
-                    .background(DesignTokens.Colors.elevated.opacity(0.6), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .background(DesignTokens.Colors.elevated.opacity(0.6), in: RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius, style: .continuous))
 
                     VStack(spacing: 8) {
                         Button {
@@ -269,7 +269,7 @@ struct HomeStageView<Header: View>: View {
                                 .foregroundStyle(.white)
                                 .frame(maxWidth: .infinity)
                                 .frame(minHeight: 46)
-                                .background(DesignTokens.Colors.techBlue, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .background(DesignTokens.Colors.techBlue, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius, style: .continuous))
                         }
                         .buttonStyle(LiquidGlassPressStyle())
 
@@ -286,7 +286,7 @@ struct HomeStageView<Header: View>: View {
                             .foregroundStyle(DesignTokens.Colors.textPrimary)
                             .frame(maxWidth: .infinity)
                             .frame(minHeight: 44)
-                            .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius, style: .continuous))
                         }
                         .buttonStyle(LiquidGlassPressStyle())
                     }
@@ -432,7 +432,7 @@ struct HomeStageView<Header: View>: View {
                             ))
                             .background {
                                 if !row.isAgentMessage {
-                                    RoundedRectangle(cornerRadius: 10)
+                                    RoundedRectangle(cornerRadius: DesignTokens.Layout.insetRadius, style: .continuous)
                                         .fill(DesignTokens.Colors.techBlue.opacity(targetRow == row.id ? 0.14 : 0))
                                         .padding(-5)
                                         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: targetRow == row.id)
@@ -482,7 +482,7 @@ struct HomeStageView<Header: View>: View {
                         scrolling.revealEnd(proxy, animation: reduceMotion ? nil : DesignTokens.Motion.chatInsert)
                     } label: {
                         Image(systemName: "arrow.down")
-                            .font(.system(size: 13, weight: .bold))
+                            .font(DesignTokens.Typography.bodyCompactEmphasis)
                             .foregroundStyle(DesignTokens.Colors.textPrimary)
                             .frame(width: 34, height: 34)
                             .liquidGlass(Circle())
@@ -612,14 +612,9 @@ struct HomeStageView<Header: View>: View {
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
-            Button("重试") {
-                DesignTokens.selectionTick()
+            SpontraRetryAction("重试", style: .inline(tint: DesignTokens.Colors.techBlue, font: DesignTokens.Typography.metaEmphasis)) {
                 Task { await store.loadAgentState(incremental: false) }
             }
-            .font(DesignTokens.Typography.metaEmphasis)
-            .foregroundStyle(DesignTokens.Colors.techBlue)
-            .frame(minWidth: 44, minHeight: 44)
-            .contentShape(Rectangle())
 
             Button {
                 DesignTokens.selectionTick()
@@ -812,25 +807,25 @@ private struct AgentConversationSkeleton: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Spacer(minLength: 90)
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                RoundedRectangle(cornerRadius: DesignTokens.Layout.popoverRadius, style: .continuous)
                     .fill(DesignTokens.Colors.elevated)
                     .frame(width: 180, height: 42)
             }
 
             VStack(alignment: .leading, spacing: 9) {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: DesignTokens.Layout.compactRadius, style: .continuous)
                     .fill(DesignTokens.Colors.elevated)
                     .frame(width: 220, height: 14)
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: DesignTokens.Layout.compactRadius, style: .continuous)
                     .fill(DesignTokens.Colors.elevated.opacity(0.8))
                     .frame(maxWidth: .infinity, minHeight: 13, maxHeight: 13)
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: DesignTokens.Layout.compactRadius, style: .continuous)
                     .fill(DesignTokens.Colors.elevated.opacity(0.65))
                     .frame(width: 170, height: 13)
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(DesignTokens.Colors.agentBubbleFill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .background(DesignTokens.Colors.agentBubbleFill, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous))
             .padding(.trailing, 42)
 
             HStack(spacing: 8) {
@@ -882,7 +877,7 @@ private struct ChatAgentMessageBubble: View {
         .padding(.horizontal, 15)
         .padding(.vertical, 12)
         .background {
-            let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous)
             shape.fill(DesignTokens.Colors.agentBubbleFill)
                 .overlay {
                     shape.fill(DesignTokens.Colors.techBlue.opacity(highlighted ? 0.18 : 0))
@@ -934,12 +929,12 @@ private struct OutgoingMessageRow: View {
                     .foregroundStyle(message.failure == nil ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.financialDown)
                     .lineLimit(2)
                 if message.failure != nil && store.agentSendQueue.stoppingMessageId != message.id {
-                    Button {
+                    SpontraRetryAction(
+                        message.hasInvalidReply ? "去掉引用重发" : "重试",
+                        style: .inline(tint: DesignTokens.Colors.techBlue, font: DesignTokens.Typography.metaEmphasis)
+                    ) {
                         store.retryAgentMessage(message.id)
                         retry()
-                    } label: {
-                        Text(message.hasInvalidReply ? "去掉引用重发" : "重试")
-                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     }
                     .fixedSize()
                 }
@@ -977,7 +972,7 @@ private struct ChatUserMessageRow: View {
                         }
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
-                        .background(DesignTokens.Colors.techCyan.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+                        .background(DesignTokens.Colors.techCyan.opacity(0.14), in: RoundedRectangle(cornerRadius: DesignTokens.Layout.controlRadius, style: .continuous))
                     }
                 }
             }
@@ -1008,7 +1003,7 @@ private struct ChatUserMessageRow: View {
                                     .equatable()
                                     .padding(8)
                                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                                    .background(.black.opacity(0.13), in: RoundedRectangle(cornerRadius: 10))
+                                    .background(.black.opacity(0.13), in: RoundedRectangle(cornerRadius: DesignTokens.Layout.insetRadius, style: .continuous))
                             }
                             .buttonStyle(.plain)
                             .disabled(replyActions == nil)
@@ -1024,7 +1019,7 @@ private struct ChatUserMessageRow: View {
                     .padding(.vertical, 10)
                     .background(
                         DesignTokens.Colors.techBlue,
-                        in: RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        in: RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous)
                     )
                     .modifier(ChatBubbleReply(reference: item.replyReference, actions: replyActions, bubbleId: bubble.id) {
                         Button {

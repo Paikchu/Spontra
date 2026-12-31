@@ -359,14 +359,14 @@ struct WorkspaceSidebar: View {
     }
 
     private func brokerDisconnectionBadge(_ label: String) -> some View {
-        Text(label)
-            .font(DesignTokens.Typography.badge)
-            .foregroundStyle(DesignTokens.Colors.financialShift)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
-            .background(DesignTokens.Colors.financialShift.opacity(0.12), in: Capsule())
-            .fixedSize()
-            .accessibilityLabel("券商连接\(label)")
+        SpontraCapsuleBadge(
+            label,
+            style: .tinted(DesignTokens.Colors.financialShift, opacity: 0.12),
+            size: .compact,
+            font: DesignTokens.Typography.badge
+        )
+        .fixedSize()
+        .accessibilityLabel("券商连接\(label)")
     }
 
     private var sidebarHeader: some View {
@@ -412,14 +412,16 @@ struct WorkspaceSidebar: View {
                     .layoutPriority(1)
                 Spacer(minLength: 0)
                 if unread > 0 {
-                    Text(unread > 9 ? "9+" : "\(unread)")
-                        .font(DesignTokens.Typography.badgeNumeric)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6)
-                        .frame(minWidth: 20, minHeight: 20)
-                        .background(DesignTokens.Colors.techBlue, in: Capsule())
-                        .fixedSize()
-                        .accessibilityLabel("\(unread) 条未读")
+                    SpontraCapsuleBadge(
+                        unread > 9 ? "9+" : "\(unread)",
+                        style: .solid(DesignTokens.Colors.techBlue),
+                        size: .compact,
+                        font: DesignTokens.Typography.badgeNumeric,
+                        minWidth: 20,
+                        minHeight: 20
+                    )
+                    .fixedSize()
+                    .accessibilityLabel("\(unread) 条未读")
                 }
                 if !chat {
                     if let badge = store.displayPortfolioDashboard?.brokerDisconnectionLabel {
@@ -481,7 +483,7 @@ private struct SidebarBrandMarkIcon: View {
             .resizable()
             .scaledToFit()
             .frame(width: size, height: size)
-            .clipShape(RoundedRectangle(cornerRadius: size * 0.225, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)) // swiftlint:disable:this hardcoded_corner_radius
     }
 }
 
@@ -490,7 +492,6 @@ private struct SidebarCompanyTabs: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.displayScale) private var displayScale
-    @Namespace private var indicator
 
     let selection: SidebarCompanyList
     let counts: [SidebarCompanyList: Int]
@@ -498,60 +499,51 @@ private struct SidebarCompanyTabs: View {
     let select: (SidebarCompanyList) -> Void
 
     var body: some View {
-        HStack(spacing: isDocked ? 8 : 20) {
-            ForEach(SidebarCompanyList.allCases, id: \.self) { list in
-                let active = selection == list
+        SpontraTabSwitcher(
+            items: SidebarCompanyList.allCases,
+            selection: selection,
+            style: .underline(
+                indicatorColor: DesignTokens.Colors.sidebarTabIndicator,
+                indicatorHeight: 2,
+                spacing: isDocked ? 8 : 20,
+                alignment: .bottomLeading,
+                topPadding: 12,
+                bottomPadding: 8
+            ),
+            accessibilityLabel: { $0.rawValue },
+            accessibilityValue: { list in
                 let count = counts[list] ?? 0
-                Button {
-                    guard !active else { return }
-                    DesignTokens.selectionTick()
-                    select(list)
-                } label: {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text(list.rawValue)
-                            .scaledFont(
-                                size: isDocked ? 14 : 16,
-                                relativeTo: .callout,
-                                weight: active ? .semibold : .regular
-                            )
-                            .foregroundStyle(active ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
+                return count > 0 ? "\(count) 只" : ""
+            },
+            onSelect: select
+        ) { list, active in
+            let count = counts[list] ?? 0
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(list.rawValue)
+                    .scaledFont(
+                        size: isDocked ? 14 : 16,
+                        relativeTo: .callout,
+                        weight: active ? .semibold : .regular
+                    )
+                    .foregroundStyle(active ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
 
-                        if count > 0, !typeSize.isAccessibilitySize {
-                            Text("\(count)")
-                                .font(DesignTokens.Typography.metaNumeric)
-                                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                                .lineLimit(1)
-                        }
-                    }
-                    .padding(.top, 12)
-                    .padding(.bottom, 8)
-                    .overlay(alignment: .bottom) {
-                        if active {
-                            Capsule()
-                                .fill(DesignTokens.Colors.sidebarTabIndicator)
-                                .frame(height: 2)
-                                .matchedGeometryEffect(id: "selection", in: indicator)
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
-                        }
-                    }
-                    .frame(minWidth: 44, minHeight: 44, alignment: .bottomLeading)
-                    .contentShape(Rectangle())
+                if count > 0, !typeSize.isAccessibilitySize {
+                    Text("\(count)")
+                        .font(DesignTokens.Typography.metaNumeric)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .lineLimit(1)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(list.rawValue)
-                .accessibilityValue(count > 0 ? "\(count) 只" : "")
-                .accessibilityAddTraits(active ? .isSelected : [])
             }
+        } trailing: {
             Spacer(minLength: 0)
             if selection == .watchlist {
                 Button {
                     store.companyLookupSheet = .manage
                 } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 18, weight: .semibold))
+                        .scaledFont(size: 18, relativeTo: .headline, weight: .semibold)
                         .foregroundStyle(DesignTokens.Colors.techBlue)
                         .frame(width: 44, height: 44, alignment: .trailing)
                         .contentShape(Rectangle())
@@ -894,8 +886,10 @@ struct TickerWatchlistManagerSheet: View {
                     Text(error).font(DesignTokens.Typography.bodyCompact).foregroundStyle(DesignTokens.Colors.financialDown)
                 }
                 if store.catalogPhase == .failed {
-                    Button("公司目录加载失败，重新加载") { Task { await store.loadCatalog(force: true) } }
-                        .accessibilityIdentifier("retry-catalog")
+                    SpontraRetryAction("公司目录加载失败，重新加载", style: .inline(tint: DesignTokens.Colors.techBlue, font: DesignTokens.Typography.rowTitle)) {
+                        Task { await store.loadCatalog(force: true) }
+                    }
+                    .accessibilityIdentifier("retry-catalog")
                 }
                 if store.companies.isEmpty && store.catalogPhase == .loading {
                     ProgressView("加载公司目录…")
@@ -961,7 +955,7 @@ struct TickerWatchlistManagerSheet: View {
                                 store.toggleWatchlist(company.ticker)
                             } label: {
                                 Image(systemName: store.isWatched(company.ticker) ? "star.fill" : "star")
-                                    .font(.system(size: 16))
+                                    .font(DesignTokens.Typography.cardTitle)
                                     .foregroundStyle(
                                         store.isWatched(company.ticker)
                                             ? DesignTokens.Colors.techCyan
@@ -990,12 +984,16 @@ struct TickerWatchlistManagerSheet: View {
                                                 .minimumScaleFactor(0.65)
                                                 .layoutPriority(1)
                                                 .foregroundStyle(DesignTokens.Colors.textPrimary)
-                                            Text(hit.coverageTier == "full_research" ? "深度覆盖" : "行情/提醒")
-                                                .font(DesignTokens.Typography.micro.weight(.semibold))
-                                                .foregroundStyle(hit.coverageTier == "full_research" ? DesignTokens.Colors.techCyan : DesignTokens.Colors.textSecondary)
-                                                .padding(.horizontal, 6)
-                                                .padding(.vertical, 2)
-                                                .background(DesignTokens.Colors.elevated, in: Capsule())
+                                            SpontraCapsuleBadge(
+                                                hit.coverageTier == "full_research" ? "深度覆盖" : "行情/提醒",
+                                                style: .elevated(
+                                                    foreground: hit.coverageTier == "full_research"
+                                                        ? DesignTokens.Colors.techCyan
+                                                        : DesignTokens.Colors.textSecondary
+                                                ),
+                                                size: .compact,
+                                                font: DesignTokens.Typography.micro.weight(.semibold)
+                                            )
                                         }
                                         Text(hit.name)
                                             .font(DesignTokens.Typography.bodyCompact)
@@ -1007,7 +1005,7 @@ struct TickerWatchlistManagerSheet: View {
                                         store.toggleWatchlist(hit.ticker)
                                     } label: {
                                         Image(systemName: store.isWatched(hit.ticker) ? "star.fill" : "star")
-                                            .font(.system(size: 16))
+                                            .font(DesignTokens.Typography.cardTitle)
                                             .foregroundStyle(
                                                 store.isWatched(hit.ticker)
                                                     ? DesignTokens.Colors.techCyan

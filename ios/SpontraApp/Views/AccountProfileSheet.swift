@@ -10,10 +10,10 @@ struct ProfileAvatar: View {
             .overlay {
                 if let initial = profile?.name.first {
                     Text(String(initial).uppercased())
-                        .font(.system(size: size * 0.42, weight: .semibold))
+                        .font(.system(size: size * 0.42, weight: .semibold)) // swiftlint:disable:this fixed_system_font
                 } else {
                     Image(systemName: "person.crop.circle")
-                        .font(.system(size: size * 0.6, weight: .medium))
+                        .font(.system(size: size * 0.6, weight: .medium)) // swiftlint:disable:this fixed_system_font
                 }
             }
             .foregroundStyle(DesignTokens.Colors.textPrimary)
@@ -188,7 +188,7 @@ struct AccountProfileSheet: View {
                 .accessibilityHint("修改显示名称")
                 .accessibilityIdentifier("account-identity")
             } else if store.account.isSignedIn {
-                Button("重新加载个人资料") {
+                SpontraRetryAction("重新加载个人资料", style: .inline(tint: DesignTokens.Colors.techBlue, font: DesignTokens.Typography.rowTitle)) {
                     Task { await store.account.reload(userInitiated: true) }
                 }
                 .disabled(store.account.isBusy)
@@ -298,8 +298,9 @@ private struct PushSettingsSection: View {
                 Button("打开系统通知设置") { openURL(url) }
                     .buttonStyle(.borderless)
             } else if push.error != nil {
-                Button("重试") { Task { await push.retry(account: store.account) } }
-                    .buttonStyle(.borderless)
+                SpontraRetryAction("重试", style: .inline(tint: DesignTokens.Colors.techBlue, font: DesignTokens.Typography.rowTitle)) {
+                    Task { await push.retry(account: store.account) }
+                }
             }
         } header: {
             Text("推送通知")

@@ -103,7 +103,9 @@ struct HomeMessageComposer: View {
                 HStack {
                     Text("停止未确认，仍可能收到回复。")
                     Spacer()
-                    Button("重试停止") { Task { await store.retryStop(id) } }
+                    SpontraRetryAction("重试停止", style: .inline(tint: DesignTokens.Colors.techBlue, font: DesignTokens.Typography.bodyCompactEmphasis)) {
+                        Task { await store.retryStop(id) }
+                    }
                 }
                 .font(.footnote)
                 .padding(.horizontal, 16)
@@ -144,12 +146,16 @@ struct HomeMessageComposer: View {
             if draft.showsCharacterCounter {
                 HStack {
                     Spacer()
-                    Text("\(draft.utf16Count) / \(AgentOutgoingMessage.maxTextUTF16)")
-                        .font(DesignTokens.Typography.badgeNumeric)
-                        .foregroundStyle(draft.isOverCharacterLimit ? DesignTokens.Colors.financialDown : DesignTokens.Colors.textTertiary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 3)
-                        .background(DesignTokens.Colors.elevated, in: Capsule())
+                    SpontraCapsuleBadge(
+                        "\(draft.utf16Count) / \(AgentOutgoingMessage.maxTextUTF16)",
+                        style: .elevated(
+                            foreground: draft.isOverCharacterLimit
+                                ? DesignTokens.Colors.financialDown
+                                : DesignTokens.Colors.textTertiary
+                        ),
+                        size: .prominent,
+                        font: DesignTokens.Typography.badgeNumeric
+                    )
                 }
                 .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
             }
@@ -168,7 +174,7 @@ struct HomeMessageComposer: View {
                 }
 
                 composerRow
-                    .liquidGlass(RoundedRectangle(cornerRadius: Self.controlSize / 2, style: .continuous))
+                    .liquidGlass(RoundedRectangle(cornerRadius: Self.controlSize / 2, style: .continuous)) // swiftlint:disable:this hardcoded_corner_radius
             }
             .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: draft.replyTo?.itemId)
             .onGeometryChange(for: CGFloat.self) { proxy in
@@ -276,8 +282,8 @@ struct HomeMessageComposer: View {
         .scrollBounceBehavior(.basedOnSize)
         .frame(height: min(availableHeight, optionHeight * CGFloat(min(count, 6))))
         .padding(.vertical, 4)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
-        .clipShape(RoundedRectangle(cornerRadius: 18))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.popoverRadius, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Layout.popoverRadius, style: .continuous))
         .padding(.horizontal, 14)
         .accessibilityAction(.escape) { showAttachments = false }
     }
@@ -289,7 +295,7 @@ struct HomeMessageComposer: View {
                 showAttachments.toggle()
             } label: {
                 Image(systemName: showAttachments ? "xmark" : "plus")
-                    .font(.system(size: 19, weight: .medium))
+                    .scaledFont(size: 19, relativeTo: .title3, weight: .medium)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .frame(width: Self.controlSize, height: Self.controlSize)
                     .contentShape(Circle())
@@ -339,7 +345,7 @@ struct HomeMessageComposer: View {
                 DesignTokens.lightImpact()
             } label: {
                 Image(systemName: "stop.fill")
-                    .font(.system(size: 13, weight: .bold))
+                    .font(DesignTokens.Typography.bodyCompactEmphasis)
                     .foregroundStyle(.white)
                     .frame(width: 34, height: 34)
                     .background(DesignTokens.Colors.financialDown, in: Circle())
@@ -352,7 +358,7 @@ struct HomeMessageComposer: View {
         if draft.hasText && !draft.isOverCharacterLimit {
             Button(action: submit) {
                 Image(systemName: "arrow.up")
-                    .font(.system(size: 15, weight: .bold))
+                    .font(DesignTokens.Typography.rowTitleStrong)
                     .foregroundStyle(.white)
                     .frame(width: 34, height: 34)
                     .background(DesignTokens.Colors.techBlue, in: Circle())

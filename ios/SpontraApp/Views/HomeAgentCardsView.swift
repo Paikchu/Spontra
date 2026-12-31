@@ -82,7 +82,7 @@ struct HomeAgentCardView: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.sheetFieldRadius, style: .continuous))
         }
     }
 }
@@ -185,7 +185,7 @@ private struct GuardrailProposalCardView: View {
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
                         .frame(minHeight: 44)
-                        .background(DesignTokens.Colors.techBlue, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .background(DesignTokens.Colors.techBlue, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius, style: .continuous))
                     }
                     .buttonStyle(LiquidGlassPressStyle())
                     .disabled(isSaving)
@@ -201,7 +201,7 @@ private struct GuardrailProposalCardView: View {
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                             .padding(.horizontal, 18)
                             .frame(minHeight: 44)
-                            .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius, style: .continuous))
                     }
                     .buttonStyle(.plain)
                     .disabled(isSaving)
@@ -236,11 +236,11 @@ private struct ReportLinkCardView: View {
                     CompanyLogoView(ticker: ticker, size: 34, cornerRadius: 9)
                 } else {
                     ZStack {
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        RoundedRectangle(cornerRadius: DesignTokens.Layout.badgeRadius, style: .continuous)
                             .fill(DesignTokens.Colors.techBlue.opacity(0.16))
                             .frame(width: 34, height: 34)
                         Image(systemName: "doc.text.magnifyingglass")
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(DesignTokens.Typography.cardTitle)
                             .foregroundStyle(DesignTokens.Colors.techBlue)
                     }
                 }
@@ -288,7 +288,7 @@ private struct ReportLinkCardView: View {
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: 44)
-                    .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius, style: .continuous))
                 }
                 .buttonStyle(LiquidGlassPressStyle())
             }
@@ -307,11 +307,11 @@ private struct BrokerageStatusCardView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: DesignTokens.Layout.insetRadius, style: .continuous)
                         .fill(DesignTokens.Colors.elevated)
                         .frame(width: 40, height: 40)
                     Image(systemName: card.status == "disconnected" ? "link.badge.plus" : "briefcase.fill")
-                        .font(.system(size: 18, weight: .semibold))
+                        .scaledFont(size: 18, relativeTo: .headline, weight: .semibold)
                         .foregroundStyle(
                             card.status == "disconnected"
                                 ? DesignTokens.Colors.financialDown
@@ -344,7 +344,7 @@ private struct BrokerageStatusCardView: View {
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: 44)
-                    .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius, style: .continuous))
             }
             .buttonStyle(LiquidGlassPressStyle())
         }
@@ -374,8 +374,7 @@ struct BriefingAnalysisDetailView: View {
                     } description: {
                         Text(failure)
                     } actions: {
-                        Button("重试") { attempt += 1 }
-                            .buttonStyle(.borderedProminent)
+                        SpontraRetryAction("重试", style: .prominent) { attempt += 1 }
                     }
                 } else if let item = loadedItem {
                     ScrollView {
@@ -454,7 +453,7 @@ struct BriefingAnalysisDetailView: View {
                     .font(DesignTokens.Typography.ctaLabel)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius, style: .continuous))
             }
             .buttonStyle(.plain)
         }
@@ -504,12 +503,12 @@ private struct MacroSignalCardView: View {
         let followUps = card.suggestedFollowUps.compactMap(\.trimmedNonEmpty)
         VStack(alignment: .leading, spacing: 11) {
             HStack(alignment: .top, spacing: 8) {
-                Text(card.badge)
-                    .font(DesignTokens.Typography.badge)
-                    .foregroundStyle(severityColor)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(severityColor.opacity(0.14), in: Capsule())
+                SpontraCapsuleBadge(
+                    card.badge,
+                    style: .tinted(severityColor, opacity: 0.14),
+                    size: .standard,
+                    font: DesignTokens.Typography.badge
+                )
 
                 Spacer(minLength: 4)
 
@@ -544,7 +543,7 @@ private struct MacroSignalCardView: View {
                             }
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
-                            .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.insetRadius, style: .continuous))
                         }
                     }
                 }
@@ -595,7 +594,7 @@ private struct MacroSignalCardView: View {
                             .padding(.horizontal, 12)
                             .padding(.vertical, 9)
                             .frame(minHeight: 44)
-                            .background(DesignTokens.Colors.techBlue.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                            .background(DesignTokens.Colors.techBlue.opacity(0.08), in: RoundedRectangle(cornerRadius: DesignTokens.Layout.controlRadius, style: .continuous))
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(LiquidGlassPressStyle())
@@ -642,13 +641,13 @@ private struct MacroSignalCardView: View {
             : (contribution > 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
 
         return HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(holding.ticker)
-                .font(DesignTokens.Typography.tickerCompact)
-                .foregroundStyle(color)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(color.opacity(0.12), in: Capsule())
-                .fixedSize()
+            SpontraCapsuleBadge(
+                holding.ticker,
+                style: .tinted(color, opacity: 0.12),
+                size: .compact,
+                font: DesignTokens.Typography.tickerCompact
+            )
+            .fixedSize()
             Text(holding.note)
                 .font(DesignTokens.Typography.bodyCompactNumeric)
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
@@ -793,15 +792,14 @@ private struct OnboardingChoiceCardView: View {
                             }
                             Spacer(minLength: 6)
                             if let badge = option.badge, !badge.isEmpty {
-                                Text(badge)
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(isSelected ? .white : DesignTokens.Colors.techCyan)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 3)
-                                    .background(
-                                        isSelected ? Color.white.opacity(0.2) : DesignTokens.Colors.techCyan.opacity(0.14),
-                                        in: Capsule()
-                                    )
+                                SpontraCapsuleBadge(
+                                    badge,
+                                    style: isSelected
+                                        ? .solid(Color.white.opacity(0.2), foreground: .white)
+                                        : .tinted(DesignTokens.Colors.techCyan, opacity: 0.14),
+                                    size: .standard,
+                                    font: DesignTokens.Typography.badge
+                                )
                             }
                         }
                         .padding(.horizontal, 12)
@@ -809,7 +807,7 @@ private struct OnboardingChoiceCardView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(
                             isSelected ? DesignTokens.Colors.techBlue : DesignTokens.Colors.elevated.opacity(0.85),
-                            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            in: RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius, style: .continuous)
                         )
                     }
                     .buttonStyle(.plain)
@@ -821,9 +819,9 @@ private struct OnboardingChoiceCardView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
+            RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous)
                 .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 0.75)
         }
     }
@@ -855,12 +853,16 @@ private struct WatchlistSyncCardView: View {
                             Text(item.ticker)
                                 .font(.caption.weight(.bold).monospacedDigit())
                                 .foregroundStyle(DesignTokens.Colors.textPrimary)
-                            Text(item.isEtf ? "ETF" : (item.coverageTier == "full_research" ? "深度研报" : "行情+盯盘"))
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(item.coverageTier == "full_research" ? DesignTokens.Colors.techCyan : DesignTokens.Colors.textSecondary)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(DesignTokens.Colors.elevated, in: Capsule())
+                            SpontraCapsuleBadge(
+                                item.isEtf ? "ETF" : (item.coverageTier == "full_research" ? "深度研报" : "行情+盯盘"),
+                                style: .elevated(
+                                    foreground: item.coverageTier == "full_research"
+                                        ? DesignTokens.Colors.techCyan
+                                        : DesignTokens.Colors.textSecondary
+                                ),
+                                size: .compact,
+                                font: DesignTokens.Typography.badge
+                            )
                         }
                         Text(item.displayName)
                             .font(.caption2)
@@ -871,12 +873,12 @@ private struct WatchlistSyncCardView: View {
                     Button {
                         store.selectCompany(item.ticker)
                     } label: {
-                        Text("查看")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(DesignTokens.Colors.techBlue)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(DesignTokens.Colors.techBlue.opacity(0.12), in: Capsule())
+                        SpontraCapsuleBadge(
+                            "查看",
+                            style: .tinted(DesignTokens.Colors.techBlue, opacity: 0.12),
+                            size: .prominent,
+                            font: DesignTokens.Typography.badge
+                        )
                     }
                     .buttonStyle(.plain)
                 }
@@ -890,9 +892,9 @@ private struct WatchlistSyncCardView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
+            RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous)
                 .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 0.75)
         }
     }
@@ -932,7 +934,7 @@ private struct BrokerageConnectCardView: View {
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
                         .frame(minHeight: 38)
-                        .background(DesignTokens.Colors.techBlue, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(DesignTokens.Colors.techBlue, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.controlRadius, style: .continuous))
                 }
                 .buttonStyle(.plain)
 
@@ -945,7 +947,7 @@ private struct BrokerageConnectCardView: View {
                             .foregroundStyle(DesignTokens.Colors.textPrimary)
                             .padding(.horizontal, 12)
                             .frame(minHeight: 38)
-                            .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.controlRadius, style: .continuous))
                     }
                     .buttonStyle(.plain)
                 }
@@ -953,9 +955,9 @@ private struct BrokerageConnectCardView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
+            RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous)
                 .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 0.75)
         }
     }
@@ -1002,7 +1004,7 @@ private struct ReportingCadenceCardView: View {
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: 38)
-                    .background(DesignTokens.Colors.techBlue, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(DesignTokens.Colors.techBlue, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.controlRadius, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .disabled(push.isRequesting)
@@ -1017,9 +1019,9 @@ private struct ReportingCadenceCardView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
+            RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous)
                 .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 0.75)
         }
     }
@@ -1039,12 +1041,12 @@ private struct ProactiveSignalCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                Text(card.badge)
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(accent)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(accent.opacity(0.14), in: Capsule())
+                SpontraCapsuleBadge(
+                    card.badge,
+                    style: .tinted(accent, opacity: 0.14),
+                    size: .standard,
+                    font: DesignTokens.Typography.badge
+                )
                 if let ticker = card.ticker, !ticker.isEmpty {
                     Text(ticker)
                         .font(.caption2.weight(.bold).monospacedDigit())
@@ -1071,7 +1073,7 @@ private struct ProactiveSignalCardView: View {
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 6)
-                        .background(DesignTokens.Colors.elevated.opacity(0.75), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .background(DesignTokens.Colors.elevated.opacity(0.75), in: RoundedRectangle(cornerRadius: DesignTokens.Layout.insetRadius, style: .continuous))
                     }
                 }
             }
@@ -1086,7 +1088,7 @@ private struct ProactiveSignalCardView: View {
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
                             .frame(minHeight: 36)
-                            .background(DesignTokens.Colors.techBlue, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .background(DesignTokens.Colors.techBlue, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.controlRadius, style: .continuous))
                     }
                     .buttonStyle(.plain)
                 }
@@ -1099,7 +1101,7 @@ private struct ProactiveSignalCardView: View {
                             .foregroundStyle(DesignTokens.Colors.textPrimary)
                             .padding(.horizontal, 12)
                             .frame(minHeight: 36)
-                            .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.controlRadius, style: .continuous))
                     }
                     .buttonStyle(.plain)
                 }
@@ -1110,9 +1112,9 @@ private struct ProactiveSignalCardView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
+            RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous)
                 .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 0.75)
         }
     }

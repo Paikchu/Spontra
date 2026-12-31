@@ -364,7 +364,7 @@ struct RootWorkspaceView: View {
                 toggleSidebar(docked: docked)
             } label: {
                 Image(systemName: "sidebar.left")
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(DesignTokens.Typography.sectionTitle)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .frame(
                         width: DesignTokens.Layout.floatingButtonSize,
@@ -455,7 +455,7 @@ struct RootWorkspaceView: View {
                 } label: {
                     let starred = store.isWatched(currentTicker)
                     Image(systemName: starred ? "star.fill" : "star")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(DesignTokens.Typography.sectionTitle)
                         .foregroundStyle(starred ? DesignTokens.Colors.techCyan : DesignTokens.Colors.textPrimary)
                         .frame(
                             width: DesignTokens.Layout.floatingButtonSize,
@@ -656,7 +656,7 @@ private struct DrawerPanGesture: UIGestureRecognizerRepresentable {
 struct CompanyLogoView: View {
     let ticker: String
     var size: CGFloat = 28
-    var cornerRadius: CGFloat = 8
+    var cornerRadius: CGFloat = DesignTokens.Layout.badgeRadius
 
     @State private var loadedAsset: TickerIconAsset?
     @State private var loadedTicker: String?
@@ -665,7 +665,7 @@ struct CompanyLogoView: View {
         TickerIconCache.normalizedKey(ticker)
     }
 
-    init(ticker: String, size: CGFloat = 28, cornerRadius: CGFloat = 8) {
+    init(ticker: String, size: CGFloat = 28, cornerRadius: CGFloat = DesignTokens.Layout.badgeRadius) {
         self.ticker = ticker
         self.size = size
         self.cornerRadius = cornerRadius
@@ -677,7 +677,7 @@ struct CompanyLogoView: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous) // swiftlint:disable:this hardcoded_corner_radius
         let resolvedAsset: TickerIconAsset? = (loadedTicker == normalizedTicker ? loadedAsset : nil)
             ?? TickerIconCache.shared.cachedAsset(for: normalizedTicker)
 
@@ -743,7 +743,7 @@ struct CompanyLogoView: View {
                     )
                 )
             Text(String(normalizedTicker.prefix(2)))
-                .font(.system(size: max(9, size * 0.34), weight: .bold).monospacedDigit())
+                .font(.system(size: max(9, size * 0.34), weight: .bold).monospacedDigit()) // swiftlint:disable:this fixed_system_font
                 .foregroundStyle(.white)
         }
     }
@@ -894,16 +894,17 @@ private struct HoldingAssetStageView: View {
                     .font(DesignTokens.Typography.rowTitle)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                 if store.catalogPhase == .ready && store.catalogComplete && !store.isCoveredCompany(normalizedTicker) {
-                    Text("深度研究未覆盖")
-                        .font(DesignTokens.Typography.metaEmphasis)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(DesignTokens.Colors.elevated, in: Capsule())
-                        .accessibilityIdentifier("research.notCovered")
+                    SpontraCapsuleBadge(
+                        "深度研究未覆盖",
+                        style: .elevated(),
+                        size: .standard,
+                        font: DesignTokens.Typography.metaEmphasis
+                    )
+                    .accessibilityIdentifier("research.notCovered")
                 } else if store.catalogPhase == .failed {
-                    Button("重新加载研究目录") { Task { await store.loadCatalog(force: true) } }
-                        .font(.footnote)
+                    SpontraRetryAction("重新加载研究目录", style: .inline(tint: DesignTokens.Colors.techBlue, font: DesignTokens.Typography.bodyCompact)) {
+                        Task { await store.loadCatalog(force: true) }
+                    }
                 }
             }
 
