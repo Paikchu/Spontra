@@ -145,7 +145,7 @@ struct LimitGauge: View {
                     Capsule().fill(Palette.elevated).frame(height: 7)
                     Capsule().fill(tint.opacity(0.85))
                         .frame(width: abs(current-zero), height: 7).offset(x: min(zero,current))
-                    RoundedRectangle(cornerRadius: 1).fill(Palette.textPrimary)
+                    RoundedRectangle(cornerRadius: DesignTokens.Layout.hairlineRadius).fill(Palette.textPrimary)
                         .frame(width: 2, height: 15).offset(x: max(0,mark-1))
                 }
             }

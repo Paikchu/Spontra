@@ -51,7 +51,7 @@ struct ValuationStageView: View {
                     } description: {
                         Text(error)
                     } actions: {
-                        Button("重新获取") { Task { await current.load(force: true) } }
+                        SpontraRetryAction("重新获取", style: .bordered) { Task { await current.load(force: true) } }
                     }
                 } else if !current.missing {
                     ReportPlaceholder(topPadding: 16)
@@ -67,14 +67,12 @@ struct ValuationStageView: View {
                             Button("阅读市场预期") { section = .expectations }
                                 .buttonStyle(.borderedProminent)
                         }
-                        Button {
+                        SpontraPromptCTA("让 Spontra 解读估值", variant: .compact(prominent: false)) {
                             let name = store.selectedCompany?.displayName ?? ticker
                             store.askAgent(
                                 prompt: "帮我从独立估值和市场隐含预期的角度，分析 \(ticker)（\(name)）当前股价隐含了怎样的经营增速与利润率假设。",
                                 attachments: [.init(kind: "ticker", ticker: ticker, label: ticker)]
                             )
-                        } label: {
-                            Label("让 Spontra 解读估值", systemImage: "sparkles")
                         }
                         Button("查看财报与动态") { store.companySubView = .stream }
                         Button("刷新") { Task { await current.load(force: true) } }
@@ -112,32 +110,25 @@ struct ValuationStageView: View {
     }
 
     private var navigation: some View {
-        HStack(spacing: 22) {
-            ForEach(Section.allCases, id: \.self) { tab in
-                Button {
-                    if tab != section {
-                        DesignTokens.selectionTick()
-                        selectedVersion = nil
-                        selectedCase = 1
-                        section = tab
-                    }
-                } label: {
-                    Text(tab.label)
-                        .font(tab == section ? DesignTokens.Typography.rowTitleStrong : DesignTokens.Typography.rowTitle)
-                        .foregroundStyle(tab == section ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                        .overlay(alignment: .bottom) {
-                            Capsule()
-                                .fill(DesignTokens.Colors.financialUp)
-                                .frame(height: 2.5)
-                                .opacity(tab == section ? 1 : 0)
-                                .allowsHitTesting(false)
-                        }
-                }
-                .accessibilityIdentifier("valuation.tab." + tab.rawValue)
-                .accessibilityAddTraits(tab == section ? .isSelected : [])
+        SpontraTabSwitcher(
+            items: Section.allCases,
+            selection: section,
+            style: .underline(
+                indicatorColor: DesignTokens.Colors.financialUp,
+                indicatorHeight: 2.5,
+                spacing: 22
+            ),
+            accessibilityIdentifier: { "valuation.tab." + $0.rawValue },
+            onSelect: { tab in
+                selectedVersion = nil
+                selectedCase = 1
+                section = tab
             }
+        ) { tab, isSelected in
+            Text(tab.label)
+                .font(isSelected ? DesignTokens.Typography.rowTitleStrong : DesignTokens.Typography.rowTitle)
+                .foregroundStyle(isSelected ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
+        } trailing: {
             Spacer(minLength: 0)
             if section == .valuation, let publication = page.document {
                 Button {
@@ -152,7 +143,6 @@ struct ValuationStageView: View {
                 .accessibilityLabel("估值更新时间与历史")
             }
         }
-        .buttonStyle(.plain)
         .frame(maxWidth: DesignTokens.Layout.readingWidth)
         .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
     }

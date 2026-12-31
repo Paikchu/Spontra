@@ -336,13 +336,13 @@ struct ResearchMarkdownView: View {
             if publication.skillId != "valuation" {
                 AdaptiveRow(spacing: 8, verticalSpacing: 6, horizontalAlignment: .center) {
                     HStack(spacing: 8) {
-                        Text(publication.researchLabel)
-                            .font(DesignTokens.Typography.badge)
-                            .foregroundStyle(DesignTokens.Colors.techBlue)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(DesignTokens.Colors.techBlue.opacity(0.12), in: Capsule())
-                            .accessibilityIdentifier("report.category")
+                        SpontraCapsuleBadge(
+                            publication.researchLabel,
+                            style: .tinted(DesignTokens.Colors.techBlue, opacity: 0.12),
+                            size: .standard,
+                            font: DesignTokens.Typography.badge
+                        )
+                        .accessibilityIdentifier("report.category")
 
                         Text(publication.ticker)
                             .font(DesignTokens.Typography.tickerCompact)
@@ -388,7 +388,7 @@ struct ResearchMarkdownView: View {
 
         case .blockquote(_, let lines):
             HStack(spacing: 10) {
-                RoundedRectangle(cornerRadius: 2)
+                RoundedRectangle(cornerRadius: DesignTokens.Layout.microRadius, style: .continuous)
                     .fill(DesignTokens.Colors.techBlue.opacity(0.7))
                     .frame(width: 3)
                 VStack(alignment: .leading, spacing: 6) {
@@ -403,7 +403,7 @@ struct ResearchMarkdownView: View {
             .padding(.vertical, 6)
             .padding(.horizontal, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.badgeRadius, style: .continuous))
 
         case .unorderedList(_, let items):
             VStack(alignment: .leading, spacing: 8) {
@@ -446,7 +446,7 @@ struct ResearchMarkdownView: View {
                     .padding(12)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.insetRadius, style: .continuous))
 
         case .table(_, let headers, let alignments, let rows):
             ScrollView(.horizontal, showsIndicators: true) {
@@ -481,9 +481,9 @@ struct ResearchMarkdownView: View {
                     }
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Layout.insetRadius, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: DesignTokens.Layout.insetRadius, style: .continuous)
                     .strokeBorder(DesignTokens.Colors.hairline, lineWidth: 0.75)
             )
 
@@ -534,7 +534,7 @@ struct ResearchPublicationLoaderView: View {
                     } description: {
                         Text(page.error ?? "未找到对应研究报告")
                     } actions: {
-                        Button("重试") { Task { await page.load(force: true) } }
+                        SpontraRetryAction("重试", style: .bordered) { Task { await page.load(force: true) } }
                     }
                 } else {
                     ReportPlaceholder(topPadding: topPadding)
@@ -570,14 +570,8 @@ extension View {
     func cachedReportNotice(_ page: ResearchPage) -> some View {
         safeAreaInset(edge: .bottom) {
             if page.error != nil {
-                Button {
+                SpontraRetryAction("刷新失败，显示上次内容 · 重试", style: .banner(material: true)) {
                     Task { await page.load(force: true) }
-                } label: {
-                    Label("刷新失败，显示上次内容 · 重试", systemImage: "arrow.clockwise")
-                        .font(.footnote)
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 44)
-                        .background(.regularMaterial, in: Capsule())
                 }
                 .padding(.bottom, 8)
             }

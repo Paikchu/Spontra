@@ -34,8 +34,9 @@ struct PrivateResearchView: View {
                     .refreshable { await load() }
                     .safeAreaInset(edge: .bottom) {
                         if error != nil {
-                            Button("刷新失败，显示上次内容 · 重试") { retry += 1 }
-                                .font(.footnote).frame(minHeight: 44)
+                            SpontraRetryAction("刷新失败，显示上次内容 · 重试", style: .banner(material: false)) {
+                                retry += 1
+                            }
                         }
                     }
                 } else if let error {
@@ -44,8 +45,7 @@ struct PrivateResearchView: View {
                     } description: {
                         Text(error)
                     } actions: {
-                        Button("重试") { retry += 1 }
-                            .buttonStyle(.borderedProminent)
+                        SpontraRetryAction("重试", style: .prominent) { retry += 1 }
                     }
                 } else {
                     StageLoadingRow("正在加载深度研究…", axis: .vertical, verticalPadding: 0)
@@ -268,7 +268,7 @@ private struct PrivateResearchImpact: View {
             .font(DesignTokens.Typography.bodyCompact)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(14)
-            .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 14))
+            .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius, style: .continuous))
 
             DisclosureGroup("查看计算式和假设") {
                 VStack(alignment: .leading, spacing: 12) {

@@ -18,11 +18,10 @@ struct TechnicalStageView: View {
                                 .font(DesignTokens.Typography.bodyCompact)
                                 .foregroundStyle(DesignTokens.Colors.financialShift)
                             Spacer(minLength: 0)
-                            Button("重试") { Task { await store.loadMarketDaily(ticker: symbol, force: true) } }
-                                .font(DesignTokens.Typography.ctaLabel)
-                                .foregroundStyle(DesignTokens.Colors.techCyan)
-                                .frame(minWidth: 44, minHeight: 44)
-                                .accessibilityIdentifier("technical.retry")
+                            SpontraRetryAction("重试", style: .inline(tint: DesignTokens.Colors.techCyan)) {
+                                Task { await store.loadMarketDaily(ticker: symbol, force: true) }
+                            }
+                            .accessibilityIdentifier("technical.retry")
                         }
                     }
                     TechnicalPriceChart(analysis: analysis, currency: market.currency ?? "USD")
@@ -37,8 +36,9 @@ struct TechnicalStageView: View {
                     } description: {
                         Text("\(symbol) 当前缺少已收盘的日线。")
                     } actions: {
-                        Button("重新加载") { Task { await store.loadMarketDaily(ticker: symbol, force: true) } }
-                            .buttonStyle(.bordered)
+                        SpontraRetryAction("重新加载", style: .bordered) {
+                            Task { await store.loadMarketDaily(ticker: symbol, force: true) }
+                        }
                     }
                     .padding(.top, 72)
                 } else {

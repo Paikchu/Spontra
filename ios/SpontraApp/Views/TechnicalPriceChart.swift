@@ -9,7 +9,6 @@ struct TechnicalPriceChart: View {
     @State private var months = 0
     @State private var hidden: Set<Int> = []
     @State private var selection: Int?
-    @Namespace private var rangeNamespace
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -46,35 +45,19 @@ struct TechnicalPriceChart: View {
                         }
                     }
                 if ranges.count > 1 {
-                    HStack(spacing: 4) {
-                        ForEach(ranges, id: \.self) { range in
-                            let selected = months == range
-                            Button {
-                                DesignTokens.selectionTick()
-                                withAnimation(DesignTokens.Motion.resolved(DesignTokens.Motion.snappySpring, reduceMotion: reduceMotion)) {
-                                    selection = nil
-                                    months = range
-                                }
-                            } label: {
-                                Text(range == 0 ? (analysis.fullYear ? "1 年" : "全部") : "\(range) 个月")
-                                    .font(selected ? DesignTokens.Typography.pillLabelSelected : DesignTokens.Typography.pillLabel)
-                                    .foregroundStyle(selected ? C.textPrimary : C.textSecondary)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 6)
-                                    .background {
-                                        if selected {
-                                            Capsule()
-                                                .fill(C.elevated)
-                                                .matchedGeometryEffect(id: "technicalRangePill", in: rangeNamespace)
-                                        }
-                                    }
-                                    .frame(minHeight: 44)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(selected ? .isSelected : [])
-                            .accessibilityIdentifier("technical.range.\(range)")
+                    SpontraTabSwitcher(
+                        items: ranges,
+                        selection: months,
+                        style: .pill(fillColor: C.elevated, spacing: 4),
+                        accessibilityIdentifier: { "technical.range.\($0)" },
+                        onSelect: { range in
+                            selection = nil
+                            months = range
                         }
+                    ) { range, selected in
+                        Text(range == 0 ? (analysis.fullYear ? "1 年" : "全部") : "\(range) 个月")
+                            .font(selected ? DesignTokens.Typography.pillLabelSelected : DesignTokens.Typography.pillLabel)
+                            .foregroundStyle(selected ? C.textPrimary : C.textSecondary)
                     }
                 }
             }

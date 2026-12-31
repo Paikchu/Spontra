@@ -35,7 +35,7 @@ struct ComparisonBar: View {
                     .frame(width: abs(end - origin))
                     .offset(x: min(origin, end))
                 if scale.lower < 0 && scale.upper > 0 {
-                    RoundedRectangle(cornerRadius: 1).fill(DesignTokens.Colors.textPrimary.opacity(0.7))
+                    RoundedRectangle(cornerRadius: DesignTokens.Layout.hairlineRadius).fill(DesignTokens.Colors.textPrimary.opacity(0.7))
                         .frame(width: 1.5, height: proxy.size.height + 5).offset(x: origin - 0.75)
                 }
             }

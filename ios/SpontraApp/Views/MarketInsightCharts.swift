@@ -170,7 +170,7 @@ struct ValuationBand: View {
                     Capsule().fill(Palette.techCyan.opacity(0.26))
                         .frame(width: x(band.bull) - x(band.bear), height: 10).offset(x: x(band.bear))
                     ForEach([band.bear, band.base, band.bull], id: \.self) { v in
-                        RoundedRectangle(cornerRadius: 1)
+                        RoundedRectangle(cornerRadius: DesignTokens.Layout.hairlineRadius)
                             .fill(v == band.base ? Palette.textPrimary : Palette.textTertiary)
                             .frame(width: 2, height: v == band.base ? 20 : 14).offset(x: x(v) - 1)
                     }

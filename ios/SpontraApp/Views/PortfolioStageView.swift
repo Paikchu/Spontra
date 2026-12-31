@@ -99,10 +99,9 @@ struct PortfolioStageView: View {
         } description: {
             Text(message)
         } actions: {
-            Button("重试") {
+            SpontraRetryAction("重试", style: .prominent) {
                 Task { await store.loadPortfolio(force: true) }
             }
-            .buttonStyle(.borderedProminent)
             .tint(DesignTokens.Colors.techBlue)
         }
         .padding(.top, 36)
@@ -229,18 +228,14 @@ struct PortfolioStageView: View {
     }
 
     private func statusChip(icon: String, text: String, tint: Color) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: icon)
-                .font(DesignTokens.Typography.badge)
-            Text(text)
-                .font(DesignTokens.Typography.metaEmphasis)
-                .lineLimit(1)
-        }
-        .foregroundStyle(tint)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(tint.opacity(0.11), in: Capsule())
-        .accessibilityElement(children: .combine)
+        SpontraCapsuleBadge(
+            text,
+            systemImage: icon,
+            style: .tinted(tint, opacity: 0.11),
+            size: .prominent,
+            font: DesignTokens.Typography.metaEmphasis
+        )
+        .lineLimit(1)
     }
 
     // MARK: - Waiting for Initial Broker Sync (Open Canvas)

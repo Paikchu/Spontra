@@ -21,7 +21,7 @@ struct CompanyBusinessMapStageView: View {
                 } description: {
                     Text(errorMessage)
                 } actions: {
-                    Button("重试") { Task { await page.load(force: true) } }
+                    SpontraRetryAction("重试", style: .bordered) { Task { await page.load(force: true) } }
                 }
             } else if page.missing {
                 ContentUnavailableView {
@@ -29,16 +29,13 @@ struct CompanyBusinessMapStageView: View {
                 } description: {
                     Text("该公司的深度商业与护城河研究尚未发布，你可以先浏览财报与管理层动态，或直接让 Spontra 为你梳理核心业务。")
                 } actions: {
-                    Button {
+                    SpontraPromptCTA("让 Spontra 梳理业务", variant: .compact(prominent: true)) {
                         let name = store.selectedCompany?.displayName ?? ticker
                         store.askAgent(
                             prompt: "帮我梳理 \(ticker)（\(name)）的核心商业模式、收入结构、竞争壁垒与主要风险。",
                             attachments: [.init(kind: "ticker", ticker: ticker, label: ticker)]
                         )
-                    } label: {
-                        Label("让 Spontra 梳理业务", systemImage: "sparkles")
                     }
-                    .buttonStyle(.borderedProminent)
 
                     Button("查看财报与动态") {
                         DesignTokens.selectionTick()

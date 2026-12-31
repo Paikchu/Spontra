@@ -97,7 +97,7 @@ struct TechnicalVolumeProfile: View {
                             } label: {
                                 VStack(spacing: 0) {
                                     Spacer(minLength: 0)
-                                    RoundedRectangle(cornerRadius: 3)
+                                    RoundedRectangle(cornerRadius: DesignTokens.Layout.microRadius)
                                         .fill(color.opacity(selected ? 1 : 0.38))
                                         .frame(height: max(1, height * band.share / peak.share))
                                         .padding(.horizontal, 2)

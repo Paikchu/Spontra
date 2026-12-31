@@ -318,16 +318,9 @@ struct ActivityFeedNotice: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if failed {
-                Button {
-                    DesignTokens.selectionTick()
+                SpontraRetryAction("重试", style: .inline(tint: DesignTokens.Colors.techBlue, font: DesignTokens.Typography.metaEmphasis)) {
                     let ticker = store.selectedTicker
                     Task { await store.loadFeed(feed, ticker: ticker) }
-                } label: {
-                    Text("重试")
-                        .font(DesignTokens.Typography.metaEmphasis)
-                        .foregroundStyle(DesignTokens.Colors.techBlue)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel("重试加载\(feed.rawValue)")
             }

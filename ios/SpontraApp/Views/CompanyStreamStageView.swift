@@ -56,7 +56,7 @@ struct CompanyStreamStageView: View {
                                 HStack(spacing: 5) {
                                     if isOn {
                                         Image(systemName: "checkmark")
-                                            .font(.system(size: 10, weight: .bold))
+                                            .font(DesignTokens.Typography.badge)
                                     }
                                     Text(category.label)
                                         .font(isOn ? DesignTokens.Typography.pillLabelSelected : DesignTokens.Typography.pillLabel)
@@ -83,7 +83,7 @@ struct CompanyStreamStageView: View {
                     Spacer(minLength: 0)
                     Button { showingFilters = true } label: {
                         Image(systemName: filter == StreamFilter() ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
-                            .font(.system(size: 19))
+                            .scaledFont(size: 19, relativeTo: .title3)
                             .foregroundStyle(filter == StreamFilter() ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.techBlue)
                             .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
@@ -398,14 +398,14 @@ struct EarningsReportFullScreenView: View {
                         }
 
                         if !item.quarterHeading.isEmpty {
-                            Text(item.quarterHeading)
-                                .font(DesignTokens.Typography.pillLabel.monospacedDigit())
-                                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(DesignTokens.Colors.elevated, in: Capsule())
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
+                            SpontraCapsuleBadge(
+                                item.quarterHeading,
+                                style: .elevated(),
+                                size: .standard,
+                                font: DesignTokens.Typography.pillLabel.monospacedDigit()
+                            )
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                         }
                     }
                     .accessibilityElement(children: .combine)
@@ -449,7 +449,7 @@ struct CompanyStreamDetailSheet: View {
                 dismiss()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(DesignTokens.Typography.rowTitleStrong)
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .frame(width: 44, height: 44)
                     .liquidGlass(Circle())
@@ -594,7 +594,7 @@ private struct FilingReportBodyView: View {
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 10)
                                     .frame(minHeight: 44)
-                                    .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.insetRadius, style: .continuous))
                                 }
                             } else {
                                 Text(labelText)
@@ -617,7 +617,7 @@ private struct FilingReportBodyView: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 14)
                         .frame(minHeight: 44)
-                        .background(DesignTokens.Colors.techBlue, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(DesignTokens.Colors.techBlue, in: RoundedRectangle(cornerRadius: DesignTokens.Layout.controlRadius, style: .continuous))
                     }
                     .padding(.top, 4)
                 }
