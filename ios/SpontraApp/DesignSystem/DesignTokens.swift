@@ -212,8 +212,16 @@ enum DesignTokens {
 
     enum Layout {
         static let horizontalPadding: CGFloat = 18
-        static let cardRadius: CGFloat = 20
+        static let hairlineRadius: CGFloat = 1
+        static let microRadius: CGFloat = 3
+        static let compactRadius: CGFloat = 6
+        static let badgeRadius: CGFloat = 8
+        static let insetRadius: CGFloat = 10
+        static let controlRadius: CGFloat = 12
         static let subCardRadius: CGFloat = 14
+        static let sheetFieldRadius: CGFloat = 16
+        static let popoverRadius: CGFloat = 18
+        static let cardRadius: CGFloat = 20
         static let floatingButtonSize: CGFloat = 46
         static let sidebarWidthRatio: CGFloat = 1.0
         static let topProgressiveBlurHeight: CGFloat = 104
@@ -586,15 +594,15 @@ struct StageSkeletonList: View {
         VStack(alignment: .leading, spacing: 12) {
             ForEach(0..<rowCount, id: \.self) { index in
                 VStack(alignment: .leading, spacing: 8) {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: DesignTokens.Layout.compactRadius, style: .continuous)
                         .fill(DesignTokens.Colors.elevated)
                         .frame(width: index.isMultiple(of: 2) ? 210 : 168, height: 15)
 
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    RoundedRectangle(cornerRadius: DesignTokens.Layout.compactRadius, style: .continuous)
                         .fill(DesignTokens.Colors.elevated.opacity(0.75))
                         .frame(maxWidth: index.isMultiple(of: 2) ? .infinity : 260, minHeight: 11, maxHeight: 11)
 
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    RoundedRectangle(cornerRadius: DesignTokens.Layout.compactRadius, style: .continuous)
                         .fill(DesignTokens.Colors.elevated.opacity(0.55))
                         .frame(width: 120, height: 10)
                 }

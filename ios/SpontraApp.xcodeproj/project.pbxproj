@@ -43,6 +43,10 @@
 		8150867AE9252DC68479BAE1 /* StockListAndIconTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F260A06A1173310E98FD0E21 /* StockListAndIconTests.swift */; };
 		822F4703335AE28B5B9D27EA /* ChatSurfaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47372C4B0726B60ABA52F8FD /* ChatSurfaceTests.swift */; };
 		87E9DAE9FCF5B81A32AF8FA0 /* DesignTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F75288EFAB400190E9F6A4E /* DesignTokens.swift */; };
+		D50100010000000000000001 /* SpontraCapsuleBadge.swift in Sources */ = {isa = PBXBuildFile; fileRef = D50200010000000000000001 /* SpontraCapsuleBadge.swift */; };
+		D50100020000000000000002 /* SpontraPromptCTA.swift in Sources */ = {isa = PBXBuildFile; fileRef = D50200020000000000000002 /* SpontraPromptCTA.swift */; };
+		D50100030000000000000003 /* SpontraRetryAction.swift in Sources */ = {isa = PBXBuildFile; fileRef = D50200030000000000000003 /* SpontraRetryAction.swift */; };
+		D50100040000000000000004 /* SpontraTabSwitcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = D50200040000000000000004 /* SpontraTabSwitcher.swift */; };
 		8E0041BE0B808887E5CA6989 /* SpontraStore+Research.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2640002CEFCBD12823BED727 /* SpontraStore+Research.swift */; };
 		8EE87028764CD63D85581842 /* CompanyStreamTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F6C83E78765FAEDD028B3F8 /* CompanyStreamTests.swift */; };
 		8F8E9CA18322157F5D214FE1 /* TechnicalAnalysis.swift in Sources */ = {isa = PBXBuildFile; fileRef = 736797A27961EE77095CC094 /* TechnicalAnalysis.swift */; };
@@ -115,6 +119,10 @@
 		2A754458B114953833B10775 /* CompanyStreamStageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanyStreamStageView.swift; sourceTree = "<group>"; };
 		2BEB289277097771C53BB99B /* ComposedCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposedCardView.swift; sourceTree = "<group>"; };
 		2F75288EFAB400190E9F6A4E /* DesignTokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignTokens.swift; sourceTree = "<group>"; };
+		D50200010000000000000001 /* SpontraCapsuleBadge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpontraCapsuleBadge.swift; sourceTree = "<group>"; };
+		D50200020000000000000002 /* SpontraPromptCTA.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpontraPromptCTA.swift; sourceTree = "<group>"; };
+		D50200030000000000000003 /* SpontraRetryAction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpontraRetryAction.swift; sourceTree = "<group>"; };
+		D50200040000000000000004 /* SpontraTabSwitcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpontraTabSwitcher.swift; sourceTree = "<group>"; };
 		3C3A73E927827B0669C552BC /* InsightSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InsightSurface.swift; sourceTree = "<group>"; };
 		3C5B8836B39DA12F232D71CF /* CompanyValuationModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanyValuationModels.swift; sourceTree = "<group>"; };
 		41D1C49A38AC5A9BF5E8ED61 /* HomeMessageComposer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeMessageComposer.swift; sourceTree = "<group>"; };
@@ -311,6 +319,10 @@
 			isa = PBXGroup;
 			children = (
 				2F75288EFAB400190E9F6A4E /* DesignTokens.swift */,
+				D50200010000000000000001 /* SpontraCapsuleBadge.swift */,
+				D50200020000000000000002 /* SpontraPromptCTA.swift */,
+				D50200030000000000000003 /* SpontraRetryAction.swift */,
+				D50200040000000000000004 /* SpontraTabSwitcher.swift */,
 			);
 			path = DesignSystem;
 			sourceTree = "<group>";
@@ -505,6 +517,10 @@
 				FDD281DA858160C7E9C640C9 /* ComposedCardView.swift in Sources */,
 				E1521D45B29F49ED369F3728 /* ComposedSurface.swift in Sources */,
 				87E9DAE9FCF5B81A32AF8FA0 /* DesignTokens.swift in Sources */,
+				D50100010000000000000001 /* SpontraCapsuleBadge.swift in Sources */,
+				D50100020000000000000002 /* SpontraPromptCTA.swift in Sources */,
+				D50100030000000000000003 /* SpontraRetryAction.swift in Sources */,
+				D50100040000000000000004 /* SpontraTabSwitcher.swift in Sources */,
 				0EE920720E56E40C26932840 /* HomeAgentCardsView.swift in Sources */,
 				55D17D673047685BA558FB5F /* HomeChatReply.swift in Sources */,
 				E3F9CA6FC91391FB087B210C /* HomeChatScroll.swift in Sources */,
