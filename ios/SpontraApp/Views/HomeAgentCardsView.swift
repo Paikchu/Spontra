@@ -14,23 +14,7 @@ struct HomeAgentCardView: View {
             }
         case .reportLink(let report) where report.composition != nil:
             if let preview = ComposedSurface(id: "viz_" + report.cardId, message: report.composition) {
-                VStack(alignment: .leading, spacing: 6) {
-                    AdaptiveRow(spacing: 8, verticalSpacing: 4, horizontalAlignment: .center) {
-                        Text(report.title).font(DesignTokens.Typography.sectionTitle)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Button { store.openBriefingTarget(report.target) } label: {
-                            HStack(spacing: 3) {
-                                Text("完整报告").font(DesignTokens.Typography.ctaLabel)
-                                Image(systemName: "chevron.right").font(DesignTokens.Typography.badge)
-                            }.frame(minHeight: 44)
-                        }
-                        .fixedSize(horizontal: true, vertical: false)
-                        .foregroundStyle(DesignTokens.Colors.techBlue)
-                        .buttonStyle(LiquidGlassPressStyle())
-                        .accessibilityIdentifier("research.overview")
-                    }
-                    ComposedCardView(surface: preview)
-                }
+                ReportCompositionCardView(report: report, preview: preview)
             } else { original }
         case .insight:
             surface
@@ -83,6 +67,44 @@ struct HomeAgentCardView: View {
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+    }
+}
+
+private struct ReportCompositionCardView: View {
+    @Environment(SpontraStore.self) private var store
+    let report: ReportLinkCardDTO
+    let preview: ComposedSurface
+    @State private var renderFailed = false
+
+    var body: some View {
+        if renderFailed {
+            ReportLinkCardView(card: report)
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                AdaptiveRow(spacing: 8, verticalSpacing: 4, horizontalAlignment: .center) {
+                    Text(report.title)
+                        .font(DesignTokens.Typography.sectionTitle)
+                        .accessibilityAddTraits(.isHeader)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button { store.openBriefingTarget(report.target) } label: {
+                        HStack(spacing: 3) {
+                            Text("完整报告").font(DesignTokens.Typography.ctaLabel)
+                            Image(systemName: "chevron.right").font(DesignTokens.Typography.badge)
+                        }.frame(minHeight: 44)
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                    .foregroundStyle(DesignTokens.Colors.techBlue)
+                    .buttonStyle(LiquidGlassPressStyle())
+                    .accessibilityIdentifier("research.overview")
+                }
+                ComposedCardView(surface: preview, showsLoadingTitle: false) {
+                    renderFailed = true
+                }
+            }
+            .onChange(of: preview.id) { _, _ in
+                renderFailed = false
+            }
         }
     }
 }

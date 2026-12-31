@@ -55,6 +55,14 @@ struct ComposedSurfaceTests {
         }
         #expect(cardId == id)
         #expect(surface.plotCount == 2)
+        #expect(surface.plots.count == 2)
+        #expect(surface.plots[0].title == "毛利率")
+        #expect(surface.plots[0].rows.count == 4)
+        #expect(surface.plots[0].rows[0].label == "2025 Q1")
+        #expect(surface.plots[0].rows[0].readings == "甲 11%，乙 17%")
+        #expect(surface.plots[0].rows[1].label == "2025 Q2")
+        #expect(surface.plots[0].rows[1].readings.contains("缺失"))
+        #expect(surface.plots[0].rows[3].readings.contains("26%"))
         #expect(surface.accessibilityText.contains("缺失"))
         #expect(surface.accessibilityText.contains("26%"))
     }
@@ -110,6 +118,59 @@ struct ComposedSurfaceTests {
         #expect(host.subviews.isEmpty)
         #expect(!pages.hasSpare)
         assigned.invalidate()
+    }
+
+    @MainActor @Test func chartSlotRecoversFromFailureOnRetry() async throws {
+        let pages = ChatVisualPages()
+        let slot = ChartSlot()
+        await slot.show(using: pages)
+        let initial = try #require(slot.page)
+        initial.measure?(nil)
+        #expect(slot.failed)
+        #expect(slot.page == nil)
+        #expect(!slot.ready)
+
+        // Regular show should not clear a failed state.
+        await slot.show(using: pages)
+        #expect(slot.failed)
+        #expect(slot.page == nil)
+
+        await slot.retry(using: pages)
+        #expect(!slot.failed)
+        let recovered = try #require(slot.page)
+        #expect(recovered !== initial)
+        recovered.measure?(248)
+        #expect(slot.height == 248)
+        #expect(slot.ready)
+        #expect(!slot.failed)
+        recovered.invalidate()
+    }
+
+    @MainActor @Test func chartSlotPreservesHeightAcrossHideAndShow() async throws {
+        let pages = ChatVisualPages()
+        let slot = ChartSlot()
+        await slot.show(using: pages)
+        let first = try #require(slot.page)
+        first.measure?(284)
+        #expect(slot.height == 284)
+        #expect(slot.ready)
+
+        slot.hide()
+        for _ in 0..<30 where slot.page != nil {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(slot.page == nil)
+        #expect(!slot.ready)
+        #expect(slot.height == 284)
+
+        await slot.show(using: pages)
+        let second = try #require(slot.page)
+        #expect(second !== first)
+        #expect(slot.height == 284)
+        second.measure?(290)
+        #expect(slot.height == 290)
+        #expect(slot.ready)
+        second.invalidate()
     }
 
     @Test func typedStreamsAppendOnlyAnAuthorizedCompleteWidget() throws {

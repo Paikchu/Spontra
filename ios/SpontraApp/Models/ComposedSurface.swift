@@ -24,11 +24,24 @@ struct ComposedSurface: Equatable, Sendable {
         let partition: Bool?
     }
 
+    struct PlotSummary: Equatable, Sendable {
+        struct Row: Equatable, Sendable {
+            let label: String
+            let readings: String
+
+            var text: String { label + "，" + readings }
+        }
+
+        let title: String
+        let rows: [Row]
+    }
+
     let id: String
     let message: ChatSurfaceMessage
     let json: String
     let title: String
     let plotCount: Int
+    let plots: [PlotSummary]
     let estimatedHeight: CGFloat
     let accessibilityText: String
 
@@ -50,6 +63,7 @@ struct ComposedSurface: Equatable, Sendable {
         guard nodes[0] == ["id":"root", "component":"Card", "children": .array(keys.map(JSONValue.string))] else { return nil }
         var height: CGFloat = 49
         var descriptions: [String] = []
+        var plotSummaries: [PlotSummary] = []
         var primary: String?
         func safe(_ text: String, _ limit: Int) -> Bool {
             !text.isEmpty && text.utf16.count <= limit && text.rangeOfCharacter(from: .controlCharacters) == nil &&
@@ -85,13 +99,17 @@ struct ComposedSurface: Equatable, Sendable {
             case "BarChart" where source.axis == "category": height += count * 45 + 18
             default: height += 210
             }
+            var summaryRows: [PlotSummary.Row] = []
             descriptions.append(source.title)
             for row in source.rows {
                 let readings = zip(source.columns, row.values).map { col, number in
                     col.name + " " + (number.map { $0.formatted(.number.precision(.significantDigits(1...7))) + col.unit } ?? "缺失")
-                }
-                descriptions.append(row.label + "，" + readings.joined(separator: "，"))
+                }.joined(separator: "，")
+                let summaryRow = PlotSummary.Row(label: row.label, readings: readings)
+                summaryRows.append(summaryRow)
+                descriptions.append(summaryRow.text)
             }
+            plotSummaries.append(PlotSummary(title: source.title, rows: summaryRows))
         }
         self.id = id
         title = primary ?? ""
@@ -99,6 +117,7 @@ struct ComposedSurface: Equatable, Sendable {
         json = String(decoding: encoded, as: UTF8.self)
         estimatedHeight = height
         plotCount = data.count
+        plots = plotSummaries
         accessibilityText = descriptions.joined(separator: "。")
     }
 
