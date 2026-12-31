@@ -54,11 +54,11 @@ final class UnreadSimulationTests: XCTestCase {
         }
         let source = target.label
         target.press(forDuration: 0.9)
-        record("UA04 右侧引用按钮")
+        record("UA04 原生引用菜单")
         let quote = app.buttons["引用回复"].firstMatch
         XCTAssertTrue(quote.waitForExistence(timeout: 4))
-        XCTAssertFalse(app.buttons["复制回复全文"].firstMatch.exists)
-        XCTAssertGreaterThan(quote.frame.midX, target.frame.midX)
+        XCTAssertTrue(app.buttons["复制回复全文"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["继续追问"].firstMatch.exists)
         quote.tap()
         let cancel = app.buttons["取消引用"]
         XCTAssertTrue(cancel.waitForExistence(timeout: 5))

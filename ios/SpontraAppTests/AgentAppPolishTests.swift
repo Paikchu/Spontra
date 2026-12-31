@@ -345,4 +345,66 @@ struct AgentAppPolishTests {
         let darkMeterFill = UIColor(DesignTokens.Colors.sidebarMeterFill).resolvedColor(with: darkTraits)
         #expect(lightMeterFill != darkMeterFill)
     }
+
+    @Test func swipeToReplyEvaluatesThresholdsAndRejectsVerticalOrDrawerSwipes() {
+        let jitter = ChatReplySwipe.evaluate(translation: CGSize(width: -8, height: 0), reduceMotion: false)
+        #expect(!jitter.isActive && !jitter.isTriggered && jitter.progress == 0 && jitter.visualOffset == 0)
+
+        let partial = ChatReplySwipe.evaluate(translation: CGSize(width: -34, height: 4), reduceMotion: false)
+        #expect(partial.isActive && !partial.isTriggered)
+        #expect(partial.progress == 0.5)
+        #expect(partial.visualOffset == -34)
+
+        let triggered = ChatReplySwipe.evaluate(translation: CGSize(width: -64, height: 6), reduceMotion: false)
+        #expect(triggered.isActive && triggered.isTriggered && triggered.progress == 1)
+        #expect(triggered.visualOffset < -ChatReplySwipe.triggerThreshold)
+        #expect(triggered.visualOffset >= -ChatReplySwipe.maxVisualOffset)
+
+        let clamped = ChatReplySwipe.evaluate(translation: CGSize(width: -240, height: 0), reduceMotion: false)
+        #expect(clamped.isTriggered && clamped.visualOffset == -ChatReplySwipe.maxVisualOffset)
+
+        // Vertical scrolls must never begin or activate swipe-to-reply.
+        #expect(!ChatReplySwipe.shouldBegin(velocity: CGSize(width: -40, height: 220), startLocationX: 180))
+        let verticalScroll = ChatReplySwipe.evaluate(translation: CGSize(width: -24, height: 48), reduceMotion: false)
+        #expect(!verticalScroll.isActive && !verticalScroll.isTriggered && verticalScroll.visualOffset == 0)
+
+        // Leading-edge rightward drawer swipes must never trigger swipe-to-reply.
+        #expect(!ChatReplySwipe.shouldBegin(velocity: CGSize(width: 280, height: 10), startLocationX: 16))
+        let drawerSwipe = ChatReplySwipe.evaluate(
+            translation: CGSize(width: 72, height: 4),
+            startLocationX: 16,
+            reduceMotion: false
+        )
+        #expect(!drawerSwipe.isActive && !drawerSwipe.isTriggered && drawerSwipe.visualOffset == 0)
+
+        // Clear leftward velocity away from vertical scrolling should begin.
+        #expect(ChatReplySwipe.shouldBegin(velocity: CGSize(width: -240, height: 20), startLocationX: 180))
+    }
+
+    @Test func swipeToReplySuppressesOffsetWhenReduceMotionIsEnabled() {
+        let partial = ChatReplySwipe.evaluate(translation: CGSize(width: -34, height: 0), reduceMotion: true)
+        #expect(partial.isActive && !partial.isTriggered)
+        #expect(partial.progress == 0.5)
+        #expect(partial.visualOffset == 0)
+
+        let triggered = ChatReplySwipe.evaluate(translation: CGSize(width: -64, height: 0), reduceMotion: true)
+        #expect(triggered.isActive && triggered.isTriggered)
+        #expect(triggered.progress == 1)
+        #expect(triggered.visualOffset == 0)
+    }
+
+    @Test func copyToastUpdatesActiveToastForUserAndAgentMessages() {
+        let store = SpontraStore()
+        #expect(store.activeToast == nil)
+
+        store.showToast("已复制消息")
+        #expect(store.activeToast?.message == "已复制消息")
+        #expect(store.activeToast?.icon == "checkmark.circle.fill")
+        let userToastID = store.activeToast?.id
+
+        store.showToast("已复制 Spontra 回复")
+        #expect(store.activeToast?.message == "已复制 Spontra 回复")
+        #expect(store.activeToast?.icon == "checkmark.circle.fill")
+        #expect(store.activeToast?.id != userToastID)
+    }
 }

@@ -2,108 +2,255 @@ import SwiftUI
 import UIKit
 
 struct ChatReplyActions {
-    struct Selection {
-        let itemId: String
-        let bubbleId: String?
-        let y: CGFloat
-    }
-
-    @Binding var selection: Selection?
     let showOriginal: (UserChatReplyDTO) -> Void
     let quote: (UserChatReplyDTO) -> Void
 }
 
-struct ChatBubbleReply<MenuItems: View>: ViewModifier {
-    let reference: UserChatReplyDTO?
-    let actions: ChatReplyActions?
-    var bubbleId: String?
-    @ViewBuilder var menuItems: () -> MenuItems
+struct ChatReplySwipe: Equatable, Sendable {
+    static let activationDistance: CGFloat = 12
+    static let triggerThreshold: CGFloat = 56
+    static let maxVisualOffset: CGFloat = 68
+    static let horizontalDominanceRatio: CGFloat = 1.25
+    static let leadingEdgeExclusion: CGFloat = 44
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    struct Evaluation: Equatable, Sendable {
+        let isActive: Bool
+        let isTriggered: Bool
+        let progress: CGFloat
+        let visualOffset: CGFloat
 
-    func body(content: Content) -> some View {
-        let selection = actions?.selection
-        let selected = reference != nil && selection?.itemId == reference?.itemId && selection?.bubbleId == bubbleId
-        // 用户气泡靠右，借用左侧留白为按钮腾出位置，不改变文字换行或列表高度。
-        let shift: CGFloat = selected && reference?.role == "user" ? -44 : 0
+        static let idle = Evaluation(isActive: false, isTriggered: false, progress: 0, visualOffset: 0)
+    }
 
-        // 系统菜单也会捕获长按。第一次显示回复按钮，再按选中的气泡才打开原菜单。
-        Group {
-            if reference == nil || selected {
-                content.contextMenu(menuItems: menuItems)
+    static func shouldBegin(velocity: CGSize, startLocationX: CGFloat? = nil) -> Bool {
+        if let startLocationX, startLocationX <= leadingEdgeExclusion, velocity.width >= 0 {
+            return false
+        }
+        guard velocity.width < 0 else { return false }
+        return abs(velocity.width) > abs(velocity.height) * horizontalDominanceRatio
+    }
+
+    static func evaluate(
+        translation: CGSize,
+        startLocationX: CGFloat? = nil,
+        reduceMotion: Bool
+    ) -> Evaluation {
+        if let startLocationX, startLocationX <= leadingEdgeExclusion, translation.width >= 0 {
+            return .idle
+        }
+        let horizontal = -translation.width
+        let vertical = abs(translation.height)
+        guard horizontal >= activationDistance,
+              horizontal > vertical * horizontalDominanceRatio else {
+            return .idle
+        }
+
+        let effectiveDistance = horizontal - activationDistance
+        let triggerSpan = max(triggerThreshold - activationDistance, 1)
+        let progress = min(max(effectiveDistance / triggerSpan, 0), 1)
+        let isTriggered = horizontal >= triggerThreshold
+
+        let visualOffset: CGFloat
+        if reduceMotion {
+            visualOffset = 0
+        } else {
+            let rawOffset: CGFloat
+            if horizontal <= triggerThreshold {
+                rawOffset = horizontal
             } else {
-                content
+                rawOffset = triggerThreshold + (horizontal - triggerThreshold) * 0.25
             }
+            visualOffset = -min(rawOffset, maxVisualOffset)
         }
-        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .gesture(BubbleLongPress(enabled: reference != nil && actions != nil && !selected) { y in
-            guard let reference, let actions else { return }
-            DesignTokens.lightImpact()
-            actions.selection = .init(itemId: reference.itemId, bubbleId: bubbleId, y: y)
-        })
-        .overlay {
-            if selected {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .strokeBorder(DesignTokens.Colors.techBlue.opacity(0.38), lineWidth: 1.5)
-                    .allowsHitTesting(false)
-            }
-        }
-        .offset(x: shift)
-        .animation(reduceMotion ? nil : DesignTokens.Motion.snappySpring, value: shift)
-        .overlay(alignment: .trailing) {
-            if selected, let selection, let actions, let reference {
-                GeometryReader { proxy in
-                    // 长回复可能超过一屏。让按钮跟随按下的位置，短气泡则垂直居中。
-                    let height = proxy.size.height
-                    let y = height < 88 ? height / 2 : min(max(selection.y, 22), height - 22)
-                    Button {
-                        actions.quote(reference)
-                    } label: {
-                        Image(systemName: "arrowshape.turn.up.left.fill")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(DesignTokens.Colors.techBlue)
-                            .frame(width: 36, height: 36)
-                            .background(DesignTokens.Colors.card, in: Circle())
-                            .shadow(color: DesignTokens.Colors.ambientShadow, radius: 5, y: 2)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(LiquidGlassPressStyle())
-                    .accessibilityLabel("引用回复")
-                    .position(x: 22, y: y)
-                }
-                .frame(width: 44)
-                .offset(x: 44 + shift)
-                .transition(reduceMotion ? .opacity : .offset(x: -10).combined(with: .opacity))
-            }
-        }
-        .animation(DesignTokens.Motion.resolved(DesignTokens.Motion.snappySpring, reduceMotion: reduceMotion), value: selected)
-        .accessibilityActions {
-            if let actions, let reference {
-                Button("引用回复") { actions.quote(reference) }
-            }
-        }
+
+        return Evaluation(
+            isActive: true,
+            isTriggered: isTriggered,
+            progress: progress,
+            visualOffset: visualOffset
+        )
     }
 }
 
-private struct BubbleLongPress: UIGestureRecognizerRepresentable {
+@MainActor
+struct ChatBubbleReply<MenuItems: View>: ViewModifier {
+    let reference: UserChatReplyDTO?
+    let actions: ChatReplyActions?
+    @ViewBuilder var menuItems: () -> MenuItems
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var swipeEvaluation: ChatReplySwipe.Evaluation = .idle
+    @State private var didTriggerHaptic = false
+
+    private var canReply: Bool {
+        reference != nil && actions != nil
+    }
+
+    private var swipeIndicator: some View {
+        Image(systemName: "arrowshape.turn.up.left.fill")
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(swipeEvaluation.isTriggered ? Color.white : DesignTokens.Colors.techBlue)
+            .frame(width: 34, height: 34)
+            .background(
+                swipeEvaluation.isTriggered ? DesignTokens.Colors.techBlue : DesignTokens.Colors.card,
+                in: Circle()
+            )
+            .shadow(color: DesignTokens.Colors.ambientShadow, radius: 4, y: 2)
+            .scaleEffect(reduceMotion ? 1 : (0.75 + 0.25 * swipeEvaluation.progress))
+            .opacity(swipeEvaluation.progress)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    private func handleSwipeChanged(translation: CGSize, startLocationX: CGFloat?) {
+        let evaluation = ChatReplySwipe.evaluate(
+            translation: translation,
+            startLocationX: startLocationX,
+            reduceMotion: reduceMotion
+        )
+        swipeEvaluation = evaluation
+        if evaluation.isTriggered {
+            if !didTriggerHaptic {
+                didTriggerHaptic = true
+                DesignTokens.lightImpact()
+            }
+        } else {
+            didTriggerHaptic = false
+        }
+    }
+
+    private func handleSwipeEnded(translation: CGSize, startLocationX: CGFloat?) {
+        let evaluation = ChatReplySwipe.evaluate(
+            translation: translation,
+            startLocationX: startLocationX,
+            reduceMotion: reduceMotion
+        )
+        let shouldQuote = evaluation.isTriggered
+        if shouldQuote && !didTriggerHaptic {
+            DesignTokens.lightImpact()
+        }
+        resetSwipe(animated: true)
+        guard shouldQuote, let reference, let actions else { return }
+        actions.quote(reference)
+    }
+
+    private func handleSwipeCancelled() {
+        resetSwipe(animated: true)
+    }
+
+    private func resetSwipe(animated: Bool) {
+        didTriggerHaptic = false
+        if animated {
+            withAnimation(DesignTokens.Motion.resolved(DesignTokens.Motion.snappySpring, reduceMotion: reduceMotion)) {
+                swipeEvaluation = .idle
+            }
+        } else {
+            swipeEvaluation = .idle
+        }
+    }
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+
+        content
+            .contentShape(shape)
+            .contentShape(.contextMenuPreview, shape)
+            .contextMenu {
+                if let reference, let actions {
+                    Button("引用回复", systemImage: "arrowshape.turn.up.left") {
+                        actions.quote(reference)
+                    }
+                }
+                menuItems()
+            }
+            .offset(x: swipeEvaluation.visualOffset)
+            .background(alignment: .trailing) {
+                if canReply && !reduceMotion && swipeEvaluation.progress > 0 {
+                    swipeIndicator
+                        .padding(.trailing, 6)
+                }
+            }
+            .overlay(alignment: .trailing) {
+                if canReply && reduceMotion && swipeEvaluation.progress > 0 {
+                    swipeIndicator
+                        .padding(.trailing, 10)
+                }
+            }
+            .gesture(BubbleSwipeReplyGesture(
+                enabled: canReply,
+                onChanged: handleSwipeChanged,
+                onEnded: handleSwipeEnded,
+                onCancelled: handleSwipeCancelled
+            ))
+            .onChange(of: canReply) { _, enabled in
+                if !enabled {
+                    resetSwipe(animated: false)
+                }
+            }
+            .accessibilityActions {
+                if let actions, let reference {
+                    Button("引用回复") { actions.quote(reference) }
+                }
+            }
+    }
+}
+
+private struct BubbleSwipeReplyGesture: UIGestureRecognizerRepresentable {
     let enabled: Bool
-    let onPress: (CGFloat) -> Void
+    let onChanged: (CGSize, CGFloat?) -> Void
+    let onEnded: (CGSize, CGFloat?) -> Void
+    let onCancelled: () -> Void
 
-    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
-        let press = UILongPressGestureRecognizer()
-        press.minimumPressDuration = 0.38
-        press.isEnabled = enabled
-        return press
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
+        Coordinator()
     }
 
-    func updateUIGestureRecognizer(_ press: UILongPressGestureRecognizer, context: Context) {
-        press.isEnabled = enabled
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.delegate = context.coordinator
+        pan.isEnabled = enabled
+        pan.maximumNumberOfTouches = 1
+        pan.cancelsTouchesInView = true
+        return pan
     }
 
-    func handleUIGestureRecognizerAction(_ press: UILongPressGestureRecognizer, context: Context) {
-        guard press.state == .began else { return }
-        onPress(context.converter.location(in: .local).y)
+    func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        recognizer.isEnabled = enabled
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        let translation = recognizer.translation(in: recognizer.view)
+        let size = CGSize(width: translation.x, height: translation.y)
+        let startX = context.coordinator.startWindowX
+
+        switch recognizer.state {
+        case .began, .changed:
+            onChanged(size, startX)
+        case .ended:
+            onEnded(size, startX)
+            context.coordinator.startWindowX = nil
+        case .cancelled, .failed:
+            onCancelled()
+            context.coordinator.startWindowX = nil
+        default:
+            break
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var startWindowX: CGFloat?
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+            let velocity = pan.velocity(in: pan.view)
+            let startX = pan.view?.window.map { pan.location(in: $0).x }
+            let shouldBegin = ChatReplySwipe.shouldBegin(
+                velocity: CGSize(width: velocity.x, height: velocity.y),
+                startLocationX: startX
+            )
+            startWindowX = shouldBegin ? startX : nil
+            return shouldBegin
+        }
     }
 }
 

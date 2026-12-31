@@ -7,7 +7,6 @@ struct HomeStageView<Header: View>: View {
     @Environment(SpontraStore.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var replySelection: ChatReplyActions.Selection?
     @Environment(\.scenePhase) private var scenePhase
     @State private var pendingSheetJump: UserBriefingItemDTO?
     @State private var jump: ConversationJump?
@@ -31,19 +30,17 @@ struct HomeStageView<Header: View>: View {
     private var canRead: Bool {
         homeVisible && scenePhase == .active && !store.isMenuOpen && store.homeSheet == nil
             && store.companyLookupSheet == nil && store.briefingAnalysis == nil && store.privateResearch == nil
-            && replySelection == nil && store.account.isSignedIn && store.homeChatDraft.pendingSuggestion == nil
+            && store.account.isSignedIn && store.homeChatDraft.pendingSuggestion == nil
     }
 
     private func resumeConversation() {
-        replySelection = nil
         cancelJump()
         sendRevision += 1
     }
 
     private var replyActions: ChatReplyActions {
-        ChatReplyActions(selection: $replySelection, showOriginal: showOriginal) { reference in
+        ChatReplyActions(showOriginal: showOriginal) { reference in
             DesignTokens.selectionTick()
-            replySelection = nil
             // 选中引用只更新草稿，保留键盘状态和当前阅读位置。
             store.homeChatDraft.replyTo = reference
         }
@@ -69,7 +66,6 @@ struct HomeStageView<Header: View>: View {
                     // 只处理对话区的轻点，避免与气泡长按或底部输入栏争抢手势。
                     .onTapGesture {
                         isComposerFocused = false
-                        replySelection = nil
                     }
             }
         }
@@ -106,19 +102,16 @@ struct HomeStageView<Header: View>: View {
                     showOriginal: showOriginal, submit: submitDraft
                 )
                 .id(store.account.sessionGeneration)
-                .simultaneousGesture(TapGesture().onEnded { replySelection = nil })
             }
         }
         .onChange(of: homeVisible) { _, visible in
             guard !visible else { return }
-            replySelection = nil
             isComposerFocused = false
             cancelJump()
             scrolling.cancel()
             visualPages.discard()
         }
         .onChange(of: store.isMenuOpen) { _, open in
-            replySelection = nil
             if open, jump?.isQuote == true { cancelJump() }
         }
         .onChange(of: store.homeChatDraft.replyTo?.itemId) { _, itemId in
@@ -169,7 +162,6 @@ struct HomeStageView<Header: View>: View {
             }
         }
         .onChange(of: store.account.sessionGeneration) { _, _ in
-            replySelection = nil
             store.homeChatDraft = HomeChatDraft()
             isComposerFocused = false
             cancelJump()
@@ -188,7 +180,6 @@ struct HomeStageView<Header: View>: View {
             }
         }
         .onDisappear {
-            replySelection = nil
             cancelJump()
             scrolling.cancel()
             visualPages.discard()
@@ -360,7 +351,6 @@ struct HomeStageView<Header: View>: View {
 
     private func beginJump(_ request: ConversationJump) {
         guard jump != request else { return }
-        replySelection = nil
         isComposerFocused = false
         scrolling.pause()
         visibleJumpRow = nil
@@ -515,7 +505,6 @@ struct HomeStageView<Header: View>: View {
             }
             .onScrollPhaseChange { old, next, context in
                 if next == .interacting {
-                    replySelection = nil
                     cancelJump()
                 }
                 scrolling.phaseChanged(from: old, to: next, geometry: context.geometry)
@@ -900,7 +889,7 @@ private struct ChatAgentMessageBubble: View {
                     Label("复制回复全文", systemImage: "doc.on.doc")
                 }
             }
-            if let onFollowUp {
+            if let onFollowUp, replyReference == nil || replyActions == nil {
                 Button {
                     DesignTokens.selectionTick()
                     onFollowUp()
@@ -1026,7 +1015,7 @@ private struct ChatUserMessageRow: View {
                         DesignTokens.Colors.techBlue,
                         in: RoundedRectangle(cornerRadius: 20, style: .continuous)
                     )
-                    .modifier(ChatBubbleReply(reference: item.replyReference, actions: replyActions, bubbleId: bubble.id) {
+                    .modifier(ChatBubbleReply(reference: item.replyReference, actions: replyActions) {
                         Button {
                             UIPasteboard.general.string = bubble.text
                             DesignTokens.notifySuccess()
