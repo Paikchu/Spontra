@@ -229,8 +229,6 @@ enum DesignTokens {
     }
 
     enum Motion {
-        static let menuEntryBlurRadius: CGFloat = 16
-
         static let buttonPressScale: CGFloat = 0.92
 
         static let transitionSpring: Animation = .spring(
@@ -255,6 +253,26 @@ enum DesignTokens {
 
         static func resolved(_ animation: Animation, reduceMotion: Bool) -> Animation {
             reduceMotion ? .easeOut(duration: 0.14) : animation
+        }
+
+        @discardableResult
+        static func withResolvedAnimation<Result>(
+            _ animation: Animation? = .default,
+            reduceMotion: Bool,
+            _ body: () throws -> Result
+        ) rethrows -> Result {
+            try withAnimation(animation.map { resolved($0, reduceMotion: reduceMotion) }, body)
+        }
+
+        static func resolvedTransition(_ transition: AnyTransition, reduceMotion: Bool) -> AnyTransition {
+            reduceMotion ? .opacity : transition
+        }
+
+        static func resolvedSymbolBounce<V: Equatable>(
+            value: V,
+            reduceMotion: Bool
+        ) -> ResolvedSymbolBounceModifier<V> {
+            ResolvedSymbolBounceModifier(value: value, reduceMotion: reduceMotion)
         }
     }
 
@@ -365,6 +383,25 @@ struct CardSurfaceModifier: ViewModifier {
     }
 }
 
+struct ResolvedSymbolBounceModifier<V: Equatable>: ViewModifier {
+    let value: V
+    let reduceMotion: Bool
+
+    nonisolated init(value: V, reduceMotion: Bool) {
+        self.value = value
+        self.reduceMotion = reduceMotion
+    }
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if reduceMotion {
+            content
+        } else {
+            content.symbolEffect(.bounce.up, value: value)
+        }
+    }
+}
+
 struct ScaledSystemFontModifier: ViewModifier {
     @ScaledMetric private var size: CGFloat
     let weight: Font.Weight
@@ -439,6 +476,10 @@ extension View {
         lineWidth: CGFloat = 1
     ) -> some View {
         modifier(CardSurfaceModifier(fill: fill, stroke: stroke, radius: radius, lineWidth: lineWidth))
+    }
+
+    func resolvedSymbolBounce<V: Equatable>(value: V, reduceMotion: Bool) -> some View {
+        modifier(DesignTokens.Motion.resolvedSymbolBounce(value: value, reduceMotion: reduceMotion))
     }
 }
 

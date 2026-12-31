@@ -36,11 +36,22 @@ struct RootWorkspaceView: View {
                                 .frame(width: 1)
                                 .allowsHitTesting(false)
                         }
-                        .transition(.move(edge: .leading).combined(with: .opacity))
+                        .transition(
+                            DesignTokens.Motion.resolvedTransition(
+                                .move(edge: .leading).combined(with: .opacity),
+                                reduceMotion: reduceMotion
+                            )
+                        )
                 }
 
                 mainContentLayer(docked: usesSplitLayout, companySubView: $bindableStore.companySubView)
-                    .blur(radius: reduceMotion ? 0 : (colorScheme == .dark ? 18 : 14) * progress)
+                    .overlay {
+                        Color.black
+                            .opacity((colorScheme == .dark ? 0.36 : 0.16) * progress)
+                            .ignoresSafeArea()
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
                     .saturation(1 - (reduceMotion ? 0.25 : 0.55) * progress)
                     .allowsHitTesting(!isDrawerOpen)
                     .accessibilityHidden(isDrawerOpen)
@@ -62,7 +73,6 @@ struct RootWorkspaceView: View {
                         .frame(width: drawerWidth)
                         .ignoresSafeArea(edges: [.top, .bottom])
                         .offset(x: reduceMotion ? 0 : -drawerWidth * (1 - progress))
-                        .blur(radius: reduceMotion ? 0 : DesignTokens.Motion.menuEntryBlurRadius * (1 - progress))
                         .opacity(progress)
                         .allowsHitTesting(isDrawerOpen)
                         .accessibilityHidden(!isDrawerOpen)
@@ -96,11 +106,21 @@ struct RootWorkspaceView: View {
             VStack(spacing: 8) {
                 if !store.network.isConnected {
                     OfflineStatusBanner()
-                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .transition(
+                            DesignTokens.Motion.resolvedTransition(
+                                .move(edge: .top).combined(with: .opacity),
+                                reduceMotion: reduceMotion
+                            )
+                        )
                 }
                 if let toast = store.activeToast {
                     FeedbackToastBanner(toast: toast)
-                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .transition(
+                            DesignTokens.Motion.resolvedTransition(
+                                .move(edge: .top).combined(with: .opacity),
+                                reduceMotion: reduceMotion
+                            )
+                        )
                 }
             }
             .padding(.top, 58)
@@ -233,7 +253,7 @@ struct RootWorkspaceView: View {
             let direction: CGFloat = store.isMenuOpen ? -1 : 1
             let deceleration = UIScrollView.DecelerationRate.normal.rawValue
             let projected = translation + pan.velocity(in: pan.view).x * deceleration / (1 - deceleration) / 1_000
-            withAnimation(DesignTokens.Motion.transitionSpring) {
+            DesignTokens.Motion.withResolvedAnimation(DesignTokens.Motion.transitionSpring, reduceMotion: reduceMotion) {
                 if pan.state == .ended,
                    translation * direction > width * 0.22 || projected * direction > width * 0.40 {
                     store.isMenuOpen.toggle()

@@ -126,6 +126,7 @@ private struct RebalanceSummaryCard: View {
 
 private struct GuardrailProposalCardView: View {
     @Environment(SpontraStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let card: GuardrailProposalCardDTO
 
     @State private var isSaving = false
@@ -192,7 +193,7 @@ private struct GuardrailProposalCardView: View {
 
                     Button {
                         DesignTokens.selectionTick()
-                        withAnimation(.easeOut(duration: 0.2)) {
+                        DesignTokens.Motion.withResolvedAnimation(.easeOut(duration: 0.2), reduceMotion: reduceMotion) {
                             store.guardrailCardDecisions[card.cardId] = "dismissed"
                         }
                     } label: {

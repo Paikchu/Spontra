@@ -345,4 +345,26 @@ struct AgentAppPolishTests {
         let darkMeterFill = UIColor(DesignTokens.Colors.sidebarMeterFill).resolvedColor(with: darkTraits)
         #expect(lightMeterFill != darkMeterFill)
     }
+
+    @Test func reduceMotionHelpersRespectAccessibilityPreference() {
+        let reduced = DesignTokens.Motion.resolved(DesignTokens.Motion.transitionSpring, reduceMotion: true)
+        let full = DesignTokens.Motion.resolved(DesignTokens.Motion.transitionSpring, reduceMotion: false)
+        #expect(reduced == .easeOut(duration: 0.14))
+        #expect(full == DesignTokens.Motion.transitionSpring)
+
+        var count = 0
+        let result = DesignTokens.Motion.withResolvedAnimation(DesignTokens.Motion.transitionSpring, reduceMotion: true) {
+            count += 1
+            return count
+        }
+        #expect(result == 1 && count == 1)
+
+        _ = DesignTokens.Motion.resolvedTransition(.move(edge: .leading).combined(with: .opacity), reduceMotion: true)
+        _ = DesignTokens.Motion.resolvedTransition(.move(edge: .leading).combined(with: .opacity), reduceMotion: false)
+
+        let reducedBounce = DesignTokens.Motion.resolvedSymbolBounce(value: 1, reduceMotion: true)
+        let activeBounce = DesignTokens.Motion.resolvedSymbolBounce(value: 1, reduceMotion: false)
+        #expect(reducedBounce.reduceMotion && reducedBounce.value == 1)
+        #expect(!activeBounce.reduceMotion && activeBounce.value == 1)
+    }
 }
