@@ -88,3 +88,12 @@ test("the Admin reader isolates current and historical expectations versions fro
   assert.equal((await request("publications?skill=unknown")).status, 400);
   assert.equal((await request("publications/expectations%3AOTHER")).status, 404);
 });
+
+test("Admin gateway allows POST /api/admin/research/runs/:runId/steer and forwards to backend", async t => {
+  const { request } = fixture(t);
+  const res = await request("runs/missing-run/steer", "POST", { instruction: "请重点核对云业务毛利率" });
+  // Gateway permits the route and reaches the research backend (404 run not found from backend, not gateway 404).
+  const body = await res.json() as { error?: string };
+  assert.equal(res.status, 404);
+  assert.notEqual(body.error, "Not found");
+});

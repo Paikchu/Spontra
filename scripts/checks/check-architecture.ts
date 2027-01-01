@@ -69,6 +69,9 @@ sameNames("research tools in the diagram", methodLabels, [
 ]);
 for (const key of Object.keys(modules)) assert.ok(research.some(line => line.startsWith(key)), `Missing ${key}`);
 for (const tool of subagentTools) assert.ok(research.includes(tool.name), `Missing subagent tool ${tool.name} in research diagram`);
+for (const sdkTool of ["web_search", "web_fetch"]) {
+  assert.ok(research.includes(sdkTool), `Missing SDK web tool ${sdkTool} in research diagram`);
+}
 const eventNames = new Set([
   "research_published", "filing_published", "portfolio_news",
   "portfolio_sync", "macro_signal", "macro_sync",
@@ -111,6 +114,9 @@ for (const skill of Object.values(RESEARCH_SKILLS)) {
       }) : key === "snapshot" ? JSON.stringify({
         ticker: "TEST", name: "Test", asOf: "2026-01-01T00:00:00Z", currency: null,
         quote: null, closes: [], financials: "", filings: [], prior: null, context: "",
+      }) : key === "earnings-snapshot" ? JSON.stringify({
+        ticker: "TEST", companyName: "Test Corp", accessionNumber: "", dataAsOf: "2026-01-01",
+        filing: null, materialRef: null, transcript: null, financialsCsv: "", quarterCount: 0, priorFilings: [],
       }) : null,
       putOnce: () => assert.fail("Architecture checks must not overwrite inputs"),
     },

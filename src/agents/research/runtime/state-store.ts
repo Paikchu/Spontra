@@ -1,6 +1,8 @@
 import { initializeRequestMeter } from "../../../ai/pi/request-budget.ts";
+import { emptySdkWebCounters, type SdkWebCounters, type StoredSdkWebPage } from "../../../ai/pi/web-sources.ts";
 import type { ResearchPlan, ResearchRunStatus } from "../contract.ts";
 import type { ResearchJournal } from "../tools/host.ts";
+import { ensureInputFilesTable } from "../tools/input-mount.ts";
 
 import { parseJson } from "../../../foundation/storage/d1-support.ts";
 export { parseJson };
@@ -28,8 +30,27 @@ export type StateRow = {
   searches_used: number;
   execution_started_at: number | null;
   stopped: number;
+  last_model_error?: string | null;
+  yield_repairs?: number;
   updated_at: number;
 };
+
+export type RunControlRow = Pick<
+  StateRow,
+  | "run_id"
+  | "status"
+  | "stopped"
+  | "session_id"
+  | "conversation_id"
+  | "operation_id"
+  | "model_calls"
+  | "tokens_used"
+  | "searches_used"
+  | "execution_started_at"
+  | "last_model_error"
+  | "yield_repairs"
+  | "updated_at"
+>;
 
 export type ResearchLiveState = {
   runId: string;
@@ -77,12 +98,37 @@ export function ensureResearchTables(sql: SqlStorage): void {
     searches_used INTEGER NOT NULL DEFAULT 0,
     execution_started_at INTEGER,
     stopped INTEGER NOT NULL DEFAULT 0,
+    last_model_error TEXT,
+    yield_repairs INTEGER NOT NULL DEFAULT 0,
     updated_at INTEGER NOT NULL
   )`);
+  for (const ddl of [
+    "ALTER TABLE research_state ADD COLUMN last_model_error TEXT",
+    "ALTER TABLE research_state ADD COLUMN yield_repairs INTEGER NOT NULL DEFAULT 0",
+  ]) {
+    try {
+      sql.exec(ddl);
+    } catch {
+      // Column already exists on migrated Durable Objects.
+    }
+  }
   sql.exec(`CREATE TABLE IF NOT EXISTS research_review_accounting (
     accounting_key TEXT PRIMARY KEY,
     applied_at INTEGER NOT NULL
   )`);
+  sql.exec(`CREATE TABLE IF NOT EXISTS research_web_pages (
+    id TEXT PRIMARY KEY,
+    url TEXT NOT NULL,
+    final_url TEXT NOT NULL,
+    title TEXT NOT NULL,
+    published_at TEXT,
+    sha256 TEXT NOT NULL,
+    r2_key TEXT,
+    text TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  )`);
+  sql.exec("CREATE INDEX IF NOT EXISTS research_web_pages_url_idx ON research_web_pages(url)");
+  ensureInputFilesTable(sql);
   initializeRequestMeter(sql);
 }
 
@@ -132,6 +178,125 @@ export function applyReviewAccountingOnce(opts: {
 
 export function readResearchState(sql: SqlStorage): StateRow | undefined {
   return sql.exec<StateRow>("SELECT * FROM research_state WHERE k = 1").toArray()[0];
+}
+
+export function readRunControl(sql: SqlStorage): RunControlRow | undefined {
+  return sql
+    .exec<RunControlRow>(
+      `SELECT run_id, status, stopped, session_id, conversation_id, operation_id,
+              model_calls, tokens_used, searches_used, execution_started_at,
+              last_model_error, yield_repairs, updated_at
+       FROM research_state WHERE k = 1`,
+    )
+    .toArray()[0];
+}
+
+export function upsertResearchWebPage(sql: SqlStorage, page: StoredSdkWebPage): void {
+  sql.exec(
+    `INSERT OR REPLACE INTO research_web_pages
+     (id, url, final_url, title, published_at, sha256, r2_key, text, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    page.id,
+    page.url,
+    page.finalUrl,
+    page.title,
+    page.publishedAt,
+    page.sha256,
+    page.r2Key,
+    page.text,
+    page.createdAt,
+  );
+}
+
+export function findResearchWebPageByUrl(sql: SqlStorage, url: string): StoredSdkWebPage | null {
+  const exists = sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name='research_web_pages'").toArray().length > 0;
+  if (!exists) return null;
+  const row = sql
+    .exec<{
+      id: string;
+      url: string;
+      final_url: string;
+      title: string;
+      published_at: string | null;
+      sha256: string;
+      r2_key: string | null;
+      text: string;
+      created_at: number;
+    }>(
+      `SELECT id, url, final_url, title, published_at, sha256, r2_key, text, created_at
+       FROM research_web_pages WHERE url = ? OR final_url = ? LIMIT 1`,
+      url,
+      url,
+    )
+    .toArray()[0];
+  if (!row) return null;
+  return {
+    id: row.id,
+    url: row.url,
+    finalUrl: row.final_url,
+    title: row.title,
+    publishedAt: row.published_at,
+    sha256: row.sha256,
+    r2Key: row.r2_key,
+    text: row.text,
+    createdAt: Number(row.created_at) || 0,
+  };
+}
+
+export function listResearchWebPages(sql: SqlStorage): StoredSdkWebPage[] {
+  const exists = sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name='research_web_pages'").toArray().length > 0;
+  if (!exists) return [];
+  return sql
+    .exec<{
+      id: string;
+      url: string;
+      final_url: string;
+      title: string;
+      published_at: string | null;
+      sha256: string;
+      r2_key: string | null;
+      text: string;
+      created_at: number;
+    }>("SELECT id, url, final_url, title, published_at, sha256, r2_key, text, created_at FROM research_web_pages ORDER BY created_at ASC")
+    .toArray()
+    .map((row) => ({
+      id: row.id,
+      url: row.url,
+      finalUrl: row.final_url,
+      title: row.title,
+      publishedAt: row.published_at,
+      sha256: row.sha256,
+      r2Key: row.r2_key,
+      text: row.text,
+      createdAt: Number(row.created_at) || 0,
+    }));
+}
+
+export function readSdkWebCounters(sql: SqlStorage): SdkWebCounters {
+  const raw = sql.exec<{ web_state_json: string }>("SELECT web_state_json FROM research_state WHERE k = 1").toArray()[0]?.web_state_json;
+  const parsed = parseJson<Partial<SdkWebCounters> & { used?: { searches?: number; webReads?: number } }>(raw, {});
+  return {
+    searches: typeof parsed.searches === "number" ? parsed.searches : Number(parsed.used?.searches ?? 0),
+    searchAttempts: typeof parsed.searchAttempts === "number" ? parsed.searchAttempts : Number(parsed.used?.searches ?? 0),
+    webReads: typeof parsed.webReads === "number" ? parsed.webReads : Number(parsed.used?.webReads ?? 0),
+    readAttempts: typeof parsed.readAttempts === "number" ? parsed.readAttempts : Number(parsed.used?.webReads ?? 0),
+    rejectedUrls: Array.isArray(parsed.rejectedUrls) ? parsed.rejectedUrls.filter((u): u is string => typeof u === "string") : [],
+  };
+}
+
+export function saveSdkWebCounters(sql: SqlStorage, next: SdkWebCounters): void {
+  sql.exec(
+    "UPDATE research_state SET web_state_json = ?, searches_used = ?, updated_at = ? WHERE k = 1",
+    JSON.stringify({
+      ...emptySdkWebCounters(),
+      ...next,
+      used: { searches: next.searches, webReads: next.webReads },
+      hits: [],
+      fetched: {},
+    }),
+    next.searches,
+    Date.now(),
+  );
 }
 
 export function createSkillJournal(sql: SqlStorage): ResearchJournal {

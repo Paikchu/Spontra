@@ -6,9 +6,6 @@ export const PLAN_TOOLS = ["getPlan", "updatePlan", "startFollowupRound", "recor
 export const WEB_TOOLS = ["search", "read"] as const;
 export const SEC_SIGNATURES = {
   readFiling: "readFiling(accessionNumber, 检索关键词?)",
-  readOriginal: "readOriginal(ref, cursor?)",
-  readTranscript: "readTranscript(offset?)",
-  readPriorFiling: "readPriorFiling(accessionNumber, 检索关键词?)",
 } as const;
 
 /** Only trusted Skill definitions declare access. The run snapshot can reduce network access. */

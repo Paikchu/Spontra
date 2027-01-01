@@ -13,6 +13,7 @@ import type {
   ResearchSourceRead,
 } from "../contract.ts";
 import type { ResearchHostModules } from "./registry.ts";
+import type { PriorFilingManifestEntry } from "./input-mount.ts";
 import { skillTools } from "../skills/registry.ts";
 import { permittedMethods, researchWebLimits, type SkillTools } from "./policy.ts";
 
@@ -32,6 +33,8 @@ export type PreparedSkillContext = {
   dataAsOf: string;
   readingPass?: ReadingPass;
   secHostModule?: ResearchHostModules["sec"];
+  priorFilings?: PriorFilingManifestEntry[];
+  loadPriorFiling?: (accessionNumber: string) => Promise<string | null>;
   initialSources: ResearchSourceRead[];
 };
 

@@ -210,19 +210,19 @@ test("ordinary web reads supply business evidence without an additional search o
   assert.deepEqual(state.used, { searches: 1, webReads: 1 });
 });
 
-test("earnings cannot grant itself business tools by copying a business prompt", async () => {
+test("earnings uses pure SDK tools and cannot grant itself business or legacy codemode tools via prompt copy", async () => {
   const copied = { ...buildDefaultSkillConfig({} as never, "earnings"), instructionsMd: business.instructionsMd };
-  const { update, read, host } = fixture(copied);
+  const { host } = fixture(copied);
   assert.equal(host.business, undefined);
-  assert.deepEqual(Object.keys(host.web!), ["search", "read"]);
-  assert.deepEqual(Object.keys(host.sec!), ["readOriginal", "readTranscript", "readPriorFiling"]);
-  assert.doesNotMatch(researchToolGuide(copied, true), /codemode:business|readFiling\(/);
-  assert.match(researchToolGuide(copied, true), /readTranscript/);
-  await assert.rejects(update({ businessLines: replacement }));
-  const result = await update({ businessLines: replacement, items: [item] });
-  assert.equal(result.method, undefined);
-  assert.equal(read().businessLines, undefined);
-  assert.deepEqual(read().items[0]?.findings, []);
+  assert.equal(host.web, undefined);
+  assert.equal(host.sec, undefined);
+  assert.deepEqual(Object.keys(host.research ?? {}), []);
+  const guide = researchToolGuide(copied, true);
+  assert.doesNotMatch(guide, /codemode:business|codemode:web|codemode:sec|codemode:research|readFiling\(/);
+  assert.match(guide, /web_search/);
+  assert.match(guide, /web_fetch/);
+  assert.match(guide, /codemode:utils/);
+  assert.doesNotMatch(researchToolGuide({ ...copied, webSearchEnabled: false }, true), /web_search/);
 });
 
 test("the network switch and zero search limit disable web tools but preserve offline evidence", async () => {
