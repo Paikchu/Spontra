@@ -3,8 +3,13 @@ import type { AnalysisReadEnv, MacroPushEnv } from "../operations.ts";
 export type { AnalysisReadEnv };
 
 export type InterfaceReadEnv = AnalysisReadEnv & MacroPushEnv & {
-  ACCESS_TEAM_DOMAIN?: string;
-  PROFILE_ACCESS_AUD?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  GOOGLE_REDIRECT_URI?: string;
+  AUTH_SESSION_SECRET?: string;
+  AUTH_ALLOWED_EMAILS?: string;
+  ADMIN_ALLOWED_EMAILS?: string;
+  AUTH_ALLOW_OPEN_SIGNUP?: string;
   REPORT_ADMIN_PASSWORD?: string;
   SNAPTRADE_CLIENT_ID?: string;
   SNAPTRADE_CONSUMER_KEY?: string;

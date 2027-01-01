@@ -92,7 +92,7 @@ enum ColorSchemePreference: String, CaseIterable, Identifiable {
 }
 
 enum CompanyLookupSheet: Identifiable {
-    case manage, search, profile
+    case manage, search, profile, login
 
     var id: Self { self }
 }
@@ -786,7 +786,7 @@ final class SpontraStore {
             return
         }
         guard account.isSignedIn else {
-            companyLookupSheet = .profile
+            companyLookupSheet = .login
             return
         }
         let revealWatchlist = adding && companyLookupSheet == .manage

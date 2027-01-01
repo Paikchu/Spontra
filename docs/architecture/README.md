@@ -84,7 +84,7 @@
 
 [![用户消息、主动事件、定时检查和工具权限](user-agent.excalidraw.svg)](user-agent.excalidraw.svg)
 
-[账户接口](../../src/interface/http/profile-router.ts) 在 `account.businessview.info` 校验 Cloudflare Access 身份，加载自选股并检查持仓权限。[实例名](../../src/agents/user/chat/binding.ts) 使用用户标识摘要的前 32 位。同一用户的聊天复用 `ROOT_SESSION`。
+[账户接口](../../src/interface/http/profile-router.ts) 在 `account.businessview.info` 校验自建 Google OAuth 签发的会话 Cookie 或 Bearer JWT（[认证模块](../../src/foundation/auth/index.ts)），加载自选股并检查持仓权限。[实例名](../../src/agents/user/chat/binding.ts) 使用用户标识摘要的前 32 位。同一用户的聊天复用 `ROOT_SESSION`。
 
 `POST /api/profile/v1/agent/messages` 发送消息。[金融范围检查](../../src/agents/user/chat/guard.ts) 先处理自由文本。只有已清洗的结构化附件且没有文字时可直接通过。越界请求会被拦截，检查服务故障时提示重试。通过的聊天请求排队执行，SSE 返回接收确认、工具进度、气泡、卡片和最终结果。客户端可用 `GET /api/profile/v1/agent/state` 补读历史。
 
@@ -161,7 +161,7 @@
 - 行业判断需要不同 SEC 发行人的正文，单公司研究须引用研究对象自己的申报。模型先写稿，引用、公式和结构通过检查后才进入独立审阅。审阅需覆盖标题与摘要、每项发现、反证、情景测算和后续信号，缺少任一项不能交付。最多三次写作尝试、两次审阅。审查有实质性异议时要求修订，未通过时不发报告卡片。
 - [申报查询](../../src/foundation/filing-material/query.ts)优先使用准备好的材料。无相符索引时可从 SEC 目录查公司和最近申报。没有材料快照时对首份申报尝试财务归档或 [EDGAR 主文件](../../src/foundation/filing-material/on-demand.ts)。在线路径只读主 HTML，限制 4 MiB，不启动材料准备或公开发布。缺少材料、仅读取主文件、未命中或访问受限都会明确说明。已有索引可能滞后，研究范围不涵盖全部申报。
 - [会话存储](../../src/agents/user/chat/research-context.ts)对公司研究、申报及网页工具仅持久化收据。当轮模型可用原文，下一轮须按需再查。长期会话保留用户对话、偏好、简报和入口。个人研究完成时，下次读取状态或发送消息会取回简报及卡片。只取回一次，旧客户端仅显示简报。
-- [账户接口](../../src/interface/http/profile-router.ts)的 `GET /api/profile/v1/agent/research/{id}` 在 Access 身份验证和报告所有者校验后返回私有内容。报告不会加入公开研报、发布事件或订阅推送。iOS [详情页](../../ios/SpontraApp/Views/PrivateResearchView.swift) 按需载入，每项可展开申报、电话会资料或公开网页的原文并前往来源。测算可展开查看公式、变量和假设。
+- [账户接口](../../src/interface/http/profile-router.ts)的 `GET /api/profile/v1/agent/research/{id}` 在账户身份验证和报告所有者校验后返回私有内容。报告不会加入公开研报、发布事件或订阅推送。iOS [详情页](../../ios/SpontraApp/Views/PrivateResearchView.swift) 按需载入，每项可展开申报、电话会资料或公开网页的原文并前往来源。测算可展开查看公式、变量和假设。
 - 本地执行 `npm run test:chat-research` 使用临时数据库、两类真实 Agent 和模拟模型，核对分流、续读、引用、重放、权限、跨轮上下文和公开研报隔离。脚本的 `--live` 为另行选择的付费模式，需要本地 SEC 测试材料、电话会材料、OpenRouter 凭据和搜索服务。参见[私有研究验收说明](../inquiry-evaluation.md)。
 
 ## 更新图和代码

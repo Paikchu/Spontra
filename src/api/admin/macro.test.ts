@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { MACRO_SERIES_CATALOG, type MacroAdminSeriesPointsResponse } from "../../foundation/macro/index.ts";
 import type { AnalysisEnv } from "../../operations.ts";
+import { signAccessToken } from "../../foundation/auth/index.ts";
 import { createAdminSession } from "./auth.ts";
 import { handleAdminGatewayRequest } from "./gateway.ts";
 import { handleMacroAdminRequest } from "./macro.ts";
@@ -37,7 +38,13 @@ describe("admin/macro API", () => {
       },
     } as unknown as D1Database;
 
-    const env = { DB: mockDb, REPORT_ADMIN_PASSWORD: secret } as unknown as AnalysisEnv;
+    const env = {
+      DB: mockDb,
+      REPORT_ADMIN_PASSWORD: secret,
+      AUTH_SESSION_SECRET: secret,
+      ADMIN_ALLOWED_EMAILS: "admin@example.test",
+    } as unknown as AnalysisEnv;
+    const { token: authToken } = await signAccessToken(secret, { sub: "admin-1", email: "admin@example.test", sid: "ses_1" });
 
     const okRes = await handleMacroAdminRequest(
       new Request("https://spontra.test/admin/macro/series-points?range=1y", {
@@ -60,7 +67,9 @@ describe("admin/macro API", () => {
     assert.equal(badRes.status, 400);
 
     const gwRes = await handleAdminGatewayRequest(
-      new Request("https://spontra.test/api/admin/macro/series-points?range=1y"),
+      new Request("https://spontra.test/api/admin/macro/series-points?range=1y", {
+        headers: { authorization: `Bearer ${authToken}` },
+      }),
       env,
       (req, gwEnv) => handleMacroAdminRequest(req, gwEnv),
     );
@@ -71,7 +80,9 @@ describe("admin/macro API", () => {
     assert.equal(gwBody.pointsBySeries.macro_liq_tga_balance?.[0]?.value, 785.4);
 
     const unknownGwRes = await handleAdminGatewayRequest(
-      new Request("https://spontra.test/api/admin/macro/unknown"),
+      new Request("https://spontra.test/api/admin/macro/unknown", {
+        headers: { authorization: `Bearer ${authToken}` },
+      }),
       env,
       (req, gwEnv) => handleMacroAdminRequest(req, gwEnv),
     );
