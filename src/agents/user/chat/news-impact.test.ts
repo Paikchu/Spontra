@@ -79,6 +79,23 @@ test("multiple companies share one short request and one usage record; private i
   assert.deepEqual([row.input_tokens, row.cached_tokens, row.output_tokens], [211, 100, 85]);
 });
 
+test("briefing defaults use Luna for a short JSON decision without switching the review model", async () => {
+  const configured = { ...env, OPENAI_API_KEY: "sk-test-brief", OPENAI_REVIEW_MODEL: "gpt-6.1-terra" };
+  const results = await analyzeNewsImpacts(configured, input, { fetcher: async (url, init) => {
+    assert.equal(String(url), "https://api.openai.com/v1/chat/completions");
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.model, "gpt-6-luna");
+    assert.equal(body.reasoning_effort, "none");
+    assert.equal(body.store, false);
+    assert.equal(body.max_completion_tokens, 560);
+    assert.equal(body.max_tokens, undefined);
+    const content = JSON.stringify({ companies: [buyer, seller] });
+    const chunk = { choices: [{ delta: { content }, index: 0, finish_reason: "stop" }] };
+    return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+  } });
+  assert.deepEqual(results, [seller, buyer]);
+});
+
 test("no request for a quiet finding, no matching stocks, or revoked authorization", async () => {
   let calls = 0;
   const model = async () => { calls++; return { companies: [] }; };

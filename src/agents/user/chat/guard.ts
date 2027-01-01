@@ -10,6 +10,7 @@ import {
 import {
   OPENROUTER_BASE_URL,
   OPENROUTER_GUARD_DEFAULT_MODEL,
+  isOfficialOpenAiUrl,
   resolveProviders,
   type StoredProvider,
 } from "../../../ai/providers/index.ts";
@@ -284,9 +285,10 @@ export async function evaluateFinancialDomainGuard(input: {
   let reasoning = reasoningFor(aiEnv, "user-chat-guard");
 
   const selectedProvider = resolved.find((p) => p.id === providerId);
+  const officialOpenAi = selectedProvider && isOfficialOpenAiUrl(selectedProvider.baseUrl);
   const deepseekProvider = resolved.find(isConfiguredDeepSeekChatProvider);
   const hasStoredOpenRouter = resolved.some((p) => p.protocol === "openrouter" && p.hasKey);
-  if (!explicitSetting.providerId && !explicitSetting.model && !hasStoredOpenRouter && !deepseekProvider) {
+  if (!officialOpenAi && !explicitSetting.providerId && !explicitSetting.model && !hasStoredOpenRouter && !deepseekProvider) {
     const virtual = withVirtualOpenRouterMuseProvider(aiEnv);
     if (virtual) {
       targetEnv = virtual.env;
@@ -294,7 +296,7 @@ export async function evaluateFinancialDomainGuard(input: {
       model = virtual.model;
       reasoning = "minimal";
     }
-  } else if (!explicitSetting.effort && selectedProvider && !isConfiguredDeepSeekChatProvider(selectedProvider)) {
+  } else if (!officialOpenAi && !explicitSetting.effort && selectedProvider && !isConfiguredDeepSeekChatProvider(selectedProvider)) {
     reasoning = selectedProvider.supportedEfforts.includes("off")
       ? "off"
       : selectedProvider.supportedEfforts.includes("minimal")
@@ -381,7 +383,7 @@ export async function evaluateFinancialDomainGuard(input: {
   try {
     return await invokeGuard(targetEnv, providerId, model, reasoning);
   } catch (primaryError) {
-    if (deepseekProvider && deepseekProvider.id !== providerId) {
+    if (!officialOpenAi && deepseekProvider && deepseekProvider.id !== providerId) {
       try {
         const verdict = await invokeGuard(
           aiEnv,
@@ -409,7 +411,7 @@ export async function evaluateFinancialDomainGuard(input: {
           event: "user-chat-guard-error",
           providerId,
           model,
-          error: primaryError instanceof Error ? primaryError.message : String(primaryError),
+          error: primaryError instanceof SecModelHttpError ? `http:${primaryError.status}` : "guard_error",
         }),
       );
     }
