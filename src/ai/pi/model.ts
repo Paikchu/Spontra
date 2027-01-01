@@ -1,14 +1,18 @@
 import { createModels, createProvider, type Model } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
+import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
 import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
+import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { SEC_FALLBACK_MODEL, SEC_MODEL_OUTPUT_TOKENS } from "../../lib/retry-policy.ts";
 import {
   DEEPSEEK_SUGGESTED_MODELS,
+  OPENAI_USER_MODEL,
   PI_LEGACY_PROVIDER,
   catalogContextWindow,
   catalogReasoningProfile,
   catalogSupportsVision,
+  isOfficialOpenAiUrl,
   knownModelChoices,
   openrouterHeaders,
   resolveModelTarget,
@@ -25,6 +29,9 @@ const OPENROUTER_CONTEXT_WINDOW = 256_000;
 const TURN_TOKENS = SEC_MODEL_OUTPUT_TOKENS;
 
 type ModelEnv = ProviderEnv;
+type PiModel = Model<"openai-completions" | "openai-responses">;
+const piApis = { "openai-completions": openAICompletionsApi(), "openai-responses": openAIResponsesApi() };
+const userModel = openaiProvider().getModels().find(m => m.id === OPENAI_USER_MODEL);
 
 let deepseekCatalogCache: readonly Model<"openai-completions">[] | undefined;
 let openrouterCatalogCache: readonly Model<"openai-completions">[] | undefined;
@@ -60,7 +67,16 @@ function buildProviderModel(
   provider: ResolvedProviderConfig,
   env: ModelEnv,
   piProviderId = provider.id,
-): Model<"openai-completions"> {
+): PiModel {
+  // Luna requires Responses for tool calls with reasoning enabled.
+  if (modelId === OPENAI_USER_MODEL && isOfficialOpenAiUrl(provider.baseUrl)) {
+    if (!userModel) throw new Error(`Missing Pi model: ${modelId}`);
+    return {
+      ...userModel, provider: piProviderId, baseUrl: provider.baseUrl, maxTokens: TURN_TOKENS,
+      // UserAgent replaces the allowed tools and effort on each turn.
+      compat: { ...userModel.compat, supportsAdditionalTools: false, supportsToolSearch: false, supportsMidConvoEffort: false },
+    };
+  }
   const caps = modelId === provider.modelName
     ? { supportedEfforts: provider.supportedEfforts }
     : catalogReasoningProfile(modelId, provider.protocol);
@@ -150,6 +166,7 @@ export function installPiModels(
   for (const provider of providers) {
     const extraIds = allIds.filter((id) => {
       if (id === provider.modelName) return true;
+      if (id === OPENAI_USER_MODEL) return isOfficialOpenAiUrl(provider.baseUrl);
       if (provider.protocol === "deepseek" && (DEEPSEEK_SUGGESTED_MODELS as readonly string[]).includes(id)) return true;
       return provider.id === activeProviderId;
     });
@@ -169,11 +186,11 @@ export function installPiModels(
         },
       },
       models: modelIds.map((id) => buildProviderModel(id, provider, env, provider.id)),
-      api: openAICompletionsApi(),
+      api: piApis,
     }));
   }
 
-  const legacyModels: Model<"openai-completions">[] = allIds.map((id) => {
+  const legacyModels = allIds.map((id) => {
     const target = resolveModelTarget(env, id, { storedProviders });
     const owner = providers.find((provider) => provider.id === target.providerId) ?? providers[0]!;
     return buildProviderModel(id, owner, env, PI_PROVIDER);
@@ -196,7 +213,7 @@ export function installPiModels(
       },
     },
     models: legacyModels,
-    api: openAICompletionsApi(),
+    api: piApis,
   }));
 }
 

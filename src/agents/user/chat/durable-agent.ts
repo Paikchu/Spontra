@@ -1180,6 +1180,7 @@ ${macroContextBlock}${proactiveBlock}
                   usage: {
                     prompt_tokens: input + cached + cacheWrite,
                     completion_tokens: output,
+                    completion_tokens_details: { reasoning_tokens: usage.reasoning },
                     prompt_tokens_details: { cached_tokens: cached },
                   },
                 },
