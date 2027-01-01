@@ -3,7 +3,8 @@ import { z } from "zod";
 import { retryableReviewOutput } from "../../../../ai/model-stream.ts";
 import { reserveRequest } from "../../../../ai/pi/request-budget.ts";
 import { aiUsageFromMetrics } from "../../../../ai/runs/usage.ts";
-import { callWorkerSecModel, type AnalysisEnv } from "../../../../operations.ts";
+import { callPiJsonModel } from "../../../../ai/pi/json-model.ts";
+import type { AnalysisEnv } from "../../../../operations.ts";
 import type { ResearchSkillConfig } from "../../contract.ts";
 import type { SourceDocument } from "../business/evidence.ts";
 import { checkLabels, draftHash, type Draft, type ReviewedModel } from "./model.ts";
@@ -40,6 +41,8 @@ export type ValuationReview = {
   reviewedAt: string;
   requests: number;
   tokens: number;
+  budgetCause?: "input_size" | "time" | "tokens" | "cancelled";
+  inputBytes?: number;
 };
 export const reviewLimit = 5;
 
@@ -87,27 +90,35 @@ function evidenceWindows(draft: Draft, docs: SourceDocument[]) {
     ...p.assumptions.flatMap((a) => a.evidence),
     ...(p.analysis ?? []).flatMap((a) => a.observations ?? []),
   ];
-  const seen = new Set<string>();
-  return quotes.flatMap((q) => {
-    if (!q) return [];
-    const source = docs.find((d) => d.id === q.sourceId)!;
-    const full = source.text.replace(/\s+/g, " ");
+  const windows = new Map<string, { source: SourceDocument; full: string; spans: [number, number][] }>();
+  for (const q of quotes) {
+    if (!q) continue;
+    const source = docs.find(d => d.id === q.sourceId);
+    if (!source) throw new Error("复核原文已发生变化");
+    let group = windows.get(source.id);
+    if (!group) {
+      group = { source, full: source.text.replace(/\s+/g, " "), spans: [] };
+      windows.set(source.id, group);
+    }
     const quote = q.quote.replace(/\s+/g, " ");
-    const start = full.indexOf(quote),
-      key = source.id + "#" + start + "-" + quote.length;
-    if (seen.has(key)) return [];
-    seen.add(key);
+    const start = group.full.indexOf(quote);
     if (start < 0) throw new Error("复核原文已发生变化");
-    // These two documents are already included in full in statements.
-    if (source.id === "capital" || source.id === "financials") return [];
-    return [
-      {
-        source: source.id,
-        title: source.title,
-        date: source.date,
-        excerpt: full.slice(Math.max(start - 340, 0), start + quote.length + 340),
-      },
-    ];
+    // These documents are already included in full in statements.
+    if (source.id === "capital" || source.id === "financials") continue;
+    group.spans.push([Math.max(start - 340, 0), Math.min(start + quote.length + 340, group.full.length)]);
+  }
+  return [...windows.values()].flatMap(({ source, full, spans }) => {
+    const merged: [number, number][] = [];
+    for (const [start, end] of spans.sort((a, b) => a[0] - b[0])) {
+      const previous = merged.at(-1);
+      if (previous && start <= previous[1]) previous[1] = Math.max(previous[1], end);
+      else merged.push([start, end]);
+    }
+    // Merging is lossless: every cited quotation and its full surrounding
+    // window remain present, but overlapping material is sent only once.
+    return merged.map(([start, end]) => ({
+      source: source.id, title: source.title, date: source.date, excerpt: full.slice(start, end),
+    }));
   });
 }
 
@@ -123,7 +134,7 @@ export async function reviewValuation(
     docs: SourceDocument[];
     cancelled: () => boolean;
   },
-  call: typeof callWorkerSecModel = callWorkerSecModel,
+  call: typeof callPiJsonModel = callPiJsonModel,
 ): Promise<ValuationReview> {
   const { draft, round, skill, runId } = opts;
   const digest = await draftHash(draft);
@@ -149,12 +160,16 @@ export async function reviewValuation(
   };
   const bytes = new TextEncoder().encode(prompt + JSON.stringify(payload)).length;
   const deadline = Date.now() + opts.remainingMs - 15_000;
+  const budget = (budgetCause: NonNullable<ValuationReview["budgetCause"]>): ValuationReview =>
+    ({ ...result("budget"), budgetCause, inputBytes: bytes });
   // Retry one interrupted or incomplete response against the same frozen
   // inputs and meter. Never request a second verdict to override an objection.
   for (const cap of [32_768, 49_152]) {
     // A 49k-token retry takes longer than a 32k response at the same rate.
     const timeout = Math.min(cap === 32_768 ? 150_000 : 225_000, deadline - Date.now());
-    if (bytes > 160_000 || timeout < 10_000 || opts.cancelled()) return result("budget");
+    if (opts.cancelled()) return budget("cancelled");
+    if (bytes > 160_000) return budget("input_size");
+    if (timeout < 10_000) return budget("time");
     const settle = reserveRequest(
       opts.sql,
       runId,
@@ -162,7 +177,7 @@ export async function reviewValuation(
       bytes + cap + 512,
       skill.maxTokens,
     );
-    if (!settle) return result("budget");
+    if (!settle) return budget("tokens");
     requests++;
     try {
       const verdict = await call(opts.env, fetch, "valuation-challenge", prompt, payload, skill.modelId, timeout, {
@@ -202,7 +217,15 @@ export async function reviewValuation(
 
 export async function approveDraft(draft: Draft, review: ValuationReview | undefined): Promise<ReviewedModel> {
   if (review?.status === "started") throw new Error("独立估值审查中断，未返回判定，保留上版。");
-  if (review?.status === "budget") throw new Error("独立估值审查预算不足，未发布本次估值。");
+  if (review?.status === "budget") {
+    const reason = review.budgetCause && ({
+      input_size: "审查材料超过大小上限",
+      time: "剩余时间不足",
+      tokens: "剩余 Token 预算不足",
+      cancelled: "任务已取消",
+    }[review.budgetCause]);
+    throw new Error("独立估值审查预算不足" + (reason ? "（" + reason + "）" : "") + "，未发布本次估值。");
+  }
   if (review?.status === "unavailable") throw new Error("估值审查请求未返回完整判定，未发布本次估值。");
   if (
     !review ||

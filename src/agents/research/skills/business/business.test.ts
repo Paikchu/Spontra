@@ -76,11 +76,12 @@ test("workspace selects two usable calls, keeps Q&A, and finds the full annual r
   assert.equal(JSON.parse(files.get("/workspace/in/company.json")!).latestPeriodEnd, null);
   assert.equal(JSON.parse(files.get("/workspace/in/filings-index.json")!)[0].accessionNumber, "annual");
   assert.match(prepared.contextSummary, /20-F/);
-  const result = await prepared.secHostModule!.readFiling!(["annual", "customers"], {} as never);
-  assert.match(JSON.stringify(result), /尚未完成全文材料准备/);
+  const text = await prepared.loadPriorFiling!("annual");
+  assert.match(text ?? "", /暂无本地全文快照/);
+  assert.deepEqual(await prepared.loadPriorFilingDocuments!("annual"), []);
 });
 
-test("SEC evidence is scoped to the matching document, including at exhibit boundaries and deep offsets", async t => {
+test("SEC evidence is scoped to the matching document, including exhibits, via lazy prior-filings loader", async t => {
   const { db, DB } = workspaceDatabase(t);
   const ref = { ticker: "TEST", accession: "0001-26-001", version: "pinned" };
   db.exec(`INSERT INTO sec_filings VALUES('a','TEST','0001-26-001','12','8-K','2026-03-15',NULL,'','2025-12-31','https://issuer.test/main.htm','')`);
@@ -101,26 +102,23 @@ test("SEC evidence is scoped to the matching document, including at exhibit boun
   };
   const SEC_FILINGS = { get: async () => ({ text: async () => JSON.stringify(snapshot) }) };
   const prepared = await businessSkill.prepareWorkspace({ DB, SEC_FILINGS } as unknown as AnalysisEnv, input);
-  const read = async (query?: string) => await prepared.secHostModule!.readFiling!(
-    query ? [ref.accession, query] : [ref.accession], {} as never,
-  ) as { text: string; documentUrl: string; filename: string; sourceId: string; offset: number };
-  const primary = await read();
-  const release = await read("NET REVENUE");
-  const terms = await read("contract exclusions");
-  for (const [i, hit] of [primary, release, terms].entries()) {
-    assert.equal(hit.documentUrl, documents[i]!.url);
-    assert.equal(hit.filename, documents[i]!.filename);
-    assert.equal(hit.sourceId, `sec-${ref.accession}-${i + 1}-0`);
+  const mountedText = await prepared.loadPriorFiling!(ref.accession);
+  assert.ok(mountedText);
+  assert.match(mountedText, /Source ID: sec-0001-26-001-1/);
+  assert.match(mountedText, /Source ID: sec-0001-26-001-2/);
+  assert.match(mountedText, /Source ID: sec-0001-26-001-3/);
+
+  const loadedDocs = await prepared.loadPriorFilingDocuments!(ref.accession);
+  assert.equal(loadedDocs.length, 3);
+  for (const [i, hit] of loadedDocs.entries()) {
+    assert.equal(hit.url, documents[i]!.url);
+    assert.equal(hit.id, `sec-${ref.accession}-${i + 1}`);
+    assert.equal(hit.date, "2026-03-15");
     assert.ok(hit.text.includes(passages[i]!));
     for (const [j, passage] of passages.entries()) if (i !== j) assert.ok(!hit.text.includes(passage));
   }
-  const deep = await read("annual fees");
-  assert.ok(deep.offset > 0);
-  assert.equal(deep.sourceId, `sec-${ref.accession}-2-${deep.offset}`);
-  assert.equal(deep.documentUrl, release.documentUrl);
-  assert.equal(deep.text, release.text.slice(deep.offset));
-  assert.match(deep.text, /Annual fees/);
-  assert.equal((await read("not in the filing")).text, "");
+  assert.equal(await prepared.loadPriorFiling!("unknown-accession"), null);
+  assert.deepEqual(await prepared.loadPriorFilingDocuments!("unknown-accession"), []);
 });
 
 test("missing sources are visible and do not turn into a fictitious latest quarter", async () => {

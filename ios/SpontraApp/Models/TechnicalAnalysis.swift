@@ -20,7 +20,24 @@ struct TechnicalAnalysis: Sendable {
     struct Point: Sendable, Identifiable {
         let bar: DailyPriceBarDTO
         let averages: [Int: Double]
+        let rsi: Double?
+        let moneyFlow: MoneyFlow
         var id: String { bar.time }
+        var mfi: Double? {
+            if case let .value(value) = moneyFlow { return value }
+            return nil
+        }
+
+        // Labels should agree with the one-decimal readings on screen.
+        var displayedRSI: Double? { rsi.map { ($0 * 10).rounded() / 10 } }
+        var displayedMFI: Double? { mfi.map { ($0 * 10).rounded() / 10 } }
+    }
+
+    enum MoneyFlow: Sendable, Equatable {
+        case value(Double)
+        case insufficientHistory
+        case missingVolume
+        case noDirectionalFlow
     }
 
     struct Bounds: Sendable {
@@ -60,12 +77,13 @@ struct TechnicalAnalysis: Sendable {
     let fullYear: Bool
     let twenty: Bounds?
     let sixty: Bounds?
-    let rsi: Double?
     let bands: [Band]
     let rankedBands: [Band]
     let volumeDays: Int
 
     var close: Double { latest.bar.close }
+    var rsi: Double? { latest.rsi }
+    var mfi: Double? { latest.mfi }
     var windowLabel: String { fullYear ? "52 周" : "\(points.count) 个交易日" }
 
     init?(_ market: LiveMarketDailyDTO) {
@@ -91,7 +109,12 @@ struct TechnicalAnalysis: Sendable {
                     averages[days] = totals[index] / Double(days)
                 }
             }
-            if i >= visible.startIndex { series.append(Point(bar: history[i], averages: averages)) }
+            if i >= visible.startIndex {
+                let throughToday = history[...i]
+                series.append(Point(bar: history[i], averages: averages,
+                                    rsi: Self.relativeStrength(throughToday),
+                                    moneyFlow: Self.moneyFlowIndex(throughToday)))
+            }
         }
         guard let latest = series.last else { return nil }
         self.points = series
@@ -103,7 +126,6 @@ struct TechnicalAnalysis: Sendable {
         self.window = bounds
         self.twenty = Bounds(history, sessions: 20)
         self.sixty = Bounds(history, sessions: 60)
-        self.rsi = Self.relativeStrength(history)
         self.volumeDays = visible.count { ($0.volume ?? -1) >= 0 }
         self.bands = Self.volumeProfile(visible, bounds: bounds)
         self.rankedBands = bands.filter { $0.share > 0 }.sorted {
@@ -137,6 +159,36 @@ struct TechnicalAnalysis: Sendable {
         return "超卖"
     }
 
+    private static func moneyFlowIndex(_ history: ArraySlice<DailyPriceBarDTO>) -> MoneyFlow {
+        func typicalPrice(_ bar: DailyPriceBarDTO) -> Double {
+            (bar.high + bar.low + bar.close) / 3
+        }
+
+        // The first bar only establishes direction for the first of 14 flow days.
+        let sample = history.suffix(15)
+        guard sample.count == 15, let first = sample.first else { return .insufficientHistory }
+        var previous = typicalPrice(first)
+        var positive = 0.0, negative = 0.0
+        for bar in sample.dropFirst() {
+            guard let volume = bar.volume, volume.isFinite, volume >= 0 else { return .missingVolume }
+            let price = typicalPrice(bar)
+            if price > previous { positive += price * volume }
+            if price < previous { negative += price * volume }
+            previous = price
+        }
+        let total = positive + negative
+        guard total.isFinite, total > 0 else { return .noDirectionalFlow }
+        return .value(positive / total * 100)
+    }
+
+    static func moneyFlowLabel(_ value: Double) -> String {
+        if value >= 90 { return "极端超买" }
+        if value > 80 { return "超买" }
+        if value <= 10 { return "极端超卖" }
+        if value < 20 { return "超卖" }
+        return "中性"
+    }
+
     // Assign a day's entire volume to its closing-price interval. The uppermost edge is inclusive.
     private static func volumeProfile(_ bars: ArraySlice<DailyPriceBarDTO>, bounds: Bounds) -> [Band] {
         let count = 12
@@ -155,30 +207,6 @@ struct TechnicalAnalysis: Sendable {
             Band(id: i, low: bounds.low + width * Double(i), high: bounds.low + width * Double(i + 1),
                  share: volumes[i] / total)
         }
-    }
-
-    var trend: (title: String, detail: String) {
-        if rsi == 50, points.suffix(15).allSatisfy({ $0.bar.close == close }) {
-            return ("走势持平", "最近 14 次收盘变动均为零。")
-        }
-        let sma = latest.averages
-        guard let short = sma[20] else { return ("短期样本积累中", "不足 20 个交易日，暂不判断趋势。") }
-        guard let medium = sma[50] else {
-            return (close >= short ? "站上 20 日线" : "低于 20 日线", "仅有短期均线，中长期趋势待观察。")
-        }
-        guard let long = sma[200] else {
-            return close >= medium
-                ? ("短期偏强", "收盘价在 50 日线上方，暂缺 200 日线。")
-                : ("中期承压", "收盘价在 50 日线下方，暂缺 200 日线。")
-        }
-        if close >= long {
-            return close >= medium
-                ? ("趋势偏多", "收盘价站上 50 日和 200 日均线。")
-                : ("中期震荡", "收盘价低于 50 日线，仍守住 200 日线。")
-        }
-        return close >= short
-            ? ("弱势反弹", "收盘价在 20 日线上方，仍低于 200 日线。")
-            : ("趋势偏弱", "收盘价低于 20 日和 200 日均线。")
     }
 
     var alignment: String? {

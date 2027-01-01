@@ -174,10 +174,30 @@ export async function syncResearchRunProjection(
   if (patch.executionStartedAt !== undefined) { sets.push("execution_started_at = ?"); binds.push(patch.executionStartedAt); }
   if (patch.completedAt !== undefined) { sets.push("completed_at = ?"); binds.push(patch.completedAt); }
   binds.push(runId);
-  // A delayed alarm must not reopen a news run that another Worker has already settled.
-  const active = patch.status === undefined ? "" :
-    " AND (skill_id <> 'news' OR status IN ('planning','running','writing'))";
+  // A delayed alarm or stale projection write must never reopen a terminal run.
+  const active = patch.status === undefined ? "" : " AND status NOT IN ('completed', 'failed', 'cancelled')";
   await db.prepare(`UPDATE research_runs SET ${sets.join(", ")} WHERE run_id = ?${active}`).bind(...binds).run();
+}
+
+function safeUtf16Slice(text: string, maxUnits: number): string {
+  if (text.length <= maxUnits) return text;
+  let end = Math.max(0, maxUnits);
+  if (end > 0 && end < text.length) {
+    const code = text.charCodeAt(end - 1);
+    if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+  }
+  return text.slice(0, end);
+}
+
+export function serializeStepDetail(detail: unknown, maxChars = 8000): string | null {
+  if (detail === undefined) return null;
+  const serialized = JSON.stringify(detail);
+  if (serialized === undefined) return null;
+  if (serialized.length <= maxChars) return serialized;
+  return JSON.stringify({
+    _truncated: true,
+    preview: safeUtf16Slice(serialized, Math.max(0, maxChars - 64)),
+  });
 }
 
 export async function appendResearchStep(
@@ -192,26 +212,26 @@ export async function appendResearchStep(
   now = new Date().toISOString(),
 ): Promise<number> {
   const row = await db
-    .prepare("SELECT COALESCE(MAX(seq), 0) + 1 AS next_seq FROM research_steps WHERE run_id = ?")
-    .bind(input.runId)
-    .first<{ next_seq: number }>();
-  const seq = Number(row?.next_seq ?? 1);
-  await db
     .prepare(
-      `INSERT OR REPLACE INTO research_steps (run_id, seq, phase, step_type, summary, detail_json, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO research_steps (run_id, seq, phase, step_type, summary, detail_json, created_at)
+       VALUES (
+         ?,
+         (SELECT COALESCE(MAX(seq), 0) + 1 FROM research_steps WHERE run_id = ?),
+         ?, ?, ?, ?, ?
+       )
+       RETURNING seq`,
     )
     .bind(
       input.runId,
-      seq,
+      input.runId,
       input.phase,
       input.stepType,
       input.summary.slice(0, 500),
-      input.detail !== undefined ? JSON.stringify(input.detail).slice(0, 8000) : null,
+      serializeStepDetail(input.detail),
       now,
     )
-    .run();
-  return seq;
+    .first<{ seq: number }>();
+  return Number(row?.seq ?? 1);
 }
 
 export async function getResearchRun(db: D1Database, runId: string): Promise<ResearchRunRecord | null> {

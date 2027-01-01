@@ -35,6 +35,7 @@
 		67FE58D602DC834FD93D28E6 /* InvestmentSettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F957A89C06CBE88F0B60303D /* InvestmentSettingsTests.swift */; };
 		6955A341D6AC510E00703695 /* UserAgentModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 889FA6AAA47E582D5BB8FD2C /* UserAgentModels.swift */; };
 		6B8C25F3B184E02E5B0B041C /* CompanyValuationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14CAD0E810CEB049E385BD61 /* CompanyValuationTests.swift */; };
+		6D1B04ED1A19AA3FCD581C91 /* LocalReplayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 792066857A5949137E5D9EA5 /* LocalReplayTests.swift */; };
 		7393F405E82DF608AEBB9A54 /* InsightSurfaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8464309D64DAA5B5FD794D9E /* InsightSurfaceTests.swift */; };
 		776BD68A194A49E5873CB050 /* TechnicalStageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E42B44F06F63660E25AC489A /* TechnicalStageView.swift */; };
 		7811270ED2D1869A3FD34C52 /* AgentSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 700BE8AF578AF4F162D0E222 /* AgentSyncTests.swift */; };
@@ -48,15 +49,19 @@
 		932CF8C2443B72B754B1184E /* CompanyBusinessMapStageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFD8E70B3A407D23919BE453 /* CompanyBusinessMapStageView.swift */; };
 		94F5202F15767FE9FDCF4147 /* SpontraStore+Agent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90B70BE6DB20C967E8DA57D1 /* SpontraStore+Agent.swift */; };
 		94FFD93648C1D4A5E5EA991B /* A2UISwiftCore in Frameworks */ = {isa = PBXBuildFile; productRef = 94F1149214B87F211C765CFC /* A2UISwiftCore */; };
+		950BA8C73853CEC9C1498392 /* GuestJourneyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A5A1E5AB99B8EE7D22B25DE /* GuestJourneyTests.swift */; };
 		9551599ED0F064D577B46C71 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 75A1B601C4B6F11DA8896522 /* PrivacyInfo.xcprivacy */; };
 		95776DBA312FBB614CC4639F /* ComposedSurfaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 707F12F83DC4B5502AF2D3C2 /* ComposedSurfaceTests.swift */; };
 		99AD9DCF6C3BBEAB8E8FAF70 /* AgentAppPolishTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9F2A3C0F762CD7079761189 /* AgentAppPolishTests.swift */; };
 		9ADCBD73C3A307CBC6F0C2DD /* BasicCatalog in Frameworks */ = {isa = PBXBuildFile; productRef = 43CD27FA0FC815C77BE61EA5 /* BasicCatalog */; };
+		A094D80B44A6306B452D6952 /* LoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F36AAC0D57D2BC103DA10BD7 /* LoginView.swift */; };
 		A1639AF60BDE0DE1A9F1FD52 /* AgentOutbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E80E7997FD2DC8FC8F1CB13 /* AgentOutbox.swift */; };
 		A6F802C23CF5CD5F93671049 /* ValuationStageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6AD277583A89F9BE3719CE23 /* ValuationStageView.swift */; };
 		AA8CAC59E7667AB38C5FF2A1 /* ResearchMarkdownView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDB521552810D34FC22853B2 /* ResearchMarkdownView.swift */; };
 		B0CA554259881AD58874DA3C /* PrivateResearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50B558EEFDC1DF953EA398E9 /* PrivateResearchView.swift */; };
 		B444EC50ACE8DE251EA5361B /* SpontraAPIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 098FFE39F19D63CDDC517EFB /* SpontraAPIClient.swift */; };
+		B68D6AA9778F2F1E5B771586 /* GoogleAuthTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A06C1C80A28770E0CB1F582E /* GoogleAuthTests.swift */; };
+		B79280EC0695910EB7869C65 /* AuthProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = E70EA217D8A5A23F58FDDF62 /* AuthProvider.swift */; };
 		B996D6DFA8BCABFE9738CB3B /* SpontraAPIModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A86B75E9E8C56407AED02EF4 /* SpontraAPIModels.swift */; };
 		BA1EC96F0AE2208E29656904 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B00EDCB3754DF9D33E2E605E /* Assets.xcassets */; };
 		BA2B647AB3C37EBD98FC0D64 /* HomeUnreadTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5555DD5EB3A145F2F77C2E24 /* HomeUnreadTests.swift */; };
@@ -77,11 +82,19 @@
 		EBBCFA2C4EE85722411A3E22 /* HomeMessageComposer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41D1C49A38AC5A9BF5E8ED61 /* HomeMessageComposer.swift */; };
 		EC71FB8CA20301321531A008 /* MarketInsightCharts.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C0ADC3E985BD636B9BCC94 /* MarketInsightCharts.swift */; };
 		F25D5416A26D737888DBCEB0 /* LocalDiskCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77B4853A08D18E4A89E1AA80 /* LocalDiskCache.swift */; };
+		F88F23AAECA7F63C1A98E379 /* UnreadSimulationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E0EC8AA303717015C1E1C32 /* UnreadSimulationTests.swift */; };
 		FDD281DA858160C7E9C640C9 /* ComposedCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BEB289277097771C53BB99B /* ComposedCardView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
 		38EC9D4589D0859CAB71DDB7 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 5095CE9F9B5D9F7F0073EC54 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 990CA92DE805B9BEB35B7743;
+			remoteInfo = SpontraApp;
+		};
+		D6FCDF342DF3AF540FD80F1F /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 5095CE9F9B5D9F7F0073EC54 /* Project object */;
 			proxyType = 1;
@@ -129,6 +142,9 @@
 		736797A27961EE77095CC094 /* TechnicalAnalysis.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TechnicalAnalysis.swift; sourceTree = "<group>"; };
 		75A1B601C4B6F11DA8896522 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		77B4853A08D18E4A89E1AA80 /* LocalDiskCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalDiskCache.swift; sourceTree = "<group>"; };
+		792066857A5949137E5D9EA5 /* LocalReplayTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalReplayTests.swift; sourceTree = "<group>"; };
+		7A5A1E5AB99B8EE7D22B25DE /* GuestJourneyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuestJourneyTests.swift; sourceTree = "<group>"; };
+		7E0EC8AA303717015C1E1C32 /* UnreadSimulationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnreadSimulationTests.swift; sourceTree = "<group>"; };
 		7E80E7997FD2DC8FC8F1CB13 /* AgentOutbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentOutbox.swift; sourceTree = "<group>"; };
 		8464309D64DAA5B5FD794D9E /* InsightSurfaceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InsightSurfaceTests.swift; sourceTree = "<group>"; };
 		884ECE886F7D6917A78016A6 /* HomeScheduledTasksView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeScheduledTasksView.swift; sourceTree = "<group>"; };
@@ -136,6 +152,7 @@
 		8D8E2AA0E882622736AE55F6 /* PortfolioInsightCharts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortfolioInsightCharts.swift; sourceTree = "<group>"; };
 		90B70BE6DB20C967E8DA57D1 /* SpontraStore+Agent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SpontraStore+Agent.swift"; sourceTree = "<group>"; };
 		92CB0758DBD7BA1BC2A1F04B /* RebalanceSurfaceCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RebalanceSurfaceCard.swift; sourceTree = "<group>"; };
+		A06C1C80A28770E0CB1F582E /* GoogleAuthTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoogleAuthTests.swift; sourceTree = "<group>"; };
 		A3EFE85BE5697BE4D06CD7D5 /* ComposedSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposedSurface.swift; sourceTree = "<group>"; };
 		A86B75E9E8C56407AED02EF4 /* SpontraAPIModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpontraAPIModels.swift; sourceTree = "<group>"; };
 		AB0C5BEFC6BC8D0AA80F7886 /* NetworkMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkMonitor.swift; sourceTree = "<group>"; };
@@ -148,6 +165,7 @@
 		B9F2A3C0F762CD7079761189 /* AgentAppPolishTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentAppPolishTests.swift; sourceTree = "<group>"; };
 		BA8EAEFE45A14B9AEDD586B6 /* UserScheduledTaskDTO.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserScheduledTaskDTO.swift; sourceTree = "<group>"; };
 		BDB521552810D34FC22853B2 /* ResearchMarkdownView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResearchMarkdownView.swift; sourceTree = "<group>"; };
+		BE687DB9BEAC865C8FA0CB79 /* SpontraAppUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = SpontraAppUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		C2269FA6CD1B121080B36E00 /* TechnicalAnalysisTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TechnicalAnalysisTests.swift; sourceTree = "<group>"; };
 		C59052C3CFD818E8FBC0D766 /* TickerIconCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TickerIconCache.swift; sourceTree = "<group>"; };
 		CF2ABCDA71EB05B4C72F9BC3 /* SpontraApp.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = SpontraApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -158,9 +176,11 @@
 		DFBD7DB60F27F6754716E705 /* ValuationCharts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ValuationCharts.swift; sourceTree = "<group>"; };
 		E42B44F06F63660E25AC489A /* TechnicalStageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TechnicalStageView.swift; sourceTree = "<group>"; };
 		E68E1C4FC74F601425F354F2 /* MacroPushSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacroPushSettings.swift; sourceTree = "<group>"; };
+		E70EA217D8A5A23F58FDDF62 /* AuthProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthProvider.swift; sourceTree = "<group>"; };
 		EE7AB532EEB7C15CAEE8ED64 /* RootWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootWorkspaceView.swift; sourceTree = "<group>"; };
 		F21BEB92134741AC890029D2 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		F260A06A1173310E98FD0E21 /* StockListAndIconTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StockListAndIconTests.swift; sourceTree = "<group>"; };
+		F36AAC0D57D2BC103DA10BD7 /* LoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginView.swift; sourceTree = "<group>"; };
 		F45C4EBBA2D387DB3A77BE3A /* InvestmentProfileEditorSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InvestmentProfileEditorSheet.swift; sourceTree = "<group>"; };
 		F957A89C06CBE88F0B60303D /* InvestmentSettingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InvestmentSettingsTests.swift; sourceTree = "<group>"; };
 		FFD8E70B3A407D23919BE453 /* CompanyBusinessMapStageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanyBusinessMapStageView.swift; sourceTree = "<group>"; };
@@ -182,6 +202,7 @@
 		288C277597FEA379EFA06421 /* Models */ = {
 			isa = PBXGroup;
 			children = (
+				E70EA217D8A5A23F58FDDF62 /* AuthProvider.swift */,
 				542BCD945F4EA80D7B5BD05E /* ChatSurfaceSession.swift */,
 				3C5B8836B39DA12F232D71CF /* CompanyValuationModels.swift */,
 				A3EFE85BE5697BE4D06CD7D5 /* ComposedSurface.swift */,
@@ -196,6 +217,16 @@
 			path = Models;
 			sourceTree = "<group>";
 		};
+		3640834360D60A2529506705 /* SpontraAppUITests */ = {
+			isa = PBXGroup;
+			children = (
+				7A5A1E5AB99B8EE7D22B25DE /* GuestJourneyTests.swift */,
+				792066857A5949137E5D9EA5 /* LocalReplayTests.swift */,
+				7E0EC8AA303717015C1E1C32 /* UnreadSimulationTests.swift */,
+			);
+			path = SpontraAppUITests;
+			sourceTree = "<group>";
+		};
 		48BC767BED2C842C0549CC5D /* SpontraAppTests */ = {
 			isa = PBXGroup;
 			children = (
@@ -206,6 +237,7 @@
 				1F6C83E78765FAEDD028B3F8 /* CompanyStreamTests.swift */,
 				14CAD0E810CEB049E385BD61 /* CompanyValuationTests.swift */,
 				707F12F83DC4B5502AF2D3C2 /* ComposedSurfaceTests.swift */,
+				A06C1C80A28770E0CB1F582E /* GoogleAuthTests.swift */,
 				5555DD5EB3A145F2F77C2E24 /* HomeUnreadTests.swift */,
 				8464309D64DAA5B5FD794D9E /* InsightSurfaceTests.swift */,
 				F957A89C06CBE88F0B60303D /* InvestmentSettingsTests.swift */,
@@ -231,6 +263,7 @@
 				0A73C22A9AFB865461666003 /* HomeStageView.swift */,
 				D74E12B80E5B3C96E7D0C50B /* InsightCardView.swift */,
 				F45C4EBBA2D387DB3A77BE3A /* InvestmentProfileEditorSheet.swift */,
+				F36AAC0D57D2BC103DA10BD7 /* LoginView.swift */,
 				B2C0ADC3E985BD636B9BCC94 /* MarketInsightCharts.swift */,
 				8D8E2AA0E882622736AE55F6 /* PortfolioInsightCharts.swift */,
 				DB501443025BFD193FC810FC /* PortfolioStageView.swift */,
@@ -269,6 +302,7 @@
 			children = (
 				D182EA76CB8CE43144624753 /* SpontraApp */,
 				48BC767BED2C842C0549CC5D /* SpontraAppTests */,
+				3640834360D60A2529506705 /* SpontraAppUITests */,
 				B3568D3F0C25F5A6FD2FF2DF /* Products */,
 			);
 			sourceTree = "<group>";
@@ -316,6 +350,7 @@
 			children = (
 				CF2ABCDA71EB05B4C72F9BC3 /* SpontraApp.app */,
 				00A399676026A69A05E4B43B /* SpontraAppTests.xctest */,
+				BE687DB9BEAC865C8FA0CB79 /* SpontraAppUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -341,6 +376,24 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		05C6F01F851E2D9EC099BE99 /* SpontraAppUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E6509800CDF5BACD8978FB5A /* Build configuration list for PBXNativeTarget "SpontraAppUITests" */;
+			buildPhases = (
+				3FE2699E087B64393F7DA212 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				6E41F82E4522E17052DCB174 /* PBXTargetDependency */,
+			);
+			name = SpontraAppUITests;
+			packageProductDependencies = (
+			);
+			productName = SpontraAppUITests;
+			productReference = BE687DB9BEAC865C8FA0CB79 /* SpontraAppUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 		990CA92DE805B9BEB35B7743 /* SpontraApp */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 2C4480C9D4C7AC79F0B20F56 /* Build configuration list for PBXNativeTarget "SpontraApp" */;
@@ -389,6 +442,9 @@
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
+					05C6F01F851E2D9EC099BE99 = {
+						TestTargetID = 990CA92DE805B9BEB35B7743;
+					};
 					990CA92DE805B9BEB35B7743 = {
 						DevelopmentTeam = QNQR296DT7;
 						ProvisioningStyle = Automatic;
@@ -414,6 +470,7 @@
 			targets = (
 				990CA92DE805B9BEB35B7743 /* SpontraApp */,
 				E0E8333F59E459175D1338D1 /* SpontraAppTests */,
+				05C6F01F851E2D9EC099BE99 /* SpontraAppUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -432,6 +489,16 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		3FE2699E087B64393F7DA212 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				950BA8C73853CEC9C1498392 /* GuestJourneyTests.swift in Sources */,
+				6D1B04ED1A19AA3FCD581C91 /* LocalReplayTests.swift in Sources */,
+				F88F23AAECA7F63C1A98E379 /* UnreadSimulationTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		8B1582307818F1605B077E9C /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -439,6 +506,7 @@
 				DC5698B1245AF840D8670848 /* AccountProfileSheet.swift in Sources */,
 				A1639AF60BDE0DE1A9F1FD52 /* AgentOutbox.swift in Sources */,
 				363848EAD231C041CBF05A72 /* AgentSync.swift in Sources */,
+				B79280EC0695910EB7869C65 /* AuthProvider.swift in Sources */,
 				00E0DEF1A7BC34253FFAE73A /* ChatSurfaceSession.swift in Sources */,
 				BB8363B3940841D21BD59050 /* CompanyActivityRow.swift in Sources */,
 				932CF8C2443B72B754B1184E /* CompanyBusinessMapStageView.swift in Sources */,
@@ -458,6 +526,7 @@
 				DEBC934A247C132EBC9C7A6D /* InsightSurface.swift in Sources */,
 				5E86B5F4EC4637EC6CB41714 /* InvestmentProfileEditorSheet.swift in Sources */,
 				F25D5416A26D737888DBCEB0 /* LocalDiskCache.swift in Sources */,
+				A094D80B44A6306B452D6952 /* LoginView.swift in Sources */,
 				1131A2ADE1428B4D01AC691E /* MacroPushSettings.swift in Sources */,
 				EC71FB8CA20301321531A008 /* MarketInsightCharts.swift in Sources */,
 				C9FC22DC9DA9D3E8E99CF633 /* NetworkMonitor.swift in Sources */,
@@ -504,6 +573,7 @@
 				8EE87028764CD63D85581842 /* CompanyStreamTests.swift in Sources */,
 				6B8C25F3B184E02E5B0B041C /* CompanyValuationTests.swift in Sources */,
 				95776DBA312FBB614CC4639F /* ComposedSurfaceTests.swift in Sources */,
+				B68D6AA9778F2F1E5B771586 /* GoogleAuthTests.swift in Sources */,
 				BA2B647AB3C37EBD98FC0D64 /* HomeUnreadTests.swift in Sources */,
 				7393F405E82DF608AEBB9A54 /* InsightSurfaceTests.swift in Sources */,
 				67FE58D602DC834FD93D28E6 /* InvestmentSettingsTests.swift in Sources */,
@@ -515,6 +585,11 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		6E41F82E4522E17052DCB174 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 990CA92DE805B9BEB35B7743 /* SpontraApp */;
+			targetProxy = D6FCDF342DF3AF540FD80F1F /* PBXContainerItemProxy */;
+		};
 		7DD798B2274917465DDE9CEA /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 990CA92DE805B9BEB35B7743 /* SpontraApp */;
@@ -610,7 +685,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.spontra.ios;
 				PRODUCT_NAME = Spontra;
 				SDKROOT = iphoneos;
@@ -643,7 +718,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.spontra.ios;
 				PRODUCT_NAME = Spontra;
 				SDKROOT = iphoneos;
@@ -726,6 +801,42 @@
 			};
 			name = Release;
 		};
+		A93B3A20971F2F5F2AFE57F4 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.spontra.SpontraAppUITests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = SpontraApp;
+			};
+			name = Release;
+		};
+		C1F54DFFC750FE0A2214ADF5 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.spontra.SpontraAppUITests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = SpontraApp;
+			};
+			name = Debug;
+		};
 		CC27DE04AC1B8116500965D3 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -770,6 +881,15 @@
 			buildConfigurations = (
 				10FB762F8307454F3EE3B578 /* Debug */,
 				9F36AFE7ED853A9D2202C691 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		E6509800CDF5BACD8978FB5A /* Build configuration list for PBXNativeTarget "SpontraAppUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C1F54DFFC750FE0A2214ADF5 /* Debug */,
+				A93B3A20971F2F5F2AFE57F4 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

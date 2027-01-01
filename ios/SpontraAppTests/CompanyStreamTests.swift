@@ -4,6 +4,50 @@ import Testing
 
 @MainActor
 struct CompanyStreamTests {
+    @Test func ownershipTitlesDistinguishFilingsWithoutInventingTrades() throws {
+        let events = try JSONDecoder().decode([CompanyEventDTO].self, from: Data(#"""
+        [
+          {"id":"0000000001-26-000123","form":"4","filedAt":"2026-12-11","title":"4 申报"},
+          {"id":"0000000002-26-000123","form":"4","filedAt":"2026-12-11","title":"4 申报"},
+          {"id":"0000000002-26-000124","form":"4/A","filedAt":"2026-12-11","insider":{"ownerName":"Example"}},
+          {"id":"0000000002-26-000125","form":"4","filedAt":"2026-12-11","summary":{"headline":"董事赠出股份"}}
+        ]
+        """#.utf8))
+        let items = SpontraStore.buildStreamBlocks(filings: [], events: events, companyName: "Test").flatMap(\.items)
+        #expect(Set(items.map(\.title)).count == 4)
+        #expect(items.allSatisfy { $0.category == .management && !$0.title.contains("4 申报") })
+        #expect(items.contains { $0.title == "Example · #000124" })
+        #expect(items.contains { $0.title == "董事赠出股份" })
+    }
+
+    @Test func filterRebuildsGroupsFromVisibleDisclosures() throws {
+        let raw = #"""
+        [
+          {"id":"a","form":"4","filedAt":"2026-12-15","importance":"routine","subtype":"withholding","group":{"key":"F","owner":"1","shares":123.166,"director":false},"summary":{"headline":"甲以股份缴税"}},
+          {"id":"b","form":"4","filedAt":"2026-12-15","importance":"routine","subtype":"withholding","group":{"key":"F","owner":"2","shares":35.943,"director":false},"summary":{"headline":"乙以股份缴税"}},
+          {"id":"c","form":"4","filedAt":"2026-12-11","importance":"normal","subtype":"gift","summary":{"headline":"高管赠与股份"}},
+          {"id":"d","form":"8-K","filedAt":"2026-12-09","importance":"key","summary":{"headline":"公司披露重大收购"}},
+          {"id":"e","form":"8-K","filedAt":"2026-12-08","title":"8-K filing","analysisStatus":"unavailable"}
+        ]
+        """#
+        let events = try JSONDecoder().decode([CompanyEventDTO].self, from: Data(raw.utf8))
+        let blocks = SpontraStore.buildStreamBlocks(filings: [], events: events + events, companyName: "Example")
+        let all = Set(StreamFilterCategory.allCases)
+        var filter = StreamFilter()
+        let initial = filter.blocks(blocks, categories: all)
+        #expect(initial.count == 3)
+        #expect(StreamFilter.groupTitle(initial[0].items).contains("159.109"))
+        #expect(blocks.flatMap(\.items).filter(\.needsVerification).count == 1)
+        filter.hidden = ["withholding"]
+        #expect(filter.blocks(blocks, categories: all).count == 2)
+        filter.level = .excludeRoutine
+        #expect(filter.blocks(blocks, categories: [.management]).count == 1)
+        filter.level = .key
+        #expect(filter.blocks(blocks, categories: [.management]).isEmpty)
+        #expect(filter.blocks(blocks, categories: all).flatMap(\.items).map(\.title) == ["公司披露重大收购"])
+        #expect(try JSONDecoder().decode(StreamFilter.self, from: JSONEncoder().encode(filter)) == filter)
+    }
+
     private func filing(_ id: String, publication: String? = nil) throws -> PublicFilingDigestDTO {
         var item: [String: Any] = [
             "accessionNumber": id, "form": "10-Q", "filingDate": "2026-12-15",
@@ -152,6 +196,21 @@ struct CompanyStreamTests {
         let published = try filing("001", publication: "published")
         let after = SpontraStore.buildStreamBlocks(filings: [indexed, published], events: [notice], companyName: "Example").flatMap(\.items)
         #expect(after.map(\.publicationId) == ["published"])
+    }
+
+    @Test func ordinaryNoticeStaysVisibleAndUsesThePublishedAnalysis() throws {
+        let raw = #"{"id":"001","form":"8-K","filedAt":"2026-12-29","items":["1.05"],"analysisStatus":"pending"}"#
+        let pending = try JSONDecoder().decode(CompanyEventDTO.self, from: Data(raw.utf8))
+        let initial = SpontraStore.buildStreamBlocks(filings: [], events: [pending], companyName: "Example").flatMap(\.items)
+        #expect(initial.first?.title == "重大网络安全事件 · 分析中")
+        #expect(initial.first?.category == .notices)
+        let json = #"{"id":"001","form":"8-K","filedAt":"2026-12-29","analysisStatus":"ready","summary":{"headline":"测试环境遭入侵","analystView":"披露事实及经营影响"}}"#
+        let ready = try JSONDecoder().decode(CompanyEventDTO.self, from: Data(json.utf8))
+        let items = SpontraStore.buildStreamBlocks(filings: [], events: [ready], companyName: "Example").flatMap(\.items)
+        #expect(items.count == 1)
+        #expect(items.first?.id == initial.first?.id)
+        #expect(items.first?.detailBody == "披露事实及经营影响")
+        #expect(items.first?.embeddedNotice == true)
     }
 
     @Test func checksResumeAfterCooldownAndImmediatelyOnFailure() throws {

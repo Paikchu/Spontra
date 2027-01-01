@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import test from "node:test";
+import { signAccessToken } from "../../foundation/auth/index.ts";
 import { sha256 } from "../../lib/sha256.ts";
 import { handleProfileRequest } from "./profile-router.ts";
 
@@ -25,28 +26,19 @@ test("macro push registration requires profile identity and ignores body-supplie
     },
     batch: async (stmts: { all(): Promise<unknown> }[]) => Promise.all(stmts.map((s) => s.all())),
   } as unknown as D1Database;
-  const env = { DB: db, ACCESS_TEAM_DOMAIN: "test.invalid", PROFILE_ACCESS_AUD: "profile" };
-  const pair = await crypto.subtle.generateKey(
-    { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
-    true, ["sign", "verify"],
-  );
-  const jwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
-  t.mock.method(globalThis, "fetch", async () => Response.json({ keys: [{ ...jwk, kid: "test" }] }));
-  const encode = (data: unknown) => Buffer.from(JSON.stringify(data)).toString("base64url");
-  const payload = {
-    iss: "https://test.invalid", aud: "profile", exp: Math.floor(Date.now() / 1000) + 300,
-    sub: "verified-owner", email: "owner@test.invalid",
-  };
-  const signed = `${encode({ alg: "RS256", kid: "test" })}.${encode(payload)}`;
-  const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", pair.privateKey, new TextEncoder().encode(signed));
-  const credential = `${signed}.${Buffer.from(signature).toString("base64url")}`;
+  const secret = "test-session-secret-0123456789";
+  const payload = { sub: "verified-owner", email: "owner@test.invalid", sid: "ses_test" };
+  const env = { DB: db, AUTH_SESSION_SECRET: secret, AUTH_ALLOWED_EMAILS: payload.email };
+  const { token: credential } = await signAccessToken(secret, payload);
   const body = {
     userId: "someone-else", deviceToken: "ab".repeat(32),
     installationId: crypto.randomUUID(), environment: "production",
   };
   const call = (method: string, data: unknown, token = credential) => handleProfileRequest(
     new Request("https://test.invalid/api/profile/v1/agent/macro-push", {
-      method, headers: { "cf-access-jwt-assertion": token }, body: JSON.stringify(data),
+      method,
+      headers: token ? { authorization: `Bearer ${token}` } : {},
+      body: JSON.stringify(data),
     }), env,
   );
   assert.equal((await call("POST", body)).status, 405);
@@ -77,4 +69,9 @@ test("macro push registration requires profile identity and ignores body-supplie
   assert.equal((await call("DELETE", body, "")).status, 401);
   assert.equal((await call("DELETE", { installationId: body.installationId })).status, 200);
   assert.equal(sql.prepare("SELECT * FROM macro_push_devices").get(), undefined);
+
+  const { token: forbiddenToken } = await signAccessToken(secret, {
+    sub: "intruder", email: "intruder@test.invalid", sid: "ses_intruder",
+  });
+  assert.equal((await call("PUT", body, forbiddenToken)).status, 403);
 });

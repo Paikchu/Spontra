@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import spontraIcon from "./spontra-icon.png";
 import { useState } from "react";
-import { Activity, Bell, Book, BriefcaseDollar, Building, ChartLine, ChevronDown, Cpu, FileText, Globe, Grid2, Layers, Menu, Moon, Search, Settings, SidebarLeft, Sliders, Sun, TagPrice } from "reicon-react";
+import { Activity, Bell, Book, BriefcaseDollar, Building, ChartLine, ChevronDown, Cpu, FileText, Globe, Grid2, Layers, Logout, Menu, Moon, Search, Settings, SidebarLeft, Sliders, Sun, TagPrice } from "reicon-react";
 import { cn } from "cn";
 import { CompanyLogo } from "@/web/shared/company-logo";
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarRail, useSidebar } from "@/web/shared/ui/sidebar";
@@ -70,9 +70,11 @@ type Props = {
   unread: number;
   light: boolean;
   toggleTheme: () => void;
+  userEmail?: string;
+  onSignOut?: () => void;
 };
 
-export function AppSidebar({ section, ticker, pages, navigate, selectTicker, unread, light, toggleTheme }: Props) {
+export function AppSidebar({ section, ticker, pages, navigate, selectTicker, unread, light, toggleTheme, userEmail, onSignOut }: Props) {
   const { state, isMobile, setOpenMobile } = useSidebar();
   const collapsed = !isMobile && state === "collapsed";
   const [open, setOpen] = useState(false);
@@ -187,6 +189,16 @@ export function AppSidebar({ section, ticker, pages, navigate, selectTicker, unr
       </SidebarContent>
       <SidebarFooter className="ra-nav-footer">
         <SidebarMenu>
+          {userEmail && (
+            <SidebarMenuItem>
+              <div
+                className="px-2 py-1 text-[11px] leading-tight text-muted-foreground truncate group-data-[collapsible=icon]:hidden"
+                title={userEmail}
+              >
+                {userEmail}
+              </div>
+            </SidebarMenuItem>
+          )}
           <SidebarMenuItem>
             <SidebarMenuButton
               className="ra-nav-row"
@@ -198,6 +210,19 @@ export function AppSidebar({ section, ticker, pages, navigate, selectTicker, unr
               <span className="truncate group-data-[collapsible=icon]:hidden">{light ? "深色外观" : "浅色外观"}</span>
             </SidebarMenuButton>
           </SidebarMenuItem>
+          {onSignOut && (
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                className="ra-nav-row"
+                tooltip="退出登录"
+                aria-label="退出登录"
+                onClick={onSignOut}
+              >
+                <Logout size={16} strokeWidth={1.6} aria-hidden="true" />
+                <span className="truncate group-data-[collapsible=icon]:hidden">退出登录</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          )}
         </SidebarMenu>
       </SidebarFooter>
       <SidebarRail aria-label="切换侧边栏" title="收起或展开侧边栏" />

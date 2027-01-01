@@ -72,6 +72,34 @@ struct SidebarPositions {
 }
 
 extension SpontraStore {
+    // Persist explicit denial separately from cached data, including across an interrupted disk write.
+    var storedPortfolioDenial: Bool {
+        get {
+            guard let owner = normalizedAccountOwner else { return false }
+            return UserDefaults.standard.bool(forKey: "portfolio.denied." + AgentOutbox.cacheKey(owner: owner))
+        }
+        set {
+            guard let owner = normalizedAccountOwner else { return }
+            UserDefaults.standard.set(newValue, forKey: "portfolio.denied." + AgentOutbox.cacheKey(owner: owner))
+        }
+    }
+
+    func grantPortfolioAccess() {
+        if portfolioDenied {
+            portfolioDenied = false
+            storedPortfolioDenial = false
+        }
+    }
+
+    func revokePortfolioAccess() {
+        accessRevision += 1
+        portfolioDenied = true
+        storedPortfolioDenial = true
+        clearPortfolioState()
+        agentHasPortfolioAccess = false
+        removeRestrictedNews()
+    }
+
     func clearPortfolioState() {
         inFlightPortfolioTask?.cancel()
         inFlightPortfolioTask = nil
@@ -82,7 +110,6 @@ extension SpontraStore {
         portfolioFollowUpAttempts = 0
         portfolioRequestToken += 1
         isLoadingPortfolio = false
-        isRefreshingPortfolioInBackground = false
         portfolioDashboard = nil
         portfolioError = nil
         portfolioSyncFailed = false
@@ -92,6 +119,8 @@ extension SpontraStore {
     }
 
     func handleAccountSignInChanged(_ signedIn: Bool) {
+        portfolioDenied = signedIn && storedPortfolioDenial
+        resetWatchlistWrites()
         sidebarListSelection = nil
         if !signedIn {
             clearPortfolioState()
@@ -103,11 +132,13 @@ extension SpontraStore {
     }
 
     func handleSceneDidBecomeActive() async {
+        let needsCatalog = catalogPhase == .failed || companies.isEmpty
+        async let catalog: Void = needsCatalog ? loadCatalog() : ()
         async let push: Void = account.macroPush.refresh(account: account)
         async let reloadAccount: Void = account.reload()
         async let refreshPortfolio: Void = account.isSignedIn ? loadPortfolio(force: false) : ()
         async let syncAgent: Void = refreshAgentIfSignedIn()
-        _ = await (reloadAccount, refreshPortfolio, syncAgent, push)
+        _ = await (reloadAccount, refreshPortfolio, syncAgent, push, catalog)
     }
 
     func refreshAgentIfSignedIn() async {
@@ -120,6 +151,7 @@ extension SpontraStore {
         diagnosisId: String? = nil,
         bypassLocalTTLOnly: Bool = false
     ) async {
+        await hydrationTask?.value
         guard !isPortfolioPreviewActive else { return }
         guard account.isSignedIn else {
             clearPortfolioState()
@@ -133,7 +165,6 @@ extension SpontraStore {
         if shouldRequestRemoteRefresh {
             portfolioFollowUpTask?.cancel()
             portfolioFollowUpTask = nil
-            isRefreshingPortfolioInBackground = false
         }
 
         if let existing = inFlightPortfolioTask {
@@ -168,8 +199,6 @@ extension SpontraStore {
         if isForegroundLoad {
             isLoadingPortfolio = true
             portfolioError = nil
-        } else {
-            isRefreshingPortfolioInBackground = true
         }
         inFlightPortfolioDiagnosisId = diagnosisId
         inFlightPortfolioRemoteRefresh = shouldRequestRemoteRefresh
@@ -182,9 +211,6 @@ extension SpontraStore {
                     self.inFlightPortfolioTask = nil
                     self.inFlightPortfolioDiagnosisId = nil
                     self.inFlightPortfolioRemoteRefresh = false
-                    if self.portfolioFollowUpTask == nil {
-                        self.isRefreshingPortfolioInBackground = false
-                    }
                 }
             }
             do {
@@ -196,6 +222,10 @@ extension SpontraStore {
                 guard self.portfolioRequestToken == token, self.account.isSignedIn else { return }
                 switch result {
                 case .modified(let dashboard, let rawData, let etag, let serverRefreshing):
+                    if self.portfolioDenied {
+                        self.grantPortfolioAccess()
+                        Task { await self.loadAgentState(incremental: false) }
+                    }
                     self.portfolioDashboard = dashboard
                     self.portfolioLoadedAt = Date()
                     self.portfolioError = nil
@@ -226,13 +256,11 @@ extension SpontraStore {
                             self.portfolioFollowUpTask?.cancel()
                             self.portfolioFollowUpTask = nil
                             self.portfolioFollowUpAttempts = 0
-                            self.isRefreshingPortfolioInBackground = false
                         }
                     } else {
                         self.portfolioFollowUpTask?.cancel()
                         self.portfolioFollowUpTask = nil
                         self.portfolioFollowUpAttempts = 0
-                        self.isRefreshingPortfolioInBackground = false
                     }
                 case .notModified(let etag, let serverRefreshing):
                     self.portfolioLoadedAt = Date()
@@ -254,9 +282,11 @@ extension SpontraStore {
                         self.portfolioFollowUpTask?.cancel()
                         self.portfolioFollowUpTask = nil
                         self.portfolioFollowUpAttempts = 0
-                        self.isRefreshingPortfolioInBackground = false
                     }
                 }
+            } catch ProfileLoginError.forbidden {
+                guard self.portfolioRequestToken == token, self.account.isSignedIn else { return }
+                self.revokePortfolioAccess()
             } catch is CancellationError {
                 return
             } catch let error as URLError where error.code == .cancelled {
@@ -278,13 +308,11 @@ extension SpontraStore {
     func schedulePortfolioSWRFollowUp() {
         guard portfolioFollowUpAttempts < 2 else {
             portfolioFollowUpTask = nil
-            isRefreshingPortfolioInBackground = false
             return
         }
         portfolioFollowUpAttempts += 1
         let delaySeconds: TimeInterval = portfolioFollowUpAttempts == 1 ? 3.5 : 5.0
         portfolioFollowUpTask?.cancel()
-        isRefreshingPortfolioInBackground = true
         portfolioFollowUpTask = Task<Void, Never> { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(delaySeconds))
             guard let self, !Task.isCancelled else { return }
@@ -292,7 +320,6 @@ extension SpontraStore {
             guard self.account.isSignedIn,
                   self.activeDestination == .portfolio || self.activeDestination == .home else {
                 self.portfolioFollowUpAttempts = 0
-                self.isRefreshingPortfolioInBackground = false
                 return
             }
             await self.loadPortfolio(force: false, diagnosisId: nil, bypassLocalTTLOnly: true)
@@ -305,7 +332,9 @@ extension SpontraStore {
         portfolioError = nil
         defer { isDiagnosingPortfolio = false }
         do {
+            let revision = accessRevision
             let result = try await account.diagnosePortfolio()
+            guard revision == accessRevision && !portfolioDenied else { return }
             if var updated = portfolioDashboard {
                 updated.retrievedAt = result.retrievedAt
                 updated.partialFailures = result.partialFailures
@@ -324,6 +353,8 @@ extension SpontraStore {
                 await loadPortfolio(force: true)
             }
             DesignTokens.lightImpact()
+        } catch ProfileLoginError.forbidden {
+            revokePortfolioAccess()
         } catch is CancellationError {
             return
         } catch let error as URLError where error.code == .cancelled {

@@ -55,13 +55,13 @@ const titles: Record<MacroSignalCategory, string> = {
 };
 
 const companionAlerts: Record<CompanionPushCategory, { title: string; body: string }> = {
-  guardrail_breach: { title: "风控红线预警", body: "检测到风控条件触发，点开查看分析与建议。" },
+  guardrail_breach: { title: "风控红线预警", body: "已触发风控条件，点开查看详情。" },
   price_alert: { title: "价格区间提醒", body: "关注的标的触达设定阈值，点开查看详情。" },
   earnings_preview: { title: "财报窗口提醒", body: "关注标的有临近财报节点，点开查看前瞻要点。" },
-  swing_signal: { title: "技术面异动提醒", body: "关注标的触发技术形态信号，点开查看分析。" },
+  swing_signal: { title: "技术面异动提醒", body: "关注标的的技术指标已触发提醒，点开查看数据。" },
   scheduled_digest: { title: "定期投资复盘", body: "你的新一期伴投复盘已整理完成，点开查看。" },
   scheduled_task: { title: "定时任务有更新", body: "打开伴投，查看你关注的信息或任务状态。" },
-  portfolio_risk: { title: "组合风险变动", body: "持仓风险画像出现变化，点开查看摘要。" },
+  portfolio_risk: { title: "持仓提醒", body: "点开查看持仓动态。" },
 };
 
 function credentials(env: MacroPushEnv, environment: Environment) {
@@ -223,8 +223,8 @@ async function sendPush(
       : !macro
         ? newsAlert(input.news)
         : input.ownerTest
-          ? { title: "【测试】" + titles[input.category], body: input.verifyOpen ? "点开查看已生成的逐公司分析。" : "宏观通知测试已完成，点开查看分析。" }
-          : { title: titles[input.category], body: "宏观提醒已更新，点开查看分析。" };
+          ? { title: "【测试】" + titles[input.category], body: input.verifyOpen ? "点开查看已生成的逐公司分析。" : "宏观通知测试已完成，点开查看数据。" }
+          : { title: titles[input.category], body: "宏观提醒已更新，点开查看数据。" };
     if (!alert) return { ...result, skipped: 1 };
     const threadId = companion ? "companion" : macro ? "macro" : "portfolio-news";
     const column = companion ? "companion_enabled" : macro ? "macro_enabled" : "portfolio_news_enabled";
@@ -239,6 +239,11 @@ async function sendPush(
       briefingId: input.briefingId,
       threadItemId: input.threadItemId,
     });
+    // Installations renew on foreground registration. A device that signs out offline
+    // must not remain a delivery target indefinitely.
+    const oldestRegistration = Date.now() - 30 * 86_400_000;
+    await db.prepare("DELETE FROM macro_push_devices WHERE user_sub = ? AND registered_at < ?")
+      .bind(input.userId, oldestRegistration).run();
     const { results } = await db.prepare(
       `SELECT device_token, environment, binding_id, registered_at FROM macro_push_devices
        WHERE user_sub = ? AND ${column} = 1

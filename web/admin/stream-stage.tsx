@@ -8,6 +8,15 @@ import { fmtDateTime, isAdminUnauthorized } from "./admin-utils";
 import { ResearchMarkdownReader } from "./research-markdown-reader";
 import { EarningsHighlights, EarningsSignal } from "./earnings-card";
 
+type Notice = {
+  id: string; form: string; filedAt: string; acceptedAt?: string; eventDate: string; title?: string;
+  edgarUrl: string; analysisStatus?: "pending" | "unavailable" | "ready"; financial?: boolean;
+  summary?: { headline: string; analystView: string };
+};
+type StreamEntry = Pick<PublicSecFiling, "accessionNumber" | "form" | "filingDate" | "reportDate" | "acceptedAt" |
+  "publicationId" | "publicationTitle" | "reportVersion" | "overallSignal" | "highlights" | "description" | "edgarUrl"> &
+  Partial<Pick<PublicSecFiling, "analysisRun">> & { notice?: Notice };
+
 export function AppStream({
   ticker,
   refreshKey = 0,
@@ -19,7 +28,7 @@ export function AppStream({
   onOpenRun?: (runId: string) => void;
   onUnauthorized?: () => void;
 }) {
-  const [filings, setFilings] = useState<PublicSecFiling[]>([]);
+  const [filings, setFilings] = useState<StreamEntry[]>([]);
   const [selectedAccession, setSelectedAccession] = useState<string | null>(null);
   const [publication, setPublication] = useState<ResearchPublicationDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -39,15 +48,31 @@ export function AppStream({
     setLoading(true);
     setError("");
     try {
-      const res = await fetch(`/api/business/v1/companies/${encodeURIComponent(ticker)}/filings`, { cache: "no-store", signal: request.signal });
+      const base = "/api/business/v1/companies/" + encodeURIComponent(ticker);
+      const options = { cache: "no-store", signal: request.signal } as const;
+      const [res, events] = await Promise.all([
+        fetch(base + "/filings", options),
+        fetch(base + "/events", options).then(async r => r.ok ? await r.json() as { events?: { events?: Notice[] } } : null)
+          .catch(() => null),
+      ]);
       if (!res.ok) throw new Error(`读取申报列表失败（HTTP ${res.status}）`);
       const body = (await res.json()) as { filings?: { filings?: PublicSecFiling[] } | null };
-      const list = body.filings?.filings ?? [];
+      const entries = new Map<string, StreamEntry>((body.filings?.filings ?? []).map(f => [f.accessionNumber, f]));
+      for (const n of events?.events?.events ?? []) {
+        const prior = entries.get(n.id);
+        if (!n.analysisStatus || prior?.publicationId) continue;
+        entries.set(n.id, {
+          accessionNumber: n.id, form: n.form, filingDate: n.filedAt, reportDate: n.eventDate, acceptedAt: n.acceptedAt,
+          description: n.summary?.headline ?? n.title ?? "等待核实原文", reportVersion: null, edgarUrl: n.edgarUrl, notice: n,
+        });
+      }
+      const list = [...entries.values()].sort((a,b) => b.filingDate.localeCompare(a.filingDate)
+        || (b.acceptedAt ?? "").localeCompare(a.acceptedAt ?? "") || b.accessionNumber.localeCompare(a.accessionNumber));
       if (request.signal.aborted) return;
       setFilings(list);
       setSelectedAccession((prev) => {
         if (prev && list.some((f) => f.accessionNumber === prev)) return prev;
-        return list.find((f) => f.publicationId)?.accessionNumber ?? list[0]?.accessionNumber ?? null;
+        return list[0]?.accessionNumber ?? null;
       });
     } catch (err) {
       if (!request.signal.aborted) setError(err instanceof Error ? err.message : String(err));
@@ -120,7 +145,7 @@ export function AppStream({
   return (
     <div className="flex min-w-0 flex-col gap-3.5 sm:gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-[13px] text-muted-foreground">SEC 定期与重大申报列表及中文财报解读。</p>
+        <p className="text-[13px] text-muted-foreground">SEC 申报、公告解读和财报分析。</p>
         <Button type="button" size="sm" variant="outline" onClick={() => void loadFilings()}>
           <Refresh size={14} aria-hidden="true" />
           刷新
@@ -179,13 +204,13 @@ export function AppStream({
                   <EarningsSignal signal={f.overallSignal} />
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <span className={`ra-badge ${f.publicationId ? "" : "opacity-65"}`} data-status={f.publicationId ? "reviewed" : ""}>
-                    {f.publicationId ? `已分析 ${f.reportVersion ?? ""}` : "未分析"}
+                  <span className={`ra-badge ${f.publicationId || f.notice?.summary ? "" : "opacity-65"}`} data-status={f.publicationId || f.notice?.summary ? "reviewed" : ""}>
+                    {f.publicationId ? `已分析 ${f.reportVersion ?? ""}` : f.notice?.summary ? "已解读" : f.notice?.analysisStatus === "pending" ? "分析中" : "未分析"}
                   </span>
                   <ArrowRight2 size={14} className="text-muted-foreground lg:hidden" aria-hidden="true" />
                 </span>
               </div>
-              <div className="line-clamp-2 text-[13px] leading-snug text-foreground/90">{f.publicationTitle || f.description || f.form}</div>
+              <div className="line-clamp-2 text-[13px] leading-snug text-foreground/90">{f.publicationTitle || f.notice?.summary?.headline || (f.description && /[一-龥]/.test(f.description) ? f.description : "等待核实原文")}</div>
               <EarningsHighlights points={f.highlights} compact />
               <div className="text-xs text-muted-foreground tabular-nums">披露 {f.filingDate} · 报告期 {f.reportDate || "--"}</div>
             </button>
@@ -201,6 +226,14 @@ export function AppStream({
               <span className="ra-skeleton-block h-3.5 w-full max-w-xl" />
               <span className="ra-skeleton-block h-3.5 w-4/5 max-w-lg" />
             </div>
+          ) : selectedFiling.notice ? (
+            <article className="flex flex-col gap-4">
+              <h3 className="text-lg font-semibold">{selectedFiling.description}</h3>
+              <p className="text-xs text-muted-foreground">{selectedFiling.form} · {selectedFiling.filingDate} · {selectedFiling.accessionNumber}</p>
+              <p className="whitespace-pre-wrap text-sm leading-7">{selectedFiling.notice.summary?.analystView ??
+                (selectedFiling.notice.analysisStatus === "pending" ? "正在分析这份申报。" : "暂时无法提供解读。")}</p>
+              <a href={selectedFiling.edgarUrl} target="_blank" rel="noopener noreferrer" className="text-sm underline">查看 SEC 原文</a>
+            </article>
           ) : article ? (
             <div className="flex flex-col gap-4">
               <div className="flex justify-end">

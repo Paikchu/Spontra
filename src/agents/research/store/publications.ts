@@ -108,6 +108,10 @@ export async function publishMarkdownReport(
     valuation?: ReviewedModel;
     materialsR2Prefix?: string | null;
     publishedAt?: string;
+    runSettlement?: {
+      executionMs: number;
+      progressSummary?: string;
+    };
   },
 ): Promise<{ ok: true; publication: ResearchPublicationDetail } | { ok: false; reason: string }> {
   if (!isResearchReportSkillId(input.skillId)) return { ok: false, reason: "新闻调研结果仅保存在研究任务中。" };
@@ -183,65 +187,145 @@ export async function publishMarkdownReport(
     return { ok: false, reason: "R2 报告资料读写失败，未切换线上发布版本。" };
   }
 
-  // Step 2: Atomic D1 commit + CAS current-pointer switch + outbox notification for UserAgent.
+  // Step 2: Atomic D1 commit + CAS current-pointer switch + outbox notification (+ optional run settlement).
   if (input.beforeCommit && !input.beforeCommit()) {
     return { ok: false, reason: "发布前任务已取消，保留上版。" };
   }
 
-  await db.batch([
-    db
-      .prepare(
-        `INSERT INTO research_publications (
-          publication_id, subject_key, skill_id, ticker, accession_number, version_number,
-          run_id, title, summary, toc_json, body_r2_key, materials_r2_prefix,
-          content_sha256, data_as_of, published_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        publicationId,
-        input.subjectKey,
-        input.skillId,
-        input.ticker,
-        input.accessionNumber,
-        versionNumber,
-        input.runId,
-        validation.title,
-        validation.summary,
-        JSON.stringify(validation.toc),
-        bodyR2Key,
-        materialsPrefix,
-        contentSha256,
-        input.dataAsOf,
-        publishedAt,
-      ),
-    ...(model ? [lineageInsert(db, model, publicationId, input.runId)] : []),
-    db
-      .prepare(
-        `INSERT INTO research_current_publications (
-          subject_key, skill_id, ticker, accession_number, publication_id,
-          version_number, published_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(subject_key) DO UPDATE SET
-          publication_id = excluded.publication_id,
-          version_number = excluded.version_number,
-          published_at = excluded.published_at,
-          updated_at = excluded.updated_at
-        WHERE excluded.version_number > research_current_publications.version_number`,
-      )
-      .bind(
-        input.subjectKey,
-        input.skillId,
-        input.ticker,
-        input.accessionNumber,
-        publicationId,
-        versionNumber,
-        publishedAt,
-        publishedAt,
-      ),
+  const settleRun = input.runSettlement;
+  const outboxGuard = settleRun
+    ? { sql: "EXISTS (SELECT 1 FROM research_publications WHERE publication_id = ?)", binds: [publicationId] }
+    : undefined;
+  const summaryText = settleRun?.progressSummary ?? `研究完成并已发布：《${validation.title}》（v${versionNumber}）`;
+
+  const statements: D1PreparedStatement[] = [
+    settleRun
+      ? db
+          .prepare(
+            `INSERT INTO research_publications (
+              publication_id, subject_key, skill_id, ticker, accession_number, version_number,
+              run_id, title, summary, toc_json, body_r2_key, materials_r2_prefix,
+              content_sha256, data_as_of, published_at
+            )
+            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            FROM research_runs
+            WHERE run_id = ? AND skill_id = ? AND subject_key = ? AND ticker = ?
+              AND status IN ('planning', 'running', 'writing')
+              AND NOT EXISTS (SELECT 1 FROM research_publications WHERE run_id = ?)`,
+          )
+          .bind(
+            publicationId,
+            input.subjectKey,
+            input.skillId,
+            input.ticker,
+            input.accessionNumber,
+            versionNumber,
+            input.runId,
+            validation.title,
+            validation.summary,
+            JSON.stringify(validation.toc),
+            bodyR2Key,
+            materialsPrefix,
+            contentSha256,
+            input.dataAsOf,
+            publishedAt,
+            input.runId,
+            input.skillId,
+            input.subjectKey,
+            input.ticker,
+            input.runId,
+          )
+      : db
+          .prepare(
+            `INSERT INTO research_publications (
+              publication_id, subject_key, skill_id, ticker, accession_number, version_number,
+              run_id, title, summary, toc_json, body_r2_key, materials_r2_prefix,
+              content_sha256, data_as_of, published_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .bind(
+            publicationId,
+            input.subjectKey,
+            input.skillId,
+            input.ticker,
+            input.accessionNumber,
+            versionNumber,
+            input.runId,
+            validation.title,
+            validation.summary,
+            JSON.stringify(validation.toc),
+            bodyR2Key,
+            materialsPrefix,
+            contentSha256,
+            input.dataAsOf,
+            publishedAt,
+          ),
+    ...(model ? [lineageInsert(db, model, publicationId, input.runId, Boolean(settleRun))] : []),
+    settleRun
+      ? db
+          .prepare(
+            `INSERT INTO research_current_publications (
+              subject_key, skill_id, ticker, accession_number, publication_id,
+              version_number, published_at, updated_at
+            )
+            SELECT ?, ?, ?, ?, ?, ?, ?, ?
+            WHERE EXISTS (SELECT 1 FROM research_publications WHERE publication_id = ?)
+            ON CONFLICT(subject_key) DO UPDATE SET
+              publication_id = excluded.publication_id,
+              version_number = excluded.version_number,
+              published_at = excluded.published_at,
+              updated_at = excluded.updated_at
+            WHERE excluded.version_number > research_current_publications.version_number`,
+          )
+          .bind(
+            input.subjectKey,
+            input.skillId,
+            input.ticker,
+            input.accessionNumber,
+            publicationId,
+            versionNumber,
+            publishedAt,
+            publishedAt,
+            publicationId,
+          )
+      : db
+          .prepare(
+            `INSERT INTO research_current_publications (
+              subject_key, skill_id, ticker, accession_number, publication_id,
+              version_number, published_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(subject_key) DO UPDATE SET
+              publication_id = excluded.publication_id,
+              version_number = excluded.version_number,
+              published_at = excluded.published_at,
+              updated_at = excluded.updated_at
+            WHERE excluded.version_number > research_current_publications.version_number`,
+          )
+          .bind(
+            input.subjectKey,
+            input.skillId,
+            input.ticker,
+            input.accessionNumber,
+            publicationId,
+            versionNumber,
+            publishedAt,
+            publishedAt,
+          ),
     // Request scoring for this exact Markdown edition. It can be retried without replaying research.published.
-    ...(input.skillId === "earnings" && input.accessionNumber ? [outboxStatement(db, {
-      type: "earnings.card.requested", ticker: input.ticker, detail: { publicationId, contentSha256 },
-    }, publishedAt)] : []),
+    ...(input.skillId === "earnings" && input.accessionNumber
+      ? [
+          outboxStatement(
+            db,
+            {
+              type: "earnings.card.requested",
+              ticker: input.ticker,
+              detail: { publicationId, contentSha256 },
+            },
+            publishedAt,
+            outboxGuard,
+          ),
+        ]
+      : []),
     outboxStatement(
       db,
       {
@@ -256,12 +340,52 @@ export async function publishMarkdownReport(
         },
       },
       publishedAt,
+      outboxGuard,
     ),
-  ]).catch(error => {
+    ...(settleRun
+      ? [
+          db
+            .prepare(
+              `UPDATE research_runs
+               SET status = 'completed',
+                   publication_id = ?,
+                   progress_summary = ?,
+                   execution_ms = ?,
+                   completed_at = ?,
+                   updated_at = ?,
+                   error_message = NULL
+               WHERE run_id = ?
+                 AND status IN ('planning', 'running', 'writing')
+                 AND EXISTS (SELECT 1 FROM research_publications WHERE publication_id = ?)`,
+            )
+            .bind(
+              publicationId,
+              summaryText.slice(0, 1000),
+              Math.max(0, Math.round(settleRun.executionMs)),
+              publishedAt,
+              publishedAt,
+              input.runId,
+              publicationId,
+            ),
+        ]
+      : []),
+  ];
+
+  await db.batch(statements).catch(error => {
     if (model && String(error).includes("valuation inputs changed"))
       throw new Error("估值期间已有更新的财务、业务或估值版本，保留上版，请按新资料复核。");
     throw error;
   });
+
+  if (settleRun) {
+    const committed = await db
+      .prepare("SELECT publication_id FROM research_publications WHERE publication_id = ? AND run_id = ? LIMIT 1")
+      .bind(publicationId, input.runId)
+      .first<{ publication_id: string }>();
+    if (!committed) {
+      return { ok: false, reason: "发布前任务已取消或已终结，保留上版。" };
+    }
+  }
 
   return {
     ok: true,

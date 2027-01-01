@@ -49,7 +49,7 @@ function isBusinessFiling(form: string): boolean {
   return businessFilingForms.has(form);
 }
 
-export function parseSecSubmissions(payload: unknown, company: SecCompany, limit = 5): SecFiling[] {
+export function parseSecSubmissions(payload: unknown, company: SecCompany, limit = 5, allForms = false): SecFiling[] {
   const root = asRecord(payload);
   const filingsRoot = asRecord(root?.filings);
   const recent = asRecord(filingsRoot?.recent);
@@ -66,8 +66,8 @@ export function parseSecSubmissions(payload: unknown, company: SecCompany, limit
   const filings = accessions.flatMap((accessionValue, index): SecFiling[] => {
     const accessionNumber = String(accessionValue ?? "");
     const form = String(forms[index] ?? "");
-    const primaryDocument = String(primaryDocuments[index] ?? "");
-    if (!isBusinessFiling(form) || !accessionNumber || !primaryDocument) return [];
+    const primaryDocument = String(primaryDocuments[index] ?? "").replace(/^xsl[\w.-]+\//i, "");
+    if (!form || (!allForms && !isBusinessFiling(form)) || !accessionNumber || !primaryDocument) return [];
     const archiveRoot = secArchiveRoot(company.cikNumber, accessionNumber);
     return [{
       ticker: company.ticker,

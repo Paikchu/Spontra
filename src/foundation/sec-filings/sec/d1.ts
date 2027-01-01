@@ -145,7 +145,14 @@ export class D1SecRepository {
     // Prefer the full statements when a release and a periodic report arrive on the same day.
     const rows = await this.database.prepare(`
       SELECT ${filingColumns} FROM sec_filings f
-      WHERE f.ticker = ? AND f.form IN ('10-Q','10-K','20-F','40-F','6-K','8-K',
+      WHERE f.ticker = ? AND NOT EXISTS (
+        SELECT 1 FROM sec_activity a WHERE a.ticker=f.ticker AND a.accession=f.accession_number
+          AND (a.financial=0 OR a.historical=1)
+      ) AND (f.form NOT IN ('6-K','6-K/A') OR EXISTS (
+        SELECT 1 FROM sec_activity a WHERE a.ticker=f.ticker AND a.accession=f.accession_number AND a.financial=1
+      ) OR EXISTS (
+        SELECT 1 FROM research_current_publications c WHERE c.subject_key='earnings:'||f.ticker||':'||f.accession_number
+      )) AND f.form IN ('10-Q','10-K','20-F','40-F','6-K','8-K',
         '10-Q/A','10-K/A','20-F/A','40-F/A','6-K/A','8-K/A')
       ORDER BY f.filing_date DESC, f.form IN ('8-K','8-K/A','6-K','6-K/A'), f.accepted_at DESC, f.accession_number DESC
     `).bind(rawTicker.trim().toUpperCase()).all<PublicFilingRow>();

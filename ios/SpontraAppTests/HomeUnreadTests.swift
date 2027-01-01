@@ -83,6 +83,9 @@ struct HomeUnreadTests {
         #expect(sections.details == "数据来源说明\n持仓日期")
         #expect(MacroSignalCardDTO.portfolioSections("仅有一行").summary == "仅有一行")
         #expect(MacroSignalCardDTO.portfolioSections("").details.isEmpty)
+        let sparse = MacroSignalCardDTO.portfolioSections("  \n 实际持仓数据 \n \t\n")
+        #expect(sparse.summary == "实际持仓数据")
+        #expect(sparse.details.isEmpty)
     }
 
     @Test func prefersExplicitConversationAndTrimsIDs() {
@@ -107,7 +110,6 @@ struct HomeUnreadTests {
         let quote = try #require(source.replyReference)
         let jump = ConversationJump(quote: quote)
         #expect(jump.isQuote && jump.stillAvailable(in: []))
-        #expect(jump.unreadBatch == nil)
         #expect(jump.briefingToMarkRead(in: [unread]) == nil)
         let ordinary = ConversationJump(itemId: source.itemId)
         #expect(jump != ordinary)
@@ -145,36 +147,34 @@ struct HomeUnreadTests {
         #expect(!shortcut.request.stillAvailable(in: [first, second]))
     }
 
-    @Test func closingTheShortcutDoesNotReadOtherMessagesOrReopenForAnOlderPage() throws {
+    @Test func readingOneMessageKeepsTheNextAndBackfilledMessagesReachable() throws {
         var first = briefing("first")
         first.threadSeq = 3
         var other = briefing("other")
         other.threadSeq = 22
         let initial = [other, first]
-        let shortcut = try #require(HomeUnread.shortcut(in: initial, items: [], lastSeq: 70))
-        let batch = try #require(shortcut.request.unreadBatch)
+        let shortcut = try #require(HomeUnread.shortcut(in: initial, items: []))
+        #expect(shortcut.count == 2)
+        #expect(shortcut.request.briefingToMarkRead(in: initial) == first)
         let read = AgentBriefingChanges.Read(id: first.id, time: "seen").applying(to: initial)
-        #expect(read.filter(\.isUnread) == [other])
-        #expect(HomeUnread.shortcut(in: read, items: [], after: batch) == nil)
-        #expect(HomeUnread.shortcut(in: initial, items: [], after: batch) == nil)
-        var nextOld = briefing("backfill")
-        nextOld.threadSeq = 23
-        #expect(HomeUnread.shortcut(in: [nextOld, other], items: [], after: batch) == nil)
-        #expect(ConversationJump(itemId: "other", briefingId: other.id).unreadBatch == nil)
-
-        // A simultaneous new arrival must not be swallowed by the pending jump.
-        var incoming = briefing("incoming")
-        incoming.threadSeq = 71
-        let newBatch = try #require(HomeUnread.shortcut(in: [incoming, other, first], items: [], after: batch))
-        #expect(newBatch.first == incoming && newBatch.count == 1)
+        let next = try #require(HomeUnread.shortcut(in: read, items: []))
+        #expect(next.count == 1 && next.first == other)
+        var backfill = briefing("backfill")
+        backfill.threadSeq = 2
+        #expect(HomeUnread.shortcut(in: read + [backfill], items: [])?.first == backfill)
     }
 
-    @Test func legacyNotificationsUseIdentityEvenWhenTheUnreadCountDoesNotChange() throws {
-        let initial = [briefing("first"), briefing("second")]
-        let batch = try #require(HomeUnread.shortcut(in: initial, items: [])?.request.unreadBatch)
-        #expect(HomeUnread.shortcut(in: initial.reversed(), items: [], after: batch) == nil)
-        let changed = [briefing("second"), briefing("third")]
-        #expect(HomeUnread.shortcut(in: changed, items: [], after: batch)?.first == briefing("third"))
+    @Test func naturalReadingOnlyTargetsAvailableUnreadContentRows() {
+        let items = [message("a", seq: 1), message("b", seq: 2), message("c", seq: 3)]
+        let rows = HomeChatTimeline(items: items).firstRowIDs
+        var hidden = briefing("c")
+        hidden.threadItemUnavailable = true
+        let targets = HomeUnread(
+            briefings: [briefing("a"), briefing("b", read: true), hidden, briefing("missing")],
+            items: items, firstRowIDs: rows
+        ).targets
+        #expect(targets.count == 1)
+        #expect(targets[rows["a"] ?? ""] == ["brf_a"])
     }
 
     @Test func invalidDatesRemainReachableAfterValidOnes() {
@@ -318,7 +318,7 @@ struct HomeChatTimelineTests {
         let history = HomeChatTimeline(items: [saved])
         let overlap = history.appendingTail(
             streamingKey: "turn", streamingBubbles: [.init(bubbleId: "live", text: "完整", emphasis: nil)],
-            streamingCards: [card], toolStatus: "处理中"
+            streamingCards: [card]
         )
         #expect(overlap.rows.map(\.id) == history.rows.map(\.id))
         #expect(overlap.firstRowIDs == history.firstRowIDs)
@@ -430,8 +430,13 @@ private final class PushTestAccount: PushAccount {
         return MacroPushReceipt(ok: true, configured: true, accountTag: "owner", topics: legacyServer ? nil : topics)
     }
 
+    func revokePush(installationId: String) async throws {
+        if fail { throw URLError(.notConnectedToInternet) }
+        revoked = true
+    }
+
     func disableMacroPush() {
-        settings.disable { [self] _ in revoked = true }
+        settings.disable { [self] id in try await revokePush(installationId: id) }
     }
 
     func receiveToken() async {
@@ -441,6 +446,25 @@ private final class PushTestAccount: PushAccount {
 
 @MainActor
 struct HomePushSettingsTests {
+    @Test func offlineUnsubscribeRetriesAfterRelaunchForSameOwnerOnly() async {
+        let account = PushTestAccount()
+        defer { account.defaults.removePersistentDomain(forName: account.suite) }
+        await account.settings.set(.macroSignal, enabled: true, account: account)
+        await account.receiveToken()
+        account.fail = true
+        await account.settings.set(.macroSignal, enabled: false, account: account)
+        await account.settings.refresh(account: account)
+        #expect(!account.revoked && !account.settings.enabled && account.settings.error != nil)
+        account.settings = MacroPushSettings(defaults: account.defaults, device: account.device)
+        account.fail = false
+        account.pushEmail = "another@example.org"
+        await account.settings.refresh(account: account)
+        #expect(!account.revoked)
+        account.pushEmail = "person@example.org"
+        await account.settings.refresh(account: account)
+        #expect(account.revoked && !account.settings.enabled)
+    }
+
     private func route(_ kind: String, _ thread: String, _ tag: String = "owner") -> MacroPushRoute? {
         MacroPushRoute(["kind": kind, "threadItemId": thread, "briefingId": "brf_1", "accountTag": tag])
     }

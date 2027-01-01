@@ -4,7 +4,8 @@ import { sha256 } from "../../../../lib/sha256.ts";
 import { reserveRequest } from "../../../../ai/pi/request-budget.ts";
 import { aiUsageFromMetrics } from "../../../../ai/runs/usage.ts";
 import { retryableReviewOutput } from "../../../../ai/model-stream.ts";
-import { callWorkerSecModel, type AnalysisEnv } from "../../../../operations.ts";
+import { callPiJsonModel } from "../../../../ai/pi/json-model.ts";
+import type { AnalysisEnv } from "../../../../operations.ts";
 import type { ResearchSkillConfig } from "../../contract.ts";
 import type { EvidenceEntry, SourceDocument } from "./evidence.ts";
 import { reportLines, reviewInput, type Check } from "./citations.ts";
@@ -192,140 +193,180 @@ export async function reviewBatches(input: Input, prior?: StoredReview, docs: So
   return { batches, signatures, reusable };
 }
 
-export async function reviewBusiness(
+export type BusinessReviewDecision = Decision;
+export type BusinessReviewObjection = Objection;
+export type BusinessReviewBatch = Awaited<ReturnType<typeof reviewBatches>>["batches"][number];
+
+export async function verifyBusinessReviewBatch(
   opts: {
     env: AnalysisEnv;
     sql: SqlStorage;
     runId: string;
     ticker: string;
     skill: ResearchSkillConfig;
-    remainingMs: number;
-    body: string;
-    docs: SourceDocument[];
-    entries: EvidenceEntry[];
-    prior?: StoredReview;
+    deadline: number;
+    batchIndex: number;
+    batch: BusinessReviewBatch;
+    signatures: string[];
     cancelled?: () => boolean;
   },
-  call: typeof callWorkerSecModel = callWorkerSecModel,
-): Promise<BusinessReview> {
-  const { env, sql, runId, ticker, skill } = opts;
-  const deadline = Date.now() + opts.remainingMs;
-  let tokens = 0,
-    requests = 0;
-  const fail = (status: "budget" | "unavailable"): BusinessReview => ({
-    status,
-    challenges: [],
-    called: requests > 0,
-    requests,
-    tokens,
-  });
-  if (opts.remainingMs < 90_000 || !opts.body.trim()) return fail("budget");
-  const input = withInferenceChecks(reviewInput(opts.body, opts.docs, opts.entries));
-  if (input.missing.length || !input.checks.some((c) => c.line > 0 && c.sourceIds.length > 0))
-    return fail("unavailable");
-  const { batches, signatures, reusable } = await reviewBatches(input, opts.prior, opts.docs);
-  if (batches.length > BATCH_LIMIT) return fail("budget");
-  const decisions = [...reusable],
-    challenges: Objection[] = [];
-  let failure: "budget" | "unavailable" | undefined;
-  async function verify(batch: number) {
-    const { payload, group, inference } = batches[batch]!;
-    const prompt = inference ? INFERENCE : PROMPT;
-    const bytes = new TextEncoder().encode(prompt + JSON.stringify(payload)).length;
-    if (bytes > 110_000) {
-      failure = "budget";
-      return;
-    }
-    for (let attempt = 0; attempt < 2; attempt++) {
-      if (failure) return;
-      // Reasoning models count internal reasoning against the completion cap.
-      const cap = attempt ? 16_384 : 12_288;
-      const time = Math.min(attempt ? 120_000 : 90_000, deadline - Date.now() - 60_000);
-      if (time < 10_000 || opts.cancelled?.()) {
-        failure = "budget";
-        return;
-      }
-      const settle = reserveRequest(
-        sql,
-        runId,
-        `${runId}:challenge:${batch}:${attempt}`,
-        bytes + cap + 512,
-        skill.maxTokens,
-      );
-      if (!settle) {
-        failure = "budget";
-        return;
-      }
-      requests++;
-      let parsed;
-      try {
-        const result = await call(env, fetch, "business-challenge", prompt, payload, skill.modelId, time, {
-          providerId: skill.providerId ?? undefined,
-          ticker,
-          runId,
-          kind: "research-business-review",
-          reasoning: "low",
-          maxTokens: cap,
-          onMetrics: (metrics) => {
-            const u = aiUsageFromMetrics(metrics, { at: "", durationMs: 0, provider: skill.providerId ?? "" });
-            tokens += u.inputTokens - u.cachedTokens + u.outputTokens;
-            settle({
-              stopReason: metrics.error ? "error" : "stop",
-              usage: {
-                input: u.inputTokens - u.cachedTokens,
-                cacheRead: u.cachedTokens,
-                cacheWrite: 0,
-                output: u.outputTokens,
-              } as AssistantMessage["usage"],
-            });
-          },
-        });
-        parsed = parseReview(result, payload);
-        if (!parsed) {
-          console.log(
-            JSON.stringify({
-              event: "business-review-incomplete",
-              ticker,
-              batch,
-              attempt,
-              expected: group.length,
-              received: Array.isArray(result.verdicts) ? result.verdicts.length : null,
-            }),
-          );
-          // Do not ask a second reviewer to erase an objection or an invalid ID.
-          // Only an incomplete, otherwise positive and well-formed verdict can retry.
-          const partial = responseSchema.safeParse(result);
-          if (!partial.success || partial.data.extra.length ||
-              partial.data.verdicts.some(([id, verdict]) => id > group.length || verdict === "U" || verdict === "X") ||
-              new Set(partial.data.verdicts.map(([id]) => id)).size !== partial.data.verdicts.length ||
-              partial.data.verdicts.length >= group.length) break;
-        }
-      } catch (error) {
-        // A bigger completion cap cannot fix HTTP capacity, payment, rate or transport errors.
-        // Keep the existing fail-closed publication gate, and retry only output failures.
-        if (!retryableReviewOutput(error)) break;
-      }
-      if (parsed) {
-        for (const d of parsed.decisions) {
-          const id = group[d.id - 1]!.id;
-          decisions.push({ ...d, id, signature: signatures[id - 1] });
-        }
-        challenges.push(...parsed.challenges);
-        return;
-      }
-    }
-    failure = "unavailable";
+  call: typeof callPiJsonModel = callPiJsonModel,
+): Promise<{
+  failure?: "budget" | "unavailable";
+  decisions: Decision[];
+  challenges: Objection[];
+  requests: number;
+  tokens: number;
+}> {
+  const { env, sql, runId, ticker, skill, deadline, batchIndex, batch, signatures } = opts;
+  const { payload, group, inference } = batch;
+  const prompt = inference ? INFERENCE : PROMPT;
+  const bytes = new TextEncoder().encode(prompt + JSON.stringify(payload)).length;
+  const decisions: Decision[] = [];
+  const challenges: Objection[] = [];
+  let requests = 0;
+  let tokens = 0;
+  if (bytes > 110_000) {
+    return { failure: "budget", decisions, challenges, requests, tokens };
   }
-  // Two bounded lanes share the same wall clock and atomic request meter.
-  let cursor = 0;
-  const lane = async () => {
-    while (!failure && cursor < batches.length) await verify(cursor++);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    // Reasoning models count internal reasoning against the completion cap.
+    const cap = attempt ? 16_384 : 12_288;
+    const time = Math.min(attempt ? 120_000 : 90_000, deadline - Date.now() - 60_000);
+    if (time < 10_000 || opts.cancelled?.()) {
+      return { failure: "budget", decisions, challenges, requests, tokens };
+    }
+    const settle = reserveRequest(
+      sql,
+      runId,
+      `${runId}:challenge:${batchIndex}:${attempt}`,
+      bytes + cap + 512,
+      skill.maxTokens,
+    );
+    if (!settle) {
+      return { failure: "budget", decisions, challenges, requests, tokens };
+    }
+    requests++;
+    let parsed;
+    try {
+      const result = await call(env, fetch, "business-challenge", prompt, payload, skill.modelId, time, {
+        providerId: skill.providerId ?? undefined,
+        ticker,
+        runId,
+        kind: "research-business-review",
+        reasoning: "low",
+        maxTokens: cap,
+        onMetrics: (metrics) => {
+          const u = aiUsageFromMetrics(metrics, { at: "", durationMs: 0, provider: skill.providerId ?? "" });
+          tokens += u.inputTokens - u.cachedTokens + u.outputTokens;
+          settle({
+            stopReason: metrics.error ? "error" : "stop",
+            usage: {
+              input: u.inputTokens - u.cachedTokens,
+              cacheRead: u.cachedTokens,
+              cacheWrite: 0,
+              output: u.outputTokens,
+            } as AssistantMessage["usage"],
+          });
+        },
+      });
+      parsed = parseReview(result, payload);
+      if (!parsed) {
+        console.log(
+          JSON.stringify({
+            event: "business-review-incomplete",
+            ticker,
+            batch: batchIndex,
+            attempt,
+            expected: group.length,
+            received: Array.isArray(result.verdicts) ? result.verdicts.length : null,
+          }),
+        );
+        // Do not ask a second reviewer to erase an objection or an invalid ID.
+        // Only an incomplete, otherwise positive and well-formed verdict can retry.
+        const partial = responseSchema.safeParse(result);
+        if (!partial.success || partial.data.extra.length ||
+            partial.data.verdicts.some(([id, verdict]) => id > group.length || verdict === "U" || verdict === "X") ||
+            new Set(partial.data.verdicts.map(([id]) => id)).size !== partial.data.verdicts.length ||
+            partial.data.verdicts.length >= group.length) break;
+      }
+    } catch (error) {
+      // A bigger completion cap cannot fix HTTP capacity, payment, rate or transport errors.
+      // Keep the existing fail-closed publication gate, and retry only output failures.
+      if (!retryableReviewOutput(error)) break;
+    }
+    if (parsed) {
+      for (const d of parsed.decisions) {
+        const id = group[d.id - 1]!.id;
+        decisions.push({ ...d, id, signature: signatures[id - 1] });
+      }
+      challenges.push(...parsed.challenges);
+      return { decisions, challenges, requests, tokens };
+    }
+  }
+  return { failure: "unavailable", decisions, challenges, requests, tokens };
+}
+
+export const BUSINESS_REVIEW_BATCH_LIMIT = BATCH_LIMIT;
+
+export type PreparedBusinessReviewPlan =
+  | { ok: false; failure: "budget" | "unavailable"; expectedChecks: number }
+  | {
+      ok: true;
+      input: Input;
+      batches: BusinessReviewBatch[];
+      signatures: string[];
+      reusable: Decision[];
+      expectedChecks: number;
+    };
+
+export async function prepareBusinessReviewPlan(opts: {
+  remainingMs: number;
+  body: string;
+  docs: SourceDocument[];
+  entries: EvidenceEntry[];
+  prior?: StoredReview;
+}): Promise<PreparedBusinessReviewPlan> {
+  if (opts.remainingMs < 90_000 || !opts.body.trim()) {
+    return { ok: false, failure: "budget", expectedChecks: 0 };
+  }
+  const input = withInferenceChecks(reviewInput(opts.body, opts.docs, opts.entries));
+  if (input.missing.length || !input.checks.some((c) => c.line > 0 && c.sourceIds.length > 0)) {
+    return { ok: false, failure: "unavailable", expectedChecks: input.checks.length };
+  }
+  const { batches, signatures, reusable } = await reviewBatches(input, opts.prior, opts.docs);
+  if (batches.length > BATCH_LIMIT) {
+    return { ok: false, failure: "budget", expectedChecks: input.checks.length };
+  }
+  return { ok: true, input, batches, signatures, reusable, expectedChecks: input.checks.length };
+}
+
+export function finalizeBusinessReviewResult(opts: {
+  expectedChecks: number;
+  failure?: "budget" | "unavailable";
+  decisions: Decision[];
+  challenges: Objection[];
+  requests: number;
+  tokens: number;
+}): BusinessReview {
+  const failed = Boolean(opts.failure) || opts.decisions.length !== opts.expectedChecks;
+  if (failed) {
+    return {
+      status: opts.failure ?? "unavailable",
+      challenges: [],
+      called: opts.requests > 0,
+      requests: opts.requests,
+      tokens: opts.tokens,
+    };
+  }
+  return {
+    status: "reviewed",
+    challenges: [...opts.challenges].sort((a, b) => a.line - b.line),
+    decisions: [...opts.decisions].sort((a, b) => a.id - b.id),
+    called: true,
+    requests: opts.requests,
+    tokens: opts.tokens,
   };
-  await Promise.all([lane(), lane()]);
-  if (failure || decisions.length !== input.checks.length) return fail(failure ?? "unavailable");
-  decisions.sort((a, b) => a.id - b.id);
-  challenges.sort((a, b) => a.line - b.line);
-  return { status: "reviewed", challenges, decisions, called: true, requests, tokens };
 }
 
 export function challengeFeedback(review: BusinessReview, body: string, round = 1): string | null {

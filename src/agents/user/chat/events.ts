@@ -1,3 +1,4 @@
+import { readActivity } from "../../../foundation/sec-filings/sec-events/activity.ts";
 import {
   readUpcomingEarnings,
   refreshWatchedMarketSignals,
@@ -255,14 +256,18 @@ export async function dispatchPipelineEventsToUserAgents(
       versionNumber?: number;
     } | null;
   }>,
+  resolve = getUserAgentStub,
 ): Promise<{ dispatched: number; triggered: number }> {
   if (!env.DB || !env.USER_AGENTS || !events.length) return { dispatched: 0, triggered: 0 };
 
-  const relevant = events.filter((e) => e.type === "research.published" && e.detail?.publicationId
+  const relevant = events.filter((e) => (e.type === "activity.published" && e.detail?.accession) || e.type === "research.published" && e.detail?.publicationId
     && (e.detail.skillId == null || isProactiveResearchSkill(e.detail.skillId)));
   if (!relevant.length) return { dispatched: 0, triggered: 0 };
 
-  const subscribers = await listSubscribers(env.DB, { limit: 50 });
+  const subscribers = (await env.DB.prepare(`SELECT user_sub,email,display_name,has_portfolio_access
+    FROM user_agent_subscribers WHERE has_portfolio_access=1 OR user_sub IN (
+      SELECT profile_id FROM app_profile_watchlist WHERE ticker IN (SELECT value FROM json_each(?))
+    )`).bind(JSON.stringify([...new Set(relevant.map(e=>e.ticker))])).all<SubscriberRow>()).results;
   if (!subscribers.length) return { dispatched: 0, triggered: 0 };
 
   const watchlists = await loadWatchlistsByUser(
@@ -288,24 +293,36 @@ export async function dispatchPipelineEventsToUserAgents(
 
   for (const ev of relevant) {
     const ticker = ev.ticker?.trim().toUpperCase() || "";
-    const publicationId = ev.detail?.publicationId;
-    if (!ticker || !publicationId) continue;
-    const pub = await getResearchPublication({ DB: env.DB, SEC_FILINGS: env.SEC_FILINGS }, publicationId).catch(() => null);
-    // Older events can omit skillId. Authorize the actual publication before fan-out.
-    if (!pub || !isProactiveResearchSkill(pub.skillId) || pub.ticker !== ticker) continue;
+    let proactive: UserProactiveEventInput;
+    if (ev.type === "activity.published" && ev.detail?.accession) {
+      const [row] = await readActivity(env.DB, ticker, [ev.detail.accession]);
+      if (!row?.notify || !row.summary) continue;
+      const { filing, summary } = row;
+      proactive = {
+        kind: "filing_published", eventKey: `sec:${ticker}:${filing.accession}`,
+        ticker, filingKey: filing.accession, accessionNumber: filing.accession, form: filing.form,
+        title: summary.headline, summary: summary.analystView, publishedAt: summary.generatedAt,
+      };
+    } else {
+      const publicationId = ev.detail?.publicationId;
+      if (!ticker || !publicationId) continue;
+      const pub = await getResearchPublication({ DB: env.DB, SEC_FILINGS: env.SEC_FILINGS }, publicationId).catch(() => null);
+      // Older events can omit skillId. Authorize the actual publication before fan-out.
+      if (!pub || !isProactiveResearchSkill(pub.skillId) || pub.ticker !== ticker) continue;
 
-    const proactive: UserProactiveEventInput = {
-      kind: "research_published",
-      eventKey: `research:${pub.publicationId}`,
-      publicationId: pub.publicationId,
-      skillId: pub.skillId,
-      ticker: pub.ticker,
-      accessionNumber: pub.accessionNumber,
-      title: pub.title,
-      summary: pub.summary,
-      versionNumber: pub.versionNumber,
-      publishedAt: pub.publishedAt,
-    };
+      proactive = {
+        kind: "research_published",
+        eventKey: `research:${pub.publicationId}`,
+        publicationId: pub.publicationId,
+        skillId: pub.skillId,
+        ticker: pub.ticker,
+        accessionNumber: pub.accessionNumber,
+        title: pub.title,
+        summary: pub.summary,
+        versionNumber: pub.versionNumber,
+        publishedAt: pub.publishedAt,
+      };
+    }
 
     await runInBatches(subscribers, FANOUT_CONCURRENCY, async (sub) => {
       const watchlist = watchlists.get(sub.user_sub) ?? [];
@@ -313,7 +330,7 @@ export async function dispatchPipelineEventsToUserAgents(
       const relevantToUser = watchlist.includes(ticker) || (hasPortfolio && ownerHeldTickers.has(ticker));
       if (!relevantToUser) return;
 
-      const stub = await getUserAgentStub(env, sub.user_sub);
+      const stub = await resolve(env, sub.user_sub);
       if (!stub) return;
       dispatched++;
       const caller: UserAgentCallerContext = {

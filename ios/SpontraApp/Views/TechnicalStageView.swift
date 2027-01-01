@@ -24,22 +24,13 @@ struct TechnicalStageView: View {
                                 .frame(minWidth: 44, minHeight: 44)
                                 .accessibilityIdentifier("technical.retry")
                         }
-                    } else if status == .loading {
-                        StageLoadingRow("正在更新行情…", verticalPadding: 0)
                     }
                     TechnicalPriceChart(analysis: analysis, currency: market.currency ?? "USD")
                     TechnicalIndicators(
-                        symbol: symbol,
                         analysis: analysis,
                         currency: market.currency ?? "USD",
                         rules: priceRules(currency: market.currency)
-                    ) {
-                        let rsiPart = analysis.rsi.map { String(format: "，14日 RSI %.1f（%@）", $0, TechnicalAnalysis.strengthLabel($0)) } ?? ""
-                        store.askAgent(
-                            prompt: "请结合 \(symbol) 最新收盘价 \(TechnicalFormat.price(analysis.close, currency: market.currency ?? "USD"))、趋势「\(analysis.trend.title)」\(rsiPart)以及关键支撑阻力位，帮我评估技术面节奏与风险收益比。",
-                            attachments: [.init(kind: "ticker", ticker: symbol, label: symbol)]
-                        )
-                    }
+                    )
                 } else if status == .failed || status == .ready {
                     ContentUnavailableView {
                         Label("暂无可用收盘数据", systemImage: "chart.xyaxis.line")
@@ -103,11 +94,9 @@ enum TechnicalFormat {
 
 private struct TechnicalIndicators: View {
     private typealias C = DesignTokens.Colors
-    let symbol: String
     let analysis: TechnicalAnalysis
     let currency: String
     let rules: [UserRiskGuardrailDTO]
-    let onAskAgent: () -> Void
     @State private var showMethod = false
 
     private func money(_ value: Double) -> String {
@@ -119,23 +108,6 @@ private struct TechnicalIndicators: View {
         ranges
         levels
         TechnicalVolumeProfile(analysis: analysis, currency: currency)
-
-        Button(action: onAskAgent) {
-            HStack(spacing: 8) {
-                Image(systemName: "sparkles")
-                    .font(DesignTokens.Typography.metaEmphasis)
-                Text("让 Spontra 结合基本面解读 \(symbol) 技术面")
-                    .font(DesignTokens.Typography.ctaLabel)
-                Spacer()
-                Image(systemName: "arrow.up.right")
-                    .font(DesignTokens.Typography.meta)
-            }
-            .foregroundStyle(DesignTokens.Colors.techBlue)
-            .padding(.horizontal, 14)
-            .frame(minHeight: 48)
-            .cardSurface(stroke: DesignTokens.Colors.techBlue.opacity(0.28), radius: DesignTokens.Layout.subCardRadius)
-        }
-        .buttonStyle(LiquidGlassPressStyle())
 
         DisclosureGroup("数据来源与计算方法", isExpanded: $showMethod) {
             VStack(alignment: .leading, spacing: 9) {
@@ -157,30 +129,29 @@ private struct TechnicalIndicators: View {
     }
 
     private var momentum: some View {
-        let trend = analysis.trend
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("趋势与动能").font(DesignTokens.Typography.sectionTitle)
-                Spacer()
-                Text(trend.title).font(DesignTokens.Typography.rowTitleStrong)
-            }
-            Text(trend.detail).font(DesignTokens.Typography.bodyCompact).foregroundStyle(C.textSecondary)
+        VStack(alignment: .leading, spacing: 12) {
+            Text("均线与动能").font(DesignTokens.Typography.sectionTitle)
             if let alignment = analysis.alignment {
                 Label(alignment, systemImage: "waveform.path")
                     .font(DesignTokens.Typography.bodyCompact).foregroundStyle(C.textSecondary)
             }
             Divider()
-            if let rsi = analysis.rsi {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("RSI · 14 日").font(DesignTokens.Typography.rowTitle)
-                    Spacer()
-                    Text(String(format: "%.1f", rsi)).font(DesignTokens.Typography.metricValue)
-                    Text(TechnicalAnalysis.strengthLabel(rsi)).font(DesignTokens.Typography.bodyCompactEmphasis)
-                        .foregroundStyle(rsi > 70 || rsi < 30 ? C.financialShift : C.textSecondary)
-                }
-                RSIScale(value: rsi)
+            if let rsi = analysis.latest.displayedRSI {
+                MomentumIndicator(name: "RSI", value: rsi, label: TechnicalAnalysis.strengthLabel(rsi), lower: 30, upper: 70)
             } else {
                 Text("RSI 需要 15 个交易日的收盘价。").font(DesignTokens.Typography.bodyCompact).foregroundStyle(C.textSecondary)
+            }
+            Divider()
+            if let mfi = analysis.latest.displayedMFI {
+                MomentumIndicator(name: "MFI", value: mfi, label: TechnicalAnalysis.moneyFlowLabel(mfi), lower: 20, upper: 80)
+            } else {
+                AdaptiveRow(spacing: 8, verticalSpacing: 2) {
+                    Text("MFI · 14 日").font(DesignTokens.Typography.rowTitle)
+                    Spacer(minLength: 0)
+                    Text("—").font(DesignTokens.Typography.metricValue).foregroundStyle(C.textSecondary)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("14 日 MFI 暂无数据")
             }
         }
         .padding(16)
@@ -281,29 +252,45 @@ private struct TechnicalIndicators: View {
     }
 }
 
-private struct RSIScale: View {
+private struct MomentumIndicator: View {
+    private typealias C = DesignTokens.Colors
+    let name: String
     let value: Double
+    let label: String
+    let lower: Int
+    let upper: Int
+
     var body: some View {
-        VStack(spacing: 5) {
+        let outside = value < Double(lower) || value > Double(upper)
+        VStack(spacing: 8) {
+            AdaptiveRow(spacing: 8, verticalSpacing: 2) {
+                Text("\(name) · 14 日").font(DesignTokens.Typography.rowTitle)
+                Spacer(minLength: 0)
+                Text(String(format: "%.1f", value)).font(DesignTokens.Typography.metricValue)
+                Text(label).font(DesignTokens.Typography.bodyCompactEmphasis)
+                    .foregroundStyle(outside ? C.financialShift : C.textSecondary)
+            }
             GeometryReader { proxy in
                 let width = proxy.size.width
                 HStack(spacing: 1) {
-                    Capsule().fill(DesignTokens.Colors.financialDown.opacity(0.55)).frame(width: max(0, width * 0.3 - 1))
-                    Capsule().fill(DesignTokens.Colors.elevated)
-                    Capsule().fill(DesignTokens.Colors.financialShift.opacity(0.65)).frame(width: max(0, width * 0.3 - 1))
+                    Capsule().fill(C.financialDown.opacity(0.55)).frame(width: max(0, width * CGFloat(lower) / 100 - 1))
+                    Capsule().fill(C.elevated)
+                    Capsule().fill(C.financialShift.opacity(0.65)).frame(width: max(0, width * CGFloat(100 - upper) / 100 - 1))
                 }
-                Circle().fill(DesignTokens.Colors.textPrimary)
+                Circle().fill(C.textPrimary)
                     .frame(width: 11, height: 11)
-                    .overlay(Circle().stroke(DesignTokens.Colors.card, lineWidth: 1.5))
+                    .overlay(Circle().stroke(C.card, lineWidth: 1.5))
                     .offset(x: (width - 11) * value / 100, y: -3)
             }.frame(height: 5)
-            HStack {
-                Text("超卖 < 30")
-                Spacer()
-                Text("超买 > 70")
-            }.font(DesignTokens.Typography.microNumeric).foregroundStyle(DesignTokens.Colors.textSecondary)
+            AdaptiveRow(spacing: 8, verticalSpacing: 2) {
+                Text("超卖 < \(lower)")
+                Spacer(minLength: 0)
+                Text("超买 > \(upper)")
+            }.font(DesignTokens.Typography.microNumeric).foregroundStyle(C.textSecondary)
         }
+        .monospacedDigit()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("14 日 RSI 指标，当前 \(String(format: "%.1f", value))，\(TechnicalAnalysis.strengthLabel(value))")
+        .accessibilityLabel("14 日 \(name) 指标，当前 \(String(format: "%.1f", value))，\(label)。低于 \(lower) 超卖，高于 \(upper) 超买。")
+        .accessibilityIdentifier("technical.\(name.lowercased())")
     }
 }

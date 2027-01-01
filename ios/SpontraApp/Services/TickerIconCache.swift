@@ -126,44 +126,10 @@ final class TickerIconCache: @unchecked Sendable {
     }
 
     nonisolated static func candidateURLs(for ticker: String) -> [URL] {
-        let variants = symbolVariants(for: ticker)
-        guard !variants.isEmpty else { return [] }
-
-        var urls: [URL] = []
-        var seen: Set<String> = []
-        func appendURL(_ string: String) {
-            guard !seen.contains(string), let url = URL(string: string) else { return }
-            seen.insert(string)
-            urls.append(url)
-        }
-
-        // Primary: First-party edge-cached Worker logo resolver (multi-source + placeholder filtered)
-        if let primary = variants.first,
-           let encoded = primary.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) {
-            appendURL("\(apiOrigin)/api/business/v1/companies/\(encoded)/logo")
-        }
-
-        // Direct Fallback 1: FMP (exact symbol first, then share-class punctuation variant)
-        for variant in variants {
-            if let encoded = variant.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) {
-                appendURL("https://images.financialmodelingprep.com/symbol/\(encoded).png")
-            }
-        }
-
-        // Direct Fallback 2: Parqet 256px (indexes US class shares with hyphens such as BRK-B, CWEN-A)
-        let parqetVariants = variants.sorted { lhs, rhs in
-            let lHyphen = lhs.contains("-")
-            let rHyphen = rhs.contains("-")
-            if lHyphen != rHyphen { return lHyphen }
-            return false
-        }
-        for variant in parqetVariants {
-            if let encoded = variant.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) {
-                appendURL("https://assets.parqet.com/logos/symbol/\(encoded)?format=png&size=256")
-            }
-        }
-
-        return urls
+        let key = normalizedKey(ticker)
+        guard key.range(of: #"^[A-Z0-9][A-Z0-9.-]{0,15}$"#, options: .regularExpression) != nil,
+              let url = URL(string: "\(apiOrigin)/api/business/v1/companies/\(key)/logo") else { return [] }
+        return [url]
     }
 
     nonisolated static func sha256Hex(_ data: Data) -> String {
@@ -272,6 +238,12 @@ final class TickerIconCache: @unchecked Sendable {
     }
 }
 
+private final class IconRedirectPolicy: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? { nil }
+}
+
 private actor TickerIconLoader {
     private let memoryCache: NSCache<NSString, TickerIconAsset>
     private let diskDirectory: URL
@@ -300,7 +272,7 @@ private actor TickerIconLoader {
         config.timeoutIntervalForRequest = 12
         config.timeoutIntervalForResource = 25
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        self.session = URLSession(configuration: config)
+        self.session = URLSession(configuration: config, delegate: IconRedirectPolicy(), delegateQueue: nil)
     }
 
     func load(ticker: String) async -> TickerIconAsset? {

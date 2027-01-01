@@ -173,7 +173,7 @@ export async function handleResearchAdminRequest(request: Request, env: Analysis
       return json(detail);
     }
 
-    const actionMatch = /^\/admin\/research\/runs\/([A-Za-z0-9._:-]{1,128})\/(plan|start|cancel|retry)$/.exec(path);
+    const actionMatch = /^\/admin\/research\/runs\/([A-Za-z0-9._:-]{1,128})\/(plan|start|cancel|retry|steer)$/.exec(path);
     if (actionMatch && request.method === (actionMatch[2] === "plan" ? "PATCH" : "POST")) {
       const runId = actionMatch[1]!;
       const action = actionMatch[2]!;
@@ -181,6 +181,7 @@ export async function handleResearchAdminRequest(request: Request, env: Analysis
       if (!run || !canAccess(run)) return json({ error: "研究任务不存在。" }, 404);
       if (run.skillId === "news") {
         if (action === "start") return json({ error: "新闻调研无需确认计划。" }, 409);
+        if (action === "steer") return json({ error: "新闻调研不支持运行中补充指令。" }, 409);
         if (action === "retry" && run.status !== "failed" && run.status !== "cancelled") {
           return json({ error: "只有已失败或已取消的新闻调研可以重试。" }, 409);
         }
@@ -211,6 +212,20 @@ export async function handleResearchAdminRequest(request: Request, env: Analysis
         if (!stub) return json({ error: "研究引擎未配置。" }, 503);
         if (!(await stub.cancel()).ok) return json({ error: "任务已结束或正在提交发布，无法取消。" }, 409);
         return json({ ok: true, run: await getResearchRun(db, runId) });
+      }
+
+      if (action === "steer") {
+        if (run.status !== "running") return json({ error: "仅在研究执行中可以发送补充指令。" }, 409);
+        const body = await readJsonBody(request);
+        const instruction = typeof body.instruction === "string" ? body.instruction.trim() : "";
+        if (!instruction || instruction.length > 2_000) {
+          return json({ error: "补充指令需为 1 至 2000 字。" }, 400);
+        }
+        const stub = await getResearchAgentStub(env, runId);
+        if (!stub) return json({ error: "研究引擎未配置。" }, 503);
+        const res = await stub.steer(instruction);
+        if (!res.ok) return json({ error: res.error || "发送补充指令失败。" }, 409);
+        return json({ ok: true });
       }
 
       if (action === "retry") {

@@ -8,6 +8,7 @@
     "node": ">=22.13.0"
   },
   "scripts": {
+    "setup:cloud": "node scripts/setup-cloud.mjs",
     "dev": "npx wrangler dev --config wrangler.jsonc",
     "dev:web": "vite --config vite.config.ts",
     "prepare:assets": "node scripts/checks/prepare-analysis-assets.mjs",

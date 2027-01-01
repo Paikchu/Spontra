@@ -4,8 +4,7 @@ import { describe, it } from "node:test";
 import { validateRegistry } from "../../pipeline/registry.ts";
 import { routeEvents } from "../../pipeline/router.ts";
 import type { EventMessage } from "../../pipeline/messages.ts";
-import { readMeterStatus, researchBudgetNotice } from "../../ai/pi/request-budget.ts";
-import { executeWebRead, executeWebSearch } from "../../ai/computer/index.ts";
+import { readMeterStatus } from "../../ai/pi/request-budget.ts";
 import { BUSINESS_SKILL_MD } from "./prompts-source.ts";
 import { businessReportIssue } from "./skills/business/report.ts";
 import { extractValuationDrivers } from "./skills/business/valuation.ts";
@@ -21,12 +20,16 @@ import {
   readPublishedResearch,
   readPublishedResearchSection,
 } from "./store/publications.ts";
-import type { Workspace, WorkspaceModuleCallContext } from "@cloudflare/computer";
-import { getResearchSkill } from "./skills/registry.ts";
+import type { Workspace } from "@cloudflare/computer";
+import { emptyResearchWebSnapshot, type ResearchWebSnapshot } from "./skills/types.ts";
 import { createInMemoryWorkspace } from "../../ai/computer/fs-helpers.ts";
-import { createResearchModules, createResearchPiTools } from "./tools/registry.ts";
-import { buildResearchHostModules, describeResearchAccess, emptyWorkspaceWebState } from "./tools/host.ts";
-import type { ResearchPlan, ResearchSkillConfig, ResearchSkillId } from "./contract.ts";
+import {
+  createResearchPiTools,
+  createUtilsOnlyResearchModules,
+  READ_ONLY_UTILS_CODEMODE_BACKEND_ID,
+  UTILS_CODEMODE_BACKEND_ID,
+} from "./tools/registry.ts";
+import type { ResearchPlan, ResearchSkillConfig } from "./contract.ts";
 
 function makeMemoryR2(onPut?: (key: string, value: string) => string) {
   const store = new Map<string, string>();
@@ -290,6 +293,36 @@ describe("research markdown validation & metadata extraction", () => {
     assert.match(sec.content, /生成式 AI/);
   });
 
+  it("skips leading data-source metadata blockquotes when extracting report summary", () => {
+    const md = [
+      "# NVIDIA 2027财年第三季度财报分析：业绩创新高但毛利率指引承压",
+      "",
+      "> 数据来源：NVIDIA 于 2026-12-09 提交的 Form 10-Q 与业绩电话会记录。",
+      "> 除注明外，金额单位为百万美元，比率为本报告自行计算。",
+      "",
+      "---",
+      "",
+      "## 一、核心结论",
+      "",
+      "1. **增长仍在加速**：三季度营收 1,158.44 亿美元，同比 +103.2%，毛利率 74.8%。",
+    ].join("\n");
+    const meta = extractMarkdownMeta(md, "earnings");
+    assert.doesNotMatch(meta.summary, /数据来源|金额单位/);
+    assert.match(meta.summary, /增长仍在加速：三季度营收 1,158\.44 亿美元/);
+
+    const withBoldMeta = [
+      "# ACME 2026Q1 财报分析",
+      "",
+      "**报告期**：截至 2026-03-31",
+      "**数据口径**：GAAP 合并报表口径",
+      "",
+      "> 核心结论：营收同比增长 24%，经营利润率扩张 180 bps。",
+    ].join("\n");
+    const meta2 = extractMarkdownMeta(withBoldMeta, "earnings");
+    assert.doesNotMatch(meta2.summary, /报告期|数据口径/);
+    assert.match(meta2.summary, /核心结论：营收同比增长 24%/);
+  });
+
   it("asks for public sources instead of internal file or tool references", () => {
     for (const name of ["/workspace/in/filing/fulltext.txt", "financials-history.csv", "codemode:utils", "market.json", "transcript.md"])
       assert.match(readerSourceIssue("数据来源 " + name)!, /公开链接/);
@@ -353,45 +386,6 @@ describe("research planner & follow-up budget", () => {
       assert.equal(patched.plan.items[1]?.id, "q3");
       assert.equal(patched.plan.items[1]?.status, "pending");
     }
-  });
-
-  it("enforces maxFollowupRounds in buildResearchHostModules", async () => {
-    let followupRound = 0;
-    const recordedRounds: number[] = [];
-    const host = buildResearchHostModules({
-      env: {} as never,
-      skill: makeSkillConfig({ maxFollowupRounds: 2, webSearchEnabled: false }),
-      ticker: "INTU",
-      runId: "run_test_1",
-      webState: emptyWorkspaceWebState(),
-      getPlan: () => basePlan,
-      getFollowupRound: () => followupRound,
-      onUpdatePlan: async () => {},
-      onStartFollowup: async (round) => {
-        followupRound = round;
-        recordedRounds.push(round);
-      },
-      onRecordSource: async () => {},
-      onReportProgress: async () => {},
-      onWebSearchUsed: async () => {},
-    });
-
-    assert.ok(host.research);
-    const ctx = {} as never;
-    const r1 = (await host.research.startFollowupRound([{ reason: "补充政策依据", newQuestions: ["核实最新 IRS 公告"] }], ctx)) as { ok: boolean; round?: number; remainingRounds: number };
-    assert.equal(r1.ok, true);
-    assert.equal(r1.round, 1);
-    assert.equal(r1.remainingRounds, 1);
-
-    const r2 = (await host.research.startFollowupRound([{ reason: "补充竞品变化", newQuestions: ["比较主要对手定价"] }], ctx)) as { ok: boolean; round?: number; remainingRounds: number };
-    assert.equal(r2.ok, true);
-    assert.equal(r2.round, 2);
-    assert.equal(r2.remainingRounds, 0);
-
-    const r3 = (await host.research.startFollowupRound([{ reason: "继续补查", newQuestions: ["超额问题"] }], ctx)) as { ok: boolean; remainingRounds: number };
-    assert.equal(r3.ok, false);
-    assert.equal(r3.remainingRounds, 0);
-    assert.deepEqual(recordedRounds, [1, 2]);
   });
 });
 
@@ -545,8 +539,7 @@ describe("research publication CAS safety & UserAgent section reader", () => {
     const d1 = makePublicationsD1();
     const env = { DB: d1.db, SEC_FILINGS: r2.bucket };
     const skill = makeSkillConfig({ instructionsMd: BUSINESS_SKILL_MD });
-    const web = emptyWorkspaceWebState();
-    const policy = { operationId: "business_test", maxSearches: 1, maxWebReads: 2, mode: "company" as const };
+    const web: ResearchWebSnapshot = emptyResearchWebSnapshot();
     const url = "https://products.example.test/devices";
     const md = `# 门店为什么愿意继续购买收银服务
 
@@ -586,9 +579,8 @@ describe("research publication CAS safety & UserAgent section reader", () => {
       subjectKey: "business:TEST", skillId: "business", ticker: "TEST", accessionNumber: null,
       runId: "test", rawMarkdown, dataAsOf: "2026-12-20", reportIssue,
     });
-    await executeWebSearch({} as never, policy, web, "设备文档", {
-      searchProvider: async () => [{ url, title: "设备文档", snippet: "检索摘要" }],
-    });
+    // Search alone without web_fetch cannot satisfy the cited-page check.
+    web.used.searches = 1;
     assert.equal((await publish(md)).ok, false);
     assert.equal(r2.store.size, 0);
     assert.match(reportIssue(md + "\n资料局限。")!, /原始网址/);
@@ -602,14 +594,35 @@ describe("research publication CAS safety & UserAgent section reader", () => {
       assert.equal((await publish(md + "\n" + leaked)).ok, false);
     }
     assert.equal(r2.store.size, 0);
-    const deps = { fetchPage: async () => ({ text: "产品资料".repeat(20_000) }) };
-    await executeWebRead({} as never, policy, web, "h1", deps);
-    await executeWebRead({} as never, policy, web, url + "/mirror", deps);
-    assert.equal(Object.keys(web.fetched).length, 2);
+    web.used.webReads = 2;
+    web.pages.push(
+      {
+        id: "w1111111111111111",
+        url,
+        finalUrl: url,
+        title: "设备文档",
+        publishedAt: null,
+        sha256: "a",
+        r2Key: null,
+        text: "产品资料".repeat(200),
+        createdAt: 1,
+      },
+      {
+        id: "w2222222222222222",
+        url: url + "/mirror",
+        finalUrl: url + "/mirror",
+        title: "设备镜像",
+        publishedAt: null,
+        sha256: "b",
+        r2Key: null,
+        text: "产品资料".repeat(200),
+        createdAt: 2,
+      },
+    );
+    assert.equal(web.pages.length, 2);
     assert.match(businessReportIssue(md, skill, web, true)!, /第三方/);
     assert.equal(businessReportIssue(md, { ...skill, webSearchEnabled: false }, web, true), null);
     assert.match(reportIssue(md.replace(md.split("\n\n")[1]!, ""))!, /一级标题下/);
-    assert.ok(Object.values(web.fetched).every(page => page.text.length === 30_000));
     const valid = await publish(md);
     assert.ok(valid.ok);
     assert.equal(valid.publication.summary, md.split("\n\n")[1]);
@@ -759,7 +772,7 @@ describe("pipeline registry & version fan-out safety", () => {
   });
 });
 
-describe("research budget meter notices", () => {
+describe("research budget meter status", () => {
   function makeMeterSql(spent: number, last: number) {
     return {
       exec() {
@@ -772,80 +785,14 @@ describe("research budget meter notices", () => {
     } as unknown as SqlStorage;
   }
 
-  it("returns undefined below threshold and emits Chinese wrap-up / forced-stop notices at 65% and 80% / <=4 calls", () => {
+  it("computes remaining call ratio accurately", () => {
     const okStatus = readMeterStatus(makeMeterSql(2_000_000, 100_000), "op_1", 8_000_000);
     assert.equal(okStatus.ratio, 0.25);
     assert.equal(okStatus.remainingCalls, 60);
-    assert.equal(researchBudgetNotice(makeMeterSql(2_000_000, 100_000), "op_1", 8_000_000), undefined);
-
-    const soft = researchBudgetNotice(makeMeterSql(5_400_000, 100_000), "op_1", 8_000_000);
-    assert.ok(soft);
-    assert.match(soft, /report\.md/);
-    assert.doesNotMatch(soft, /强制收束/);
-
-    const hardByRatio = researchBudgetNotice(makeMeterSql(6_600_000, 100_000), "op_1", 8_000_000);
-    assert.ok(hardByRatio);
-    assert.match(hardByRatio, /强制收束/);
-
-    const hardByCalls = researchBudgetNotice(makeMeterSql(4_000_000, 1_100_000), "op_1", 8_000_000);
-    assert.ok(hardByCalls);
-    assert.match(hardByCalls, /强制收束/);
-    assert.match(hardByCalls, /3 次/);
   });
 });
 
-describe("research workspace permissions", () => {
-  async function workspaceFor(skillId: ResearchSkillId, overrides: Partial<ResearchSkillConfig> = {}) {
-    const env = { SEC_USER_AGENT: "test", SEC_FILINGS: makeMemoryR2().bucket };
-    const skill = makeSkillConfig({ skillId, ...overrides });
-    const prepared = await getResearchSkill(skillId).prepareWorkspace(env, {
-      runId: "test", ticker: "TEST", objective: "读取申报", referenceInputs: [],
-    });
-    const host = buildResearchHostModules({
-      env, skill, runId: "test", ticker: "TEST",
-      webState: emptyWorkspaceWebState(),
-      secModule: prepared.secHostModule,
-      getPlan: () => ({ summary: "读取申报", items: [] }),
-      getFollowupRound: () => 0,
-      onUpdatePlan: async () => {},
-      onStartFollowup: async () => {},
-      onRecordSource: async () => {},
-      onReportProgress: async () => {},
-      onWebSearchUsed: async () => {},
-    });
-    return { host, modules: createResearchModules(() => host), instructions: describeResearchAccess(host) };
-  }
-
-  it("only offers the current skill's SEC methods and refuses cross-skill calls", async () => {
-    const business = await workspaceFor("business");
-    const earnings = await workspaceFor("earnings");
-    const context = {} as WorkspaceModuleCallContext;
-    assert.match(business.instructions, /readFiling/);
-    assert.doesNotMatch(business.instructions, /readOriginal|readPriorFiling|readTranscript/);
-    assert.doesNotMatch(earnings.instructions, /readFiling/);
-    for (const method of ["readOriginal", "readPriorFiling", "readTranscript"] as const) {
-      assert.ok(earnings.instructions.includes(method));
-      await assert.rejects(async () => business.modules["codemode:sec"][method]([], context), /未授权/);
-    }
-    await assert.rejects(async () => earnings.modules["codemode:sec"].readFiling([], context), /未授权/);
-    const unavailable = await earnings.modules["codemode:sec"].readTranscript([], context);
-    assert.deepEqual(unavailable, { available: false, message: "本期尚未收录财报电话会" });
-    assert.deepEqual(await business.modules["codemode:research"].getPlan([], context), { summary: "读取申报", items: [] });
-  });
-
-  it("blocks both web functions when browsing is disabled or the search allowance is zero", async () => {
-    const enabled = await workspaceFor("business");
-    assert.deepEqual(Object.keys(enabled.host.web ?? {}).sort(), ["read", "search"]);
-    for (const settings of [{ webSearchEnabled: false }, { maxSearches: 0 }]) {
-      const { host, modules, instructions } = await workspaceFor("business", settings);
-      assert.equal(host.web, undefined);
-      assert.match(instructions, /未启用联网/);
-      for (const method of ["search", "read"] as const) {
-        await assert.rejects(async () => modules["codemode:web"][method]([], {} as WorkspaceModuleCallContext), /未授权/);
-      }
-    }
-  });
-
+describe("research publication rollback safety", () => {
   it("leaves the previous report and notification intact when R2 cannot read back the new body", async () => {
     const r2 = makeMemoryR2();
     const d1 = makePublicationsD1();
@@ -865,8 +812,9 @@ describe("research workspace permissions", () => {
 });
 
 describe("research tool declarations", () => {
-  it("only presents JavaScript execution when a codemode backend is installed", () => {
+  it("only presents JavaScript execution when the utils codemode backend is installed", () => {
     const workspace = createInMemoryWorkspace();
+    workspace.runtime.backends = () => [{ id: UTILS_CODEMODE_BACKEND_ID, type: "codemode" }];
     const tools = () => createResearchPiTools(workspace as unknown as Workspace);
     const exec = tools().find(tool => tool.name === "exec");
     assert.ok(exec);
@@ -877,5 +825,57 @@ describe("research tool declarations", () => {
     assert.ok(!tools().some(tool => tool.name === "exec"));
     assert.deepEqual(tools().filter(tool => tool.executionMode === "parallel").map(tool => tool.name).sort(),
       ["find", "grep", "ls", "read"]);
+  });
+
+  it("exposes only codemode:utils and enforces read-only exec backend and tool guards for subagents", async () => {
+    const modules = createUtilsOnlyResearchModules();
+    assert.deepEqual(Object.keys(modules), ["codemode:utils"]);
+
+    const seenBackends: Array<string | undefined> = [];
+    const workspace = createInMemoryWorkspace({
+      runModule: async (_source, execOpts) => {
+        seenBackends.push(execOpts.backend);
+        return { status: "completed", exitCode: 0, stdout: "ok", stderr: "" };
+      },
+    });
+    workspace.runtime.backends = () => [
+      { id: UTILS_CODEMODE_BACKEND_ID, type: "codemode" },
+      { id: READ_ONLY_UTILS_CODEMODE_BACKEND_ID, type: "codemode" },
+    ];
+    const tools = createResearchPiTools(workspace as unknown as Workspace, {
+      isReadOnlyConversation: (id) => id !== 1,
+    });
+    const execTool = tools.find((t) => t.name === "exec")!;
+    const writeTool = tools.find((t) => t.name === "write")!;
+    const fakeApi = (conversationId: number) => ({ callId: `c_${conversationId}`, conversationId }) as never;
+
+    const childWrite = await writeTool.execute({ path: "/workspace/out/report.md", content: "hack" } as never, fakeApi(2), {} as never);
+    assert.equal("isError" in childWrite && childWrite.isError, true);
+
+    const childExec = await execTool.execute(
+      { command: "export default async () => 1;", backend: UTILS_CODEMODE_BACKEND_ID } as never,
+      fakeApi(2),
+      {} as never,
+    );
+    assert.equal("isError" in childExec && childExec.isError, false);
+    assert.deepEqual(seenBackends, [READ_ONLY_UTILS_CODEMODE_BACKEND_ID]);
+
+    const rootExec = await execTool.execute(
+      { command: "export default async () => 1;", backend: "codemode" } as never,
+      fakeApi(1),
+      {} as never,
+    );
+    assert.equal("isError" in rootExec && rootExec.isError, false);
+    assert.deepEqual(seenBackends, [READ_ONLY_UTILS_CODEMODE_BACKEND_ID, UTILS_CODEMODE_BACKEND_ID]);
+
+    // Fail closed when read-only backend is absent.
+    const noRoWorkspace = createInMemoryWorkspace();
+    noRoWorkspace.runtime.backends = () => [{ id: UTILS_CODEMODE_BACKEND_ID, type: "codemode" }];
+    const noRoTools = createResearchPiTools(noRoWorkspace as unknown as Workspace, {
+      isReadOnlyConversation: (id) => id !== 1,
+    });
+    const noRoExec = noRoTools.find((t) => t.name === "exec")!;
+    const blocked = await noRoExec.execute({ command: "export default async () => 1;" } as never, fakeApi(2), {} as never);
+    assert.equal("isError" in blocked && blocked.isError, true);
   });
 });

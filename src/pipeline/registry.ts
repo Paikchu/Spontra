@@ -3,6 +3,7 @@ import { isOfferingForm, isProxyForm } from "../foundation/sec-filings/sec-event
 import { reportedForm } from "./filing-forms.ts";
 
 export const EVENT_TYPES = [
+  "activity.indexed", "activity.published",
   "company.added", "filing.discovered", "collection.requested", "maintenance.requested",
   "financials.published", "filing.archived", "archive.superseded", "archive.requested",
   "filing.material.requested", "filing.material.ready",
@@ -16,7 +17,7 @@ export const EVENT_TYPES = [
 export type EventType = typeof EVENT_TYPES[number];
 
 export const TASK_NAMES = [
-  "collect", "history", "reproject", "maintenance", "transcript", "archive", "filing-material",
+  "sec-activity", "collect", "history", "reproject", "maintenance", "transcript", "archive", "filing-material",
   "map-derive", "archive-prune",
   "fundamentals", "events", "extract",
   "research-business", "research-earnings", "research-valuation",
@@ -64,9 +65,10 @@ export type TaskMeta = {
 const SECOND = 1000, MINUTE = 60 * SECOND, HOUR = 60 * MINUTE;
 
 export const TASKS: Record<TaskName, TaskMeta> = {
+  "sec-activity": { emits: ["activity.published", "events.published"], debounceMs: SECOND, maxWaitMs: 5 * SECOND, scope: "filings" },
   "collect": { emits: ["financials.published", "filing.archived", "archive.superseded", "presentation.unresolved"], debounceMs: 30 * SECOND, maxWaitMs: 5 * MINUTE, scope: "map" },
   "archive": { emits: ["filing.material.requested"], debounceMs: 30 * SECOND, maxWaitMs: 5 * MINUTE, scope: "map" },
-  "filing-material": { emits: ["filing.material.ready"], debounceMs: SECOND, maxWaitMs: MINUTE, scope: "publication" },
+  "filing-material": { emits: ["filing.material.ready", "events.published", "activity.indexed"], debounceMs: SECOND, maxWaitMs: MINUTE, scope: "publication" },
   "history": { emits: ["filing.archived", "archive.superseded"], debounceMs: MINUTE, maxWaitMs: 10 * MINUTE, scope: "map" },
   "reproject": { emits: ["filing.archived", "archive.superseded"], debounceMs: 0, maxWaitMs: 0, scope: "map" },
   "maintenance": { emits: ["financials.published", "filing.archived", "archive.superseded"], debounceMs: 0, maxWaitMs: 0, scope: "global" },
@@ -90,13 +92,17 @@ const ANNUAL = /^(?:10-K|20-F|40-F)(?:\/A)?$/;
 
 export type Subscription = { task: TaskName; when?: (event: PipelineEvent) => boolean };
 export const SUBSCRIPTIONS: Partial<Record<EventType, readonly Subscription[]>> = {
+  "activity.indexed": [{ task: "sec-activity" }],
+  "activity.published": [{ task:"research-earnings", when:e => !e.detail?.historical && e.detail?.skillId === "earnings" }],
   "filing.discovered": [
     { task: "events", when: (e) => PERIODIC.test(form(e)) || /^(?:8-K|6-K|4)(?:\/A)?$/.test(form(e)) || isOfferingForm(form(e)) || isProxyForm(form(e)) },
   ],
   "company.added": [{ task: "events" }, { task: "presentation" }],
+  "filings.indexed": [{ task: "research-earnings" }],
   "archive.requested": [{ task: "archive" }],
   "filing.material.requested": [{ task: "filing-material" }],
   "filing.material.ready": [
+    { task: "sec-activity" },
     { task: "research-valuation", when: e => reportedForm(form(e)) || isOfferingForm(form(e)) },
     { task: "research-earnings", when: (e) => reportedForm(form(e)) },
     { task: "research-business", when: (e) => ANNUAL.test(form(e)) },
@@ -122,6 +128,7 @@ export const SUBSCRIPTIONS: Partial<Record<EventType, readonly Subscription[]>> 
   "valuation.review_requested": [{task:"research-valuation"}],
   "presentation.unresolved": [{ task: "presentation" }],
   "feature.settings": [
+    { task: "sec-activity", when: e => e.detail?.feature === "filings" },
     { task: "research-valuation", when: e => e.detail?.feature === "valuation" },
     { task: "extract", when: (e) => e.detail?.feature === "filings" },
     { task: "research-earnings", when: (e) => e.detail?.feature === "filings" },
@@ -130,7 +137,7 @@ export const SUBSCRIPTIONS: Partial<Record<EventType, readonly Subscription[]>> 
 };
 
 export const SOURCES: Record<string, readonly EventType[]> = {
-  "sec-discovery": ["company.added", "filing.discovered", "collection.requested", "archive.requested"],
+  "sec-discovery": ["activity.indexed", "company.added", "filing.discovered", "collection.requested", "archive.requested"],
   "admin": ["company.added", "collection.requested", "maintenance.requested", "presentation.unresolved", "feature.settings"],
   "invocation": ["task.version_changed"],
   "filing-material-store": ["filing.material.requested"],

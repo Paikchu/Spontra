@@ -6,7 +6,7 @@
 
 1. **核心业绩总览与预期/历史对比**：
    - 提取本期营收、毛利、营业利润、净利润、稀释 EPS、经营现金流、资本开支与自由现金流等关键指标。
-   - 利用 `/workspace/in/` 中的历史财务 CSV 与申报表格，通过 `exec` 精确计算同比、环比、利润率（及基点变化）与现金流转化率，尽量使用清晰的 Markdown 表格呈现。
+   - 利用 `/workspace/in/` 中的历史财务 CSV 与申报表格，通过 `exec`（导入 `codemode:utils`）精确计算同比、环比、利润率（及基点变化）与现金流转化率，尽量使用清晰的 Markdown 表格呈现。
 2. **收入增长的真实来源与分部拆分**：
    - 拆解增长来自量、价、新产品、并购还是汇率波动？各个核心业务分部或地区的增速与利润率出现什么分化？
    - 关注递延收入、RPO（剩余履约义务）、客户数/留存率、单价等领先指标的变化。
@@ -14,16 +14,15 @@
    - 检查非经常性项目、股权激励（SBC）、税率波动、GAAP 与 Non-GAAP 口径差异。
    - 核对经营现金流与净利润背离原因（应收账款、存货、预付款、应付账款等营运资本变化），以及资本开支投入方向与资产负债表/债务情况。
 4. **管理层电话会与指引变化**：
-   - 若挂载了财报电话会原文（或通过 `codemode:sec.readTranscript` 可读），重点梳理管理层对下季/全年指引的上下修、关键假设变动、问答环节中被分析师反复追问的焦点及管理层措辞变化。
+   - 若已挂载 `/workspace/in/transcript.md`，直接用 `read` / `grep` 梳理管理层对下季/全年指引的上下修、关键假设变动、问答环节中被分析师反复追问的焦点及管理层措辞变化。
 5. **与往期披露的连续性检查**：
-   - 如发现会计政策变更、业务重组、口径重述、重大承诺或与前期指引的偏差，应明确指出并借助补查核实原因。
+   - 如发现会计政策变更、业务重组、口径重述、重大承诺或与前期指引的偏差，优先用 `ls` / `grep` / `read` 查阅 `/workspace/in/prior-filings/` 中的往期申报原文核实原因。
 6. **核心风险与后续关注点**：
    - 指出本份财报暴露出的主要经营隐忧，以及下一季度最需要跟踪验证的数据点。
 
 ## 资料与写作提醒
 
 - 严格忠实于当前申报编号（`accessionNumber`）对应的报告期数据，不要混淆同季度其他申报文件或未经确认的传闻。
-- 读者看不到内部文件。引用时用公司、期间、披露日期、表名和公开链接。filing-meta.json 提供 documentUrl、transcriptUrl 以及 priorFilings 中的往期申报编号和来源。历史比较按实际采用的申报定位，标明自行计算和取整差异。正文、摘要和来源均不得写内部文件名、工作区路径、工具名称或执行过程。
-- 核对 `/workspace/in/filing-meta.json` 和 `/workspace/in/financials-history.csv`。收到分页原文时，逐页记录简洁中文笔记。分页可能只覆盖正文开头，有疑问时回到已挂载的 `/workspace/in/filing/fulltext.txt`。
-- 在 `exec` 中用 `import { readOriginal, readTranscript, readPriorFiling } from "codemode:sec";` 导入查询方法。用 `await readOriginal(ref, cursor)` 核对本次原件，首次可省略游标。用 `await readTranscript(offset)` 阅读电话会，用 `await readPriorFiling(accessionNumber, "关键词")` 查阅已准备的往期申报。缺失材料时说明局限。
-- 报告第一行使用 `# 公司名 报告期 财报分析：一句话核心标题` 的格式，正文先给出「核心结论」，后接财务对比表、业务剖析、指引与电话会洞察、风险与后续关注点、参考资料。
+- 读者看不到内部文件。引用时用公司、期间、披露日期、表名和公开链接。`filing-meta.json` 提供 `documentUrl`、`transcriptUrl` 以及 `priorFilings` 中的往期申报编号、工作区路径和公开来源。历史比较按实际采用的申报定位，标明自行计算和取整差异。正文、摘要和来源均不得写内部文件名、工作区路径、工具名称或执行过程。
+- 本期所有输入文件（`/workspace/in/filing-meta.json`、`/workspace/in/financials-history.csv`、`/workspace/in/filing/`、`/workspace/in/transcript.md`、`/workspace/in/prior-filings/`）均为只读挂载，直接用 `ls`、`find`、`grep`、`read` 检索与精读；财务计算用 `exec` 导入 `codemode:utils` 完成；若本次启用了联网工具，可直接用 `web_search` 与 `web_fetch` 补充核对外部公开业绩简报或同行披露。缺失材料时如实说明局限。
+- 报告第一行使用 `# 公司名 报告期 财报分析：一句话核心标题` 的格式，一级标题下方直接进入「核心结论」，不要在标题与核心结论之间放置「数据来源/口径说明」引用块（数据口径与计算方法统一放在文末说明）；随后依次给出财务对比表、业务剖析、指引与电话会洞察、风险与后续关注点、参考资料，并写入 `/workspace/out/report.md`。

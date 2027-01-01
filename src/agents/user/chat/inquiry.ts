@@ -13,10 +13,44 @@ export function ensureInquiryLinks(sql: SqlStorage) {
   }
 }
 
+async function inquiryId(owner: string, messageId: string) {
+  return "pr_" + (await sha256(JSON.stringify([owner, messageId]))).slice(0, 32);
+}
+
+export type SteeringTarget = { kind: "chat" | "inquiry"; id: string; topic: string };
+
+export async function steeringTargets(sql: SqlStorage, owner: string, activeId?: string, quotedId?: string) {
+  const targets: SteeringTarget[] = [];
+  if (activeId && (!quotedId || activeId === quotedId)) {
+    const row = sql.exec<{ bubbles_json: string }>(
+      "SELECT bubbles_json FROM user_thread_items WHERE role='user' AND client_message_id=?", activeId,
+    ).toArray()[0];
+    if (row) targets.push({ kind: "chat", id: activeId, topic: JSON.parse(row.bubbles_json)[0]?.text?.slice(0, 240) || "当前分析" });
+  }
+  const selected = quotedId ? await inquiryId(owner, quotedId) : null;
+  const rows = sql.exec<{ id: string; topic: string }>(
+    "SELECT id, topic FROM user_inquiries WHERE requested_at>? ORDER BY requested_at DESC LIMIT 2", Date.now() - INQUIRY_TIMEOUT,
+  ).toArray();
+  for (const row of rows) {
+    if (!selected || selected === row.id) targets.push({ kind: "inquiry", ...row });
+  }
+  return targets;
+}
+
+export async function steerResearch(env: AnalysisEnv, owner: string, id: string, messageId: string, text: string) {
+  if (env.SEC_AI_ENABLED === "false" || !env.RESEARCH_AGENTS) return "深度研究暂不可用。";
+  if (/@|https?:|[0-9]{8,}|持仓|账户|账号|组合仓位|my (?:portfolio|position)/i.test(text)) {
+    return "未转交。请只发送研究要求，不要包含账户、持仓、网址或个人信息。";
+  }
+  const agent = await getInquiryAgent(env, id);
+  const result = await agent.steerInquiry(owner, messageId, text);
+  return result.ok ? null : result.error ?? "研究已结束，未加入补充要求。";
+}
+
 export async function delegateResearch(
   sql: SqlStorage, env: AnalysisEnv, owner: string, messageId: string, brief: ResearchBrief, textOnly: boolean,
 ) {
-  const id = "pr_" + (await sha256(JSON.stringify([owner, messageId]))).slice(0, 32);
+  const id = await inquiryId(owner, messageId);
   const now = Date.now();
   if (env.SEC_AI_ENABLED === "false" || !env.RESEARCH_AGENTS) throw new Error("深度研究暂不可用。");
   const active = sql.exec(`SELECT id FROM user_inquiries WHERE id<>? AND requested_at>? LIMIT 2`,

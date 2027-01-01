@@ -1,3 +1,4 @@
+import { mergeActivity } from "./activity.ts";
 import type { EventsResponse } from "./events-contract.ts";
 import { readEventsPublication } from "./events-runtime.ts";
 import { AnalysisRequestError } from "../../../lib/errors.ts";
@@ -12,7 +13,8 @@ export async function readEventsResponse(db: D1Database, rawTicker: string, opti
   const ticker = rawTicker.trim().toUpperCase();
   if (!TICKER_PATTERN.test(ticker)) throw new AnalysisRequestError("INVALID_TICKER", "Invalid company ticker.");
   const stored = await new D1SecRepository(db).getCache<unknown>(eventsCacheKey(ticker));
-  const read = stored ? readEventsPublication(stored.payload, ticker) : null;
+  const base = stored ? readEventsPublication(stored.payload, ticker) : null;
+  const read = options.hidden ? base : await mergeActivity(db,ticker,base);
   const events = read && options.hidden ? { ...read, events: read.events.map(e => ({ ...e, summary: null })) } : read;
   return { schemaVersion: "events-response.v1", status: events ? "ready" : "preparing", events };
 }

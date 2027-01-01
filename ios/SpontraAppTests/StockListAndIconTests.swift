@@ -46,6 +46,32 @@ struct StockListAndIconTests {
         )
     }
 
+    @Test func accountTotalsUseTheSameBaseCurrencyAndDistinguishMissingDebt() throws {
+        let sample = #"{"accountId":"a","brokerageName":"demo","displayName":"test","maskedNumber":"", "cashOrMargin":"margin","reportedNetValue":{"currency":"CAD","amount":50000},"estimatedBaseNetValue":35000,"cashBalances":[{"currency":"USD","amount":2000},{"currency":"CAD","amount":10000}],"marginLoans":[{"currency":"USD","amount":1500},{"currency":"USD","amount":3500}],"positionsCount":1,"isStale":false}"#
+        func amounts(_ s: String) throws -> PortfolioAccountDTO.Liquidity {
+            try JSONDecoder().decode(PortfolioAccountDTO.self, from: Data(s.utf8)).liquidity(base: "USD")
+        }
+        let values = try amounts(sample)
+        #expect(values.cash == 9000 && values.debt == 5000)
+        #expect(values.cashRatio == 9000.0 / 35000 && values.debtRatio == 5000.0 / 35000)
+        #expect(try amounts(sample.replacingOccurrences(of: "marginLoans", with: "missing")).debt == nil)
+        #expect(try amounts(sample.replacingOccurrences(of: "35000", with: "0")).debtRatio == nil)
+    }
+
+    @Test func overviewConvertsEachLegOrHidesIncompleteTotals() throws {
+        let native = position(id: "usd", ticker: "X")
+        let raw = String(decoding: try JSONEncoder().encode(native), as: UTF8.self)
+            .replacingOccurrences(of: "USD", with: "CAD")
+        var foreign = try JSONDecoder().decode(PortfolioPositionDTO.self, from: Data(raw.utf8))
+        #expect(PortfolioHoldingsMetrics.totalUnrealizedPnl([foreign], base: "USD") == nil)
+        foreign.fxRateToBase = 0.7
+        #expect(PortfolioHoldingsMetrics.totalUnrealizedPnl([foreign], base: "USD") == 70)
+        let loss = try JSONDecoder().decode(PortfolioPositionDTO.self, from: Data(raw
+            .replacingOccurrences(of: "CAD", with: "USD")
+            .replacingOccurrences(of: "\"unrealizedPnl\":100", with: "\"unrealizedPnl\":-20").utf8))
+        #expect(PortfolioHoldingsMetrics.totalUnrealizedPnl([foreign, loss], base: "USD") == 50)
+    }
+
     @Test func excludesETFsAndNonStockAssetsFromHeldStockListsWhileKeepingIndividualStocks() {
         let positions: [PortfolioPositionDTO] = [
             position(id: "1", ticker: "NVDA", description: "NVIDIA Corporation", assetType: "equity", value: 30_000, weight: 30),
@@ -223,9 +249,9 @@ struct StockListAndIconTests {
 
         let urls = TickerIconCache.candidateURLs(for: "CWEN.A").map(\.absoluteString)
         #expect(urls.first == "\(TickerIconCache.apiOrigin)/api/business/v1/companies/CWEN.A/logo")
-        #expect(urls.contains("https://images.financialmodelingprep.com/symbol/CWEN.A.png"))
-        #expect(urls.contains("https://images.financialmodelingprep.com/symbol/CWEN-A.png"))
-        #expect(urls.contains("https://assets.parqet.com/logos/symbol/CWEN-A?format=png&size=256"))
+        #expect(urls.count == 1)
+        #expect(TickerIconCache.candidateURLs(for: "CWEN-A").map(\.absoluteString) == ["\(TickerIconCache.apiOrigin)/api/business/v1/companies/CWEN-A/logo"])
+        #expect(TickerIconCache.candidateURLs(for: "invalid/ticker").isEmpty)
     }
 
     @Test func iconPresentationClassifierDistinguishesOpaqueDarkAndWhiteLogos() throws {

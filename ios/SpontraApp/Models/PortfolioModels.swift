@@ -37,7 +37,46 @@ struct PortfolioAccountDTO: Codable, Equatable, Sendable, Identifiable {
     let balancesAsOf: String?
     let positionsAsOf: String?
     let isStale: Bool
+    var baseCash: Double? = nil
+    var baseMarginDebt: Double? = nil
+    var baseNetValueUnavailable: Bool? = nil
     var id: String { accountId }
+
+    struct Liquidity {
+        let cash: Double?
+        let debt: Double?
+        let net: Double?
+
+        var cashRatio: Double? { ratio(cash) }
+        var debtRatio: Double? { ratio(debt) }
+
+        private func ratio(_ amount: Double?) -> Double? {
+            guard let amount, let net, net > 0, (amount / net).isFinite else { return nil }
+            return amount / net
+        }
+    }
+
+    func liquidity(base: String) -> Liquidity {
+        // Old dashboards have only the account's native net value and converted net value.
+        func legacyTotal(_ entries: [PortfolioCurrencyAmountDTO]?) -> Double? {
+            guard baseNetValueUnavailable == nil, let entries, !entries.isEmpty else { return nil }
+            var total = 0.0
+            for entry in entries {
+                if entry.currency == base { total += entry.amount }
+                else if let native = reportedNetValue, native.currency == entry.currency, native.amount > 0,
+                        let converted = estimatedBaseNetValue, converted > 0, converted != native.amount {
+                    total += entry.amount * (converted / native.amount)
+                } else { return nil }
+            }
+            return total.isFinite ? total : nil
+        }
+        let net = reportedNetValue?.currency == base ? reportedNetValue?.amount : estimatedBaseNetValue
+        let ambiguousRate = baseNetValueUnavailable == nil && reportedNetValue != nil
+            && reportedNetValue?.currency != base && estimatedBaseNetValue == reportedNetValue?.amount
+        return Liquidity(cash: baseCash ?? legacyTotal(cashBalances),
+                         debt: baseMarginDebt ?? legacyTotal(marginLoans),
+                         net: baseNetValueUnavailable == true || ambiguousRate ? nil : net)
+    }
 }
 
 struct PortfolioOptionDetailsDTO: Codable, Equatable, Sendable {
@@ -83,6 +122,7 @@ struct PortfolioPositionDTO: Codable, Equatable, Sendable, Identifiable {
     var dayPnl: Double? = nil
     var dayChangePct: Double? = nil
     var fxRateToBase: Double? = nil
+    var fxRateUnavailable: Bool? = nil
     var id: String { positionId }
 }
 
@@ -393,6 +433,22 @@ enum PortfolioHoldingsMetrics {
         guard abs(totalCost) > 0.01 else { return nil }
         let pct = (pnl / abs(totalCost)) * 100
         return pct.isFinite ? pct : nil
+    }
+
+    static func totalUnrealizedPnl(_ positions: [PortfolioPositionDTO], base: String) -> Double? {
+        guard !positions.isEmpty else { return nil }
+        var sum = 0.0
+        for position in positions {
+            guard let pnl = position.unrealizedPnl, pnl.isFinite else { return nil }
+            if position.currency == base { sum += pnl }
+            else {
+                guard position.fxRateUnavailable != true,
+                      let rate = position.fxRateToBase, rate.isFinite, rate > 0,
+                      rate != 1 || position.fxRateUnavailable == false else { return nil }
+                sum += pnl * rate
+            }
+        }
+        return sum.isFinite ? sum : nil
     }
 
     static func baseUnrealizedPnl(for pos: PortfolioPositionDTO) -> Double? {

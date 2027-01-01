@@ -5,36 +5,25 @@ struct CompanyBusinessMapStageView: View {
 
     let ticker: String
 
-    @State private var publication: ResearchPublicationDetailDTO?
-    @State private var isLoading = true
-    @State private var errorMessage: String?
-    @State private var attempt = 0
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
+        let page = store.researchPage(.business(ticker))
+        let padding = DesignTokens.Layout.topSafeClearance + 8
         Group {
-            if isLoading && publication == nil {
-                StageLoadingRow("正在加载公司业务分析…", axis: .vertical, verticalPadding: 0)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let publication {
-                ResearchMarkdownView(
-                    publication: publication,
-                    onSelectVersion: { ver in
-                        Task { await load(version: ver) }
-                    },
-                    topPadding: DesignTokens.Layout.topSafeClearance + 8
-                )
-                .refreshable {
-                    await load()
-                }
-            } else if let errorMessage {
+            if let publication = page.document {
+                ResearchMarkdownView(publication: publication, topPadding: padding)
+                    .refreshable { await page.load(force: true) }
+                    .cachedReportNotice(page)
+            } else if let errorMessage = page.error {
                 ContentUnavailableView {
                     Label("公司业务加载失败", systemImage: "wifi.exclamationmark")
                 } description: {
                     Text(errorMessage)
                 } actions: {
-                    Button("重试") { attempt += 1 }
+                    Button("重试") { Task { await page.load(force: true) } }
                 }
-            } else {
+            } else if page.missing {
                 ContentUnavailableView {
                     Label("暂无 \(ticker) 业务分析报告", systemImage: "doc.text.magnifyingglass")
                 } description: {
@@ -44,8 +33,7 @@ struct CompanyBusinessMapStageView: View {
                         let name = store.selectedCompany?.displayName ?? ticker
                         store.askAgent(
                             prompt: "帮我梳理 \(ticker)（\(name)）的核心商业模式、收入结构、竞争壁垒与主要风险。",
-                            attachments: [.init(kind: "ticker", ticker: ticker, label: ticker)],
-                            autoSend: true
+                            attachments: [.init(kind: "ticker", ticker: ticker, label: ticker)]
                         )
                     } label: {
                         Label("让 Spontra 梳理业务", systemImage: "sparkles")
@@ -57,33 +45,18 @@ struct CompanyBusinessMapStageView: View {
                         store.companySubView = .stream
                     }
 
-                    Button("刷新") { attempt += 1 }
+                    Button("刷新") { Task { await page.load(force: true) } }
                 }
+            } else {
+                ReportPlaceholder(topPadding: padding)
             }
         }
         .background(DesignTokens.Colors.canvas.ignoresSafeArea())
-        .task(id: "\(ticker):\(attempt)") {
-            await load()
-        }
-    }
-
-    private func load(version: Int? = nil) async {
-        isLoading = true
-        errorMessage = nil
-        do {
-            if let version, let current = publication {
-                publication = try await store.loadResearchPublicationDetail(
-                    publicationId: current.publicationId,
-                    version: version
-                )
-            } else {
-                publication = try await store.loadLatestBusinessPublication(ticker: ticker)
-            }
-        } catch {
-            if !Task.isCancelled {
-                errorMessage = error.localizedDescription
+        .task(id: ObjectIdentifier(page)) { await page.load() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active && store.companySubView == .businessMap {
+                Task { await page.load() }
             }
         }
-        isLoading = false
     }
 }

@@ -27,7 +27,9 @@
       buildConfiguration = "Debug"
       selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
       selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
+      language = "zh-Hans"
       shouldUseLaunchSchemeArgsEnv = "YES"
+      region = "CN"
       onlyGenerateCoverageForSpecifiedTargets = "NO">
       <MacroExpansion>
          <BuildableReference
@@ -49,6 +51,38 @@
                BlueprintName = "SpontraAppTests"
                ReferencedContainer = "container:SpontraApp.xcodeproj">
             </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO"
+            useTestSelectionWhitelist = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "05C6F01F851E2D9EC099BE99"
+               BuildableName = "SpontraAppUITests.xctest"
+               BlueprintName = "SpontraAppUITests"
+               ReferencedContainer = "container:SpontraApp.xcodeproj">
+            </BuildableReference>
+            <SelectedTests>
+               <Test
+                  Identifier = "GuestJourneyTests/testGuestLoginAndReturn()">
+               </Test>
+               <Test
+                  Identifier = "GuestJourneyTests/testGuestScheduledTasksRequiresLogin()">
+               </Test>
+               <Test
+                  Identifier = "GuestJourneyTests/testPublicSearchAndClear()">
+               </Test>
+               <Test
+                  Identifier = "GuestJourneyTests/testSidebarStockTabsAndAdd()">
+               </Test>
+               <Test
+                  Identifier = "GuestJourneyTests/testPortfolioRequiresLogin()">
+               </Test>
+               <Test
+                  Identifier = "GuestJourneyTests/testCancelCacheCleanup()">
+               </Test>
+            </SelectedTests>
          </TestableReference>
       </Testables>
       <CommandLineArguments>

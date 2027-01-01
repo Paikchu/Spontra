@@ -189,7 +189,7 @@ struct PriceHurdle: View {
             } else if let required = comparison.required {
                 Text(format(required)).font(DesignTokens.Typography.metricValue)
             } else {
-                Text("现有假设无法反推出唯一门槛。").font(DesignTokens.Typography.bodyCompact).foregroundStyle(Palette.textSecondary)
+                Text("暂无股价隐含门槛").font(DesignTokens.Typography.bodyCompact).foregroundStyle(Palette.textSecondary)
             }
             if !comparison.sensitivity.isEmpty {
                 DisclosureGroup("其他假设下的门槛") {

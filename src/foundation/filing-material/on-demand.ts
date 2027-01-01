@@ -23,7 +23,7 @@ export function createFilingReader(env: AnalysisEnv, signal?: AbortSignal, fetch
   const reader = online ? materialEdgarReader(env.SEC_USER_AGENT, options) : null;
   let directory: Promise<unknown> | undefined;
   return {
-    async discover(ticker: string) {
+    async discover(ticker: string, allForms = false) {
       if (!listings) return [];
       const issuer = await discoverDataIssuer(ticker, { issuerDirectory: () => directory ??= listings.issuerDirectory() });
       const submissions = await listings.submissions(issuer.cik) as { cik?: unknown; tickers?: unknown };
@@ -32,7 +32,7 @@ export function createFilingReader(env: AnalysisEnv, signal?: AbortSignal, fetch
         (Array.isArray(submissions.tickers) && submissions.tickers.length && !submissions.tickers.some(t => normalizeTicker(t) === ticker))) {
         throw new Error("SEC issuer mismatch");
       }
-      return parseSecSubmissions(submissions, { ...issuer, ticker, cikNumber }, 1000);
+      return parseSecSubmissions(submissions, { ...issuer, ticker, cikNumber }, 1000, allForms);
     },
     async primary(f: Primary) {
       const root = secArchiveRoot(Number(f.cik), f.accessionNumber);

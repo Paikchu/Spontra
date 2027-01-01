@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUpRight, Refresh } from "reicon-react";
+import { Refresh } from "reicon-react";
 import type { PortfolioNewsItem, PortfolioNewsStatus } from "@/src/agents/user/portfolio-risk/contract";
-import { PROFILE_HOST } from "@/src/lib/site";
 import { Button } from "@/web/shared/ui/button";
 import { adminApi, AdminApiError } from "./admin-api";
 import { fmtDateTime, usePolling } from "./admin-utils";
@@ -17,7 +16,6 @@ const stateLabels = {
 } satisfies Record<PortfolioNewsStatus["state"], string>;
 
 type Action = "load" | "enable" | "disable" | "run";
-const accountRequired = "请使用持仓账户登录查看新闻。";
 
 function NewsRow({ item }: { item: PortfolioNewsItem }) {
   return (
@@ -77,22 +75,6 @@ export function PortfolioNews({ configured, onUnauthorized, standalone = false }
   const running = status?.state === "running" || busy === "run";
   const warning = status?.state === "partial" || status?.state === "error";
   usePolling(() => void request("load"), running ? 5000 : 120_000, !!status?.enabled && !busy && !error);
-
-  if (!standalone && error instanceof AdminApiError && error.status === 503 && error.message === accountRequired) {
-    return (
-      <section aria-label="持仓新闻" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card p-4">
-        <div className="space-y-1">
-          <h2 className="text-sm font-semibold">持仓新闻</h2>
-          <p className="text-xs text-muted-foreground">请用持仓账户登录，开启监控或查看调研结果。</p>
-        </div>
-        <Button size="sm" variant="outline" asChild>
-          <a href={`https://${PROFILE_HOST}/portfolio-news`} target="_blank" rel="noopener noreferrer">
-            登录查看持仓新闻 <ArrowUpRight size={14} aria-hidden="true" />
-          </a>
-        </Button>
-      </section>
-    );
-  }
 
   return (
     <section aria-label="持仓新闻" className={`flex min-w-0 flex-col gap-3.5 rounded-[var(--sp-radius-md)] border border-border bg-card p-5 ${standalone ? "sm:p-6 [&_button]:min-h-10 [&_summary]:py-2 [&_li]:text-sm [&_li]:pt-5 [&_h3]:text-base" : ""}`}>

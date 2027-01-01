@@ -1,13 +1,12 @@
 import { createLinkedSourceMatcher } from "./citations.ts";
 import { BUSINESS_SKILL_MD } from "../../prompts-source.ts";
 import { extractMarkdownMeta, extractMarkdownSection } from "../../reports/validate.ts";
-import type { ResearchSkillDefinition } from "../../tools/host.ts";
 import type { ResearchSkillConfig } from "../../contract.ts";
-import { researchWebLimits } from "../../tools/policy.ts";
+import { researchWebLimits, type ResearchSkillDefinition } from "../types.ts";
 
 // Keep existing custom report layouts compatible. This decision never grants or removes tools.
 export function usesBuiltInBusinessReport(skill: ResearchSkillConfig): boolean {
-  return skill.skillId === "business" && skill.instructionsMd.trim() === BUSINESS_SKILL_MD;
+  return skill.skillId === "business" && (skill.instructionsMd ?? "").trim() === BUSINESS_SKILL_MD;
 }
 
 const SECTIONS = [
@@ -54,8 +53,17 @@ export const businessReportIssue: NonNullable<ResearchSkillDefinition["reportIss
   }
   if (missing.length) issues.push(`缺少二级标题或正文（${missing.join("、")}）`);
 
-  // Only a successful web.read supplies a page. Neither search snippets nor recordSource count.
-  const pages = Object.values(web.fetched);
+  // Only a successful web_fetch supplies a page. Search snippets never count.
+  const rawPages = Array.isArray(web.pages)
+    ? web.pages
+    : Object.values((web as unknown as { fetched?: Record<string, { id: string; url: string; finalUrl?: string; title: string; text: string }> }).fetched ?? {});
+  const pages = rawPages.map((p) => ({
+    id: p.id,
+    title: p.title,
+    text: p.text,
+    url: p.finalUrl || p.url,
+    ...(p.finalUrl && p.finalUrl !== p.url ? { finalUrl: p.url } : {}),
+  }));
   const matchSources = createLinkedSourceMatcher(pages);
   const pageIds = new Set(markdown.split("\n").flatMap((line) => matchSources(line)?.map((s) => s.id) ?? []));
   const cited = pages.filter((page) => pageIds.has(page.id));

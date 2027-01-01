@@ -156,7 +156,7 @@ export async function refreshCompanyEvents(
     checkedAt = now.toISOString();
   } else {
     raw = publication!.events.map(e => ({
-      form: e.form, accessionNumber: e.id, filingDate: e.filedAt, acceptedAt: e.acceptedAt, reportDate: e.eventDate, items: e.items.join(","), description: e.description,
+      form: e.form as EventForm, accessionNumber: e.id, filingDate: e.filedAt, acceptedAt: e.acceptedAt, reportDate: e.eventDate, items: e.items.join(","), description: e.description,
       ...parseSecArchiveDocumentUrl(e.documentUrl),
     }));
   }

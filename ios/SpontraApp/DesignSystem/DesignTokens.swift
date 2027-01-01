@@ -59,8 +59,22 @@ enum DesignTokens {
 
         static let techBlue = adaptive(light: 0x0071E3, dark: 0x0A84FF)
         static let techCyan = adaptive(light: 0x006F91, dark: 0x29C7FF)
-        static let holdings = adaptive(light: 0x007E78, dark: 0x5FD8C6)
-        static let watchlist = adaptive(light: 0xAC6900, dark: 0xFFCC59)
+        static let sidebarTabIndicator = adaptive(
+            light: 0x455850,
+            dark: 0x98989F,
+            lightAlpha: 0.72,
+            darkAlpha: 0.78,
+            highContrastLight: 0x1D332D,
+            highContrastDark: 0xD8D8DE,
+            highContrastLightAlpha: 1,
+            highContrastDarkAlpha: 1
+        )
+        static let sidebarMeterFill = adaptive(
+            light: 0x5B6E66,
+            dark: 0x848991,
+            highContrastLight: 0x2B4039,
+            highContrastDark: 0xB8BDC6
+        )
 
         static let financialUp = adaptive(light: 0x096B5F, dark: 0x79D9CD)
         static let financialDown = adaptive(light: 0xA33D34, dark: 0xF08E83)
@@ -210,7 +224,7 @@ enum DesignTokens {
         static let minimumStageWidth: CGFloat = 430
         static let menuBottomClearance: CGFloat = 88
         static let topSafeClearance: CGFloat = 64
-        static let drawerSidebarTopOffset: CGFloat = 44
+        static let drawerSidebarTopOffset: CGFloat = 12
         static let dockedSidebarTopOffset: CGFloat = 24
     }
 

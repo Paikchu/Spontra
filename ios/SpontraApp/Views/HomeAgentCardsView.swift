@@ -63,7 +63,7 @@ struct HomeAgentCardView: View {
         case .macroSignal(let macroCard):
             MacroSignalCardView(card: macroCard, onExpand: onExpand, onPromptFollowUp: onPromptFollowUp)
         case .onboardingChoice(let choice):
-            OnboardingChoiceCardView(card: choice, onPromptFollowUp: onPromptFollowUp)
+            OnboardingChoiceCardView(card: choice)
         case .watchlistSync(let syncCard):
             WatchlistSyncCardView(card: syncCard)
         case .brokerageConnect(let connectCard):
@@ -131,7 +131,10 @@ private struct GuardrailProposalCardView: View {
     @State private var isSaving = false
 
     private var effectiveDecision: String {
-        store.guardrailCardDecisions[card.cardId] ?? card.decision
+        if let rule = store.agentGuardrails.first(where: { $0.ruleId == card.confirmation.ruleId }) {
+            return rule.enabled ? "accepted" : "disabled"
+        }
+        return store.guardrailCardDecisions[card.cardId] ?? card.decision
     }
 
     var body: some View {
@@ -151,6 +154,8 @@ private struct GuardrailProposalCardView: View {
                     Label("已生效", systemImage: "checkmark.circle.fill")
                         .font(DesignTokens.Typography.badge)
                         .foregroundStyle(DesignTokens.Colors.financialUp)
+                } else if effectiveDecision == "disabled" {
+                    Text("已停用").font(DesignTokens.Typography.badge)
                 } else if effectiveDecision == "dismissed" {
                     Text("已忽略")
                         .font(DesignTokens.Typography.badge)
@@ -158,10 +163,12 @@ private struct GuardrailProposalCardView: View {
                 }
             }
 
-            Text(card.rationale)
-                .font(DesignTokens.Typography.bodyCompact)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
+            if let rationale = card.rationale.trimmedNonEmpty {
+                Text(rationale)
+                    .font(DesignTokens.Typography.bodyCompact)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             if effectiveDecision == "pending" {
                 HStack(spacing: 10) {
@@ -207,14 +214,12 @@ private struct GuardrailProposalCardView: View {
     }
 
     private func applyGuardrail() {
+        guard !isSaving else { return }
         isSaving = true
         Task {
             defer { isSaving = false }
-            if await store.saveGuardrail(card.guardrail) {
+            if await store.saveGuardrail(card.confirmation) {
                 DesignTokens.notifySuccess()
-                withAnimation(.easeOut(duration: 0.2)) {
-                    store.guardrailCardDecisions[card.cardId] = "accepted"
-                }
             }
         }
     }
@@ -260,8 +265,8 @@ private struct ReportLinkCardView: View {
                 Spacer(minLength: 0)
             }
 
-            if !card.summary.isEmpty {
-                Text(card.summary)
+            if let summary = card.summary.trimmedNonEmpty {
+                Text(summary)
                     .font(DesignTokens.Typography.bodyCompact)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .lineLimit(card.target.hasDetailDestination ? 3 : nil)
@@ -381,13 +386,13 @@ struct BriefingAnalysisDetailView: View {
                                     .onScrollVisibilityChange(threshold: 0.01) { firstCardVisible = $0 }
                             case .companionAlerts:
                                 VStack(alignment: .leading, spacing: 12) {
-                                    ForEach(item.bubbles) { bubble in
+                                    ForEach(item.bubbles.filter { $0.text.trimmedNonEmpty != nil }) { bubble in
                                         AgentMarkdownParagraph(text: bubble.text, isMuted: bubble.isMuted)
                                     }
                                     ForEach(item.cards) { card in
                                         HomeAgentCardView(card: card, onExpand: {}) { prompt in
                                             guard store.isCurrentAnalysis(route) else { return }
-                                            if store.sendAgentMessage(text: prompt) { store.briefingAnalysis = nil }
+                                            store.askAgent(prompt: prompt)
                                         }
                                     }
                                 }
@@ -397,7 +402,7 @@ struct BriefingAnalysisDetailView: View {
                                 ForEach(cards, id: \.cardId) { card in
                                     MacroSignalCardView(card: card, isDetail: true, onExpand: {}) { prompt in
                                         guard store.isCurrentAnalysis(route) else { return }
-                                        if store.sendAgentMessage(text: prompt) { store.briefingAnalysis = nil }
+                                        store.askAgent(prompt: prompt)
                                     }
                                     .onScrollVisibilityChange(threshold: 0.01) { visible in
                                         if card.cardId == cards.first?.cardId { firstCardVisible = visible }
@@ -431,7 +436,7 @@ struct BriefingAnalysisDetailView: View {
 
     private func newsAnalysis(_ item: UserThreadItemDTO) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            ForEach(item.bubbles) { bubble in
+            ForEach(item.bubbles.filter { $0.text.trimmedNonEmpty != nil }) { bubble in
                 if bubble.id != item.bubbles.first?.id { Divider() }
                 if bubble.id == item.bubbles.last?.id {
                     Text("核查来源与相关报道")
@@ -495,7 +500,8 @@ private struct MacroSignalCardView: View {
 
     var body: some View {
         let sections = MacroSignalCardDTO.portfolioSections(card.portfolioImpact)
-        let portfolioDetails = isDetail ? sections.details : card.portfolioImpact
+        let portfolioDetails = (isDetail ? sections.details : card.portfolioImpact).trimmedNonEmpty
+        let followUps = card.suggestedFollowUps.compactMap(\.trimmedNonEmpty)
         VStack(alignment: .leading, spacing: 11) {
             HStack(alignment: .top, spacing: 8) {
                 Text(card.badge)
@@ -544,16 +550,16 @@ private struct MacroSignalCardView: View {
                 }
             }
 
-            if !card.whatItMeans.isEmpty {
-                Text(card.whatItMeans)
+            if let meaning = card.whatItMeans.trimmedNonEmpty {
+                Text(meaning)
                     .font(DesignTokens.Typography.bodyCompact)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            if !portfolioDetails.isEmpty || !card.affectedHoldings.isEmpty {
+            if portfolioDetails != nil || !card.affectedHoldings.isEmpty {
                 Divider()
-                if !portfolioDetails.isEmpty {
+                if let portfolioDetails {
                     analysisSection(isDetail ? "测算依据" : "对组合的影响", text: portfolioDetails)
                 }
                 ForEach(card.affectedHoldings.prefix(4)) { holding in
@@ -563,30 +569,37 @@ private struct MacroSignalCardView: View {
 
             if !isDetail { companyAnalysis }
 
-            if let next = card.valuationImpact, !next.isEmpty, next != card.portfolioImpact, next != card.whatItMeans {
+            if let next = card.valuationImpact.trimmedNonEmpty,
+               next != card.portfolioImpact.trimmedNonEmpty, next != card.whatItMeans.trimmedNonEmpty {
                 Divider()
                 analysisSection("接下来看什么", text: next)
             }
 
-            if !card.suggestedFollowUps.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(card.suggestedFollowUps.prefix(3), id: \.self) { prompt in
-                            Button {
-                                DesignTokens.selectionTick()
-                                onPromptFollowUp(prompt)
-                            } label: {
+            if !followUps.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(followUps.prefix(3), id: \.self) { prompt in
+                        Button {
+                            onPromptFollowUp(prompt)
+                        } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Text(prompt)
-                                    .font(DesignTokens.Typography.pillLabel)
-                                    .foregroundStyle(DesignTokens.Colors.techBlue)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 7)
-                                    .background(DesignTokens.Colors.techBlue.opacity(0.12), in: Capsule())
-                                    .frame(minHeight: 44)
-                                    .contentShape(Rectangle())
+                                    .font(DesignTokens.Typography.bodyCompactEmphasis)
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Image(systemName: "arrow.up.left")
+                                    .font(.caption.weight(.semibold))
+                                    .accessibilityHidden(true)
                             }
-                            .buttonStyle(.plain)
+                            .foregroundStyle(DesignTokens.Colors.techBlue)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                            .frame(minHeight: 44)
+                            .background(DesignTokens.Colors.techBlue.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(LiquidGlassPressStyle())
+                        .accessibilityHint("填入输入框，可编辑后发送")
                     }
                 }
             }
@@ -598,9 +611,11 @@ private struct MacroSignalCardView: View {
 
     @ViewBuilder
     private var companyAnalysis: some View {
-        if let report = card.companyAnalysis {
+        if let report = card.companyAnalysis, report.summary.trimmedNonEmpty != nil || !report.companies.isEmpty {
             Divider()
-            analysisSection("逐家公司看影响", text: report.summary)
+            if let summary = report.summary.trimmedNonEmpty {
+                analysisSection("逐家公司看影响", text: summary)
+            }
             let first = report.companies.first { $0.status == "analyzed" }?.ticker
             ForEach(report.companies) { company in
                 MacroCompanyDisclosure(company: company, onExpand: onExpand, expanded: isDetail && company.ticker == first)
@@ -651,11 +666,16 @@ private struct MacroCompanyDisclosure: View {
     var body: some View {
         DisclosureGroup(isExpanded: $expanded) {
             VStack(alignment: .leading, spacing: 12) {
-                paragraph("盈利", company.earnings)
-                paragraph("估值", company.valuation)
-                paragraph("投资逻辑", company.thesis)
-                paragraph("后续观察", company.watch)
-                if let evidence = company.evidence, !evidence.isEmpty {
+                if company.status == "unavailable" {
+                    // Unavailable results carry a verification status in the earnings field.
+                    paragraph("核对状态", company.earnings)
+                } else {
+                    paragraph("盈利", company.earnings)
+                    paragraph("估值", company.valuation)
+                    paragraph("投资逻辑", company.thesis)
+                    paragraph("后续观察", company.watch)
+                }
+                if let evidence = company.evidence.trimmedNonEmpty {
                     DisclosureGroup("查看原文") {
                         Text(evidence)
                             .font(DesignTokens.Typography.bodyCompact)
@@ -666,10 +686,10 @@ private struct MacroCompanyDisclosure: View {
                 }
                 if let url = company.sourceLink {
                     Link(destination: url) {
-                        Label(company.sourceLabel.isEmpty ? "打开来源" : company.sourceLabel, systemImage: "arrow.up.right.square")
+                        Label(company.sourceLabel.trimmedNonEmpty ?? "打开来源", systemImage: "arrow.up.right.square")
                     }
-                } else if !company.sourceLabel.isEmpty {
-                    Text(company.sourceLabel)
+                } else if let label = company.sourceLabel.trimmedNonEmpty {
+                    Text(label)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
                 DisclosureGroup("如何管理我的投资逻辑") {
@@ -691,7 +711,7 @@ private struct MacroCompanyDisclosure: View {
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
                 if company.status != "analyzed" {
-                    Text("资料不足")
+                    Text("暂无分析")
                         .font(DesignTokens.Typography.meta)
                         .foregroundStyle(DesignTokens.Colors.financialShift)
                 }
@@ -704,7 +724,7 @@ private struct MacroCompanyDisclosure: View {
 
     @ViewBuilder
     private func paragraph(_ title: String, _ body: String) -> some View {
-        if !body.isEmpty {
+        if let body = body.trimmedNonEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
                     .font(DesignTokens.Typography.bodyCompactEmphasis)
@@ -724,7 +744,6 @@ private struct MacroCompanyDisclosure: View {
 private struct OnboardingChoiceCardView: View {
     @Environment(SpontraStore.self) private var store
     let card: OnboardingChoiceCardDTO
-    let onPromptFollowUp: (String) -> Void
     @State private var chosenValue: String?
 
     var body: some View {
@@ -743,11 +762,12 @@ private struct OnboardingChoiceCardView: View {
 
             VStack(spacing: 8) {
                 ForEach(card.options) { option in
-                    let isSelected = chosenValue == option.value || (card.selectedValues?.contains(option.value) ?? false)
+                    let original = card.selectedValues?.contains(option.value) ?? false
+                    let isSelected = card.multiSelect ? original || chosenValue == option.value
+                        : chosenValue.map { $0 == option.value } ?? original
                     Button {
-                        chosenValue = option.value
-                        DesignTokens.lightImpact()
-                        store.sendAgentMessage(
+                        guard !isSelected else { return }
+                        if store.sendAgentMessage(
                             text: "我选择：\(option.label)",
                             attachments: [
                                 UserChatAttachmentDTO(
@@ -756,7 +776,9 @@ private struct OnboardingChoiceCardView: View {
                                     label: "\(card.step):\(option.value)（\(option.label)）"
                                 )
                             ]
-                        )
+                        ) {
+                            chosenValue = option.value
+                        }
                     } label: {
                         HStack(spacing: 10) {
                             VStack(alignment: .leading, spacing: 2) {
@@ -791,7 +813,9 @@ private struct OnboardingChoiceCardView: View {
                         )
                     }
                     .buttonStyle(.plain)
-                    .disabled(store.isAgentStreaming)
+                    .disabled(isSelected)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    .accessibilityHint(isSelected ? "当前选择" : "发送这项选择")
                 }
             }
         }
@@ -1031,10 +1055,12 @@ private struct ProactiveSignalCardView: View {
             Text(card.title)
                 .font(.subheadline.weight(.bold))
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
-            Text(card.summary)
-                .font(.caption)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
+            if let summary = card.summary.trimmedNonEmpty {
+                Text(summary)
+                    .font(.caption)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             if !card.metrics.isEmpty {
                 HStack(spacing: 8) {
@@ -1051,7 +1077,7 @@ private struct ProactiveSignalCardView: View {
             }
 
             HStack(spacing: 8) {
-                if let followUp = card.suggestedFollowUp, !followUp.isEmpty {
+                if let followUp = card.suggestedFollowUp.trimmedNonEmpty {
                     Button {
                         onPromptFollowUp(followUp)
                     } label: {
