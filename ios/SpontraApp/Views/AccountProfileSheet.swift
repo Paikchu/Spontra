@@ -28,6 +28,7 @@ struct AccountProfileSheet: View {
     @State private var displayName = ""
     @State private var showsWatchlistEditor = false
     @State private var showsProfileEditor = false
+    @State private var showsLoginSheet = false
     @State private var showsSignOutConfirm = false
     @State private var showsClearCacheConfirm = false
     @State private var isClearingCache = false
@@ -126,6 +127,11 @@ struct AccountProfileSheet: View {
                     .environment(store)
                     .presentationDragIndicator(.visible)
             }
+            .sheet(isPresented: $showsLoginSheet) {
+                LoginView()
+                    .environment(store)
+                    .presentationDragIndicator(.hidden)
+            }
         }
     }
 
@@ -188,15 +194,12 @@ struct AccountProfileSheet: View {
                 .disabled(store.account.isBusy)
             } else {
                 Button {
-                    Task { await store.account.signIn() }
+                    DesignTokens.lightImpact()
+                    showsLoginSheet = true
                 } label: {
-                    Label("使用邮箱验证码登录", systemImage: "envelope")
+                    Label("登录", systemImage: "person.badge.key")
                 }
-                .disabled(store.account.isBusy)
-                .accessibilityIdentifier("account-email-sign-in")
-                Text("仅限受邀邮箱。登录后即可在不同设备上查看自选股。")
-                    .font(DesignTokens.Typography.bodyCompact)
-                    .foregroundStyle(.secondary)
+                .accessibilityIdentifier("account-open-login")
             }
             if store.account.isBusy {
                 ProgressView().accessibilityLabel("正在同步账号")

@@ -393,7 +393,7 @@ extension SpontraStore {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachments.isEmpty else { return false }
         guard account.isSignedIn else {
-            companyLookupSheet = .profile
+            companyLookupSheet = .login
             return false
         }
         if let error = AgentOutgoingMessage.validationError(text: trimmed, attachments: attachments) {
@@ -776,7 +776,7 @@ extension SpontraStore {
         }
         guard account.isSignedIn else {
             activeDestination = .home
-            companyLookupSheet = .profile
+            companyLookupSheet = .login
             return
         }
         activeDestination = .home

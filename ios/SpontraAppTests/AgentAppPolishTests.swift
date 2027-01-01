@@ -30,7 +30,7 @@ struct AgentAppPolishTests {
         #expect(draft.isOverCharacterLimit)
     }
 
-    @Test func askAgentRoutesSignedOutUsersToProfileAndClearsModals() {
+    @Test func askAgentRoutesSignedOutUsersToLoginAndClearsModals() {
         let store = SpontraStore()
         store.activeDestination = .macro
         store.isMenuOpen = true
@@ -45,7 +45,7 @@ struct AgentAppPolishTests {
         #expect(!store.isMenuOpen)
         #expect(store.activeResearchPublicationId == nil)
         if !store.account.isSignedIn {
-            #expect(store.companyLookupSheet == .profile)
+            #expect(store.companyLookupSheet == .login)
         } else {
             #expect(store.homeChatDraft.text == "解读当前美债利差")
             #expect(store.homeChatDraft.attachments.count == 1)

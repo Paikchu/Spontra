@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 import type { PortfolioNewsStatus } from "../../agents/user/portfolio-risk/contract.ts";
+import { SESSION_COOKIE_NAME, createSession, signAccessToken } from "../../foundation/auth/index.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 import { createAdminSession } from "./auth.ts";
 import { handleAdminGatewayRequest } from "./gateway.ts";
@@ -12,23 +12,21 @@ import { handleResearchAdminRequest } from "./research.ts";
 import { PROFILE_HOST } from "../../lib/site.ts";
 
 const origin = "https://admin.example.test";
-const issuer = "https://access.example.test";
-const audience = "local-admin";
+const sessionSecret = "test-session-secret-0123456789";
 const owner = "owner@example.test";
-const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-const kid = "local-test-key";
+const nonAdminUser = "user@example.test";
 
-function assertion(email?: string) {
-  const encode = (object: object) => Buffer.from(JSON.stringify(object)).toString("base64url");
-  const header = encode({ alg: "RS256", kid });
-  const claims = encode({ iss: issuer, aud: [audience], email, exp: Math.floor(Date.now() / 1000) + 300 });
-  const data = `${header}.${claims}`;
-  return `${data}.${sign("sha256", Buffer.from(data), privateKey).toString("base64url")}`;
+async function bearerFor(email?: string, secret = sessionSecret) {
+  if (!email) return "";
+  const { token } = await signAccessToken(secret, { sub: `sub:${email.toLowerCase()}`, email, sid: "ses_test" });
+  return token;
 }
 
 function fixture(t: TestContext) {
   const db = new DatabaseSync(":memory:");
   t.after(() => db.close());
+  db.exec(readFileSync(new URL("../../../migrations/0068_app_profiles.sql", import.meta.url), "utf8"));
+  db.exec(readFileSync(new URL("../../../migrations/0106_google_auth.sql", import.meta.url), "utf8"));
   for (const name of ["0079_portfolio_cache", "0089_research_agent_v2", "0091_portfolio_news", "0099_news_research"]) {
     db.exec(readFileSync(new URL(`../../../migrations/${name}.sql`, import.meta.url), "utf8").split("-- Drop retired legacy")[0]);
   }
@@ -40,66 +38,84 @@ function fixture(t: TestContext) {
   });
   const env = {
     REPORT_ADMIN_PASSWORD: "local-only",
-    ACCESS_TEAM_DOMAIN: issuer,
-    ACCESS_AUD: audience,
+    AUTH_SESSION_SECRET: sessionSecret,
+    AUTH_ALLOWED_EMAILS: `${owner},${nonAdminUser}`,
+    ADMIN_ALLOWED_EMAILS: owner,
     PORTFOLIO_OWNER_EMAIL: owner,
     SNAPTRADE_CLIENT_ID: "local-only",
     SNAPTRADE_CONSUMER_KEY: "local-only",
     DB: { prepare },
   } as unknown as AnalysisEnv;
-  const certs: typeof fetch = async url => {
-    assert.equal(String(url), `${issuer}/cdn-cgi/access/certs`);
-    return Response.json({ keys: [{ ...publicKey.export({ format: "jwk" }), kid }] });
-  };
-  const token = assertion(owner.toUpperCase());
-  const request = (method = "GET", body?: object, headers: Record<string, string> = {}) => {
+  const request = async (method = "GET", body?: object, headers: Record<string, string> = {}) => {
     const route = method === "POST" ? "news/run" : "news";
+    const token = await bearerFor(owner.toUpperCase());
     return handleAdminGatewayRequest(new Request(`${origin}/api/admin/portfolio/${route}`, {
       method,
-      headers: { origin, "cf-access-jwt-assertion": token, ...headers },
+      headers: { origin, authorization: `Bearer ${token}`, ...headers },
       body: body ? JSON.stringify(body) : undefined,
-    }), env, handlePortfolioAdminRequest, certs);
+    }), env, handlePortfolioAdminRequest);
   };
-  return { env, request, certs };
+  return { env, db, request };
 }
 
-test("the account origin accepts only the owner profile assertion and never exposes other admin routes", async t => {
-  const { env, certs } = fixture(t);
-  env.PROFILE_ACCESS_AUD = audience;
-  env.ACCESS_AUD = "separate-admin-audience";
+test("the account origin accepts only the owner session and never exposes other admin routes", async t => {
+  const { env, db } = fixture(t);
   const site = `https://${PROFILE_HOST}`;
-  const fetchNews = (route: string, email = owner, method = "GET", origin = site) =>
-    handleAdminGatewayRequest(new Request(`${site}/api/admin/${route}`, {
-      method, headers: { origin, "cf-access-jwt-assertion": assertion(email) },
+  const fetchNews = async (route: string, email = owner, method = "GET", reqOrigin = site) => {
+    const token = await bearerFor(email);
+    return handleAdminGatewayRequest(new Request(`${site}/api/admin/${route}`, {
+      method,
+      headers: { origin: reqOrigin, authorization: `Bearer ${token}` },
       body: method === "PUT" ? JSON.stringify({ enabled: true }) : undefined,
-    }), env, handlePortfolioAdminRequest, certs);
+    }), env, handlePortfolioAdminRequest);
+  };
   assert.equal((await fetchNews("portfolio/news")).status, 200);
   assert.equal((await fetchNews("portfolio/news", owner, "PUT")).status, 200);
   assert.equal((await fetchNews("portfolio/news/run", owner, "POST")).status, 200);
   assert.equal((await fetchNews("portfolio/news", owner, "PUT", "https://wrong.example.org")).status, 403);
-  assert.equal((await fetchNews("portfolio/news", "other@example.test")).status, 403);
+  assert.equal((await fetchNews("portfolio/news", nonAdminUser)).status, 403);
+  assert.equal((await fetchNews("portfolio/news", "outsider@example.test")).status, 403);
+
+  // Web session cookie works on PROFILE_HOST too
+  db.prepare("INSERT INTO app_profiles (id, email, display_name, created_at) VALUES ('owner-id', ?, '', '2026-12-30')").run(owner);
+  const webSession = await createSession(env.DB!, { userId: "owner-id", email: owner, clientType: "web" });
+  const cookieRes = await handleAdminGatewayRequest(
+    new Request(`${site}/api/admin/portfolio/news`, {
+      method: "GET",
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${webSession.refreshToken}` },
+    }),
+    env,
+    handlePortfolioAdminRequest,
+  );
+  assert.equal(cookieRes.status, 200);
+
   for (const route of ["portfolio/dashboard", "research/runs", "portfolio/news/extra", "ai/providers"]) {
     assert.equal((await fetchNews(route)).status, 404);
   }
-  assert.equal(env.ACCESS_AUD, "separate-admin-audience");
-  delete env.PROFILE_ACCESS_AUD;
-  assert.equal((await fetchNews("portfolio/news")).status, 503);
 });
 
-test("news requires both Access configuration and a configured portfolio owner", async t => {
+test("news requires both auth configuration and a configured portfolio owner", async t => {
   const { env, request } = fixture(t);
-  delete env.ACCESS_AUD;
+  delete env.AUTH_SESSION_SECRET;
   assert.equal((await request()).status, 503);
-  env.ACCESS_AUD = audience;
+  env.AUTH_SESSION_SECRET = sessionSecret;
   delete env.PORTFOLIO_OWNER_EMAIL;
   assert.equal((await request("PUT", { enabled: true })).status, 503);
 });
 
-test("only the verified Access email controls news reads, changes and manual runs", async t => {
+test("only the verified owner email controls news reads, changes and manual runs", async t => {
   const { request } = fixture(t);
-  const claimedOwner = { "cf-access-authenticated-user-email": owner };
-  for (const [token, expected] of [["", 401], [assertion(), 403], [assertion("other@example.test"), 403]] as const) {
-    const headers = { ...claimedOwner, "cf-access-jwt-assertion": token };
+  const spoofedHeader = { "cf-access-authenticated-user-email": owner };
+  const cases = [
+    ["", 401],
+    [await bearerFor(nonAdminUser), 403],
+    [await bearerFor("other@example.test"), 403],
+  ] as const;
+  for (const [token, expected] of cases) {
+    const headers: Record<string, string> = {
+      ...spoofedHeader,
+      authorization: token ? `Bearer ${token}` : "",
+    };
     assert.equal((await request("GET", undefined, headers)).status, expected);
     assert.equal((await request("PUT", { enabled: true }, headers)).status, expected);
     assert.equal((await request("POST", undefined, headers)).status, expected);
@@ -154,28 +170,31 @@ test("the owner can enable, run and pause news, with missing snapshots reported 
 });
 
 test("only verified owners can see or retry news created by portfolio monitoring in Research Admin", async t => {
-  const { env, certs } = fixture(t);
+  const { env } = fixture(t);
+  env.ADMIN_ALLOWED_EMAILS = `${owner},other@example.test`;
   const lead = { ticker: "DEMO", title: "Factory update", url: "https://example.org/news", publishedAt: "2025-01-01T00:00:00Z" };
   const refs = [{ kind: "text", label: "news", content: JSON.stringify(lead) }];
   await env.DB!.prepare(`INSERT INTO research_runs
     (run_id, skill_id, skill_version, trigger_mode, subject_key, ticker, objective, status, created_at, updated_at, reference_inputs_json)
     VALUES ('event', 'news', 1, 'auto', 'news:DEMO:story', 'DEMO', '核对公告', 'failed', '2025-01-01', '2025-01-01', ?)`)
     .bind(JSON.stringify(refs)).run();
-  const view = (email?: string) => (path: string, method = "GET") =>
-    handleAdminGatewayRequest(new Request(`${origin}/api/admin/research/runs${path}`, {
-      method, headers: { origin, "cf-access-jwt-assertion": assertion(email), "cf-access-authenticated-user-email": owner },
-    }), env, handleResearchAdminRequest, certs);
-  for (const read of [view(), view("other@example.test")]) {
-    assert.deepEqual(await (await read("?skill=news")).json(), { runs: [] });
-    assert.equal((await read("/event")).status, 404);
-    assert.equal((await read("/event/retry", "POST")).status, 404);
-  }
+  const view = (email: string) => async (path: string, method = "GET") => {
+    const token = await bearerFor(email);
+    return handleAdminGatewayRequest(new Request(`${origin}/api/admin/research/runs${path}`, {
+      method,
+      headers: { origin, authorization: `Bearer ${token}`, "cf-access-authenticated-user-email": owner },
+    }), env, handleResearchAdminRequest);
+  };
+  const readOther = view("other@example.test");
+  assert.deepEqual(await (await readOther("?skill=news")).json(), { runs: [] });
+  assert.equal((await readOther("/event")).status, 404);
+  assert.equal((await readOther("/event/retry", "POST")).status, 404);
+
   const read = view(owner.toUpperCase());
   const listed = await (await read("?skill=news")).json() as { runs: { runId: string }[] };
   assert.deepEqual(listed.runs.map(r => r.runId), ["event"]);
   assert.equal((await read("/event")).status, 200);
   assert.equal((await read("/event/start", "POST")).status, 409);
-  // No engine is bound in this fixture. Inspect the standalone retry before any model is called.
   await read("/event/retry", "POST");
   const manual = await env.DB!.prepare("SELECT parent_run_id FROM research_runs WHERE trigger_mode='admin'").first();
   assert.ok(manual);

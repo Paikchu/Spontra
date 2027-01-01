@@ -462,7 +462,7 @@ struct WorkspaceSidebar: View {
             if store.isBootstrapping || loading {
                 StageLoadingRow("加载\(list.rawValue)…", verticalPadding: 4)
             } else if !signedIn && !(list == .holdings && store.isPortfolioPreviewActive) {
-                Button("登录后查看\(list.rawValue)") { store.companyLookupSheet = .profile }
+                Button("登录后查看\(list.rawValue)") { store.companyLookupSheet = .login }
             } else if list == .watchlist {
                 Button("添加自选股") { store.companyLookupSheet = .manage }
             } else if store.portfolioError != nil || store.portfolioSyncFailed {

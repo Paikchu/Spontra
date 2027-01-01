@@ -1,7 +1,7 @@
 // Local D1/R2 and real UserAgent + ResearchAgent. Only --live allows provider traffic.
 // node scripts/acceptance/chat-research.mjs [--live path/to/frozen/sec-fixture]
 import assert from "node:assert/strict";
-import { generateKeyPairSync, sign } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { webTransport } from "./inquiry-web.mjs";
 import { builtinModules } from "node:module";
@@ -18,13 +18,15 @@ if (live && (existsSync(dir+"/run.json") || existsSync(dir+"/web"))) throw Error
 if (live && !process.env.DEEPSEEK_API_KEY && !bridge) throw Error("Pass web provider credentials or --web-bridge");
 const web = webTransport({live,bridge,dir});
 const model = "deepseek/deepseek-v4.1-flash-1214";
-const issuer = "https://auth.invalid";
-const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const sessionSecret = "local-chat-research-secret-0123456789";
 const encode = value => Buffer.from(JSON.stringify(value)).toString("base64url");
 function token(sub) {
-  const signed = encode({ alg: "RS256", kid: "fixture" }) + "." + encode({ sub, email: sub + "@example.invalid",
-    iss: issuer, aud: "local", exp: Date.now() / 1000 + 1200 });
-  return signed + "." + sign("sha256", Buffer.from(signed), privateKey).toString("base64url");
+  const iat = Math.floor(Date.now() / 1000);
+  const signed = encode({ alg: "HS256", typ: "JWT" }) + "." + encode({
+    iss: "spontra-auth", aud: "spontra-api", typ: "access",
+    sub, email: sub + "@example.invalid", sid: "ses_" + sub, iat, exp: iat + 1200,
+  });
+  return signed + "." + createHmac("sha256", sessionSecret).update(signed).digest("base64url");
 }
 
 const built = await build({
@@ -76,7 +78,6 @@ function mockResult(step, body) {
   return { approved:true, issues:[], checks:Object.fromEntries(facts.questions.map(q=>[q.id,"supported"])) };
 }
 async function outbound(req) {
-  if (req.url === issuer + "/cdn-cgi/access/certs") return Response.json({ keys:[{...publicKey.export({format:"jwk"}),kid:"fixture"}] });
   if (req.url !== endpoint) return web.perform(req);
   if (req.method !== "POST" || calls.length >= (live ? 12 : 20)) return new Response("Unexpected outbound", {status:403});
   const body = await req.json();
@@ -138,7 +139,7 @@ async function outbound(req) {
 }
 const mf = new Miniflare(convertV4MiniflareOptions({host:"127.0.0.1",workers:[{
   modules:true,script:built.outputFiles[0].text,compatibilityDate:"2026-12-08",compatibilityFlags:["nodejs_compat"],
-  bindings:{ACCESS_TEAM_DOMAIN:issuer,PROFILE_ACCESS_AUD:"local",OPENROUTER_API_KEY:"local-only",DEEPSEEK_API_KEY:"local-provider-only",SEC_AI_ENABLED:"true"},
+  bindings:{AUTH_SESSION_SECRET:sessionSecret,AUTH_ALLOW_OPEN_SIGNUP:"true",OPENROUTER_API_KEY:"local-only",DEEPSEEK_API_KEY:"local-provider-only",SEC_AI_ENABLED:"true"},
   durableObjects:{USER_AGENTS:{className:"UserAgent",useSQLite:true},RESEARCH_AGENTS:{className:"ResearchAgent",useSQLite:true}},
   d1Databases:["DB"],r2Buckets:["SEC_FILINGS"],workerLoaders:{LOADER:{}},outboundService:outbound,
 }]}));
@@ -192,7 +193,7 @@ try {
   for (const row of archive) await db.prepare("INSERT INTO company_transcripts VALUES(?,?,?,?,?,?,?,'ready')")
     .bind(row.ticker,row.title,row.period_end,row.filed_at,row.fetched_at,row.source_url,row.content).run();
   const request = (path, who="demo", body, caps="macro_signal,private_research") => mf.dispatchFetch("https://account.invalid/api/profile/v1/agent/"+path,{
-    headers:{"cf-access-jwt-assertion":who ? token(who):"", "x-spontra-agent-capabilities":caps,"content-type":"application/json"},
+    headers:{...(who ? {authorization:"Bearer "+token(who)} : {}), "x-spontra-agent-capabilities":caps,"content-type":"application/json"},
     method:body ? "POST":"GET", body:body ? JSON.stringify(body):undefined,
   });
   const payload = {clientMessageId:"isolated-inquiry",text:question};

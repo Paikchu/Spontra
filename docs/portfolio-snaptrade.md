@@ -30,7 +30,7 @@ Spontra 通过 [SnapTrade Personal 客户端](../src/foundation/brokerage/snaptr
 
 在 iPhone 上用同一账户登录，打开个人资料中的「持仓新闻推送」，允许系统通知并确认设备已登记。此开关只影响当前设备，与「宏观预警推送」独立。已开启宏观提醒的用户升级后仍需单独选择新闻。锁屏预览会显示股票代码、新闻标题和简介，旁人可能由此推测你关注或持有的股票。点按后会跳到对话中的原消息，可查看对持仓的影响、后续观察指标和来源。不开推送也可在个人助手的离线简报里查看。详见[推送设置与验收](macro-push.md)。
 
-只有通过 Cloudflare Access 验证且邮箱与 `PORTFOLIO_OWNER_EMAIL` 一致的用户能查看或更改新闻设置。账户域名只对持仓新闻接口使用 `PROFILE_ACCESS_AUD`，不开放其他管理接口。若管理后台没有配置 `ACCESS_AUD`，页面会引导用户前往账户域名。需要 `ACCESS_TEAM_DOMAIN`、`REPORT_ADMIN_PASSWORD`、SnapTrade Personal、分析模型与 DeepSeek 网页检索密钥。按顺序应用 D1 迁移，包括 [0099 新闻研究](../migrations/0099_news_research.sql) 和 [0101 事件归并](../migrations/0101_news_intake.sql)。首次开通还需成功刷新一次持仓，以便快照关联当前所有者和 SnapTrade 客户端。升级会保留历史记录，不把旧的待核实结果当作新报道补发。
+只有通过自建 Google OAuth 登录且邮箱与 `PORTFOLIO_OWNER_EMAIL` 一致的用户能查看或更改新闻设置。账户域名只对持仓新闻接口开放 `user` 作用域，不开放其他管理接口。需要 `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`AUTH_SESSION_SECRET`、`AUTH_ALLOWED_EMAILS`（可选 `ADMIN_ALLOWED_EMAILS`）、`REPORT_ADMIN_PASSWORD`、SnapTrade Personal、分析模型与 DeepSeek 网页检索密钥。详见[Google 登录配置](google-auth.md)。按顺序应用 D1 迁移，包括 [0099 新闻研究](../migrations/0099_news_research.sql)、[0101 事件归并](../migrations/0101_news_intake.sql) 和 [0106 Google 登录](../migrations/0106_google_auth.sql)。首次开通还需成功刷新一次持仓，以便快照关联当前所有者和 SnapTrade 客户端。升级会保留历史记录，不把旧的待核实结果当作新报道补发。
 
 - [定时检查](../src/agents/user/portfolio-risk/news.ts) 复用 Worker 的 10 分钟调度，正常间隔约一小时。只读当前快照，合并重复的股票、ETF 和期权标的。单次最多 24 个标的，超出后轮换。快照超过一小时、账户或头寸读取失败时，暂停本轮查询并显示原因。失败或部分完成后约 20 分钟重试。
 - 券商停用时排除对应账户的旧持仓，继续监控正常账户。如果从券商另行核对了最新代码，可为同一持仓所有者和连接保存[临时新闻名单](../migrations/0093_portfolio_news_symbols.sql)，只含股票代码、核实时间与关联键。临时名单在核实后 24 小时失效，连接恢复时清除，页面显示期限。它不改变持仓快照或风控计算。持续跟随调仓需要恢复 SnapTrade 授权。
@@ -78,7 +78,7 @@ SNAPTRADE_CONSUMER_KEY=
 PORTFOLIO_OWNER_EMAIL=
 ```
 
-管理入口还需 `REPORT_ADMIN_PASSWORD`。账户入口需可验证的 Access 身份和对应的 `PROFILE_ACCESS_AUD`。可参考 [配置示例](../.dev.vars.example) 和 [Worker 绑定](../wrangler.jsonc)。
+管理入口还需 `REPORT_ADMIN_PASSWORD`。账户与管理入口均使用自建 Google OAuth，需配置 `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`AUTH_SESSION_SECRET` 与 `AUTH_ALLOWED_EMAILS`（参见[Google 登录配置](google-auth.md)）。可参考 [配置示例](../.dev.vars.example) 和 [Worker 绑定](../wrangler.jsonc)。
 
 ```sh
 npm ci

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { publishMarkdownReport, RESEARCH_REPORT_SKILL_IDS, type NewsFinding, type ResearchSkillConfig } from "../../agents/research/index.ts";
+import { signAccessToken } from "../../foundation/auth/index.ts";
 import { sha256 } from "../../lib/sha256.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 import { createAdminSession } from "./auth.ts";
@@ -22,15 +23,20 @@ function fixture(t: TestContext) {
     all: async () => ({ results: db.prepare(sql).all(...args) }),
     run: async () => ({ meta: db.prepare(sql).run(...args) }),
   });
+  const sessionSecret = "local-auth-secret-0123456789";
   const env = {
     REPORT_ADMIN_PASSWORD: "local",
+    AUTH_SESSION_SECRET: sessionSecret,
+    ADMIN_ALLOWED_EMAILS: "admin@example.test",
     DB: { prepare, batch: (stmts: { run(): Promise<unknown> }[]) => Promise.all(stmts.map(s => s.run())) },
   } as unknown as AnalysisEnv;
   const origin = "https://example.test";
-  const request = (path: string, method = "GET", body?: object) =>
-    handleAdminGatewayRequest(new Request(`${origin}/api/admin/research/${path}`, {
-      method, headers: { origin }, body: body && JSON.stringify(body),
+  const request = async (path: string, method = "GET", body?: object) => {
+    const { token } = await signAccessToken(sessionSecret, { sub: "admin-1", email: "admin@example.test", sid: "ses_1" });
+    return handleAdminGatewayRequest(new Request(`${origin}/api/admin/research/${path}`, {
+      method, headers: { origin, authorization: `Bearer ${token}` }, body: body && JSON.stringify(body),
     }), env, handleResearchAdminRequest);
+  };
   return { db, env, request };
 }
 
