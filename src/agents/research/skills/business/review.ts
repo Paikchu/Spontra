@@ -307,74 +307,66 @@ export async function verifyBusinessReviewBatch(
   return { failure: "unavailable", decisions, challenges, requests, tokens };
 }
 
-export async function reviewBusiness(
-  opts: {
-    env: AnalysisEnv;
-    sql: SqlStorage;
-    runId: string;
-    ticker: string;
-    skill: ResearchSkillConfig;
-    remainingMs: number;
-    body: string;
-    docs: SourceDocument[];
-    entries: EvidenceEntry[];
-    prior?: StoredReview;
-    cancelled?: () => boolean;
-  },
-  call: typeof callPiJsonModel = callPiJsonModel,
-): Promise<BusinessReview> {
-  const { env, sql, runId, ticker, skill } = opts;
-  const deadline = Date.now() + opts.remainingMs;
-  let tokens = 0,
-    requests = 0;
-  const fail = (status: "budget" | "unavailable"): BusinessReview => ({
-    status,
-    challenges: [],
-    called: requests > 0,
-    requests,
-    tokens,
-  });
-  if (opts.remainingMs < 90_000 || !opts.body.trim()) return fail("budget");
+export const BUSINESS_REVIEW_BATCH_LIMIT = BATCH_LIMIT;
+
+export type PreparedBusinessReviewPlan =
+  | { ok: false; failure: "budget" | "unavailable"; expectedChecks: number }
+  | {
+      ok: true;
+      input: Input;
+      batches: BusinessReviewBatch[];
+      signatures: string[];
+      reusable: Decision[];
+      expectedChecks: number;
+    };
+
+export async function prepareBusinessReviewPlan(opts: {
+  remainingMs: number;
+  body: string;
+  docs: SourceDocument[];
+  entries: EvidenceEntry[];
+  prior?: StoredReview;
+}): Promise<PreparedBusinessReviewPlan> {
+  if (opts.remainingMs < 90_000 || !opts.body.trim()) {
+    return { ok: false, failure: "budget", expectedChecks: 0 };
+  }
   const input = withInferenceChecks(reviewInput(opts.body, opts.docs, opts.entries));
-  if (input.missing.length || !input.checks.some((c) => c.line > 0 && c.sourceIds.length > 0))
-    return fail("unavailable");
+  if (input.missing.length || !input.checks.some((c) => c.line > 0 && c.sourceIds.length > 0)) {
+    return { ok: false, failure: "unavailable", expectedChecks: input.checks.length };
+  }
   const { batches, signatures, reusable } = await reviewBatches(input, opts.prior, opts.docs);
-  if (batches.length > BATCH_LIMIT) return fail("budget");
-  const decisions = [...reusable],
-    challenges: Objection[] = [];
-  let failure: "budget" | "unavailable" | undefined;
-  let cursor = 0;
-  const lane = async () => {
-    while (!failure && cursor < batches.length) {
-      const batchIndex = cursor++;
-      const out = await verifyBusinessReviewBatch(
-        {
-          env,
-          sql,
-          runId,
-          ticker,
-          skill,
-          deadline,
-          batchIndex,
-          batch: batches[batchIndex]!,
-          signatures,
-          cancelled: opts.cancelled,
-        },
-        call,
-      );
-      requests += out.requests;
-      tokens += out.tokens;
-      decisions.push(...out.decisions);
-      challenges.push(...out.challenges);
-      if (out.failure) failure = out.failure;
-    }
+  if (batches.length > BATCH_LIMIT) {
+    return { ok: false, failure: "budget", expectedChecks: input.checks.length };
+  }
+  return { ok: true, input, batches, signatures, reusable, expectedChecks: input.checks.length };
+}
+
+export function finalizeBusinessReviewResult(opts: {
+  expectedChecks: number;
+  failure?: "budget" | "unavailable";
+  decisions: Decision[];
+  challenges: Objection[];
+  requests: number;
+  tokens: number;
+}): BusinessReview {
+  const failed = Boolean(opts.failure) || opts.decisions.length !== opts.expectedChecks;
+  if (failed) {
+    return {
+      status: opts.failure ?? "unavailable",
+      challenges: [],
+      called: opts.requests > 0,
+      requests: opts.requests,
+      tokens: opts.tokens,
+    };
+  }
+  return {
+    status: "reviewed",
+    challenges: [...opts.challenges].sort((a, b) => a.line - b.line),
+    decisions: [...opts.decisions].sort((a, b) => a.id - b.id),
+    called: true,
+    requests: opts.requests,
+    tokens: opts.tokens,
   };
-  // Two bounded lanes share the same wall clock and atomic request meter.
-  await Promise.all([lane(), lane()]);
-  if (failure || decisions.length !== input.checks.length) return fail(failure ?? "unavailable");
-  decisions.sort((a, b) => a.id - b.id);
-  challenges.sort((a, b) => a.line - b.line);
-  return { status: "reviewed", challenges, decisions, called: true, requests, tokens };
 }
 
 export function challengeFeedback(review: BusinessReview, body: string, round = 1): string | null {

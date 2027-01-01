@@ -152,7 +152,10 @@ export function createInMemoryWorkspace(options?: {
   };
 
   const runtime: ComputerWorkspaceLike["runtime"] = {
-    backends: () => [{ id: "codemode" }],
+    backends: () => [
+      { id: "codemode-utils", type: "codemode" },
+      { id: "codemode-utils-readonly", type: "codemode" },
+    ],
     async exec(source, execOpts) {
       return {
         async result() {

@@ -34,49 +34,49 @@
 [每个实例](../../src/agents/research/binding.ts) 名为 `RESEARCH:{runId}`（私有深度研究使用 `INQUIRY:{id}`）。ResearchAgent 构建在 Agents、`@cloudflare/computer` 与 `@earendil-works/pi-durable`（`PiHarness`）之上，通过 `setState` 同步实时进度并支持管理员 `steer` 纠偏。启动时记录技能版本、准备资料，并在启用记忆的技能中按 `asOf` 时点载入公司历史研究记忆。长报告任务还会生成计划，失败时使用[预设问题](../../src/agents/research/planner.ts)。管理员可以先编辑并确认计划，等待确认的时间不计入执行预算。
 
 运行时核心扩展包括：
-- **只读子研究委派**：[子研究扩展](../../src/agents/research/runtime/subagent.ts) 注册 `delegate_research_subtask`，仅在公司业务、财报与市场预期技能开放。子会话使用 `codemode-readonly` 只读后端，禁止修改工作区文件或调用写操作方法，最多执行 8 轮，经 `SubmissionSettled` 信号只向主会话返回精炼摘要。
-- **结构化压缩**：[压缩扩展](../../src/agents/research/extensions/compaction.ts) 在 `CompactionTask.beforeCompact` 保留研究目标、预算、按时间顺序的 `steer` 指令、计划进度、已读 `sourceId`、已定位证据与待解决审查意见。
-- **工具护栏与熔断**：[护栏扩展](../../src/agents/research/extensions/guardrails.ts) 在 `ToolTask` 前后拦截已停止任务，监测空转与连续失败并在触发阈值时熔断保留上一版。
+- **只读子研究委派**：[子研究扩展](../../src/agents/research/runtime/subagent.ts) 注册 `delegate_research_subtask`，仅在公司业务与市场预期技能开放。子会话使用 `codemode-utils-readonly` 只读后端，只开放只读工作区工具、`web_search`/`web_fetch` 和只读 `exec`（仅含纯计算 `codemode:utils`），禁止修改工作区文件，最多执行 8 轮，经 `SubmissionSettled` 信号只向主会话返回精炼摘要。
+- **Pi 原生 LLM 上下文压缩**：研究会话统一使用 `@earendil-works/pi-durable` 原生 `CompactionTask`（新闻调研关闭），并在 `beforeCompact` 记录压缩步骤事件；管理员 `steer` 纠偏指令持久保存在实例 SQLite 中并在 `beforeRequest` 持续提醒模型。
+- **工具护栏与熔断**：[护栏扩展](../../src/agents/research/extensions/guardrails.ts) 在 `ToolTask` 前后拦截已停止任务，并在估值技能启用连续工具失败熔断（默认保留上一版报告）。
 - **时点研究记忆**：[记忆模块](../../src/agents/research/runtime/memory.ts) 在 D1 `sec_cache` 维护公司级已核实来源、业务分类、待解问题与验证信号，按 `dataAsOf` 与 `knownAt` 严格截断至当前 `asOf` 后挂载至 `/workspace/in/memory.json`。
 - **持久审查任务**：[审查任务](../../src/agents/research/runtime/review-tasks.ts) 实现 `BusinessReviewTask`（分批引文与反方审查）和 `ValuationReviewTask`，审查调用通过实例 SQLite 的 `research_review_accounting` 做幂等计量。
 
-| 技能 | 自动检查时机 | 工作区资料 | 可调用的 `codemode:sec` 方法 |
+| 技能 | 自动检查时机 | 工作区只读输入（`/workspace/in`） | 按需延迟挂载（`/workspace/in/prior-filings/`） |
 | --- | --- | --- | --- |
-| [新闻调研 news](../../src/agents/research/skills/news/SKILL.md) | 持仓订阅源发现新报道，或后台单独手动调研。手动调研不推送 | 单条报道、公司网站、最近申报索引和原文片段。自动调研还可对照近期公开事件摘要 | `readFiling` 按需查申报原文 |
-| [公司业务 business](../../src/agents/research/skills/business/index.ts) | 财务数据发布、年报材料就绪或 `tree` 设置变化。需要已有可用财务报表 | 公司信息、财务 CSV、申报索引、近一年内最多两篇电话会与补充资料 | `readFiling` 按申报编号查询正文和附件，按关键词定位片段 |
-| [公司估值 valuation](../company-valuation.md) | 管理员手动发布首版。自动复核需开启公司设置，可由业务与财报更新、重大披露或复核到期触发 | 四季财务、资本结构、冻结业务假设、财报分析、申报索引。不挂载行情及上版估值 | `readFiling` 核对生成假设所用的数量原文 |
-| [市场预期 expectations](../../src/agents/research/skills/expectations/index.ts) | 管理员手动按股票发起，无自动推送 | 行情、财务和资本结构线索、申报索引、上期研究信息 | `readFiling` 按申报编号查询 |
-| [财报 earnings](../../src/agents/research/skills/earnings/index.ts) | 符合表单条件的材料就绪、电话会入库或 `filings` 设置变化。自动任务重新选取最近符合条件的申报 | 申报信息、最多 12 期财务 CSV 和补充资料。材料就绪时加入原文和表格，电话会有记录时加入 | `readOriginal` 核对原始出处，`readTranscript` 分段读电话会，`readPriorFiling` 查往期材料 |
+| [新闻调研 news](../../src/agents/research/skills/news/SKILL.md) | 持仓订阅源发现新报道，或后台单独手动调研。手动调研不推送 | 单条报道、公司网站、最近申报索引和原文片段（`news.json`）。自动调研还可对照近期公开事件摘要 | 按申报编号直接 `read`/`grep` 读取往期申报全文 |
+| [公司业务 business](../../src/agents/research/skills/business/index.ts) | 财务数据发布、年报材料就绪或 `tree` 设置变化。需要已有可用财务报表 | 公司信息、财务 CSV、申报索引、近一年内最多两篇电话会与补充资料（`research_journal` 冻结快照） | 按申报编号直接 `read`/`grep` 读取历年 10-K/10-Q/20-F/8-K 全文与附注 |
+| [公司估值 valuation](../company-valuation.md) | 管理员手动发布首版。自动复核需开启公司设置，可由业务与财报更新、重大披露或复核到期触发 | 四季财务、资本结构、冻结业务假设、财报分析、申报索引。不挂载行情及上版估值 | 按申报编号直接 `read`/`grep` 核对生成假设所用的数量原文 |
+| [市场预期 expectations](../../src/agents/research/skills/expectations/index.ts) | 管理员手动按股票发起，无自动推送 | 行情、财务和资本结构线索、申报索引、上期研究信息 | 按申报编号直接 `read`/`grep` 读取历次申报原文 |
+| [财报 earnings](../../src/agents/research/skills/earnings/index.ts) | 符合表单条件的材料就绪、电话会入库或 `filings` 设置变化。自动任务重新选取最近符合条件的申报 | 申报信息、最多 12 期财务 CSV、当期申报全文与表格、电话会全文和补充资料 | 按申报编号直接 `read`/`grep` 读取往期申报全文（最多近 6 期） |
 
-公司估值主题键为 `valuation:{ticker}`。市场预期主题键为 `expectations:{ticker}`。业务主题键为 `business:{ticker}`。财报主题键为 `earnings:{ticker}:{accessionNumber}`，没有指定编号时使用 `latest`。存在申报索引不代表已经取得正文。财报的自动分页最多取原文开头 320,000 个 UTF-16 代码单元，完整材料可从挂载文件另行读取。[分页进度](../../src/ai/pi/reading.ts) 只表示已送入模型的部分。
+公司估值主题键为 `valuation:{ticker}`。市场预期主题键为 `expectations:{ticker}`。业务主题键为 `business:{ticker}`。财报主题键为 `earnings:{ticker}:{accessionNumber}`，没有指定编号时使用 `latest`。存在申报索引不代表已经取得正文。所有只读输入文件均通过 `@cloudflare/computer` 原生 `PassthroughMount` 挂载在 `/workspace/in`（[输入挂载](../../src/agents/research/tools/input-mount.ts)），`/workspace/in/prior-filings/` 目录按需触发 [往期申报按需加载](../../src/agents/research/skills/prior-filings.ts) 并锁定精确 `MaterialRef` 与 `sec-<accession>-<docNumber>` 出处编号。
 
 公司业务和财报两种技能共用[财务 CSV 转换](../../src/agents/research/skills/workspace-inputs.ts)。利润表取 `figures` 的营收、毛利、营业利润和净利润，按季度的 `scale` 还原为原币金额。现金流取同季度同币种的 `cashFlow`，不代入年初至今累计值。资本开支取投资现金流的 `capex` 分组并反转现金流符号，让支出为正。业务表中的 `cash` 和 `debt` 分别汇总资产与负债的对应分组，现金组可能包含短期投资。没有可用金额时留空，币种记录在 `currency` 列。
 
 ### 工具怎样拿到数据
 
-[工作区工具](../../src/agents/research/tools/registry.ts) 中，`read`、`ls`、`find`、`grep` 允许并行读取。`write`、`edit`、`delete` 和 `exec` 串行执行。前三者只改工作区文件，发布由宿主执行。`exec` 依赖 `LOADER`，沙箱配置 `globalOutbound: null`，外部访问由[宿主模块](../../src/agents/research/tools/host.ts) 处理。
+ResearchAgent 全部 5 个研究技能统一使用纯 SDK 内置工具栈，不再在 `exec` 中注入宿主 I/O 桥接模块（已移除 `codemode:research`、`codemode:web`、`codemode:sec`、`codemode:business`）：
 
-`exec` 可以导入以下五个模块。[技能代码](../../src/agents/research/skills/registry.ts)声明可用方法。[权限检查](../../src/agents/research/tools/policy.ts)还会按任务保存的联网开关和搜索额度限制访问。后台修改写作指令不会扩大权限。
+- **[工作区工具](../../src/agents/research/tools/registry.ts)（`@cloudflare/computer/tools/pi-ai`）**：`read`、`ls`、`find`、`grep` 允许并行只读访问 `/workspace/in` 和 `/workspace/out`；`write`、`edit`、`delete` 读写工作区草稿与输出；`exec` 依赖 `LOADER` 并在 `globalOutbound: null` 沙箱内仅暴露纯计算模块 `codemode:utils`。
+- **[联网检索与网页抓取](../../src/ai/pi/web-sources.ts)（`agents/websearch/pi` 与 `agents/webfetch/pi`）**：技能启用联网且搜索上限大于零时，向模型直接注册 SDK 原生 `web_search` 与 `web_fetch` 工具。搜索走 DeepSeek Search（支持 `asOf` 截止与 `EXCLUDED_HOSTS` 过滤）；抓取优先走 SDK `createDirectWebFetch` + `env.AI.toMarkdown` 原生直读，必要时回退至 DeepSeek Fetch。已抓取正文按 `O(1)` 独立行持久化到实例 SQLite `research_web_pages` 并归档至 R2。
 
-| 模块 | 方法 | 资源和条件 |
+| 模块 / 工具来源 | 方法或工具 | 资源和条件 |
 | --- | --- | --- |
-| `codemode:research` | `getPlan`、`updatePlan`、`startFollowupRound`、`recordSource`、`reportProgress` | 计划、补查、来源、进度。实例状态同步到 D1 的 `research_runs` 与 `research_steps` |
-| `codemode:utils` | `parseCsvRows`、`parseCsv`、`round`、`safeDiv`、`pctChange`、`bpsDiff`、`cagr`、`reverseMultiple` | [本地 CSV 解析和财务计算](../../src/ai/computer/utils.ts)，不访问网络 |
-| `codemode:web` | `search`、`read` | 技能启用联网且搜索上限大于零时开放。DeepSeek 提供搜索。[网页读取](../../src/ai/web-search/page.ts) 优先直读，必要时回退到提供商。结果可缓存在 D1 和 R2。SEC 原文走归档层 |
-| `codemode:sec` | 见上表中的两套方法 | 仅转发到当前技能提供的方法。缺少授权的方法会拒绝执行，缺材料则按各方法返回状态 |
-| `codemode:business` | [`collectEvidence`](../../src/agents/research/skills/business/evidence.ts) | 仅公司业务研究可用。从已读网页、申报、电话会或补充材料定位引文。关闭联网后仍可核对本地材料 |
+| `@cloudflare/computer/tools/pi-ai` | `read`、`ls`、`find`、`grep`、`write`、`edit`、`delete`、`exec` | 虚拟工作区读写与搜索；`/workspace/in` 原生只读，`/workspace/in/prior-filings/` 按需加载 SEC 原文 |
+| `codemode:utils`（`exec` 内唯一模块） | `parseCsvRows`、`parseCsv`、`round`、`safeDiv`、`pctChange`、`bpsDiff`、`cagr`、`reverseMultiple` | [本地 CSV 解析和财务计算](../../src/ai/computer/utils.ts)，不访问网络 |
+| `agents/websearch/pi` + `agents/webfetch/pi` | `web_search`、`web_fetch` | 技能启用联网且搜索上限大于零时开放。DeepSeek Search + 直读优先/DeepSeek Fetch 回退，按网址哈希 `w<sha256[0:16]>` 归档 D1/R2 |
+| `delegate_research_subtask` | 只读子研究委派 | 仅公司业务与市场预期技能开放，最多 8 轮，只返回精炼摘要 |
 
-[默认配置](../../src/agents/research/store/skills.ts) 允许业务研究执行 20 分钟、800 万 Token、20 次搜索，财报研究执行 25 分钟、1,000 万 Token、12 次搜索。市场预期研究默认执行 20 分钟、800 万 Token、16 次搜索。公司估值默认 20 分钟、400 万 Token、关闭联网。四者默认都允许补查 2 轮。新闻默认关闭深度推理，执行 90 秒、48,000 Token、3 次搜索和 3 次网页读取，最多 4 轮模型回复，研究轮单轮最多输出 2,400 Token，收尾轮关闭工具并预留至多 4,096 Token 合成结论，无额外计划或审稿轮次。实际任务采用 D1 中的技能版本和模型选择，可由后台调整。这些数值不代表线上实时设置或费用上限。
+[默认配置](../../src/agents/research/store/skills.ts) 允许业务研究执行 20 分钟、800 万 Token、20 次搜索，财报研究执行 25 分钟、1,000 万 Token、12 次搜索。市场预期研究默认执行 20 分钟、800 万 Token、16 次搜索。公司估值默认 20 分钟、400 万 Token、关闭联网。新闻默认关闭深度推理，执行 90 秒、48,000 Token、3 次搜索和 3 次网页读取，最多 4 轮模型回复，研究轮单轮最多输出 2,400 Token，收尾轮关闭工具并预留至多 4,096 Token 合成结论，无额外计划或审稿轮次。实际任务采用 D1 中的技能版本和模型选择，可由后台调整。这些数值不代表线上实时设置或费用上限。
 
-[用量控制](../../src/ai/pi/request-budget.ts) 在模型 HTTP 请求发出前预留额度。执行预算包含缓存读取、缓存写入、普通输入和输出，未取得用量时保留预留额。运行列表里的 `tokensUsed` 不计缓存读取，不能直接用它判断还剩多少预算。
+[用量控制](../../src/ai/pi/request-budget.ts) 在估值、新闻及个人助手的模型 HTTP 请求发出前预留额度；长报告技能（业务、财报、市场预期）改由 Pi 原生 `maxTurns` 与执行超时约束，并按真实结果实行 Fail-Closed 结算（仅在模型正常完成结算、草稿或结构化产物通过全部校验与审查后才允许发布）。运行列表里的 `tokensUsed` 不计缓存读取，不能直接用它判断还剩多少预算。
 
 ### 报告何时可见
 
 [新闻调研](../../src/agents/research/skills/news/index.ts) 先[归并重复报道](../../src/agents/user/portfolio-risk/news-intake.ts)，以 `news:article:{urlHash}` 复用原调研。同一链接有实质更新时将内容版本纳入指纹，仅把上次已完成的自动调研摘要和阶段传给补查任务。手动任务单独使用 `manual:news:{ticker}:{urlHash}`。旧任务仅在标的和链接均匹配时复用。技能从模型最后一条回复取结构化结论，引用只绑定已读来源。[保存结果](../../src/agents/research/store/news.ts)时，在一次 D1 事务中写入 `research_news_results`、结束任务并为自动调研登记 `news.researched` 事件。事件只携带代码和研究任务 ID。个人数据留在用户侧，新闻不进入公开研报。
 
-公司估值只读取 `/workspace/out/valuation.json`，正文由程序生成。其余报告技能的[执行器](../../src/agents/research/agent.ts)首先取 `/workspace/out/report.md`。文件为空或读取失败时尝试最后一条模型回复。两种来源都经过[同一校验](../../src/agents/research/reports/validate.ts)，包括最少 300 个字符、一级标题、代码围栏和危险标签或链接检查。这一步检查文档结构，不核实财务事实。
+公司估值只读取 `/workspace/out/valuation.json`，正文由程序生成。其余报告技能的[执行器](../../src/agents/research/agent.ts)仅在 Pi 会话正常结算后读取 `/workspace/out/report.md`（文件为空时回退读取最后一条模型回复），异常中止、超时、报错或耗尽轮次一律按失败结束，不再误发草稿。两种来源都经过[同一校验](../../src/agents/research/reports/validate.ts)，包括最少 300 个字符、一级标题、代码围栏和危险标签或链接检查。这一步检查文档结构，不核实财务事实。
 
-公司业务报告还要通过[行内引文核对](../../src/agents/research/skills/business/citations.ts)和[独立反方审查](../../src/agents/research/skills/business/review.ts)。`collectEvidence` 只能证明找到了原句。ResearchAgent 会另发审查请求，核对上下文是否支持文中的判断。自定义指令也要经过这两项检查。只有[内置业务模板](../business-research.md)要求六个章节，并从最终稿提取 `valuation-drivers.json`。
+公司业务报告还要通过[行内引文核对](../../src/agents/research/skills/business/citations.ts)和[独立反方审查](../../src/agents/research/skills/business/review.ts)（由持久审查任务 `BusinessReviewTask` 统一调度）。只有正文中的引文全部指向本次已读取的申报、电话会、补充材料或已抓取网页，且反方审查核对上下文支持文中判断后才能发布。自定义指令也要经过这两项检查。只有[内置业务模板](../business-research.md)要求六个章节，并从最终稿提取 `valuation-drivers.json`。
 
 [发布器](../../src/agents/research/store/publications.ts) 先把正文和随附的估值假设文件写入 R2，回读并核对内容，再用一个 D1 批次登记版本、更新当前版本指针并写入 `research.published`。审查或写入校验失败时，上一版报告保持可读。取消与失败分别记作 `cancelled` 和 `failed`。
 

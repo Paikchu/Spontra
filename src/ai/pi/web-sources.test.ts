@@ -341,4 +341,66 @@ describe("createResearchSdkWebTools", () => {
     assert.match(fetchText, /HEADER/);
     assert.match(fetchText, /TAIL_MARKER/);
   });
+
+  it("uses URL-based page IDs, blocks excluded hosts, inherits hitMeta dates on same-host fetch, and keeps unverified fallback finalUrl empty", async () => {
+    let counters = emptySdkWebCounters();
+    const stored: StoredSdkWebPage[] = [];
+    const search = createDeepSeekWebSearchSource({
+      env: {} as AnalysisEnv,
+      runId: "run_meta",
+      ticker: "DEMO",
+      asOf: "2026-06-01T18:00:00Z",
+      maxSearches: 2,
+      getCounters: () => counters,
+      saveCounters: (next) => {
+        counters = next;
+      },
+      searchFn: async () => ({
+        kind: "search",
+        results: [
+          { title: "Reddit rumor", url: "https://www.reddit.com/r/stocks/demo", snippet: "rumor", publishedAt: "2026-06-01T10:00:00Z", score: null },
+          { title: "Official PR 1", url: "https://ir.demo.example/pr-1#top", snippet: "pr1", publishedAt: "2026-06-01T12:00:00Z", score: null },
+          { title: "Official PR 2", url: "https://ir.demo.example/pr-2", snippet: "pr2", publishedAt: "2026-06-01T12:30:00Z", score: null },
+        ],
+      }),
+    });
+
+    const res = await search.search({ query: "DEMO announcement" });
+    assert.equal(res.items.length, 2);
+    assert.ok(res.items.every((item) => !item.url.includes("reddit.com")));
+
+    const fetch = createDeepSeekWebFetchSource({
+      env: {} as AnalysisEnv,
+      runId: "run_meta",
+      ticker: "DEMO",
+      asOf: "2026-06-01T18:00:00Z",
+      maxReads: 3,
+      getCounters: () => counters,
+      saveCounters: (next) => {
+        counters = next;
+      },
+      onPageStored: (page, next) => {
+        stored.push(page);
+        counters = next;
+      },
+      directSource: null,
+      // Identical body across two distinct URLs, with no verified finalUrl from fallback.
+      fallbackFetch: async (url) => ({ url, text: "Identical announcement body across mirror URLs. ".repeat(4) }),
+    });
+
+    await assert.rejects(
+      () => fetch.fetch({ url: "https://reddit.com/r/stocks/demo" }),
+      (err: unknown) => err instanceof WebFetchError && err.code === "web_fetch_disallowed_url",
+    );
+
+    await fetch.fetch({ url: "https://ir.demo.example/pr-1#top" });
+    await fetch.fetch({ url: "https://ir.demo.example/pr-2" });
+    assert.equal(stored.length, 2);
+    assert.notEqual(stored[0]?.id, stored[1]?.id);
+    assert.equal(stored[0]?.url, "https://ir.demo.example/pr-1");
+    assert.equal(stored[0]?.finalUrl, "");
+    assert.equal(stored[0]?.publishedAt, "2026-06-01T12:00:00.000Z");
+    assert.equal(stored[0]?.title, "Official PR 1");
+    assert.equal(stored[1]?.publishedAt, "2026-06-01T12:30:00.000Z");
+  });
 });

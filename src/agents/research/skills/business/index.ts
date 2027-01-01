@@ -1,16 +1,48 @@
 import { D1SecRepository, readFiscalFocus } from "../../../../foundation/sec-filings/index.ts";
 import type { AnalysisEnv } from "../../../../operations.ts";
 import type { ResearchSourceRead } from "../../contract.ts";
-import type { ResearchSkillDefinition } from "../../tools/host.ts";
-import { PLAN_TOOLS, WEB_TOOLS } from "../../tools/policy.ts";
-import { companySecModule } from "../company-sec.ts";
+import {
+  buildPriorFilingManifest,
+  createPriorFilingLoader,
+  priorFilingPrimarySourceId,
+  priorFilingWorkspacePath,
+} from "../prior-filings.ts";
+import type { ResearchSkillDefinition } from "../types.ts";
 import { formatReferencesMarkdown, readResearchFinancials } from "../workspace-inputs.ts";
-import { BUSINESS_TOOLS } from "./evidence.ts";
 import { businessReportIssue } from "./report.ts";
 import { readCompletePublicationForTicker } from "../../../../foundation/financials/data/publication.ts";
 import { sha256 } from "../../../../lib/sha256.ts";
+import type { PriorFilingManifestEntry } from "../../tools/input-mount.ts";
 
 export const BUSINESS_VERSION = "research-business.v4";
+
+export type FrozenBusinessSnapshot = {
+  ticker: string;
+  companyName: string;
+  dataAsOf: string;
+  latestPeriod: string | null;
+  currency: string | null;
+  fiscalYearEndMonth: number | null;
+  productLeads: string[];
+  financialsCsv: string;
+  quarterCount: number;
+  transcripts: Array<{
+    path: string;
+    title: string;
+    periodEnd: string;
+    url?: string;
+    content: string;
+  }>;
+  filings: Array<{
+    accessionNumber: string;
+    form: string;
+    filingDate: string;
+    reportDate: string | null;
+    documentUrl: string | null;
+    indexUrl: string | null;
+  }>;
+  priorFilings: PriorFilingManifestEntry[];
+};
 
 export async function businessInputs(db: D1Database, ticker: string) {
   const publication = await readCompletePublicationForTicker(db, ticker);
@@ -48,12 +80,6 @@ async function recentCalls(db: D1Database, ticker: string, asOf: string) {
 
 export const businessSkill: ResearchSkillDefinition = {
   id: "business",
-  tools: {
-    research: PLAN_TOOLS,
-    web: WEB_TOOLS,
-    sec: ["readFiling"],
-    business: BUSINESS_TOOLS,
-  },
   displayName: "公司业务分析",
   reportIssue: businessReportIssue,
   subjectKey: ({ ticker }) => `business:${ticker.trim().toUpperCase()}`,
@@ -62,33 +88,81 @@ export const businessSkill: ResearchSkillDefinition = {
     const ticker = input.ticker.trim().toUpperCase();
     const db = env.DB;
     const nowIso = new Date().toISOString();
-    const dataAsOf = input.researchDate ?? nowIso.slice(0, 10);
-    const repo = db ? new D1SecRepository(db) : null;
+
+    const pinned = input.journal?.get("business-snapshot");
+    if (input.restoring && !pinned) {
+      throw new Error("未找到本次业务研究的冻结输入快照，已停止恢复。");
+    }
+
+    let snapshot: FrozenBusinessSnapshot;
+    if (pinned) {
+      snapshot = JSON.parse(pinned) as FrozenBusinessSnapshot;
+      if (snapshot.ticker !== ticker) {
+        throw new Error("本次业务研究快照与公司代码不匹配，已停止分析。");
+      }
+    } else {
+      const dataAsOf = input.researchDate ?? nowIso.slice(0, 10);
+      const repo = db ? new D1SecRepository(db) : null;
+      const [financials, fiscalFocus, filingsPage, annual, transcripts] = await Promise.all([
+        readResearchFinancials(db, ticker, "business", dataAsOf),
+        db ? readFiscalFocus(db, ticker).catch(() => null) : null,
+        repo?.listPublicFilings(ticker, null, 20).catch(() => null),
+        repo?.latestAnnualReport(ticker).catch(() => null),
+        db ? recentCalls(db, ticker, dataAsOf).catch(() => []) : [],
+      ]);
+      const filings = filingsPage?.filings ?? [];
+      const companyName = fiscalFocus?.issuers.get(ticker)?.name || filings[0]?.companyName || ticker;
+      const latestPeriod = financials.latestPeriod ?? null;
+      const { productLeads } = financials;
+
+      const filingsSummary = [
+        ...(annual ? [annual] : []),
+        ...filings.filter((f) => f.accessionNumber !== annual?.accessionNumber),
+      ]
+        .filter((f) => f.filingDate <= dataAsOf)
+        .map((f) => ({
+          accessionNumber: f.accessionNumber,
+          form: f.form,
+          filingDate: f.filingDate,
+          reportDate: f.reportDate ?? null,
+          documentUrl: f.documentUrl ?? null,
+          indexUrl: f.indexUrl ?? null,
+        }));
+
+      const priorFilings = buildPriorFilingManifest(filingsSummary, 20);
+      snapshot = {
+        ticker,
+        companyName,
+        dataAsOf,
+        latestPeriod,
+        currency: financials.currency ?? null,
+        fiscalYearEndMonth: fiscalFocus?.issuers.get(ticker)?.fiscalYearEndMonth ?? null,
+        productLeads,
+        financialsCsv: financials.csv,
+        quarterCount: financials.quarterCount,
+        transcripts,
+        filings: filingsSummary,
+        priorFilings,
+      };
+      if (input.journal) {
+        snapshot = JSON.parse(input.journal.putOnce("business-snapshot", JSON.stringify(snapshot))) as FrozenBusinessSnapshot;
+      }
+    }
+
+    const {
+      companyName,
+      dataAsOf,
+      latestPeriod,
+      currency,
+      fiscalYearEndMonth,
+      productLeads,
+      financialsCsv,
+      quarterCount,
+      transcripts,
+      filings: filingsSummary,
+      priorFilings,
+    } = snapshot;
     const initialSources: ResearchSourceRead[] = [];
-
-    const [financials, fiscalFocus, filingsPage, annual, transcripts] = await Promise.all([
-      readResearchFinancials(db, ticker, "business", dataAsOf),
-      db ? readFiscalFocus(db, ticker).catch(() => null) : null,
-      repo?.listPublicFilings(ticker, null, 20).catch(() => null),
-      repo?.latestAnnualReport(ticker).catch(() => null),
-      db ? recentCalls(db, ticker, dataAsOf).catch(() => []) : [],
-    ]);
-    const filings = filingsPage?.filings ?? [];
-    const companyName = fiscalFocus?.issuers.get(ticker)?.name || filings[0]?.companyName || ticker;
-    const latestPeriod = financials.latestPeriod ?? null;
-    const { productLeads } = financials;
-
-    const filingsSummary = [
-      ...(annual ? [annual] : []),
-      ...filings.filter((f) => f.accessionNumber !== annual?.accessionNumber),
-    ].filter((f) => f.filingDate <= dataAsOf).map((f) => ({
-      accessionNumber: f.accessionNumber,
-      form: f.form,
-      filingDate: f.filingDate,
-      reportDate: f.reportDate,
-      documentUrl: f.documentUrl,
-      indexUrl: f.indexUrl,
-    }));
 
     for (const call of transcripts) {
       initialSources.push({
@@ -96,9 +170,9 @@ export const businessSkill: ResearchSkillDefinition = {
         sourceType: "transcript", url: call.url, readAt: nowIso,
       });
     }
-    if (financials.quarterCount > 0) {
+    if (quarterCount > 0) {
       initialSources.push({
-        title: `已挂载 ${ticker} 标准化财务报表（${financials.quarterCount} 个季度，截至 ${latestPeriod}）`,
+        title: `已挂载 ${ticker} 标准化财务报表（${quarterCount} 个季度，截至 ${latestPeriod}）`,
         sourceType: "financials",
         readAt: nowIso,
       });
@@ -117,18 +191,26 @@ export const businessSkill: ResearchSkillDefinition = {
       researchDate: dataAsOf,
       latestPeriodEnd: latestPeriod,
       productResearchLeads: productLeads,
-      currency: financials.currency ?? null,
+      currency,
       financialsNote: "各行金额以 currency 列所示货币的基本单位列示，capex 支出为正值。空值表示缺失。分部及产品名称仅为检索线索。",
-      fiscalYearEndMonth: fiscalFocus?.issuers.get(ticker)?.fiscalYearEndMonth ?? null,
+      fiscalYearEndMonth,
     };
+
+    const filingsIndex = filingsSummary.map((f) => {
+      const prior = priorFilings.find((p) => p.accessionNumber === f.accessionNumber);
+      return {
+        ...f,
+        ...(prior ? { sourceId: priorFilingPrimarySourceId(prior.accessionNumber), workspacePath: priorFilingWorkspacePath(prior) } : {}),
+      };
+    });
 
     const workspaceFiles = [
       { path: "/workspace/in/company.json", content: JSON.stringify(companyMeta, null, 2) },
       { path: "/workspace/in/references.md", content: formatReferencesMarkdown(input.referenceInputs) },
       { path: "/workspace/in/transcripts-index.json", content: JSON.stringify(transcripts.map(({ path, title, periodEnd, url }) => ({ path, title, periodEnd, url })), null, 2) },
       ...transcripts.map(({ path, title, periodEnd, content }) => ({ path, content: `# ${title}（报告期 ${periodEnd}）\n\n${content}` })),
-      { path: "/workspace/in/filings-index.json", content: JSON.stringify(filingsSummary, null, 2) },
-      { path: "/workspace/in/financials.csv", content: financials.csv },
+      { path: "/workspace/in/filings-index.json", content: JSON.stringify(filingsIndex, null, 2) },
+      { path: "/workspace/in/financials.csv", content: financialsCsv },
     ];
 
     const contextSummary = [
@@ -140,6 +222,8 @@ export const businessSkill: ResearchSkillDefinition = {
       `财务数据仅供核验，最新报告期：${latestPeriod ?? "暂无"}`,
     ].join("\n");
 
+    const { loadPriorFiling, loadPriorFilingDocuments } = createPriorFilingLoader(env, ticker, priorFilings, input.journal);
+
     return {
       workspaceFiles,
       productLeads,
@@ -148,12 +232,14 @@ export const businessSkill: ResearchSkillDefinition = {
           id: `call-${call.periodEnd}`, title: `${call.title}（报告期 ${call.periodEnd}）`,
           url: call.url, text: call.content,
         })),
-        ...(financials.quarterCount ? [{ id: "financials", title: "标准化季度财务数据", text: financials.csv }] : []),
+        ...(quarterCount ? [{ id: "financials", title: "标准化季度财务数据", text: financialsCsv }] : []),
       ],
       contextSummary,
       dataAsOf,
       researchCutoff: dataAsOf,
-      secHostModule: companySecModule(env, ticker, dataAsOf),
+      priorFilings,
+      loadPriorFiling,
+      loadPriorFilingDocuments,
       initialSources,
     };
   },

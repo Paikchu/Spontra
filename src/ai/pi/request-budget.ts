@@ -29,19 +29,6 @@ export function readMeterStatus(sql: SqlStorage, operation: string, limit: numbe
   return { spent, calls: Math.max(0, Number(usage?.calls ?? 0)), last, remainingCalls, ratio };
 }
 
-export function researchBudgetNotice(sql: SqlStorage, operation: string, limit: number): string | undefined {
-  const status = readMeterStatus(sql, operation, limit);
-  if (status.spent <= 0) return undefined;
-  const callsLabel = status.remainingCalls !== null ? `约 ${Math.max(0, status.remainingCalls)} 次` : "极少";
-  if ((status.remainingCalls !== null && status.remainingCalls <= 4) || status.ratio >= 0.8) {
-    return `【强制收束】Token 预算仅剩${callsLabel}模型调用，请立即停止一切新检索、读文件和计算，基于现有证据立刻将完整中文 Markdown 报告写入 /workspace/out/report.md。`;
-  }
-  if ((status.remainingCalls !== null && status.remainingCalls <= 10) || status.ratio >= 0.65) {
-    return `Token 预算剩余${callsLabel}调用，请尽快完成剩余关键核实，更新研究计划状态并着手撰写 /workspace/out/report.md。`;
-  }
-  return undefined;
-}
-
 export function estimateRequestInput(context: Context): number {
   const estimate = estimateContextTokens(context.messages);
   return Math.ceil(

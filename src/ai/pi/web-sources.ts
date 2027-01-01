@@ -19,6 +19,7 @@ import { SEC_DOMAIN } from "../../foundation/sec-archive/sec-sources.ts";
 import { sha256 } from "../../lib/sha256.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 import { createDeepSeekWebProvider } from "../web-search/deepseek.ts";
+import { EXCLUDED_HOSTS } from "../web-search/read-page.ts";
 import { researchSearch, resolveDeepSeekSearchKey } from "../web-search/research-search.ts";
 import { WebSearchError as SpontraWebSearchError, type SearchData } from "../web-search/types.ts";
 import { isEdgarUrl, publicUrl } from "../web-search/validation.ts";
@@ -33,7 +34,34 @@ const DIRECT_FALLBACK_CODES = new Set([
   "web_fetch_unavailable",
   "web_fetch_timeout",
 ]);
+const BLOCKED_DIRECT_HOSTS = [
+  SEC_DOMAIN,
+  `*.${SEC_DOMAIN}`,
+  ...EXCLUDED_HOSTS.flatMap((host) => [host, `*.${host}`]),
+];
 const encoder = new TextEncoder();
+
+function isExcludedHost(rawUrl: string): boolean {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return EXCLUDED_HOSTS.some((domain) => host === domain || host.endsWith(`.${domain}`));
+  } catch {
+    return false;
+  }
+}
+
+function sameHost(a: string, b: string): boolean {
+  try {
+    return new URL(a).hostname.toLowerCase() === new URL(b).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
+export type SdkWebHitMeta = {
+  title?: string;
+  publishedAt: string | null;
+};
 
 export type SdkWebCounters = {
   searches: number;
@@ -41,6 +69,7 @@ export type SdkWebCounters = {
   webReads: number;
   readAttempts: number;
   rejectedUrls: string[];
+  hitMeta?: Record<string, SdkWebHitMeta>;
 };
 
 export type StoredSdkWebPage = {
@@ -56,7 +85,7 @@ export type StoredSdkWebPage = {
 };
 
 export function emptySdkWebCounters(): SdkWebCounters {
-  return { searches: 0, searchAttempts: 0, webReads: 0, readAttempts: 0, rejectedUrls: [] };
+  return { searches: 0, searchAttempts: 0, webReads: 0, readAttempts: 0, rejectedUrls: [], hitMeta: {} };
 }
 
 export function normalizePublishedAt(value: string | null | undefined, preserveTime: boolean): string | null {
@@ -134,6 +163,8 @@ export type DeepSeekWebSearchSourceOptions = {
   kind?: string;
   asOf?: string;
   strictSameDayWithoutTime?: boolean;
+  cacheScope?: string;
+  cacheMaxAgeMs?: number;
   maxSearches: number;
   maxAttempts?: number;
   getCounters: () => SdkWebCounters;
@@ -176,37 +207,45 @@ export function createDeepSeekWebSearchSource(options: DeepSeekWebSearchSourceOp
 
       const limit = Math.max(1, Math.min(10, request.limit ?? 8));
       const endDate = options.asOf ? options.asOf.slice(0, 10) : undefined;
+      const cacheScope = options.cacheScope ?? `sdk:${options.ticker.toUpperCase()}`;
+      const cacheMaxAgeMs = options.cacheMaxAgeMs ?? 24 * 60 * 60_000;
       try {
+        const excludeDomains = [SEC_DOMAIN, ...EXCLUDED_HOSTS];
         const data = options.searchFn
           ? await options.searchFn({ query: request.query, limit, endDate, signal: callOptions?.signal })
           : await (async () => {
-              const service = researchSearch(options.env, { runId: options.runId, kind: options.kind ?? "web-sdk" });
-              const result = await service.search(
-                { query: request.query, maxResults: limit, ...(endDate ? { endDate } : {}) },
-                { scope: `sdk:${options.ticker.toUpperCase()}`, maxAgeMs: 24 * 60 * 60_000 },
-              );
-              if (options.asOf && isPublishedAfterAsOf(result.fetchedAt, options.asOf, false)) {
-                const apiKey = resolveDeepSeekSearchKey(options.env);
-                if (!apiKey) throw new Error("research_search_not_configured");
-                return createDeepSeekWebProvider(
-                  options.env,
-                  apiKey,
-                  { kind: options.kind ?? "web-sdk", runId: options.runId, ticker: options.ticker },
-                  callOptions?.signal,
-                ).search({ query: request.query, maxResults: limit, ...(endDate ? { endDate } : {}) });
+              const searchReq = { query: request.query, maxResults: limit, excludeDomains, ...(endDate ? { endDate } : {}) };
+              if (options.env.DB) {
+                const service = researchSearch(options.env, { runId: options.runId, kind: options.kind ?? "web-sdk" });
+                const result = await service.search(searchReq, { scope: cacheScope, maxAgeMs: cacheMaxAgeMs });
+                return result.data;
               }
-              return result.data;
+              const apiKey = resolveDeepSeekSearchKey(options.env);
+              if (!apiKey) throw new Error("research_search_not_configured");
+              return createDeepSeekWebProvider(
+                options.env,
+                apiKey,
+                { kind: options.kind ?? "web-sdk", runId: options.runId, ticker: options.ticker },
+                callOptions?.signal,
+              ).search(searchReq);
             })();
 
         const rejected = new Set(attemptCounters.rejectedUrls);
+        const hitMetaEntries = Object.entries(attemptCounters.hitMeta ?? {});
+        const hitMetaMap = new Map<string, SdkWebHitMeta>(hitMetaEntries);
         const items: WebSearchResponse["items"] = [];
         for (const hit of data.results) {
-          if (isEdgarUrl(hit.url)) continue;
+          if (isEdgarUrl(hit.url) || isExcludedHost(hit.url)) continue;
           const normalizedDate = normalizePublishedAt(hit.publishedAt, preserveTime);
           if (isPublishedAfterAsOf(normalizedDate, options.asOf, options.strictSameDayWithoutTime)) {
             rejected.add(normalizeUrlKey(hit.url));
             continue;
           }
+          const urlKey = normalizeUrlKey(hit.url);
+          hitMetaMap.set(urlKey, {
+            ...(hit.title ? { title: hit.title.slice(0, 200) } : {}),
+            publishedAt: normalizedDate,
+          });
           items.push({
             url: hit.url,
             title: hit.title,
@@ -215,10 +254,12 @@ export function createDeepSeekWebSearchSource(options: DeepSeekWebSearchSourceOp
           });
         }
 
+        const trimmedMeta = Object.fromEntries([...hitMetaMap.entries()].slice(-200));
         const nextCounters: SdkWebCounters = {
           ...attemptCounters,
           searches: attemptCounters.searches + 1,
           rejectedUrls: [...rejected].slice(-200),
+          hitMeta: trimmedMeta,
         };
         await options.saveCounters(nextCounters);
         return {
@@ -249,12 +290,15 @@ export type DeepSeekWebFetchSourceOptions = {
   getCachedPage?: (url: string) => StoredSdkWebPage | null;
   onPageStored: (page: StoredSdkWebPage, counters: SdkWebCounters) => Promise<void> | void;
   directSource?: WebFetchSource | null;
-  fallbackFetch?: (url: string, signal?: AbortSignal) => Promise<{ url: string; text: string; title?: string }>;
+  fallbackFetch?: (url: string, signal?: AbortSignal) => Promise<{ url: string; finalUrl?: string; text: string; title?: string }>;
 };
 
-function toFallbackPage(requestedUrl: string, data: { url: string; text: string; title?: string }): WebFetchPage {
+function toFallbackPage(
+  requestedUrl: string,
+  data: { url: string; finalUrl?: string; text: string; title?: string },
+): WebFetchPage {
   const content = data.text.trim();
-  const finalUrl = data.url || requestedUrl;
+  const finalUrl = data.finalUrl || data.url || requestedUrl;
   return {
     url: requestedUrl,
     finalUrl,
@@ -303,21 +347,19 @@ export function createDeepSeekWebFetchSource(options: DeepSeekWebFetchSourceOpti
   const directSource: WebFetchSource | null =
     options.directSource !== undefined
       ? options.directSource
-      : typeof options.env.AI?.toMarkdown === "function"
-        ? createDirectWebFetch({
-            binding: options.env.AI as unknown as Parameters<typeof createDirectWebFetch>[0]["binding"],
-            blockedHosts: [SEC_DOMAIN, `*.${SEC_DOMAIN}`],
-            maxBytes: 5_000_000,
-            maxRedirects: 5,
-            userAgent: "SpontraResearch/1.0",
-          })
-        : null;
+      : createDirectWebFetch({
+          binding: options.env.AI as unknown as Parameters<typeof createDirectWebFetch>[0]["binding"],
+          blockedHosts: BLOCKED_DIRECT_HOSTS,
+          maxBytes: 5_000_000,
+          maxRedirects: 5,
+          userAgent: "SpontraResearch/1.0",
+        });
 
   return {
     async fetch(request: WebFetchRequest, callOptions?: WebFetchCallOptions): Promise<WebFetchPage> {
       let cleanUrl: string;
       try {
-        cleanUrl = publicUrl(request.url);
+        cleanUrl = normalizeUrlKey(publicUrl(request.url));
       } catch {
         throw new WebFetchError("仅允许抓取公开的 http/https 网址。", {
           status: 400,
@@ -328,6 +370,14 @@ export function createDeepSeekWebFetchSource(options: DeepSeekWebFetchSourceOpti
       }
       if (isEdgarUrl(cleanUrl)) {
         throw new WebFetchError("SEC 原始申报请直接从 /workspace/in/filing/ 或 /workspace/in/prior-filings/ 读取，禁止通过网页抓取访问。", {
+          status: 403,
+          code: "web_fetch_disallowed_url",
+          retryable: false,
+          url: cleanUrl,
+        });
+      }
+      if (isExcludedHost(cleanUrl)) {
+        throw new WebFetchError("该站点不在允许抓取的公开研究来源范围内。", {
           status: 403,
           code: "web_fetch_disallowed_url",
           retryable: false,
@@ -380,13 +430,14 @@ export function createDeepSeekWebFetchSource(options: DeepSeekWebFetchSourceOpti
       await options.saveCounters(attemptCounters);
 
       let page: WebFetchPage | null = null;
+      let verifiedFinalUrl = "";
       let directError: unknown = null;
 
       if (directSource) {
         try {
           page = await directSource.fetch({ url: cleanUrl, format: request.format ?? "auto" }, callOptions);
-          if (isEdgarUrl(page.finalUrl)) {
-            throw new WebFetchError("网页重定向到了受限的 SEC 域名，已拦截。", {
+          if (isEdgarUrl(page.finalUrl) || isExcludedHost(page.finalUrl)) {
+            throw new WebFetchError("网页重定向到了受限域名，已拦截。", {
               status: 403,
               code: "web_fetch_disallowed_redirect",
               retryable: false,
@@ -402,6 +453,8 @@ export function createDeepSeekWebFetchSource(options: DeepSeekWebFetchSourceOpti
               url: page.finalUrl,
             });
             page = null;
+          } else {
+            verifiedFinalUrl = normalizeUrlKey(page.finalUrl || cleanUrl);
           }
         } catch (error) {
           if (error instanceof WebFetchError && !DIRECT_FALLBACK_CODES.has(error.code)) {
@@ -431,16 +484,18 @@ export function createDeepSeekWebFetchSource(options: DeepSeekWebFetchSourceOpti
                   { kind: options.kind ?? "web-sdk", runId: options.runId, ticker: options.ticker },
                   callOptions?.signal,
                 ).fetchContent({ url: cleanUrl, depth: "advanced" });
-                return { url: data.finalUrl || data.url, text: data.text };
+                return { url: data.url || cleanUrl, finalUrl: data.finalUrl, text: data.text };
               })();
-          if (isEdgarUrl(fallbackData.url)) {
-            throw new WebFetchError("目标网址指向受限 SEC 域名，已拦截。", {
+          const checkTarget = fallbackData.finalUrl || fallbackData.url;
+          if (isEdgarUrl(checkTarget) || isExcludedHost(checkTarget)) {
+            throw new WebFetchError("目标网址指向受限域名，已拦截。", {
               status: 403,
               code: "web_fetch_disallowed_url",
               retryable: false,
-              url: fallbackData.url,
+              url: checkTarget,
             });
           }
+          verifiedFinalUrl = fallbackData.finalUrl ? normalizeUrlKey(fallbackData.finalUrl) : "";
           page = toFallbackPage(cleanUrl, fallbackData);
         } catch (error) {
           if (error instanceof WebFetchError) throw error;
@@ -455,16 +510,19 @@ export function createDeepSeekWebFetchSource(options: DeepSeekWebFetchSourceOpti
       }
 
       const trimmedText = page.content.trim();
-      const digest = await sha256(trimmedText);
-      const r2Key = await archiveWebEvidence(options.env, digest, trimmedText);
-      const title = (page.title?.trim() || new URL(page.finalUrl || cleanUrl).hostname).slice(0, 200);
+      const [contentDigest, urlDigest] = await Promise.all([sha256(trimmedText), sha256(cleanUrl)]);
+      const r2Key = await archiveWebEvidence(options.env, contentDigest, trimmedText);
+      const hitMeta = attemptCounters.hitMeta?.[urlKey];
+      const displayUrl = verifiedFinalUrl || cleanUrl;
+      const publishedAt = hitMeta?.publishedAt && sameHost(cleanUrl, displayUrl) ? hitMeta.publishedAt : null;
+      const title = (page.title?.trim() || hitMeta?.title?.trim() || new URL(displayUrl).hostname).slice(0, 200);
       const stored: StoredSdkWebPage = {
-        id: `w${digest.slice(0, 16)}`,
+        id: `w${urlDigest.slice(0, 16)}`,
         url: cleanUrl,
-        finalUrl: page.finalUrl || cleanUrl,
+        finalUrl: verifiedFinalUrl,
         title,
-        publishedAt: null,
-        sha256: digest,
+        publishedAt,
+        sha256: contentDigest,
         r2Key,
         text: trimmedText.slice(0, 60_000),
         createdAt: Date.now(),

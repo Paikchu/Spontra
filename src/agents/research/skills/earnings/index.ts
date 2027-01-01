@@ -1,15 +1,20 @@
 import type { MaterialRef } from "../../../../foundation/filing-material/contract.ts";
 import { exportMaterialWorkspaceFiles } from "../../../../foundation/filing-material/export.ts";
-import { filingFullText } from "../../../../foundation/filing-material/fulltext.ts";
 import { readFilingMaterialState, readMaterialSnapshot } from "../../../../foundation/filing-material/store.ts";
-import type { WorkspaceFile } from "../../../../ai/computer/index.ts";
+import type { WorkspaceFile } from "../../../../ai/computer/contract.ts";
 import { D1SecRepository, readFiscalFocus } from "../../../../foundation/sec-filings/index.ts";
 import type { AnalysisEnv } from "../../../../operations.ts";
 import type { ResearchSourceRead } from "../../contract.ts";
 import { EARNINGS_SKILL_MD } from "../../prompts-source.ts";
 import { extractMarkdownMeta } from "../../reports/validate.ts";
-import type { ResearchJournal, ResearchSkillDefinition } from "../../tools/host.ts";
-import { priorFilingFileName, type PriorFilingManifestEntry } from "../../tools/input-mount.ts";
+import type { PriorFilingManifestEntry } from "../../tools/input-mount.ts";
+import {
+  buildPriorFilingManifest,
+  createPriorFilingLoader,
+  priorFilingPrimarySourceId,
+  priorFilingWorkspacePath,
+} from "../prior-filings.ts";
+import type { ResearchSkillDefinition } from "../types.ts";
 import { formatReferencesMarkdown, readResearchFinancials } from "../workspace-inputs.ts";
 
 const MAX_PRIOR_FILINGS = 20;
@@ -71,68 +76,8 @@ function usesBuiltInEarningsReport(instructionsMd: string | undefined): boolean 
   return Boolean(instructionsMd && instructionsMd.trim() === EARNINGS_SKILL_MD);
 }
 
-function formatPriorFilingDocument(
-  prior: PriorFilingManifestEntry,
-  content: string | null,
-): string {
-  const header = [
-    `# ${prior.form} (${prior.filingDate}) ${prior.accessionNumber}`,
-    ...(prior.reportDate ? [`Report Date: ${prior.reportDate}`] : []),
-    ...(prior.documentUrl ? [`Public Source: ${prior.documentUrl}`] : []),
-    "",
-  ].join("\n");
-  if (!content || !content.trim()) {
-    return `${header}该往期申报暂无本地全文快照。如需核对细节，请参考公开申报链接并在报告中如实说明资料局限。\n`;
-  }
-  return `${header}${content}`;
-}
-
-function createPriorFilingLoader(
-  env: AnalysisEnv,
-  ticker: string,
-  priorFilings: PriorFilingManifestEntry[],
-  journal?: ResearchJournal,
-): (accessionNumber: string) => Promise<string | null> {
-  const byAccession = new Map(priorFilings.map((entry) => [entry.accessionNumber, entry]));
-  return async (rawAccession: string) => {
-    const accessionNumber = rawAccession.trim();
-    const prior = byAccession.get(accessionNumber);
-    if (!prior) return null;
-
-    const pinKey = `prior-sec:${accessionNumber}`;
-    let pinnedRef: MaterialRef | null = null;
-    const storedPin = journal?.get(pinKey);
-    if (storedPin) {
-      const parsed = JSON.parse(storedPin) as { ref: MaterialRef | null };
-      pinnedRef = parsed.ref ?? null;
-    } else {
-      const priorState = env.DB ? await readFilingMaterialState(env, ticker, accessionNumber).catch(() => null) : null;
-      pinnedRef = priorState?.status === "ready" ? priorState.ref : null;
-      if (journal) {
-        const persisted = JSON.parse(journal.putOnce(pinKey, JSON.stringify({ ref: pinnedRef }))) as { ref: MaterialRef | null };
-        pinnedRef = persisted.ref ?? null;
-      }
-    }
-
-    if (!pinnedRef || !env.SEC_FILINGS) {
-      return formatPriorFilingDocument(prior, null);
-    }
-    const priorMat = await readMaterialSnapshot(env, pinnedRef).catch(() => null);
-    if (!priorMat || priorMat.ref.ticker !== ticker || priorMat.ref.accession !== accessionNumber) {
-      return formatPriorFilingDocument(prior, null);
-    }
-    return formatPriorFilingDocument(prior, filingFullText(priorMat).content);
-  };
-}
-
 export const earningsSkill: ResearchSkillDefinition = {
   id: "earnings",
-  tools: {
-    research: [],
-    web: [],
-    sec: [],
-    business: [],
-  },
   displayName: "财报分析",
   subjectKey: ({ ticker, accessionNumber }) =>
     `earnings:${ticker.trim().toUpperCase()}:${(accessionNumber || "latest").trim()}`,
@@ -206,17 +151,19 @@ export const earningsSkill: ResearchSkillDefinition = {
         f.accessionNumber !== accession
         && f.filingDate <= dataAsOf
         && (!filing?.acceptedAt || !f.acceptedAt || Date.parse(f.acceptedAt) <= Date.parse(filing.acceptedAt));
-      const priorFilings: PriorFilingManifestEntry[] = recentFilings.filings
-        .filter((f) => isPrior(f) && /^(?:10-[QK]|20-F|40-F|6-K|8-K)(?:\/A)?$/.test(f.form))
-        .slice(0, MAX_PRIOR_FILINGS)
-        .map(({ accessionNumber, form, filingDate, reportDate, documentUrl }) => ({
-          accessionNumber,
-          form,
-          filingDate,
-          reportDate: reportDate ?? null,
-          documentUrl: documentUrl ?? null,
-          fileName: priorFilingFileName({ filingDate, form, accessionNumber }),
-        }));
+      const priorFilings: PriorFilingManifestEntry[] = buildPriorFilingManifest(
+        recentFilings.filings
+          .filter((f) => isPrior(f) && /^(?:10-[QK]|20-F|40-F|6-K|8-K)(?:\/A)?$/.test(f.form))
+          .map((f) => ({
+            accessionNumber: f.accessionNumber,
+            form: f.form,
+            filingDate: f.filingDate,
+            reportDate: f.reportDate ?? null,
+            acceptedAt: f.acceptedAt ?? null,
+            documentUrl: f.documentUrl ?? null,
+          })),
+        MAX_PRIOR_FILINGS,
+      );
 
       snapshot = {
         ticker,
@@ -267,7 +214,8 @@ export const earningsSkill: ResearchSkillDefinition = {
               filingDate: prior.filingDate,
               reportDate: prior.reportDate ?? null,
               documentUrl: prior.documentUrl ?? null,
-              workspacePath: `/workspace/in/prior-filings/${prior.fileName}`,
+              sourceId: priorFilingPrimarySourceId(prior.accessionNumber),
+              workspacePath: priorFilingWorkspacePath(prior),
             })),
           },
           null,
@@ -320,13 +268,16 @@ export const earningsSkill: ResearchSkillDefinition = {
       `往期申报：${priorFilings.slice(0, 5).map((f) => `${f.form}(${f.filingDate}) /workspace/in/prior-filings/${f.fileName}`).join("、") || "暂无"}`,
     ].join("\n");
 
+    const { loadPriorFiling, loadPriorFilingDocuments } = createPriorFilingLoader(env, ticker, priorFilings, input.journal);
+
     return {
       workspaceFiles,
       contextSummary,
       dataAsOf,
       researchCutoff: filing?.acceptedAt || dataAsOf,
       priorFilings,
-      loadPriorFiling: createPriorFilingLoader(env, ticker, priorFilings, input.journal),
+      loadPriorFiling,
+      loadPriorFilingDocuments,
       initialSources,
     };
   },

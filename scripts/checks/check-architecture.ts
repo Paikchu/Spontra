@@ -8,7 +8,7 @@ import { RESEARCH_RUN_STATUSES } from "../../src/agents/research/contract.ts";
 import { SYSTEM_PROMPT_MD } from "../../src/agents/research/prompts-source.ts";
 import { SKILL_DEFAULTS } from "../../src/agents/research/store/skills.ts";
 import { RESEARCH_SKILLS } from "../../src/agents/research/skills/registry.ts";
-import { createResearchModules, createResearchPiTools } from "../../src/agents/research/tools/registry.ts";
+import { createResearchPiTools, createUtilsOnlyResearchModules } from "../../src/agents/research/tools/registry.ts";
 import { createResearchSubagentExtension } from "../../src/agents/research/runtime/subagent.ts";
 import { buildUserAgentTools, type UserAgentToolContext } from "../../src/agents/user/chat/tools.ts";
 import { createInMemoryWorkspace } from "../../src/ai/computer/fs-helpers.ts";
@@ -50,7 +50,7 @@ const bindings = [
 const overviewWords = new Set(overview.join(" ").split(/[^A-Za-z0-9_]+/));
 for (const { binding } of bindings) assert.ok(overviewWords.has(binding), `Missing ${binding} in system diagram`);
 
-const modules = createResearchModules(() => assert.fail("Checking names must not call host tools"));
+const modules = createUtilsOnlyResearchModules();
 const workspace = createInMemoryWorkspace();
 const workspaceTools = createResearchPiTools(workspace as unknown as Workspace);
 const subagentTools = createResearchSubagentExtension().tools ?? [];
@@ -61,10 +61,6 @@ const methodLabels = research
   .flatMap(line => line.split(/\s+/));
 sameNames("research tools in the diagram", methodLabels, [
   ...workspaceTools.map(tool => tool.name),
-  ...Object.keys(modules["codemode:research"]),
-  ...Object.keys(modules["codemode:web"]),
-  ...Object.keys(modules["codemode:sec"]),
-  ...Object.keys(modules["codemode:business"]),
   ...Object.keys(calculations),
 ]);
 for (const key of Object.keys(modules)) assert.ok(research.some(line => line.startsWith(key)), `Missing ${key}`);
@@ -89,19 +85,17 @@ function promptImports(path: string, module: string) {
 }
 
 const system = "src/agents/research/prompts/system.md";
-sameNames("shared research prompt", promptImports(system, "codemode:research"), Object.keys(modules["codemode:research"]));
-sameNames("shared web prompt", promptImports(system, "codemode:web"), Object.keys(modules["codemode:web"]));
 sameNames("shared math prompt", promptImports(system, "codemode:utils"), Object.keys(calculations));
-sameNames("shared prompt (SEC methods belong to individual skills)", promptImports(system, "codemode:sec"), []);
+for (const retired of ["codemode:research", "codemode:web", "codemode:sec", "codemode:business"]) {
+  sameNames(`shared prompt (${retired} retired)`, promptImports(system, retired), []);
+}
 assert.equal(read(system).trim(), SYSTEM_PROMPT_MD, "Run npm run prepare:assets to refresh system instructions");
 
-const secMethods = [];
-const businessMethods = [];
 const announcement = {
   ticker: "TEST", title: "Product release", summary: "", url: "https://example.org/announcement", publishedAt: "2026-01-01T00:00:00Z",
 };
 for (const skill of Object.values(RESEARCH_SKILLS)) {
-  const prepared = await skill.prepareWorkspace({} as AnalysisEnv, {
+  await skill.prepareWorkspace({} as AnalysisEnv, {
     runId: "architecture", ticker: "TEST", objective: "",
     referenceInputs: skill.id === "news" ? [{ kind: "text", label: "news", content: JSON.stringify(announcement) }] : [],
     // Exercise the actual skill registration without contacting a live price feed.
@@ -109,27 +103,26 @@ for (const skill of Object.values(RESEARCH_SKILLS)) {
       get: key => key === "news-context" ? JSON.stringify({
         lead: announcement, asOf: announcement.publishedAt, issuers: [], index: [], passages: [], prior: [],
       }) : key === "valuation" ? JSON.stringify({
-        basis: {ticker:"TEST", asOf:"2026-01-01T00:00:00Z", business:{drivers:{ticker:"TEST",drivers:[]}}},
-        documents:[],filings:[],previous:null,
+        basis: { ticker: "TEST", asOf: "2026-01-01T00:00:00Z", business: { drivers: { ticker: "TEST", drivers: [] } } },
+        documents: [], filings: [], previous: null,
       }) : key === "snapshot" ? JSON.stringify({
         ticker: "TEST", name: "Test", asOf: "2026-01-01T00:00:00Z", currency: null,
         quote: null, closes: [], financials: "", filings: [], prior: null, context: "",
       }) : key === "earnings-snapshot" ? JSON.stringify({
         ticker: "TEST", companyName: "Test Corp", accessionNumber: "", dataAsOf: "2026-01-01",
         filing: null, materialRef: null, transcript: null, financialsCsv: "", quarterCount: 0, priorFilings: [],
+      }) : key === "business-snapshot" ? JSON.stringify({
+        ticker: "TEST", companyName: "Test Corp", dataAsOf: "2026-01-01", latestPeriod: null,
+        currency: null, fiscalYearEndMonth: null, productLeads: [], financialsCsv: "", quarterCount: 0,
+        transcripts: [], filings: [], priorFilings: [],
       }) : null,
       putOnce: () => assert.fail("Architecture checks must not overwrite inputs"),
     },
   });
-  const names = Object.keys(prepared.secHostModule ?? {});
   const instructions = `src/agents/research/skills/${skill.id}/SKILL.md`;
-  sameNames(instructions, promptImports(instructions, "codemode:sec"), names);
-  sameNames(skill.id + " SEC access", [...skill.tools.sec], names);
-  sameNames(instructions, promptImports(instructions, "codemode:business"), [...skill.tools.business]);
-  businessMethods.push(...skill.tools.business);
+  for (const retired of ["codemode:research", "codemode:web", "codemode:sec", "codemode:business"]) {
+    sameNames(`${instructions} (${retired} retired)`, promptImports(instructions, retired), []);
+  }
   assert.equal(read(instructions).trim(), SKILL_DEFAULTS[skill.id].instructionsMd, "Run npm run prepare:assets to refresh skill instructions");
-  secMethods.push(...names);
 }
-sameNames("codemode:business", Object.keys(modules["codemode:business"]), [...new Set(businessMethods)]);
-sameNames("codemode:sec", Object.keys(modules["codemode:sec"]), [...new Set(secMethods)]);
-console.log(`Architecture matches ${agents.length} Agents, ${workspaceTools.length} workspace tools, ${Object.keys(modules).length} modules and ${userTools.length} UserAgent tools.`);
+console.log(`Architecture matches ${agents.length} Agents, ${workspaceTools.length} workspace tools, ${Object.keys(modules).length} module, 2 SDK web tools and ${userTools.length} UserAgent tools.`);

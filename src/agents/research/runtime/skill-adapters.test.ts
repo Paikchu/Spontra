@@ -1,12 +1,20 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { buildDefaultSkillConfig } from "../store/skills.ts";
-import { buildOpeningPrompt, getSkillAdapter, resolveBeforeRequestSteer, targetDraftPath } from "./skill-adapters.ts";
+import {
+  buildOpeningPrompt,
+  formatSteeringReminder,
+  getSkillAdapter,
+  resolveBeforeRequestSteer,
+  targetDraftPath,
+} from "./skill-adapters.ts";
 import type { StateRow } from "./state-store.ts";
 
-function makeMeterSql(spent = 0, last = 1000) {
+function makeWebSql(webReads = 3, searches = 2) {
   return {
-    exec: () => ({ toArray: () => [{ spent, last }] }),
+    exec: () => ({
+      toArray: () => [{ web_state_json: JSON.stringify({ searches, webReads, used: { searches, webReads } }) }],
+    }),
   } as unknown as SqlStorage;
 }
 
@@ -28,7 +36,7 @@ function makeRow(overrides: Partial<StateRow> = {}): StateRow {
     followup_round: 0,
     progress_summary: null,
     sources_json: "[]",
-    web_state_json: JSON.stringify({ used: { searches: 2, webReads: 3 }, hits: [], fetched: {} }),
+    web_state_json: JSON.stringify({ searches: 2, webReads: 3, used: { searches: 2, webReads: 3 } }),
     reading_json: null,
     guardrail_json: null,
     data_as_of: "2026-12-01",
@@ -46,17 +54,19 @@ function makeRow(overrides: Partial<StateRow> = {}): StateRow {
 }
 
 describe("research skill adapters", () => {
-  it("keeps news isolated and valuation output limits preserved", () => {
+  it("keeps news isolated, valuation strict-budgeted with error circuit, and report skills SDK-native", () => {
     const news = getSkillAdapter("news");
     assert.equal(news.compactionEnabled, false);
     assert.equal(news.enableSubagents, false);
     assert.equal(news.usesMemory, false);
+    assert.equal(news.enforceTokenBudget, true);
     assert.equal(news.maxOutputTokens, 2400);
 
     const valuation = getSkillAdapter("valuation");
-    assert.equal(valuation.usesJournal, true);
     assert.equal(valuation.enableSubagents, false);
     assert.equal(valuation.usesMemory, false);
+    assert.equal(valuation.enforceTokenBudget, true);
+    assert.equal(valuation.circuitBreakerErrors, true);
     assert.equal(valuation.maxOutputTokens, 32_768);
     assert.equal(targetDraftPath("valuation"), "/workspace/out/valuation.json");
 
@@ -64,38 +74,49 @@ describe("research skill adapters", () => {
     assert.equal(business.compactionEnabled, true);
     assert.equal(business.enableSubagents, true);
     assert.equal(business.usesMemory, true);
+    assert.equal(business.enforceTokenBudget, false);
+    assert.equal(business.circuitBreakerErrors, false);
     assert.equal(targetDraftPath("business"), "/workspace/out/report.md");
   });
 
-  it("steers business drafting based on evidence coverage and plan progress rather than a fixed turn number", () => {
+  it("steers business drafting based on SDK web page coverage once past turn 10", () => {
     const skill = buildDefaultSkillConfig({} as never, "business");
     const ready = resolveBeforeRequestSteer({
       row: makeRow(),
       skill,
-      sql: makeMeterSql(100_000, 10_000),
-      turn: 7,
+      sql: makeWebSql(3, 2),
+      turn: 10,
       elapsedMs: 30_000,
       hasDraft: false,
     });
-    assert.match(ready.steer!, /已有多份正文/);
+    assert.match(ready.steer!, /已有多份网页正文/);
 
-    const earlyPlan = resolveBeforeRequestSteer({
-      row: makeRow({
-        plan_json: JSON.stringify({
-          summary: "s",
-          items: [
-            { id: "q1", goal: "g1", status: "pending", findings: [], openQuestions: [], sources: [] },
-            { id: "q2", goal: "g2", status: "pending", findings: [], openQuestions: [], sources: [] },
-          ],
-        }),
-      }),
+    const tooEarly = resolveBeforeRequestSteer({
+      row: makeRow(),
       skill,
-      sql: makeMeterSql(100_000, 10_000),
+      sql: makeWebSql(3, 2),
       turn: 7,
       elapsedMs: 30_000,
       hasDraft: false,
     });
-    assert.equal(earlyPlan.steer, undefined);
+    assert.equal(tooEarly.steer, undefined);
+
+    const fewPages = resolveBeforeRequestSteer({
+      row: makeRow(),
+      skill,
+      sql: makeWebSql(2, 2),
+      turn: 12,
+      elapsedMs: 30_000,
+      hasDraft: false,
+    });
+    assert.equal(fewPages.steer, undefined);
+  });
+
+  it("formats bounded steering reminders keeping newest admin instructions", () => {
+    const reminder = formatSteeringReminder(["旧".repeat(1500), "优先核实毛利率", "按美元披露"], 200);
+    assert.ok(reminder);
+    assert.match(reminder, /优先核实毛利率\n按美元披露/);
+    assert.doesNotMatch(reminder, /旧/);
   });
 
   it("keeps news opening prompt free of report.md and mentions memory only when mounted", () => {
