@@ -705,7 +705,9 @@ async function readCompanyResearch(ctx: UserAgentToolContext, args: z.output<typ
           recent: (events.events.events ?? []).slice(0, 8).map((ev) => ({
             date: ev.eventDate,
             form: ev.form,
-            title: ev.title ?? ev.description,
+            title: ev.summary?.headline ?? ev.title ?? null,
+            importance: ev.importance, subtype: ev.subtype, reviewStatus: ev.reviewStatus,
+            accessionNumber: ev.id, filedAt: ev.filedAt, url: ev.documentUrl, status: ev.analysisStatus,
             summary: ev.summary,
           })),
         }
@@ -917,10 +919,11 @@ async function manageRiskGuardrails(ctx: UserAgentToolContext, args: z.output<ty
     const normalized = normalizeGuardrailInput(inputRule, nowIso);
     const card: GuardrailProposalCard = {
       kind: "guardrail_proposal",
-      cardId: `grp_${crypto.randomUUID().slice(0, 8)}`,
+      cardId: `grp_${crypto.randomUUID()}`,
       title: normalized.label,
-      rationale: args.rationale?.trim() || "基于当前宏观与持仓波动风险建议设定的风控红线。",
+      rationale: args.rationale?.trim() ?? "",
       guardrail: {
+        ruleId: "gr_proposal_" + crypto.randomUUID(),
         kind: normalized.kind,
         ticker: normalized.ticker,
         label: normalized.label,
@@ -959,7 +962,7 @@ async function manageRiskGuardrails(ctx: UserAgentToolContext, args: z.output<ty
     kind: "guardrail_proposal",
     cardId: `grp_${crypto.randomUUID().slice(0, 8)}`,
     title: rule.label,
-    rationale: args.rationale?.trim() || (isMacroGuardrailKind(rule.kind) ? "已按你的指令生效，后续宏观数据同步时将自动监控。" : "已按你的指令生效，后续持仓同步时将自动监控。"),
+    rationale: args.rationale?.trim() ?? "",
     guardrail: {
       ruleId: rule.ruleId,
       kind: rule.kind,

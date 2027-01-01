@@ -5,8 +5,11 @@ import Observation
 @Observable
 @MainActor
 final class SpontraAccount: PushAccount {
+    static let availableAuthProviders: [SpontraAuthProvider] = SpontraAuthProvider.allCases
+
     private(set) var profile: SpontraProfile?
     private(set) var isMutating = false
+    private(set) var activeSignInProvider: SpontraAuthProvider?
     private var isReloading = false
     var error: String?
 
@@ -24,7 +27,8 @@ final class SpontraAccount: PushAccount {
     static let isLocalChartDemo = ProcessInfo.processInfo.environment["SPONTRA_PROFILE_ORIGIN"] == "http://127.0.0.1:8789"
         && ProcessInfo.processInfo.environment["SPONTRA_DEBUG_BEARER"] == "local-simulator-only"
     #endif
-    var isBusy: Bool { isMutating || isReloading }
+    var isBusy: Bool { isMutating || (isReloading && profile == nil) }
+    private(set) var profileRefreshFailed = false
     var watchlist: [String] { profile?.watchlist ?? [] }
 
     init() {
@@ -39,7 +43,9 @@ final class SpontraAccount: PushAccount {
             self.profile = SpontraProfile(
                 email: "preview@businessview.info",
                 displayName: "Preview",
-                watchlist: ["NVDA", "AAPL", "MSFT"]
+                watchlist: ProcessInfo.processInfo.arguments.contains("-longWatchlist")
+                    ? ["NVDA", "AAPL", "MSFT", "ORCL", "META", "TSLA", "GOOGL", "NFLX", "AMZN", "AVGO", "NET", "CRWV", "AMD", "MRVL", "IBM", "INTC"]
+                    : ["NVDA", "AAPL", "MSFT"]
             )
             return
         }
@@ -65,9 +71,11 @@ final class SpontraAccount: PushAccount {
         self.profile = savedSession != nil ? ProfileKeychain.readProfile() : nil
     }
 
-    func signIn() async {
+    func signIn(with provider: SpontraAuthProvider = .google) async {
         await performMutation { _ in
-            let authenticated = try await client.signIn()
+            activeSignInProvider = provider
+            defer { activeSignInProvider = nil }
+            let authenticated = try await client.signIn(with: provider)
             if isSignedIn { disableMacroPush() }
             try persistSession(authenticated)
             profile = nil
@@ -84,6 +92,7 @@ final class SpontraAccount: PushAccount {
 
     func signOut() {
         guard !isMutating else { return }
+        let previousSession = session
         disableMacroPush()
         do {
             try ProfileKeychain.clear()
@@ -99,6 +108,11 @@ final class SpontraAccount: PushAccount {
             session = nil
             profile = nil
             error = nil
+            if let previousSession {
+                Task { [client] in
+                    await client.signOut(session: previousSession)
+                }
+            }
         } catch {
             self.error = error.localizedDescription
         }
@@ -145,7 +159,8 @@ final class SpontraAccount: PushAccount {
                 self.expireSession()
             } catch {
                 guard generation == self.sessionGeneration else { return }
-                if userInitiated {
+                self.profileRefreshFailed = self.profile != nil
+                if userInitiated && self.profile == nil {
                     self.error = error.localizedDescription
                 }
             }
@@ -155,9 +170,11 @@ final class SpontraAccount: PushAccount {
     }
 
     func setName(_ name: String) async {
+        let editingSession = sessionGeneration
         if let reload = inFlightReload {
             await reload.value
         }
+        guard isSignedIn, sessionGeneration == editingSession else { return }
         await performMutation { generation in
             let updated = try await withAuthorizedSession { session in
                 try await client.profile(session: session, method: "PATCH", displayName: name)
@@ -190,13 +207,24 @@ final class SpontraAccount: PushAccount {
         }
     }
 
-    func setWatched(_ adding: Bool, ticker: String) async {
+    func setWatched(_ adding: Bool, ticker: String) async -> Bool {
+        #if DEBUG
+        if Self.isAgentPreview {
+            guard let current = profile else { return false }
+            try? await Task.sleep(for: .milliseconds(750))
+            if ProcessInfo.processInfo.arguments.contains("-watchlistSaveFailure") { return false }
+            var symbols = current.watchlist.filter { $0 != ticker }
+            if adding { symbols.append(ticker) }
+            profile = SpontraProfile(email: current.email, displayName: current.displayName, watchlist: symbols)
+            return true
+        }
+        #endif
         let expectedSession = sessionGeneration
         if let reload = inFlightReload {
             await reload.value
         }
-        guard sessionGeneration == expectedSession, isSignedIn else { return }
-        await performMutation { generation in
+        guard sessionGeneration == expectedSession, isSignedIn else { return false }
+        return await performMutation { generation in
             let method = adding ? "PUT" : "DELETE"
             let updated = try await withAuthorizedSession { session in
                 try await client.profile(session: session, method: method, ticker: ticker)
@@ -268,10 +296,16 @@ final class SpontraAccount: PushAccount {
         }
     }
 
+    func revokePush(installationId: String) async throws {
+        _ = try await withAuthorizedSession { session in
+            try await client.updateMacroPush(session: session, installationId: installationId, deviceToken: nil, topics: [])
+        }
+    }
+
     func disableMacroPush() {
         macroPush.disable { [client, session] installation in
-            guard let session else { return }
-            _ = try? await client.updateMacroPush(session: session, installationId: installation, deviceToken: nil, topics: [])
+            guard let session else { throw ProfileLoginError.expired }
+            _ = try await client.updateMacroPush(session: session, installationId: installation, deviceToken: nil, topics: [])
         }
     }
 
@@ -427,6 +461,8 @@ final class SpontraAccount: PushAccount {
         if let prior = self.profile, prior.email.lowercased() != profile.email.lowercased() {
             disableMacroPush()
         }
+        profileRefreshFailed = false
+        guard self.profile != profile else { return }
         self.profile = profile
         try? ProfileKeychain.saveProfile(profile)
     }

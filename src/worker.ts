@@ -31,6 +31,10 @@ function matchesRoute(path: string, root: string) {
   return path === root || path.startsWith(root + "/");
 }
 
+function isLocalDevHost(hostname: string) {
+  return hostname === "127.0.0.1" || hostname === "localhost";
+}
+
 function attachMutationBookmark(response: Response, request: Request, db?: D1Database): Response {
   if (isReadRequest(request)) return response;
   const bookmark = d1SessionBookmark(db);
@@ -137,6 +141,10 @@ const worker = {
     const path = url.pathname;
     const siteCtx = ctx ? { waitUntil: (promise: Promise<unknown>) => { ctx.waitUntil(promise); } } : undefined;
     if (url.hostname === PROFILE_HOST) {
+      if (matchesRoute(path, "/api/auth")) {
+        const { handleAuthRequest } = await import("./foundation/auth/index.ts");
+        return handleAuthRequest(request, env, siteCtx);
+      }
       if (path === "/portfolio-news" && isReadRequest(request) && env.ASSETS) {
         return env.ASSETS.fetch(request);
       }
@@ -164,6 +172,21 @@ const worker = {
       return handleAdminGatewayRequest(request, env, (req, gatewayEnv) => dispatchBackendAdmin(req, gatewayEnv, siteCtx));
     }
 
+    if (matchesRoute(path, "/api/auth")) {
+      const { handleAuthRequest } = await import("./foundation/auth/index.ts");
+      return handleAuthRequest(request, env, siteCtx);
+    }
+
+    if (isLocalDevHost(url.hostname)) {
+      if (path === "/portfolio-news" && isReadRequest(request) && env.ASSETS) {
+        return env.ASSETS.fetch(request);
+      }
+      if (matchesRoute(path, "/api/profile/v1")) {
+        const { handleProfileRequest } = await import("./interface/index.ts");
+        return handleProfileRequest(request, env, siteCtx);
+      }
+    }
+
     if (matchesRoute(path, "/api")) {
       return new Response("Not found", { status: 404 });
     }
@@ -182,7 +205,9 @@ const worker = {
   },
 
   async scheduled(_controller: ScheduledController, env: AnalysisEnv) {
-    await import("./agents/user/chat/macro-owner-test.ts")
+    // Use the scheduled slot, not wall time after a delayed invocation.
+    const activityOnly = Math.floor(_controller.scheduledTime / 60_000) % 10 !== 0;
+    if (!activityOnly) await import("./agents/user/chat/macro-owner-test.ts")
       .then(({ runScheduledOwnerCheck }) => runScheduledOwnerCheck(env))
       .catch(() => console.error(JSON.stringify({ event: "macro-owner-check-unavailable" })));
     const [
@@ -197,10 +222,20 @@ const worker = {
       import("./pipeline/outbox.ts"),
     ]);
     env = await companyPolicyEnvironment(env);
+    if (activityOnly) {
+      try {
+        const updates = await runSecDiscovery(env, new Date(), fetch, { activityOnly: true });
+        console.log(JSON.stringify({ event: "sec-activity-discovery", ...updates }));
+      } finally {
+        await flushOutbox(env);
+      }
+      return;
+    }
     await pipelineEntry(env);
     try {
       console.log(JSON.stringify({ event: "sec-discovery", ...await runSecDiscovery(env) }));
     } finally {
+      await flushOutbox(env).catch(error => logScheduledFailure("sec-outbox", error));
       await refreshMacroAndNotifySubscribers(env).catch(error => logScheduledFailure("macro-telemetry", error));
       await refreshPortfolioAndNotifyOwner(env).catch(error => logScheduledFailure("portfolio-cache", error));
       await import("./pipeline/valuation.ts").then(({refreshValuationData})=>refreshValuationData(env))

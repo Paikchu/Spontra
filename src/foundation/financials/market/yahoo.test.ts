@@ -38,6 +38,15 @@ test("the quoted decimal survives the chart and market-cap calculation without r
   assert.equal((await readYahooChart(url, fetcher(undefined), at(end + 90)))!.points.at(-1)!.close, Math.fround(123.45));
 });
 
+test("the closing chart returns the same valid timezone it used to group bars", async () => {
+  const fetcher: typeof fetch = async () => market({ exchangeTimezoneName: "invalid-zone" });
+  const now = at(end + 90);
+  const chart = await readYahooChart(yahooChartUrl("EXAMPLE", { interval: "1d" }), fetcher, now);
+  assert.equal(chart?.timeZone, "UTC");
+  // The valuation and expectations readers construct a second formatter from this field.
+  assert.equal(new Intl.DateTimeFormat("en-CA", { timeZone: chart?.timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now), chart?.points.at(-1)?.date);
+});
+
 test("daily chart retains the six-month default and supports a two-year warm-up without losing the last volume", async () => {
   const ranges: string[] = [];
   const fetcher: typeof fetch = async input => {
@@ -83,6 +92,24 @@ test("do not discard yesterday's close during today's open session or label anot
   }), at(end + 600));
   assert.equal(nextSession?.lastBarIsPartial, false);
   assert.equal(await readYahooDailyBars("WRONG", async () => market(), at(end)), null);
+});
+
+test("a stale regular quote cannot rewrite an already recorded historical daily close", async () => {
+  const nextStart = start + 86400, nextEnd = end + 86400;
+  const meta = {
+    currentTradingPeriod: { regular: { start: nextStart, end: nextEnd } },
+    regularMarketTime: end - 300, regularMarketPrice: 11,
+    regularMarketDayHigh: 16, regularMarketDayLow: 7, regularMarketVolume: 500,
+  };
+  for (const range of ["6mo", "2y"] as const) {
+    const fetcher: typeof fetch = async () => market(meta);
+    const now = at(nextStart + 120);
+    const chart = await readYahooChart(yahooChartUrl("EXAMPLE", { range, interval: "1d" }), fetcher, now);
+    const daily = await readYahooDailyBars("EXAMPLE", fetcher, now, range);
+    assert.equal(daily?.lastBarIsPartial, false);
+    assert.equal(daily?.livePrice, chart?.points.at(-1)?.close);
+    assert.deepEqual(daily?.bars.at(-1), { time: "2025-02-05", open: 11, high: 13, low: 10, close: 12, volume: 88 });
+  }
 });
 
 test("closed OHLC uses the precise trading bar, retaining quotes only for live or missing extremes", async () => {

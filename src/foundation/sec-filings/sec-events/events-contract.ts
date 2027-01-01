@@ -20,6 +20,7 @@ export type InsiderLine = {
 };
 
 export type InsiderTransaction = {
+  completeTransaction?: boolean;
   issuerCik?: string | null;
   issuerTradingSymbol?: string | null;
   ownerCik: string;
@@ -46,6 +47,8 @@ export type EventImportance = "key" | "normal" | "routine";
 export type EventExhibit = { type: string; title: string; url: string };
 
 export type EventSummary = {
+  decision?: import("./brief.ts").Decision;
+  evidence?: string[];
   headline: string;
   bullets: Array<{ label: string; detail: string; importance: "high" | "medium" | "low" }>;
   analystView: string;
@@ -56,7 +59,12 @@ export type EventSummary = {
 export type CompanyEvent = {
   id: string;
   ticker: string;
-  form: EventForm;
+  form: string;
+  analysisStatus?: "pending" | "ready" | "unavailable";
+  financial?: boolean;
+  reviewStatus?: "none" | "pending" | "running" | "ready" | "failed" | "verify";
+  subtype?: string;
+  group?: import("./brief.ts").Decision["group"];
   filedAt: string;
   acceptedAt?: string;
   eventDate: string;

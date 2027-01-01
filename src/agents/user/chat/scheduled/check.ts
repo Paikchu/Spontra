@@ -1,3 +1,4 @@
+import { readActivity } from "../../../../foundation/sec-filings/sec-events/activity.ts";
 import { createFilingReader } from "../../../../foundation/filing-material/on-demand.ts";
 import { readYahooRegularQuote } from "../../../../foundation/financials/market/yahoo.ts";
 import { macroSeriesById, readMacroSeriesRow } from "../../../../foundation/macro/index.ts";
@@ -11,6 +12,7 @@ import { checkPublicNews, scheduledWebSettings } from "./web.ts";
 export type Observation = {
   checkedAt?: number;
   seen?: string[];
+  pendingSEC?: string[];
   recent?: string[];
   value?: number;
   asOf?: string;
@@ -105,7 +107,7 @@ export async function checkScheduledTask(env: AnalysisEnv, input: CheckInput, us
     case "sec": {
       await checkConfiguration(env, input.plan);
       const reader = createFilingReader(env, AbortSignal.timeout(30_000), guardedFetch);
-      const filings = await reader.discover(source.ticker);
+      const filings = await reader.discover(source.ticker,true);
       // Never flag an older cached filing as a new arrival. Require the SEC
       // acceptance timestamp and a link under the matched issuer/accession.
       const seen = new Set(previous.seen);
@@ -118,12 +120,22 @@ export async function checkScheduledTask(env: AnalysisEnv, input: CheckInput, us
         seen.add(f.accessionNumber);
         return true;
       });
+      // A watch may see EDGAR before the shared report is published.
+      const pending = new Set(previous.pendingSEC);
+      const ids = [...new Set([...fresh.map(f=>f.accessionNumber), ...pending])].slice(0,200);
+      const notices = env.DB && ids.length ? await readActivity(env.DB,source.ticker,ids) : [];
+      const reports = notices.flatMap(n => n.summary ? [n.filing.form + " · " + n.summary.headline + "\n" + n.summary.analystView] : []);
+      const completed = new Set(notices.filter(n=>n.summary).map(n=>n.filing.accession));
+      const arrived = filings.filter(f=>pending.has(f.accessionNumber) && completed.has(f.accessionNumber));
+      const waiting = filings.filter(f => (pending.has(f.accessionNumber) || fresh.includes(f)) && !completed.has(f.accessionNumber)
+        && Date.parse(f.acceptedAt ?? "") > now - 7*86400_000).map(f=>f.accessionNumber);
+      const intro = fresh.length ? source.ticker + " 新增 " + fresh.length + " 份申报，表单为 " +
+        [...new Set(fresh.map(f=>f.form))].join("、") + "。" : "";
       return {
-        matched: fresh.length > 0,
-        summary: fresh.length ? `${source.ticker} 新增 ${fresh.length} 份申报，表单为 ${[...new Set(fresh.map(f => f.form))].join("、")}。` :
-          "这次没有查到符合条件的新申报。",
-        links: fresh.slice(0, 8).map(f => ({ label: f.form + " · " + f.filingDate, url: f.documentUrl })),
-        observation: { seen: [...seen].slice(-1000) },
+        matched: fresh.length > 0 || reports.length > 0,
+        summary: [intro,...reports].filter(Boolean).join("\n\n") || "这次没有查到符合条件的新申报。",
+        links: [...fresh,...arrived].slice(0, 8).map(f => ({ label: f.form + " · " + f.filingDate, url: f.documentUrl })),
+        observation: { seen: [...seen].slice(-1000), pendingSEC: waiting.slice(0,200) },
       };
     }
     case "web":

@@ -48,6 +48,7 @@ protocol PushAccount: AnyObject {
     var pushEmail: String? { get }
     func registerMacroPush(token: String, installationId: String, topics: [PushTopic]) async throws -> MacroPushReceipt
     func disableMacroPush()
+    func revokePush(installationId: String) async throws
 }
 
 @MainActor
@@ -88,6 +89,7 @@ final class MacroPushSettings {
         var active: Set<PushTopic> { confirmed ?? [.macroSignal] }
     }
 
+    private static let pendingRevocationKey = "spontra.macroPush.pendingRevocation"
     private static let preferenceKey = "spontra.macroPush.subscription"
     private static let installationKey = "spontra.macroPush.installationId"
     private let defaults: UserDefaults
@@ -188,6 +190,8 @@ final class MacroPushSettings {
     func retry(account: any PushAccount) async {
         if let retryTopic {
             await set(retryTopic, enabled: true, account: account)
+        } else if !enabled {
+            await retryRevocation(account: account)
         } else if enabled {
             error = nil
             await sync(account: account)
@@ -204,6 +208,10 @@ final class MacroPushSettings {
 
     func refresh(account: any PushAccount) async {
         guard let identity = owner(account), !isRequesting else { return }
+        if !enabled {
+            await retryRevocation(account: account)
+            return
+        }
         let request = revision
         let authorization = await device.authorization()
         guard request == revision, identity == owner(account) else { return }
@@ -251,6 +259,7 @@ final class MacroPushSettings {
                 }
                 self.subscription = Subscription(owner: subscription.owner, accountTag: receipt.accountTag,
                                                  configured: receipt.configured, topics: accepted, confirmed: accepted)
+                defaults.removeObject(forKey: Self.pendingRevocationKey)
                 lastRegistration = Date()
                 error = nil
             } catch {
@@ -266,7 +275,37 @@ final class MacroPushSettings {
         error = "通知设置尚未同步，请检查网络后重试。仍可在首页对话中查看提醒。"
     }
 
-    func disable(revoke: @escaping @MainActor (String) async -> Void) {
+    private func retryRevocation(account: any PushAccount) async {
+        guard let id = owner(account), !enabled,
+              defaults.string(forKey: Self.pendingRevocationKey) == id else { return }
+        let request = revision
+        let prior = update
+        update = Task { @MainActor in
+            await prior?.value
+            guard request == revision, owner(account) == id, !enabled,
+                  defaults.string(forKey: Self.pendingRevocationKey) == id else { return }
+            await performRevocation(ownerID: id, request: request) { installation in
+                try await account.revokePush(installationId: installation)
+            }
+        }
+        await update?.value
+    }
+
+    private func performRevocation(ownerID: String, request: Int,
+                                   revoke: @MainActor (String) async throws -> Void) async {
+        do {
+            try await revoke(installationId)
+            guard revision == request, defaults.string(forKey: Self.pendingRevocationKey) == ownerID else { return }
+            defaults.removeObject(forKey: Self.pendingRevocationKey)
+            error = nil
+        } catch {
+            if revision == request {
+                self.error = "本机通知已关闭，服务端尚未确认。联网后可重试。"
+            }
+        }
+    }
+
+    func disable(revoke: @escaping @MainActor (String) async throws -> Void) {
         revision += 1
         error = nil
         retryTopic = nil
@@ -278,10 +317,11 @@ final class MacroPushSettings {
         if let tag = subscription.accountTag { device.clear(tag, Set(PushTopic.allCases)) }
         // Serialize a late registration and revocation even if the login changes mid-request.
         let prior = update
-        let installation = installationId
+        let request = revision
+        defaults.set(subscription.owner, forKey: Self.pendingRevocationKey)
         update = Task {
             await prior?.value
-            await revoke(installation)
+            await performRevocation(ownerID: subscription.owner, request: request, revoke: revoke)
         }
     }
 }

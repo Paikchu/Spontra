@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { WorkspaceWebState } from "../../../../ai/computer/contract.ts";
-import { parseModelJson } from "../../../../ai/model-stream.ts";
+import { parseModelJson, SecModelOutputError } from "../../../../ai/model-stream.ts";
 import { publicUrl } from "../../../../ai/web-search/validation.ts";
 import { stripInstructions } from "../../../../ai/web-search/read-page.ts";
 import type { NewsEvidence, NewsFinding } from "../../news-contract.ts";
@@ -47,6 +47,17 @@ function webKind(url: string, context: NewsContext): NewsEvidence["kind"] {
   if (context.issuers.some((s) => s.host === u.hostname && u.pathname.startsWith(s.path_prefix))) return "company";
   if (/\.(?:gov|gov\.cn|gov\.uk)$/.test(u.hostname)) return "regulator";
   return "media";
+}
+
+/** Classifies malformed output before publication; never accepts partial JSON. */
+export function newsDraftNeedsRepair(raw: string): boolean {
+  try {
+    const parsed = draft.safeParse(parseModelJson(raw));
+    return !parsed.success || !clean(parsed.data.summary, 480);
+  } catch (error) {
+    if (error instanceof SecModelOutputError && error.code === "invalid_json") return true;
+    throw error;
+  }
 }
 
 /** Bind links to the host's source ledger. A model may omit a quote or paraphrase in its own summary. */

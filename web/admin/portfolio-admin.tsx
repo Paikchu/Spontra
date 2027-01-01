@@ -21,7 +21,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/web/shared/ui/tabs";
 import { adminApi } from "./admin-api";
 import { fmtDateTime as sharedFmtDateTime, fmtMoney as sharedFmtMoney, isAdminUnauthorized } from "./admin-utils";
-import { LIQUIDITY_REGIME_ZH, MACRO_REGIME_ZH } from "./macro-labels";
 import { PortfolioNews } from "./portfolio-news";
 
 type Props = {
@@ -41,10 +40,10 @@ const ASSET_CLASS_LABEL: Record<string, string> = {
   other: "其他",
 };
 
-const MARGIN_STATUS_META: Record<string, { label: string; toneClass: string }> = {
-  healthy: { label: "安全边际充足", toneClass: "bg-[var(--gain-soft)] text-[var(--gain)]" },
-  watch: { label: "杠杆偏高 · 关注", toneClass: "bg-[var(--caution-soft)] text-[var(--caution)]" },
-  breach: { label: "保证金预警", toneClass: "bg-[var(--danger-soft)] text-[var(--danger)]" },
+const MARGIN_STATUS_LABEL = {
+  healthy: "正常",
+  watch: "关注",
+  breach: "保证金预警",
 };
 
 const RISK_RATING_META: Record<string, { label: string; toneClass: string }> = {
@@ -276,26 +275,22 @@ export function PortfolioAdmin({ onUnauthorized, onAuthenticated, onOpenCompany 
           </div>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
             <span>快照同步时间：{fmtDateTime(dashboard?.cache?.syncedAt ?? dashboard?.retrievedAt)}</span>
-            {dashboard?.marketContext.macroRegime && (
-              <span>
-                宏观体制：{MACRO_REGIME_ZH[dashboard.marketContext.macroRegime] ?? dashboard.marketContext.macroRegime}
+            {dashboard?.marketContext.macroReadings?.map(reading => (
+              <span key={reading.seriesId}>
+                {reading.titleZh} {reading.value}{reading.unit === "%" ? "%" : " " + reading.unit}
+                {reading.asOf && <time dateTime={reading.asOf}>（{reading.asOf}）</time>}
               </span>
-            )}
-            {dashboard?.marketContext.liquidityRegime && (
-              <span>
-                流动性：{LIQUIDITY_REGIME_ZH[dashboard.marketContext.liquidityRegime] ?? dashboard.marketContext.liquidityRegime}
-              </span>
-            )}
+            ))}
             {(dashboard?.marketContext.curveSlope10y2yBps != null || dashboard?.marketContext.curveSlope10y3mBps != null) && (
               <span className={dashboard.marketContext.yieldCurveInverted ? "font-semibold text-[var(--danger)]" : ""}>
-                {dashboard.marketContext.curveSlope10y2yBps != null ? `10Y-2Y：${Math.round(dashboard.marketContext.curveSlope10y2yBps)} bps` : ""}
+                {dashboard.marketContext.curveSlope10y2yBps != null ? `10Y-2Y：${dashboard.marketContext.curveSlope10y2yBps} bps` : ""}
                 {dashboard.marketContext.curveSlope10y3mBps != null && (dashboard.marketContext.curveSlope10y3mBps < 0 || dashboard.marketContext.curveSlope10y2yBps == null)
-                  ? `${dashboard.marketContext.curveSlope10y2yBps != null ? " · " : ""}10Y-3M：${Math.round(dashboard.marketContext.curveSlope10y3mBps)} bps`
+                  ? `${dashboard.marketContext.curveSlope10y2yBps != null ? " · " : ""}10Y-3M：${dashboard.marketContext.curveSlope10y3mBps} bps`
                   : ""}
                 {dashboard.marketContext.yieldCurveInverted
                   ? "（曲线倒挂）"
                   : dashboard.marketContext.yieldCurveStatus === "bull_steepening_uninvert"
-                    ? "（牛陡解倒挂）"
+                    ? "（已解除倒挂）"
                     : ""}
               </span>
             )}
@@ -348,10 +343,10 @@ export function PortfolioAdmin({ onUnauthorized, onAuthenticated, onOpenCompany 
           : mc.yieldCurveStatus === "bull_steepening_uninvert"
             ? "曲线解倒挂预警"
             : "宏观风险预警";
-        const headline = (isCurveAlert ? mc.yieldCurveHeadlineZh : null) || leadAlert?.titleZh || "宏观风险预警";
-        const whatItMeans = (isCurveAlert ? mc.yieldCurveWhatItMeansZh : null) || leadAlert?.whatItMeansZh || "";
-        const portfolioImpact = (isCurveAlert ? mc.yieldCurvePortfolioImpactZh : null) || leadAlert?.portfolioImpactZh || "";
-        const valuationImpact = (isCurveAlert ? mc.yieldCurveValuationImpactZh : null) || leadAlert?.valuationImpactZh || "";
+        const headline = isCurveAlert ? mc.yieldCurveHeadlineZh : leadAlert?.titleZh;
+        const readingsInTitle = new Set(headline?.split(" · "));
+        const summary = isCurveAlert ? null : leadAlert?.summaryZh?.split(" · ")
+          .filter(reading => !readingsInTitle.has(reading)).join(" · ");
         const isUninvertingOnly = Boolean(!mc.yieldCurveInverted && mc.yieldCurveStatus === "bull_steepening_uninvert");
         return (
           <section
@@ -366,29 +361,16 @@ export function PortfolioAdmin({ onUnauthorized, onAuthenticated, onOpenCompany 
                 <span className="ra-badge" data-status={isUninvertingOnly ? "caution" : "failed"}>
                   {badgeText}
                 </span>
-                <span className="text-sm font-semibold">{headline}</span>
+                {headline && <span className="text-sm font-semibold">{headline}</span>}
               </div>
               {isCurveAlert && (mc.curveSlope10y2yBps != null || mc.curveSlope10y3mBps != null) && (
                 <span className={`text-xs font-semibold tabular-nums ${isUninvertingOnly ? "text-[var(--caution)]" : "text-[var(--danger)]"}`}>
-                  {mc.curveSlope10y2yBps != null ? `10Y-2Y ${Math.round(mc.curveSlope10y2yBps)} bps` : ""}
-                  {mc.curveSlope10y3mBps != null ? `${mc.curveSlope10y2yBps != null ? " · " : ""}10Y-3M ${Math.round(mc.curveSlope10y3mBps)} bps` : ""}
+                  {mc.curveSlope10y2yBps != null ? `10Y-2Y ${mc.curveSlope10y2yBps} bps` : ""}
+                  {mc.curveSlope10y3mBps != null ? `${mc.curveSlope10y2yBps != null ? " · " : ""}10Y-3M ${mc.curveSlope10y3mBps} bps` : ""}
                 </span>
               )}
             </div>
-            <div className="grid divide-y divide-border/70 border-t border-border/70 pt-2.5 text-[13px] leading-relaxed md:grid-cols-3 md:divide-x md:divide-y-0">
-              <div className="py-2 md:py-0 md:pr-4">
-                <div className="text-xs font-semibold text-foreground">说明了什么</div>
-                <p className="mt-1 text-muted-foreground">{whatItMeans}</p>
-              </div>
-              <div className="py-2 md:px-4 md:py-0">
-                <div className="text-xs font-semibold text-foreground">对仓位的影响</div>
-                <p className="mt-1 text-muted-foreground">{portfolioImpact}</p>
-              </div>
-              <div className="py-2 md:py-0 md:pl-4">
-                <div className="text-xs font-semibold text-foreground">对公司估值的影响</div>
-                <p className="mt-1 text-muted-foreground">{valuationImpact}</p>
-              </div>
-            </div>
+            {summary && <p className="text-[13px] leading-relaxed text-foreground">{summary}</p>}
           </section>
         );
       })()}
@@ -567,14 +549,21 @@ npx wrangler secret put SNAPTRADE_CONSUMER_KEY`}
                   className="ra-badge"
                   data-status={dashboard.snapshot.margin.status === "healthy" ? "reviewed" : dashboard.snapshot.margin.status === "watch" ? "caution" : "failed"}
                 >
-                  {MARGIN_STATUS_META[dashboard.snapshot.margin.status]?.label ?? dashboard.snapshot.margin.status}
+                  {MARGIN_STATUS_LABEL[dashboard.snapshot.margin.status] ?? dashboard.snapshot.margin.status}
                 </span>
               </div>
               <div className="mt-1.5 text-xl font-semibold tracking-[-0.025em] tabular-nums sm:text-2xl">
                 {fmtMoney(dashboard.snapshot.margin.excessLiquidity, dashboard.baseCurrency)}
               </div>
-              <div className="mt-1.5 text-xs text-muted-foreground tabular-nums">
-                维持估计 {fmtMoney(dashboard.snapshot.margin.maintenanceRequirement, dashboard.baseCurrency)} · 杠杆 {dashboard.snapshot.margin.leverageRatio.toFixed(2)}x
+              <div className="mt-1.5 flex flex-wrap gap-x-2 gap-y-1 text-xs text-muted-foreground tabular-nums">
+                <span>
+                  {dashboard.snapshot.margin.basis === "estimated_reg_t" ? "估算维持保证金" : "维持保证金"}{" "}
+                  {fmtMoney(dashboard.snapshot.margin.maintenanceRequirement, dashboard.baseCurrency)}
+                </span>
+                {dashboard.snapshot.margin.equity > 0 && (
+                  <span>占净值 {(dashboard.snapshot.margin.maintenanceRequirement / dashboard.snapshot.margin.equity * 100).toFixed(1)}%</span>
+                )}
+                <span>杠杆 {dashboard.snapshot.margin.leverageRatio.toFixed(2)}x</span>
               </div>
             </div>
           )}

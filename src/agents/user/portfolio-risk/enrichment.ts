@@ -252,6 +252,12 @@ export async function readPortfolioMarketContext(db: D1Database | undefined): Pr
   const isInverted = curve?.isInverted
     ?? ((slope10y2y !== null && slope10y2y < 0) || (slope10y3m !== null && slope10y3m < 0));
   const rawSignals = hydrated.signals;
+  const series = ["macro_us_real_gdp_qoq", "macro_us_core_pce_yoy", "macro_liq_sofr_iorb_spread"];
+  const macroReadings = series.flatMap(seriesId => {
+    const row = macro.summary.highlights?.find(h => h.seriesId === seriesId);
+    if (row?.latestValue == null || !Number.isFinite(row.latestValue)) return [];
+    return [{ seriesId, titleZh: row.titleZh, value: row.latestValue, unit: row.unit, asOf: row.latestDate }];
+  });
   const activeMacroSignals = rawSignals
     .filter((s) => s.active || s.severity !== "normal")
     .slice(0, 6)
@@ -262,15 +268,12 @@ export async function readPortfolioMarketContext(db: D1Database | undefined): Pr
       transition: s.transition,
       titleZh: s.titleZh,
       summaryZh: s.summaryZh,
-      whatItMeansZh: s.whatItMeansZh,
-      portfolioImpactZh: s.portfolioImpactZh,
-      valuationImpactZh: s.valuationImpactZh,
-      portfolioStance: s.portfolioStance,
     }));
 
   return {
     macroRegime: macro.regime,
     macroAsOf: macro.asOf,
+    macroReadings,
     liquidityRegime: macro.summary.liquidityRegime ?? null,
     yieldCurveStatus: curve?.status ?? null,
     yieldCurveInverted: isInverted,
@@ -278,9 +281,6 @@ export async function readPortfolioMarketContext(db: D1Database | undefined): Pr
     curveSlope10y3mBps: slope10y3m,
     curveInversionDays: curve?.inversionDurationDays ?? null,
     yieldCurveHeadlineZh: curve?.headlineZh ?? null,
-    yieldCurveWhatItMeansZh: curve?.whatItMeansZh ?? null,
-    yieldCurvePortfolioImpactZh: curve?.portfolioImpactZh ?? null,
-    yieldCurveValuationImpactZh: curve?.valuationImpactZh ?? null,
     ...(activeMacroSignals.length ? { activeMacroSignals } : {}),
   };
 }

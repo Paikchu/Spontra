@@ -6,6 +6,18 @@ struct UserChatAttachmentDTO: Codable, Equatable, Sendable, Identifiable {
     let label: String
 
     var id: String { "\(kind):\(ticker ?? ""):\(label)" }
+
+    var displayLabel: String {
+        guard kind == "onboarding_choice" else { return label }
+        // The user's bubble already contains the option. Only display its category here.
+        switch label.prefix(while: { $0 != ":" }) {
+        case "style": return "投资方式"
+        case "horizon": return "持有周期"
+        case "risk": return "风险偏好"
+        case "cadence": return "汇报频率"
+        default: return "投资偏好"
+        }
+    }
 }
 
 struct UserChatReplyDTO: Codable, Equatable, Sendable {
@@ -32,7 +44,47 @@ struct UserAgentBubbleDTO: Codable, Equatable, Sendable, Identifiable {
     var isMuted: Bool { emphasis == "muted" }
 }
 
+enum AgentActivity: Equatable {
+    case preparing, thinking, writing, tool(String), research(Int)
+
+    var title: String {
+        switch self {
+        case .preparing: "Spontra"
+        case .thinking: "正在思考"
+        case .writing: "正在回复"
+        case .research(let count): count == 1 ? "深度研究中" : "正在研究 \(count) 个课题"
+        case .tool(let name):
+            switch name {
+            case "get_portfolio_snapshot": "核对持仓"
+            case "read_company_research": "查阅公司资料"
+            case "read_sec_filing": "核对申报原文"
+            case "read_research_report": "阅读研报"
+            case "read_macro_monitor": "查询宏观数据"
+            case "manage_scheduled_task": "核对定时任务"
+            case "manage_risk_guardrails": "检查风险限额"
+            case "simulate_position_change": "模拟调仓"
+            case "attach_report_card": "整理报告"
+            case "web_search": "搜索资料"
+            case "web_fetch": "阅读网页"
+            case "save_investment_profile": "保存投资偏好"
+            case "manage_watchlist": "更新自选股"
+            case "prompt_brokerage_connection": "准备券商连接"
+            case "present_onboarding_choices": "整理选项"
+            case "deep_research": "启动深度研究"
+            default: "正在处理"
+            }
+        }
+    }
+}
+
 struct UserToolStepDTO: Decodable, Equatable, Sendable {
+    var toolName: String? = nil
+    var activity: AgentActivity {
+        guard status == "running" else { return .thinking }
+        guard let toolName, toolName != "financial_guard" else { return .preparing }
+        return .tool(toolName)
+    }
+
     let label: String
     let status: String
 }
@@ -158,7 +210,6 @@ struct UserBriefingItemDTO: Codable, Equatable, Sendable, Identifiable {
 
     var id: String { briefingId }
     var isUnread: Bool { readAt == nil }
-    var isRiskBriefing: Bool { category == "macro_signal" || category == "guardrail_breach" }
     var isMacroBriefing: Bool {
         category == "macro_signal" || (category == "guardrail_breach" && eventKey?.hasPrefix("macro-guardrail:") == true)
     }
@@ -286,6 +337,13 @@ struct GuardrailProposalCardDTO: Codable, Equatable, Sendable {
     let rationale: String
     let guardrail: UserRiskGuardrailInputDTO
     let decision: String
+
+    var confirmation: UserRiskGuardrailInputDTO {
+        guard guardrail.ruleId == nil else { return guardrail }
+        // Before proposal IDs were persisted, each historical card still had a stable ID.
+        return .init(ruleId: "gr_proposal_" + cardId, kind: guardrail.kind, ticker: guardrail.ticker,
+                     label: guardrail.label, threshold: guardrail.threshold, enabled: guardrail.enabled)
+    }
 }
 
 struct PrivateResearchReport: Decodable, Sendable, Identifiable {
@@ -487,7 +545,7 @@ struct MacroSignalCardDTO: Codable, Equatable, Sendable {
     let target: UserBriefingTargetDTO
 
     static func portfolioSections(_ text: String) -> (summary: String, details: String) {
-        var lines = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        var lines = text.split(whereSeparator: \.isNewline).compactMap { String($0).trimmedNonEmpty }
         guard !lines.isEmpty else { return ("", "") }
         let index = lines.firstIndex { $0.contains("假设情景") } ?? 0
         let summary = lines.remove(at: index)
@@ -830,6 +888,7 @@ struct UserAgentStateResponseDTO: Codable, Equatable, Sendable {
     let briefings: [UserBriefingItemDTO]
     let guardrails: [UserRiskGuardrailDTO]
     var scheduledTasks: [UserScheduledTaskDTO]? = nil
+    var pendingResearchCount: Int? = nil
 }
 
 extension UserAgentStateResponseDTO {
@@ -841,6 +900,7 @@ extension UserAgentStateResponseDTO {
         briefings = try values.decode([UserBriefingItemDTO].self, forKey: .briefings)
         guardrails = try values.decode([UserRiskGuardrailDTO].self, forKey: .guardrails)
         // 任务字段缺失或不兼容时，仍然同步对话、简报与风控规则。
+        pendingResearchCount = try? values.decode(Int.self, forKey: .pendingResearchCount)
         scheduledTasks = try? values.decode([UserScheduledTaskDTO].self, forKey: .scheduledTasks)
     }
 }
@@ -934,6 +994,31 @@ enum AgentPreviewFixtures {
         return try? JSONDecoder().decode(PrivateResearchReport.self, from: data)
     }
 
+    // Debug only. Keep the two unread rows more than a screen apart.
+    static func unreadHistory() -> (items: [UserThreadItemDTO], briefings: [UserBriefingItemDTO]) {
+        var items: [UserThreadItemDTO] = []
+        var briefings: [UserBriefingItemDTO] = []
+        for seq in 1...24 {
+            let id = "sample_\(seq)"
+            let date = iso(minutesAgo: Double(25 - seq))
+            let unread = seq == 1 || seq == 14
+            let title = unread ? "市场提醒第\(seq)条" : "历史消息第\(seq)条"
+            let body = title + "。本周关注通胀、利率与企业盈利变化。比较数据时，请确认时间范围与统计口径一致。"
+            items.append(UserThreadItemDTO(
+                seq: seq, itemId: id, clientMessageId: nil, role: "assistant", status: "completed",
+                bubbles: [.init(bubbleId: id, text: body, emphasis: nil)], cards: [], attachments: [], createdAt: date
+            ))
+            if unread {
+                briefings.append(UserBriefingItemDTO(
+                    briefingId: "brief_\(seq)", category: "macro_signal", severity: "high", title: title,
+                    summary: body, ticker: nil, target: .threadItem(threadItemId: id), threadItemId: id,
+                    threadSeq: seq, readAt: nil, dismissedAt: nil, createdAt: date
+                ))
+            }
+        }
+        return (items, briefings)
+    }
+
     static var initialItems: [UserThreadItemDTO] {
         if let report = research {
             let link = ReportLinkCardDTO(cardId: report.id, badge: "深度研究", title: report.title,
@@ -998,9 +1083,9 @@ enum AgentPreviewFixtures {
                 )
                 try await Task.sleep(for: .milliseconds(350))
                 continuation.yield(.ack(userItem: userItem, operationId: op))
-                continuation.yield(.toolStatus(step: UserToolStepDTO(label: "正在读取持仓快照…", status: "running")))
+                continuation.yield(.toolStatus(step: UserToolStepDTO(toolName: "get_portfolio_snapshot", label: "正在读取持仓快照…", status: "running")))
                 try await Task.sleep(for: .milliseconds(900))
-                continuation.yield(.toolStatus(step: UserToolStepDTO(label: "正在读取持仓快照…", status: "done")))
+                continuation.yield(.toolStatus(step: UserToolStepDTO(toolName: "get_portfolio_snapshot", label: "正在读取持仓快照…", status: "done")))
 
                 for (index, full) in replyBubbles.enumerated() {
                     let chars = Array(full)

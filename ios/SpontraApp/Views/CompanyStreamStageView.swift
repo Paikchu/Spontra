@@ -7,7 +7,24 @@ struct CompanyStreamStageView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private static let longReportDetent: PresentationDetent = .fraction(0.8)
 
-    @State private var enabledCategories: Set<StreamFilterCategory> = [.reports, .management]
+    @State private var enabledCategories: Set<StreamFilterCategory> = Set(StreamFilterCategory.allCases)
+    @State private var filter = StreamFilter()
+    @State private var showingFilters = false
+
+    private var preferenceKey: String {
+        "stream.filter.v1." + (store.account.profile?.email.lowercased() ?? "guest")
+    }
+
+    private func saveFilter(_ value: StreamFilter) {
+        filter = value
+        UserDefaults.standard.set(try? JSONEncoder().encode(value), forKey: preferenceKey)
+    }
+
+    private func resetFilters() {
+        enabledCategories = Set(StreamFilterCategory.allCases)
+        saveFilter(StreamFilter())
+    }
+
     @State private var selectedItem: CompanyStreamItem?
     @State private var selectedEarningsItem: CompanyStreamItem?
     @State private var initialSheetDetail: FilingDetailAPIResponse?
@@ -29,50 +46,59 @@ struct CompanyStreamStageView: View {
     var body: some View {
         ScrollView(showsIndicators: false) {
             LazyVStack(alignment: .leading, spacing: 0) {
-                AdaptiveRow(spacing: 8) {
-                    ForEach(StreamFilterCategory.allCases) { category in
-                        let isOn = enabledCategories.contains(category)
-                        Button {
-                            toggleCategory(category)
-                        } label: {
-                            HStack(spacing: 5) {
-                                if isOn {
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 10, weight: .bold))
+                HStack(alignment: .top, spacing: 0) {
+                    AdaptiveRow(spacing: 8) {
+                        ForEach(StreamFilterCategory.allCases) { category in
+                            let isOn = enabledCategories.contains(category)
+                            Button {
+                                toggleCategory(category)
+                            } label: {
+                                HStack(spacing: 5) {
+                                    if isOn {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 10, weight: .bold))
+                                    }
+                                    Text(category.label)
+                                        .font(isOn ? DesignTokens.Typography.pillLabelSelected : DesignTokens.Typography.pillLabel)
                                 }
-                                Text(category.label)
-                                    .font(isOn ? DesignTokens.Typography.pillLabelSelected : DesignTokens.Typography.pillLabel)
+                                .foregroundStyle(
+                                    isOn
+                                        ? Color.white
+                                        : DesignTokens.Colors.textSecondary
+                                )
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 6)
+                                .frame(minHeight: 32)
+                                .background(
+                                    isOn ? DesignTokens.Colors.techBlue : DesignTokens.Colors.elevated,
+                                    in: Capsule()
+                                )
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                             }
-                            .foregroundStyle(
-                                isOn
-                                    ? Color.white
-                                    : DesignTokens.Colors.textSecondary
-                            )
-                            .padding(.horizontal, 13)
-                            .padding(.vertical, 6)
-                            .frame(minHeight: 32)
-                            .background(
-                                isOn ? DesignTokens.Colors.techBlue : DesignTokens.Colors.elevated,
-                                in: Capsule()
-                            )
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
+                            .accessibilityAddTraits(isOn ? .isSelected : [])
+                            .buttonStyle(LiquidGlassPressStyle())
                         }
-                        .accessibilityAddTraits(isOn ? .isSelected : [])
-                        .buttonStyle(LiquidGlassPressStyle())
                     }
+                    Spacer(minLength: 0)
+                    Button { showingFilters = true } label: {
+                        Image(systemName: filter == StreamFilter() ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                            .font(.system(size: 19))
+                            .foregroundStyle(filter == StreamFilter() ? DesignTokens.Colors.textSecondary : DesignTokens.Colors.techBlue)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("动态筛选")
+                    .accessibilityValue(filter.hidden.isEmpty || filter.level != .all ? filter.level.rawValue : "自定义筛选")
                 }
                 .padding(.top, 2)
                 .padding(.bottom, 6)
 
-                let visibleBlocks = store.currentStreamBlocks.filter { block in
-                    switch block {
-                    case .insiderDay: enabledCategories.contains(.management)
-                    case .standalone(let item): enabledCategories.contains(item.category)
-                    }
-                }
-                let reportsOnly = enabledCategories == [.reports]
-                let feeds: [CompanyFeed] = reportsOnly ? [.filings] : [.filings, .events]
+                let visibleBlocks = filter.blocks(store.currentStreamBlocks, categories: enabledCategories)
+                let pending = store.currentStreamBlocks.flatMap(\.items).filter { $0.needsVerification && enabledCategories.contains($0.category) }
+                let filtered = filter != StreamFilter() || enabledCategories.count < StreamFilterCategory.allCases.count
+                let feeds: [CompanyFeed] = [.filings, .events]
                 if visibleBlocks.isEmpty && feeds.allSatisfy({ store.phase($0) == .loading || store.phase($0) == nil }) {
                     ActivityPlaceholder()
                 } else {
@@ -81,26 +107,26 @@ struct CompanyStreamStageView: View {
                         case .failed:
                             ActivityFeedNotice(feed: feed, failed: true)
                         case .loading, nil:
-                            if !store.hasCachedData(feed) { ActivityFeedNotice(feed: feed, failed: false) }
+                            if visibleBlocks.isEmpty && !store.hasCachedData(feed) { ActivityFeedNotice(feed: feed, failed: false) }
                         case .ready:
                             EmptyView()
                         }
                     }
                 }
-                if visibleBlocks.isEmpty {
+                if visibleBlocks.isEmpty && pending.isEmpty {
                     if feeds.allSatisfy({ store.phase($0) == .ready }) {
                         ContentUnavailableView {
-                            Label(reportsOnly ? "暂无已发布的财报分析" : "当前筛选下暂无动态", systemImage: "line.3.horizontal.decrease.circle")
+                            Label(filtered ? "当前筛选下暂无动态" : "暂无动态", systemImage: "line.3.horizontal.decrease.circle")
                         } actions: {
-                            if reportsOnly {
-                                Button("刷新财报") { store.refreshCompany(ticker: store.selectedTicker) }
+                            if !filtered {
+                                Button("刷新动态") { store.refreshCompany(ticker: store.selectedTicker) }
                                     .buttonStyle(.borderedProminent)
                             }
-                            if enabledCategories.count < StreamFilterCategory.allCases.count {
-                                Button("显示全部分类") {
+                            if filtered {
+                                Button("显示全部") {
                                     DesignTokens.selectionTick()
                                     withAnimation(DesignTokens.Motion.resolved(DesignTokens.Motion.snappySpring, reduceMotion: reduceMotion)) {
-                                        enabledCategories = Set(StreamFilterCategory.allCases)
+                                        resetFilters()
                                     }
                                 }
                                 .buttonStyle(.bordered)
@@ -113,13 +139,25 @@ struct CompanyStreamStageView: View {
                         VStack(spacing: 0) {
                             switch block {
                             case .insiderDay(let day, let trades):
-                                InsiderPurchaseGroup(day: day, trades: trades, open: selectItem, ask: askAbout)
+                                StreamDisclosureGroup(day: day, trades: trades, open: selectItem, ask: askAbout)
                             case .standalone(let item):
                                 CompanyActivityRow(item: item, open: selectItem, ask: askAbout)
                             }
                             ActivityDivider()
                         }
                     }
+                }
+                if !pending.isEmpty {
+                    DisclosureGroup("待核实（\(pending.count)）") {
+                        ForEach(pending) { item in
+                            CompanyActivityRow(item: item, open: selectItem, ask: askAbout)
+                        }
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 14)
+                }
+                if visibleBlocks.isEmpty && !pending.isEmpty && filtered {
+                    Button("显示全部", action: resetFilters)
                 }
             }
             .frame(maxWidth: DesignTokens.Layout.readingWidth, alignment: .leading)
@@ -128,9 +166,23 @@ struct CompanyStreamStageView: View {
             .padding(.top, DesignTokens.Layout.topSafeClearance)
             .padding(.bottom, DesignTokens.Layout.bottomSafeClearance)
         }
+        .onChange(of: preferenceKey, initial: true) { _, key in
+            showingFilters = false
+            filter = UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(StreamFilter.self, from: $0) } ?? StreamFilter()
+        }
+        .sheet(isPresented: $showingFilters) {
+            StreamFilterSheet(draft: filter, blocks: store.currentStreamBlocks, categories: enabledCategories, save: saveFilter)
+                .presentationDetents([.height(585), .large])
+                .presentationDragIndicator(.visible)
+        }
         .task(id: activeStreamTicker) {
             guard let ticker = activeStreamTicker else { return }
             await store.loadCompanyBundle(ticker: ticker, force: false)
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                guard activeStreamTicker == ticker else { return }
+                await store.loadCompanyBundle(ticker: ticker, force: false)
+            }
         }
         .onChange(of: enabledCategories) { _, categories in
             guard categories == [.reports], !store.hasCachedData(.filings), let ticker = activeStreamTicker else { return }
@@ -176,7 +228,11 @@ struct CompanyStreamStageView: View {
             )
             .environment(store)
         }
-        .onChange(of: store.currentStreamBlocks.count) { _, _ in
+        .onChange(of: store.currentStreamBlocks) { _, blocks in
+            if let selected = selectedItem, selected.embeddedNotice,
+               let updated = blocks.flatMap(\.items).first(where: { $0.disclosure.accession == selected.disclosure.accession }) {
+                selectedItem = updated
+            }
             openPendingFilingIfNeeded()
             openArticleIfRequested()
         }
@@ -282,7 +338,7 @@ struct CompanyStreamStageView: View {
     private func askAbout(_ item: CompanyStreamItem) {
         let ticker = store.selectedTicker
         let prompt = item.kind == .earningsReport
-            ? "请结合 \(ticker) 的「\(item.title)」财报要点，帮我解读核心超预期与风险信号。"
+            ? "请解读 \(ticker) 的「\(item.title)」财报要点。实际业绩与市场预期相比如何？有哪些风险值得关注？"
             : "请帮我评估 \(ticker) 这条动态的影响：\(item.title)（\(item.metaLine)）。"
         store.askAgent(prompt: prompt, attachments: [.init(kind: "ticker", ticker: ticker, label: ticker)])
     }
@@ -455,7 +511,7 @@ private struct FilingReportBodyView: View {
         }
         .task(id: item.id) {
             detail = initialDetail
-            if item.publicationId != nil {
+            if item.publicationId != nil || item.embeddedNotice {
                 isLoadingArticle = false
                 return
             }
@@ -571,5 +627,61 @@ private struct FilingReportBodyView: View {
             .padding(.bottom, 32)
         }
         .background(DesignTokens.Colors.canvas.ignoresSafeArea())
+    }
+}
+
+private struct StreamFilterSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State var draft: StreamFilter
+    let blocks: [CompanyStreamBlock]
+    let categories: Set<StreamFilterCategory>
+    let save: (StreamFilter) -> Void
+
+    private func hide(_ code: String) -> Binding<Bool> {
+        Binding(get: { draft.hidden.contains(code) }, set: { value in
+            if value { draft.hidden.insert(code) } else { draft.hidden.remove(code) }
+        })
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    ForEach(StreamFilter.Level.allCases, id: \.self) { option in
+                        Button { draft.level = option } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(option.rawValue)
+                                    Text(option.hint).font(.footnote).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if draft.level == option {
+                                    Image(systemName: "checkmark").foregroundStyle(DesignTokens.Colors.techBlue)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(draft.level == option ? .isSelected : [])
+                    }
+                } footer: {
+                    Text("按当前分类将显示 \(draft.blocks(blocks, categories: categories).count) 条动态。适用于本机当前账号的所有公司，不影响通知。")
+                }
+                if draft.level == .all {
+                    Section("单独隐藏以下日常事项") {
+                        Toggle("扣股缴税及行权款", isOn: hide("withholding"))
+                        Toggle("分红产生的股权变动", isOn: hide("dividend"))
+                        Toggle("常规股东投票", isOn: hide("vote"))
+                    }
+                }
+
+            }
+            .navigationTitle("动态筛选")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("重置") { draft = StreamFilter() } }
+                ToolbarItem(placement: .confirmationAction) { Button("完成") { save(draft); dismiss() } }
+            }
+        }
     }
 }

@@ -24,7 +24,7 @@ export function ensureNewsImpacts(db: SqlStorage) {
 function quiet(finding: NewsFinding, unavailable: boolean): NewsFinding {
   return {
     ...finding,
-    summary: unavailable ? "未能完成相关公司的影响分析。" : "该事件对当前匹配的公司没有可识别的新影响。",
+    summary: unavailable ? "分析未完成" : "未匹配相关公司",
     impact: "",
     research: { ...finding.research, verdict: unavailable ? "unverified" : "unchanged", watchFor: "" },
   };

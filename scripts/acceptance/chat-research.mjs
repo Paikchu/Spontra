@@ -1,7 +1,7 @@
 // Local D1/R2 and real UserAgent + ResearchAgent. Only --live allows provider traffic.
 // node scripts/acceptance/chat-research.mjs [--live path/to/frozen/sec-fixture]
 import assert from "node:assert/strict";
-import { generateKeyPairSync, sign } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { seedCharts } from "./chart-fixtures.mjs";
 import { assertCharts, assertRebalance, demoBindings, demoEmail, seedSimulator, serveSimulator, simulatorChat, simulatorGuard, simulatorLayout } from "./chat-a2ui.mjs";
@@ -28,13 +28,15 @@ if (live && (existsSync(dir+"/run.json") || existsSync(dir+"/web"))) throw Error
 if (live && !process.env.DEEPSEEK_API_KEY && !bridge) throw Error("Pass web provider credentials or --web-bridge");
 const web = webTransport({live,bridge,dir});
 const model = "deepseek/deepseek-v4.1-flash-1214";
-const issuer = "https://auth.invalid";
-const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const sessionSecret = "local-chat-research-secret-0123456789";
 const encode = value => Buffer.from(JSON.stringify(value)).toString("base64url");
 function token(sub) {
-  const signed = encode({ alg: "RS256", kid: "fixture" }) + "." + encode({ sub, email: sub === "simulator" ? demoEmail : sub + "@example.invalid",
-    iss: issuer, aud: "local", exp: Date.now() / 1000 + 1200 });
-  return signed + "." + sign("sha256", Buffer.from(signed), privateKey).toString("base64url");
+  const iat = Math.floor(Date.now() / 1000);
+  const signed = encode({ alg: "HS256", typ: "JWT" }) + "." + encode({
+    iss: "spontra-auth", aud: "spontra-api", typ: "access",
+    sub, email: sub === "simulator" ? demoEmail : sub + "@example.invalid", sid: "ses_" + sub, iat, exp: iat + 1200,
+  });
+  return signed + "." + createHmac("sha256", sessionSecret).update(signed).digest("base64url");
 }
 
 const built = await build({
@@ -54,6 +56,13 @@ let direct = false;
 let a2ui = serve;
 let turns = 0;
 let reportId;
+const correction = "请在这份研究里也核查销量下滑的影响。";
+const draftCorrection = "请补充说明缺货的影响。";
+const draftStarted = Promise.withResolvers();
+const resumeDraft = Promise.withResolvers();
+const inlineCorrection = "也请核实合同交付时间。";
+const chatStarted = Promise.withResolvers();
+const resumeChat = Promise.withResolvers();
 const styleEdits = ["我看重自由现金流，单股不超过 15%。", "我优先考虑股息覆盖率，不使用杠杆。", ""];
 let currentStyle;
 const observers = [];
@@ -62,6 +71,10 @@ const endpoint = "https://openrouter.ai/api/v1/chat/completions";
 function mockResult(step, body) {
   const facts = JSON.parse(body.messages[1].content);
   if (step === "layout") return simulatorLayout(facts);
+  if (step === "guard" && [correction, draftCorrection, inlineCorrection].includes(facts.userMessage)) {
+    assert.equal(facts.activeResearch.length, 1);
+    return { allowed:true, category:"industry_supply_chain", steerTarget:1, research:null };
+  }
   if (step === "guard" && a2ui) return simulatorGuard(facts,question);
   if (step === "guard" && direct) return { allowed:true, category:"equity", research:null };
   if (step === "guard") return { allowed:true, category:"industry_supply_chain", research:{ scope:"industry", topic:question } };
@@ -103,7 +116,6 @@ function mockResult(step, body) {
 }
 let scheduled;
 async function outbound(req) {
-  if (req.url === issuer + "/cdn-cgi/access/certs") return Response.json({ keys:[{...publicKey.export({format:"jwk"}),kid:"fixture"}] });
   if (scheduled) return scheduled.outbound(req);
   if (req.url !== endpoint) return web.perform(req);
   if (req.method !== "POST" || (!serve && calls.length >= (live ? 12 : 105))) return new Response("Unexpected outbound", {status:403});
@@ -113,6 +125,13 @@ async function outbound(req) {
   const step = system.includes("Spontra readonly layout") ? "layout" : system.includes("strict financial-domain") ? "guard" : system.includes("行业研究员") ? "plan"
     : system.includes("正在执行研究") ? "investigate" : system.includes("独立审阅") ? "review" : body.tools ? "chat" : "draft";
   const record = {step,at:Date.now()};
+  if (!live && (step === "draft" || step === "review")) {
+    record.instructions = JSON.parse(body.messages[1].content).researchInstructions;
+  }
+  if (!live && step === "draft" && record.instructions?.length === 1) {
+    draftStarted.resolve();
+    await Promise.race([resumeDraft.promise, sleep(8000)]);
+  }
   if (step==="chat" && !live) {
     const current=body.messages.findLastIndex(m=>m.role==="user");
     const containsDisplay=m=>/<display_context>|这条消息分两部分交付/.test(JSON.stringify(m.content??""));
@@ -146,13 +165,18 @@ async function outbound(req) {
     assert.ok(body.tools.some(t=>t.function.name==="read_sec_filing"));
     assert.ok(body.messages.some(m=>JSON.stringify(m.content).includes(reportId)));
     let delta;
+    if (turn === 1) {
+      chatStarted.resolve();
+      await Promise.race([resumeChat.promise, sleep(8000)]);
+    }
     if (turn === 1 || turn === 3) {
       assert.ok(!hasText && last.role === "user", "Previous evidence leaked into a new question");
       const name = turn === 1 ? "read_sec_filing" : "read_research_report";
       const args = turn === 1 ? {ticker:"DEMO",terms:["contract"]} : {publicationId:reportId,sectionIndex:1};
       delta = {role:"assistant",content:null,tool_calls:[{index:0,id:"check"+turn,type:"function",function:{name,arguments:JSON.stringify(args)}}]};
     } else {
-      if (turn === 2 || turn === 4) assert.ok(hasText && last.role === "tool", "Current evidence not visible to the model");
+      if (turn === 2) assert.ok(hasText && chatRequest.includes(inlineCorrection), "Current turn missed steering");
+      else if (turn === 4) assert.ok(hasText && last.role === "tool", "Current evidence not visible to the model");
       else assert.ok(!hasText,"Evidence leaked across turns");
       delta = {role:"assistant",content:"本轮核验完毕。"};
     }
@@ -189,7 +213,7 @@ async function outbound(req) {
 }
 const mf = new Miniflare(convertV4MiniflareOptions({host:"127.0.0.1",workers:[{
   name:"profile-check",modules:true,script:built.outputFiles[0].text,compatibilityDate:"2026-12-08",compatibilityFlags:["nodejs_compat"],
-  bindings:{...(live?{}:demoBindings),ACCESS_TEAM_DOMAIN:issuer,PROFILE_ACCESS_AUD:"local",OPENROUTER_API_KEY:"local-only",DEEPSEEK_API_KEY:"local-provider-only",SEC_AI_ENABLED:"true"},
+  bindings:{...(live?{}:demoBindings),AUTH_SESSION_SECRET:sessionSecret,AUTH_ALLOW_OPEN_SIGNUP:"true",OPENROUTER_API_KEY:"local-only",DEEPSEEK_API_KEY:"local-provider-only",SEC_AI_ENABLED:"true"},
   durableObjects:{USER_AGENTS:{className:"UserAgent",useSQLite:true},RESEARCH_AGENTS:{className:"ResearchAgent",useSQLite:true}},
   d1Databases:["DB"],r2Buckets:["SEC_FILINGS"],workerLoaders:{LOADER:{}},outboundService:outbound,
 }]}));
@@ -248,7 +272,7 @@ try {
     .bind(row.ticker,row.title,row.period_end,row.filed_at,row.fetched_at,row.source_url,row.content).run();
   if (!live) await seedSimulator(db,serve && process.env.SPONTRA_DEMO_LEVERAGED==="1");
   const request = (path, who="demo", body, caps="macro_signal,private_research") => mf.dispatchFetch("https://account.invalid/api/profile/v1/agent/"+path,{
-    headers:{"cf-access-jwt-assertion":who ? token(who):"", "x-spontra-agent-capabilities":caps,"content-type":"application/json"},
+    headers:{...(who ? {authorization:"Bearer "+token(who)} : {}), "x-spontra-agent-capabilities":caps,"content-type":"application/json"},
     method:path==="guardrails" ? "PUT" : body ? "POST":"GET", body:body ? JSON.stringify(body):undefined,
   });
   if (!serve) await verify(docs,archive,request);
@@ -279,6 +303,19 @@ async function verify(docs,archive,request) {
   const guardCalls = calls.filter(c=>c.step==="guard").length;
   assert.ok(guardCalls===1 || guardCalls===2);
   assert.equal(await (await request("messages","demo",payload)).text().then(s=>s.includes("deep_research")),true);
+  if (!live) {
+    const extra = {clientMessageId:"steer-inquiry", text:correction};
+    for (let i=0; i<2; i++) {
+      const receipt = await (await request("messages","demo",extra)).text();
+      assert.match(receipt,/已将补充要求送达深度研究/);
+    }
+    await Promise.race([draftStarted.promise, sleep(8000)]);
+    try {
+      assert.equal((await (await request("state")).json()).pendingResearchCount, 1);
+      const receipt = await (await request("messages","demo",{clientMessageId:"steer-draft", text:draftCorrection})).text();
+      assert.match(receipt,/已将补充要求送达深度研究/);
+    } finally { resumeDraft.resolve(); }
+  }
   let state, item;
   while (Date.now()-started < (live?500000:30000)) {
     await sleep(live?2200:400);
@@ -288,6 +325,7 @@ async function verify(docs,archive,request) {
     if (item) break;
   }
   assert.ok(item,"No final assistant message");
+  assert.equal(state.pendingResearchCount, 0);
   console.log(item.bubbles);
   timing.brief=Date.now();
   const card = item.cards.at(0);
@@ -328,10 +366,13 @@ async function verify(docs,archive,request) {
   const legacy = await (await request("state","demo",undefined,"macro_signal")).json();
   assert.ok(!JSON.stringify(legacy).includes("private_research"));
   assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM research_publications").first()).n,0);
-  assert.equal(calls.filter(c=>c.step==="guard").length,guardCalls);
+  assert.equal(calls.filter(c=>c.step==="guard").length,guardCalls + (live ? 0 : 2));
   assert.ok(calls.some(c=>c.step==="investigate"));
   assert.ok(calls.some(c=>c.step==="review"));
   if (!live) {
+    assert.deepEqual(calls.filter(c=>c.step==="draft").map(c=>c.instructions),
+      [[correction],[correction,draftCorrection]]);
+    assert.deepEqual(calls.find(c=>c.step==="review").instructions,[correction,draftCorrection]);
     assert.deepEqual(web.observations.map(s=>s.action), ["search","fetch"]);
     assert.ok(report.sources.some(s=>s.kind==="transcript"));
     assert.ok(report.sources.some(s=>s.kind==="web"));
@@ -340,12 +381,22 @@ async function verify(docs,archive,request) {
     for (const [i,text] of ["查一条 SEC 原文", "上一份报告的第一条证据是什么？", "我上次的偏好是什么？"].entries()) {
       currentStyle = styleEdits[i];
       const saved = await mf.dispatchFetch("https://account.invalid/api/profile/v1/investment-profile", {
-        method: "PATCH", headers: { "cf-access-jwt-assertion": token("demo"), "content-type": "application/json" },
+        method: "PATCH", headers: { authorization: "Bearer " + token("demo"), "content-type": "application/json" },
         body: JSON.stringify({ decisionFramework: { styleText: currentStyle } }),
       });
       assert.equal(saved.status, 200);
       assert.equal((await saved.json()).investmentProfile.decisionFramework.styleText, currentStyle);
-      const follow = await (await request("messages","demo",{clientMessageId:"next"+i,text})).text();
+      const answering = request("messages","demo",{clientMessageId:"next"+i,text}).then(r=>r.text());
+      if (i===0) {
+        await Promise.race([chatStarted.promise, sleep(5000)]);
+        try {
+          const receipt = await (await request("messages","demo",{
+            clientMessageId:"steer-chat",text:inlineCorrection,
+          })).text();
+          assert.match(receipt,/已将补充要求送达本轮分析/);
+        } finally { resumeChat.resolve(); }
+      }
+      const follow = await answering;
       assert.match(follow,/event: done/);
       assert.ok(!follow.includes("subject to delivery."));
     }

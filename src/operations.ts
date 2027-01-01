@@ -36,9 +36,14 @@ export type MacroPushEnv = {
 export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & MacroPushEnv & {
   ASSETS?: { fetch(request: Request): Promise<Response> };
   PUBLIC_READ_LIMIT?: { limit(options: { key: string }): Promise<{ success: boolean }> };
-  ACCESS_TEAM_DOMAIN?: string;
-  ACCESS_AUD?: string;
-  PROFILE_ACCESS_AUD?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  GOOGLE_REDIRECT_URI?: string;
+  AUTH_SESSION_SECRET?: string;
+  AUTH_ALLOWED_EMAILS?: string;
+  ADMIN_ALLOWED_EMAILS?: string;
+  AUTH_ALLOW_OPEN_SIGNUP?: string;
+  SEC_BRIEF_BACKFILL?: string;
   PRESENTATION_DAILY_CALLS?: string;
   READ_NOTE_DAILY_CALLS?: string;
   BROWSER?: import("@cloudflare/puppeteer").BrowserWorker;
@@ -71,6 +76,7 @@ export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & MacroPushEnv & {
   RESEARCH_AGENTS?: import("./agents/research/binding.ts").ResearchAgentNamespace;
   PI_ACTIVE_MODEL?: string;
   LOADER?: import("@cloudflare/computer").WorkspaceRuntimeLoader;
+  OTLP?: import("agents/observability/pi").OTLPSink;
   CF_VERSION_METADATA?: { id: string; tag: string; timestamp: string };
 };
 

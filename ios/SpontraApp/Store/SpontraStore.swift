@@ -92,7 +92,7 @@ enum ColorSchemePreference: String, CaseIterable, Identifiable {
 }
 
 enum CompanyLookupSheet: Identifiable {
-    case manage, search, profile
+    case manage, search, profile, login
 
     var id: Self { self }
 }
@@ -132,12 +132,15 @@ final class SpontraStore {
     var companies: [HomeCompanyDTO] = []
     var selectedTicker: String = ""
     let account = SpontraAccount()
+    private var pendingRemovals: [String: Int] = [:]
+    @ObservationIgnored private var watchlistWrite: Task<Void, Never>?
+
     var watchlistTickers: [String] {
         Self.filterIndividualStockWatchlist(
             account.watchlist,
             coveredTickers: Set(companies.map { $0.ticker.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() }),
             excludedPortfolioTickers: nonIndividualStockTickersInPortfolio
-        )
+        ).filter { pendingRemovals[$0] != account.sessionGeneration }
     }
 
     static func filterIndividualStockWatchlist(
@@ -165,16 +168,28 @@ final class SpontraStore {
 
     var agentItems: [UserThreadItemDTO] = [] {
         didSet {
-            if agentItems != oldValue { refreshAgentTimeline() }
+            if agentItems.count > oldValue.count, !oldValue.isEmpty, agentItems.starts(with: oldValue) {
+                agentTimeline = HomeChatTimeline(items: Array(agentItems.dropFirst(oldValue.count)), extending: agentTimeline)
+                refreshUnread()
+            } else if agentItems != oldValue { refreshAgentTimeline() }
         }
     }
     private(set) var agentTimeline = HomeChatTimeline(items: [])
 
     func refreshAgentTimeline() {
         agentTimeline = HomeChatTimeline(items: agentItems)
+        refreshUnread()
     }
-    var agentBriefings: [UserBriefingItemDTO] = []
-    var dismissedUnreadBatch = HomeUnread.Batch()
+    var agentBriefings: [UserBriefingItemDTO] = [] {
+        didSet { refreshUnread() }
+    }
+    private(set) var homeUnread = HomeUnread(briefings: [], items: [], firstRowIDs: [:])
+
+    private func refreshUnread() {
+        homeUnread = HomeUnread(briefings: agentBriefings, items: agentItems, firstRowIDs: agentTimeline.firstRowIDs)
+    }
+
+    var failedAutomaticReads: Set<String> = []
     var agentGuardrails: [UserRiskGuardrailDTO] = []
     var agentScheduledTasks: [UserScheduledTaskDTO]?
     var agentTaskSyncFailed = false
@@ -182,7 +197,14 @@ final class SpontraStore {
     var agentHasPortfolioAccess: Bool = false
     var isLoadingAgentState: Bool = false
     var isAgentStreaming: Bool = false
-    var agentActiveToolStatus: String?
+    var pendingResearchCount = 0
+    var agentActivities: [UUID: AgentActivity] = [:]
+    var agentActivity: AgentActivity? {
+        if isAgentStreaming, let active = agentSendQueue.active {
+            return agentActivities[active.token] ?? .preparing
+        }
+        return pendingResearchCount > 0 ? .research(pendingResearchCount) : nil
+    }
     var streamingBubbles: [UserAgentBubbleDTO] = []
     var streamingCards: [UserAgentCardDTO] = []
     var streamingClientMessageId: String?
@@ -191,11 +213,17 @@ final class SpontraStore {
     var briefingAnalysis: BriefingAnalysisRoute?
     var homeSheet: HomeSheet?
     var activeResearchPublicationId: String?
+    var lastPrivateReport: (generation: Int, owner: String, report: PrivateResearchReport)?
     var privateResearch: PrivateResearchRoute?
     var archivedReportAlertMessage: String?
     var pendingOpenAccession: PendingFilingTarget?
     var guardrailCardDecisions: [String: String] = [:]
-    var activeAgentStreamTask: Task<Void, Never>?
+    var agentStreamTasks: [UUID: Task<Void, Never>] = [:]
+    var activeAgentStreamTask: Task<Void, Never>? {
+        agentSendQueue.active.flatMap { agentStreamTasks[$0.token] }
+    }
+    var unconfirmedStops: Set<String> = []
+    var agentAbortTask: Task<Void, Never>?
     var agentSendQueue = AgentOutbox()
     var agentOutboxGeneration: Int?
     var agentOutbox: [AgentOutgoingMessage] {
@@ -214,12 +242,13 @@ final class SpontraStore {
     }
 
     var unreadConversationShortcut: HomeUnread.Shortcut? {
-        HomeUnread.shortcut(in: agentBriefings, items: agentItems, lastSeq: agentLastSeq, after: dismissedUnreadBatch)
+        homeUnread.shortcut
     }
 
+    var portfolioDenied = false
+    var accessRevision = 0
     var portfolioDashboard: PortfolioDashboardDTO?
     var isLoadingPortfolio: Bool = false
-    var isRefreshingPortfolioInBackground: Bool = false
     var isDiagnosingPortfolio: Bool = false
     var portfolioError: String?
     var portfolioSyncFailed: Bool = false
@@ -260,6 +289,9 @@ final class SpontraStore {
     var filingDetailsByKey: [String: FilingDetailAPIResponse] = [:]
 
     var isBootstrapping: Bool = false
+    var catalogPhase: FeedPhase?
+    var catalogComplete = false
+    @ObservationIgnored private var catalogTask: Task<Void, Never>?
     var phases: [String: [CompanyFeed: FeedPhase]] = [:]
     var filingsByTicker: [String: [PublicFilingDigestDTO]] = [:]
     var eventsByTicker: [String: [CompanyEventDTO]] = [:]
@@ -268,7 +300,9 @@ final class SpontraStore {
     var valuationRefreshID = UUID()
 
     private let themeKey = "spontra.ios.theme.v1"
-    private let sidebarOrderKey = "spontra.ios.sidebarCompanyOrder.v1"
+    private var sidebarOrderKey: String? {
+        normalizedAccountOwner.map { "spontra.ios.sidebarCompanyOrder.v2." + AgentOutbox.cacheKey(owner: $0) }
+    }
     private let homeCacheKey = "home_zh-CN"
     let catalogRefreshTTL: TimeInterval = 5 * 60
     let marketDailyTTL: TimeInterval = 5 * 60
@@ -276,6 +310,9 @@ final class SpontraStore {
     var lastRevisionCheckByTicker: [String: Date] = [:]
 
     let api = SpontraAPIClient.shared
+    @ObservationIgnored var researchPages: [ResearchKey: ResearchPage] = [:]
+    @ObservationIgnored var researchPageOrder: [ResearchKey] = []
+    var researchCacheGeneration = 0
     let diskCache = LocalDiskCache.shared
     let privateCache = LocalDiskCache.privateAccount
 
@@ -289,7 +326,7 @@ final class SpontraStore {
         #if DEBUG
         applyLaunchArgumentsIfPresent()
         #endif
-        hydrateFromDisk()
+        hydrationTask = Task { [weak self] in await self?.hydrateFromDisk() }
         let initialTickers = selectedTicker.isEmpty ? watchlistTickers : watchlistTickers + [selectedTicker]
         if !initialTickers.isEmpty {
             TickerIconCache.shared.prefetch(tickers: initialTickers)
@@ -316,7 +353,11 @@ final class SpontraStore {
     }
 
     func clearPublicDiskCache() async {
+        researchPages.values.forEach { $0.cancel() }
+        researchPages.removeAll()
+        researchPageOrder.removeAll()
         await diskCache.clearAll()
+        researchCacheGeneration += 1
         filingDetailsByKey.removeAll()
         lastRevisionCheckByTicker.removeAll()
         showToast("已清理本地研究与行情缓存")
@@ -631,7 +672,9 @@ final class SpontraStore {
         let visibleSet = Set(ordered)
         let trailingUnseen = sidebarCompanyOrder.filter { !visibleSet.contains($0) }
         sidebarCompanyOrder = ordered + trailingUnseen
-        UserDefaults.standard.set(sidebarCompanyOrder, forKey: sidebarOrderKey)
+        if let sidebarOrderKey {
+            UserDefaults.standard.set(sidebarCompanyOrder, forKey: sidebarOrderKey)
+        }
         DesignTokens.selectionTick()
     }
 
@@ -654,7 +697,13 @@ final class SpontraStore {
            let pref = ColorSchemePreference(rawValue: rawTheme) {
             colorSchemePreference = pref
         }
-        if let savedOrder = UserDefaults.standard.stringArray(forKey: sidebarOrderKey) {
+        UserDefaults.standard.removeObject(forKey: "spontra.ios.sidebarCompanyOrder.v1")
+        loadSidebarOrder()
+    }
+
+    func loadSidebarOrder() {
+        sidebarCompanyOrder = []
+        if let sidebarOrderKey, let savedOrder = UserDefaults.standard.stringArray(forKey: sidebarOrderKey) {
             var seen: Set<String> = []
             sidebarCompanyOrder = savedOrder.compactMap { raw in
                 let ticker = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
@@ -720,6 +769,12 @@ final class SpontraStore {
     }
     #endif
 
+    func resetWatchlistWrites() {
+        watchlistWrite?.cancel()
+        watchlistWrite = nil
+        pendingRemovals.removeAll()
+    }
+
     func toggleWatchlist(_ ticker: String) {
         setWatched(!isWatched(ticker), ticker: ticker)
     }
@@ -731,25 +786,32 @@ final class SpontraStore {
             return
         }
         guard account.isSignedIn else {
-            companyLookupSheet = .profile
+            companyLookupSheet = .login
             return
         }
         let revealWatchlist = adding && companyLookupSheet == .manage
         let generation = account.sessionGeneration
-        Task {
-            guard generation == account.sessionGeneration else { return }
-            await account.setWatched(adding, ticker: normalized)
-            guard generation == account.sessionGeneration else { return }
-            if revealWatchlist, account.error == nil, isWatched(normalized) {
-                sidebarListSelection = .watchlist
-            }
-            if let error = account.error {
-                if companyLookupSheet == nil {
-                    showToast(error, icon: "exclamationmark.circle")
+        guard pendingRemovals[normalized] != generation else { return }
+        if !adding {
+            pendingRemovals[normalized] = generation
+            DesignTokens.lightImpact()
+        }
+        // The server returns a full watchlist snapshot. Serialize writes while hiding pending removals immediately.
+        let previous = watchlistWrite
+        watchlistWrite = Task { [weak self] in
+            await previous?.value
+            guard let self, !Task.isCancelled, generation == self.account.sessionGeneration else { return }
+            let saved = await self.account.setWatched(adding, ticker: normalized)
+            guard generation == self.account.sessionGeneration else { return }
+            self.pendingRemovals[normalized] = nil
+            if !saved {
+                if self.companyLookupSheet == nil {
+                    self.showToast(self.account.error ?? "自选股更新失败，请重试", icon: "exclamationmark.circle")
                 }
-            } else {
-                DesignTokens.lightImpact()
+                return
             }
+            if revealWatchlist && self.isWatched(normalized) { self.sidebarListSelection = .watchlist }
+            if adding { DesignTokens.lightImpact() }
         }
     }
 
@@ -838,28 +900,41 @@ final class SpontraStore {
         }
     }
 
-    func loadPrivateCache<T: Decodable>(_ type: T.Type, forKey key: String) -> (value: T, meta: DiskCacheMeta)? {
-        guard let cached = privateCache.load(type, forKey: key) else { return nil }
+    @ObservationIgnored var hydrationTask: Task<Void, Never>?
+
+    func loadPrivateCache<T: Decodable & Sendable>(_ type: T.Type, forKey key: String) async -> (value: T, meta: DiskCacheMeta)? {
+        let generation = account.sessionGeneration
+        guard let cached = await privateCache.loadAsync(type, forKey: key),
+              generation == account.sessionGeneration else { return nil }
         let cachedOwner = cached.meta.owner?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if let cachedOwner, !cachedOwner.isEmpty,
-           let currentOwner = normalizedAccountOwner,
-           cachedOwner != currentOwner {
+        guard let currentOwner = normalizedAccountOwner else { return nil }
+        guard cachedOwner == currentOwner else {
             privateCache.remove(forKey: key)
             return nil
         }
         return cached
     }
 
-    private func hydrateFromDisk() {
-        if let cachedHome = diskCache.load(HomeDigestResponse.self, forKey: homeCacheKey) {
+    private func hydrateFromDisk() async {
+        defer { hydrationTask = nil }
+        let generation = account.sessionGeneration
+        let revision = accessRevision
+        let cacheGeneration = researchCacheGeneration
+        if let cachedHome = await diskCache.loadAsync(HomeDigestResponse.self, forKey: homeCacheKey),
+           cacheGeneration == researchCacheGeneration, companies.isEmpty {
             companies = sortedCompanies(cachedHome.value.companies)
+            catalogComplete = cachedHome.value.status != "partial"
+            catalogPhase = .ready
         }
+        guard generation == account.sessionGeneration, revision == accessRevision else { return }
         if !account.isSignedIn {
             resetAgentOutbox()
             privateCache.remove(forKey: Self.portfolioCacheKey)
             privateCache.remove(forKey: Self.agentStateCacheKey)
         } else {
-            if let cachedPortfolio = loadPrivateCache(PortfolioDashboardDTO.self, forKey: Self.portfolioCacheKey) {
+            portfolioDenied = storedPortfolioDenial
+            if !portfolioDenied, let cachedPortfolio = await loadPrivateCache(PortfolioDashboardDTO.self, forKey: Self.portfolioCacheKey),
+               generation == account.sessionGeneration, revision == accessRevision, portfolioDashboard == nil {
                 portfolioDashboard = cachedPortfolio.value
                 portfolioLoadedAt = cachedPortfolio.meta.savedAt
                 portfolioETag = cachedPortfolio.meta.etag
@@ -871,7 +946,9 @@ final class SpontraStore {
                     TickerIconCache.shared.prefetch(tickers: tickers)
                 }
             }
-            if let cachedAgent = loadPrivateCache(UserAgentStateResponseDTO.self, forKey: Self.agentStateCacheKey),
+            guard generation == account.sessionGeneration, revision == accessRevision else { return }
+            if let cachedAgent = await loadPrivateCache(UserAgentStateResponseDTO.self, forKey: Self.agentStateCacheKey),
+               generation == account.sessionGeneration, revision == accessRevision, agentItems.isEmpty,
                let owner = normalizedAccountOwner, cachedAgent.meta.owner == owner {
                 agentItems = cachedAgent.value.items.filter { !$0.itemId.hasPrefix("pending_") }
                 // 早期缓存未保存 eventKey，仍可根据关联的单独断连卡片识别旧简报。
@@ -884,8 +961,13 @@ final class SpontraStore {
                 // 兼容早期缓存将服务端最新序号当作已同步进度的情况。
                 agentLastSeq = min(cachedAgent.value.lastSeq, agentItems.last?.seq ?? 0)
                 agentHasPortfolioAccess = cachedAgent.value.hasPortfolioAccess
+                if !agentHasPortfolioAccess && agentItems.contains(where: { $0.itemId.hasPrefix("news_") }) {
+                    portfolioDenied = true
+                }
             }
+            guard generation == account.sessionGeneration, revision == accessRevision else { return }
             restoreAgentOutbox()
+            if portfolioDenied { revokePortfolioAccess() }
             restoredAgentOutboxOwner = normalizedAccountOwner
         }
         if activeDestination == .company,
@@ -908,16 +990,18 @@ final class SpontraStore {
     func hydrateCompanyFromDisk(ticker: String) {
         var streamHydrated = false
         if filingsByTicker[ticker] == nil,
-           let cachedFilings = diskCache.load(FilingDigestsResponse.self, forKey: filingsCacheKey(ticker)) {
-            filingsByTicker[ticker] = cachedFilings.value.filings?.filings ?? []
+           let cachedFilings = diskCache.load(FilingDigestsResponse.self, forKey: filingsCacheKey(ticker)),
+           cachedFilings.value.status == "ready", let filings = cachedFilings.value.filings {
+            filingsByTicker[ticker] = filings.filings
             if phases[ticker]?[.filings] == nil {
                 phases[ticker, default: [:]][.filings] = .ready
             }
             streamHydrated = true
         }
         if eventsByTicker[ticker] == nil,
-           let cachedEvents = diskCache.load(EventsAPIResponse.self, forKey: eventsCacheKey(ticker)) {
-            eventsByTicker[ticker] = cachedEvents.value.events?.events ?? []
+           let cachedEvents = diskCache.load(EventsAPIResponse.self, forKey: eventsCacheKey(ticker)),
+           cachedEvents.value.status == "ready", let events = cachedEvents.value.events {
+            eventsByTicker[ticker] = events.events
             if phases[ticker]?[.events] == nil {
                 phases[ticker, default: [:]][.events] = .ready
             }
@@ -943,27 +1027,20 @@ final class SpontraStore {
         }
     }
 
-    func bootstrap() async {
-        guard !isBootstrapping else { return }
-        isBootstrapping = true
-        defer { isBootstrapping = false }
-
-        let now = Date()
-        let homeMeta = await diskCache.metaAsync(forKey: homeCacheKey)
-
-        let shouldFetchHome = companies.isEmpty
-            || homeMeta == nil
-            || now.timeIntervalSince(homeMeta!.savedAt) >= catalogRefreshTTL
-
-        async let homeTask: ConditionalFetchResult<HomeDigestResponse>? = shouldFetchHome
-            ? (try await api.fetchHomeDigest(ifNoneMatch: homeMeta?.etag))
-            : nil
-
-        do {
-            if let result = try await homeTask {
-                switch result {
+    func loadCatalog(force: Bool = false) async {
+        await hydrationTask?.value
+        if let catalogTask { await catalogTask.value; return }
+        let task = Task { @MainActor in
+            defer { catalogTask = nil }
+            let meta = await diskCache.metaAsync(forKey: homeCacheKey)
+            if !force, catalogPhase == .ready, !companies.isEmpty, let meta,
+               Date().timeIntervalSince(meta.savedAt) < catalogRefreshTTL { return }
+            catalogPhase = .loading
+            do {
+                switch try await api.fetchHomeDigest(ifNoneMatch: companies.isEmpty ? nil : meta?.etag) {
                 case .modified(let home, let data, let etag):
                     companies = sortedCompanies(home.companies)
+                    catalogComplete = home.status != "partial"
                     diskCache.saveRaw(data, forKey: homeCacheKey, etag: etag)
                     if activeDestination == .company,
                        selectedTicker.isEmpty
@@ -980,9 +1057,20 @@ final class SpontraStore {
                 case .notModified(let etag):
                     diskCache.touch(forKey: homeCacheKey, etag: etag)
                 }
+                catalogPhase = .ready
+            } catch {
+                catalogPhase = .failed
             }
-        } catch {
         }
+        catalogTask = task
+        await task.value
+    }
+
+    func bootstrap() async {
+        guard !isBootstrapping else { return }
+        isBootstrapping = true
+        defer { isBootstrapping = false }
+        await loadCatalog()
 
         if activeDestination == .company, !selectedTicker.isEmpty {
             if isCoveredCompany(selectedTicker) {

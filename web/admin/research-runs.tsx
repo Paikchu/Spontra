@@ -94,6 +94,7 @@ export function ResearchRunsAdmin({
   const [planDraft, setPlanDraft] = useState<ResearchPlanItem[]>([]);
   const draftOwner = useRef<string | null>(null);
   const [newGoalText, setNewGoalText] = useState("");
+  const [steerText, setSteerText] = useState("");
 
   const loadRuns = useCallback(async () => {
     const request = ++listRequest.current;
@@ -261,6 +262,28 @@ export function ResearchRunsAdmin({
         await loadDetail(detail.runId, true);
       }
       await loadRuns();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleSteer() {
+    if (!detail) return;
+    const instruction = steerText.trim();
+    if (!instruction) return;
+    setSubmitting(true);
+    setError("");
+    setNotice("");
+    try {
+      await adminApi(`research/runs/${encodeURIComponent(detail.runId)}/steer`, {
+        method: "POST",
+        body: JSON.stringify({ instruction }),
+      });
+      setSteerText("");
+      setNotice("已发送运行中补充指令，将在当前工具轮次后注入。");
+      await loadDetail(detail.runId, false);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -456,6 +479,32 @@ export function ResearchRunsAdmin({
               <div className="py-4">
                 <div className="rounded-[var(--sp-radius-sm)] bg-muted/45 px-3.5 py-2.5 text-[13px] leading-relaxed text-foreground">
                   {detail.progressSummary}
+                </div>
+              </div>
+            )}
+
+            {detail.skillId !== "news" && detail.status === "running" && (
+              <div className="flex flex-col gap-2 py-4">
+                <label htmlFor="research-steer-input" className="text-xs font-medium text-muted-foreground">
+                  运行中补充指令 / 纠偏（将在当前工具轮次后注入）
+                </label>
+                <div className="flex items-start gap-2">
+                  <Textarea
+                    id="research-steer-input"
+                    rows={2}
+                    maxLength={2000}
+                    placeholder="例如：优先核查 10-K 中关于订阅续约率与主要客户集中度的披露…"
+                    value={steerText}
+                    onChange={(e) => setSteerText(e.target.value)}
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={submitting || !steerText.trim()}
+                    onClick={() => void handleSteer()}
+                  >
+                    发送
+                  </Button>
                 </div>
               </div>
             )}

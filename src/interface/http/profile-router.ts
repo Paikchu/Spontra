@@ -22,7 +22,7 @@ import {
 } from "../../agents/user/portfolio-risk/index.ts";
 import { getInquiryAgent } from "../../agents/research/reader.ts";
 import { sha256 } from "../../lib/sha256.ts";
-import { verifyAccessClaims } from "../../foundation/auth/cloudflare-access.ts";
+import { authenticateRequest } from "../../foundation/auth/index.ts";
 import { readUserProfile, updateUserDisplayName, updateUserWatchlist } from "../services/user/profile.ts";
 import type { InterfaceReadEnv, SiteContext } from "../types.ts";
 import { matchesEtag } from "./http.ts";
@@ -59,12 +59,6 @@ export async function handleProfileRequest(
 ): Promise<Response> {
   const url = new URL(request.url);
   const { pathname } = url;
-  if (pathname === "/" && request.method === "GET") {
-    return new Response(null, {
-      status: 302,
-      headers: { ...headers, location: "com.spontra.ios:/oauth/callback?error=login_interrupted" },
-    });
-  }
 
   const item = /^\/api\/profile\/v1\/watchlist\/([A-Z0-9.-]{1,12})$/.exec(pathname);
   const isInvestmentProfile = pathname === `${root}/investment-profile`;
@@ -115,16 +109,16 @@ export async function handleProfileRequest(
     return json({ error: "请求来源无效" }, 403);
   }
 
-  const teamDomain = env.ACCESS_TEAM_DOMAIN?.trim();
-  const aud = env.PROFILE_ACCESS_AUD?.trim();
   const db = env.DB;
-  if (!teamDomain || !aud || !db) return json({ error: "Profile unavailable" }, 503);
-  const assertion = await verifyAccessClaims(request, { teamDomain, aud }, fetch);
-  if (assertion.status === "unavailable") return json({ error: "Profile unavailable" }, 503);
-  if (assertion.status !== "ok") return json({ error: "Sign in required" }, 401);
-  const { sub, email } = assertion.claims;
-  if (typeof sub !== "string" || !sub || typeof email !== "string" || !email) {
-    return json({ error: "An invited email account is required" }, 401);
+  if (!db) return json({ error: "Profile unavailable" }, 503);
+  const auth = await authenticateRequest(request, env, { scope: "user" });
+  if (auth.status !== "ok") {
+    if (auth.status === "unconfigured") return json({ error: "Profile unavailable" }, 503);
+    if (auth.status === "forbidden") return json({ error: "此 Google 账号暂未获得访问权限。" }, 403);
+    return json({ error: "Sign in required" }, 401);
+  }
+  if (auth.user.via === "cookie" && method !== "GET" && request.headers.get("origin") !== url.origin) {
+    return json({ error: "请求来源无效" }, 403);
   }
 
   const requiresJsonBody =
@@ -140,11 +134,11 @@ export async function handleProfileRequest(
     return json({ error: "仅支持 application/json 请求体。" }, 415);
   }
 
-  const identity = { id: sub, email };
+  const identity = { id: auth.user.id, email: auth.user.email };
   if (inquiry) {
     try {
       const agent = await getInquiryAgent(env, inquiry[1]!);
-      const report = await agent.inquiryReport((await sha256(sub)).slice(0, 24));
+      const report = await agent.inquiryReport((await sha256(identity.id)).slice(0, 24));
       return report ? json(report) : json({ error: "报告不存在或不可访问。" }, 404);
     } catch {
       return json({ error: "研究报告服务暂不可用。" }, 503);
@@ -230,7 +224,7 @@ export async function handleProfileRequest(
   }
 
   if (isPortfolioGet || isPortfolioDiagnose) {
-    const access = assertPortfolioOwnerAccess(env, email);
+    const access = assertPortfolioOwnerAccess(env, identity.email);
     if (!access.allowed) return json({ error: access.reason }, 403);
     try {
       const forceRefresh = url.searchParams.get("refresh") === "1" || url.searchParams.get("refresh") === "true";
@@ -249,7 +243,7 @@ export async function handleProfileRequest(
         });
         const portfolioHeaders: Record<string, string> = {
           ...headers,
-          vary: "Authorization",
+          vary: "Authorization, Cookie",
           etag,
           "x-portfolio-cache-source": dashboard.cache?.source ?? "live",
           "x-portfolio-refreshing": dashboard.cache?.refreshing ? "1" : "0",

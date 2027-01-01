@@ -4,11 +4,42 @@ import UserNotifications
 @MainActor
 final class SpontraAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     let store = SpontraStore()
+    private var privacyWindows: [ObjectIdentifier: UIWindow] = [:]
+
+    @objc private func coverScene(_ notification: Notification) {
+        guard let scene = notification.object as? UIWindowScene, store.account.isSignedIn,
+              privacyWindows[ObjectIdentifier(scene)] == nil else { return }
+        // A scene-level cover also hides modal sheets and iPad split-view content.
+        let window = UIWindow(windowScene: scene)
+        let controller = UIViewController()
+        controller.view.backgroundColor = .systemBackground
+        let title = UILabel()
+        title.text = "Spontra"
+        title.font = .preferredFont(forTextStyle: .title1)
+        title.sizeToFit()
+        title.center = controller.view.center
+        title.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin, .flexibleTopMargin, .flexibleBottomMargin]
+        controller.view.addSubview(title)
+        window.rootViewController = controller
+        window.windowLevel = .alert + 1
+        privacyWindows[ObjectIdentifier(scene)] = window
+        window.isHidden = false
+    }
+
+    @objc private func uncoverScene(_ notification: Notification) {
+        guard let scene = notification.object as? UIWindowScene else { return }
+        privacyWindows.removeValue(forKey: ObjectIdentifier(scene))?.isHidden = true
+    }
 
     func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(coverScene), name: UIScene.willDeactivateNotification, object: nil)
+        center.addObserver(self, selector: #selector(coverScene), name: UIScene.didEnterBackgroundNotification, object: nil)
+        center.addObserver(self, selector: #selector(uncoverScene), name: UIScene.didActivateNotification, object: nil)
+        center.addObserver(self, selector: #selector(uncoverScene), name: UIScene.didDisconnectNotification, object: nil)
         UNUserNotificationCenter.current().delegate = self
         return true
     }

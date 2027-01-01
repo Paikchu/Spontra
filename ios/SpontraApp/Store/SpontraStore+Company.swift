@@ -110,7 +110,7 @@ extension SpontraStore {
             switch feed {
             case .filings:
                 let key = filingsCacheKey(ticker)
-                let etag = await diskCache.metaAsync(forKey: key)?.etag
+                let etag = filingsByTicker[ticker] == nil ? nil : await diskCache.metaAsync(forKey: key)?.etag
                 switch try await api.fetchFilings(ticker: ticker, rev: rev, cfg: cfg, ifNoneMatch: etag) {
                 case .modified(let result, let data, let newETag):
                     guard result.status == "ready", let payload = result.filings else {
@@ -124,7 +124,7 @@ extension SpontraStore {
                 }
             case .events:
                 let key = eventsCacheKey(ticker)
-                let etag = await diskCache.metaAsync(forKey: key)?.etag
+                let etag = eventsByTicker[ticker] == nil ? nil : await diskCache.metaAsync(forKey: key)?.etag
                 switch try await api.fetchEvents(ticker: ticker, rev: rev, cfg: cfg, ifNoneMatch: etag) {
                 case .modified(let result, let data, let newETag):
                     guard result.status == "ready", let payload = result.events else {
@@ -272,6 +272,12 @@ extension SpontraStore {
         events: [CompanyEventDTO],
         companyName: String
     ) -> [CompanyStreamBlock] {
+        func readable(_ value: String?) -> String? {
+            guard let title = value.trimmedNonEmpty,
+                  title.range(of: #"[一-龥]"#, options: .regularExpression) != nil,
+                  title.range(of: #"^(?:Form )?[A-Za-z0-9 /-]+(?:申报|公告|文件)$|^(?:公司)?(?:发布|提交)?(?:了一份)?(?:公告|申报|文件)$"#, options: .regularExpression) == nil else { return nil }
+            return title
+        }
         let earningsFilings = filings.filter {
             $0.isEarningsReport == true || ($0.periodEnd != nil && !($0.periodEnd?.isEmpty ?? true))
         }
@@ -291,7 +297,7 @@ extension SpontraStore {
             let dateStr = f.earningsDay
             let quarter = f.periodLabel.trimmedNonEmpty ?? f.periodEnd.trimmedNonEmpty.map { "截至 " + FinanceFormat.dotDate($0) } ?? ""
             let base = [companyName, quarter].filter { !$0.isEmpty }.joined(separator: " ")
-            let title = f.publicationTitle.trimmedNonEmpty ?? (f.sourceForm == nil ? (f.reportTitle.trimmedNonEmpty ?? base) : base)
+            let title = readable(f.publicationTitle) ?? readable(f.headline) ?? readable(f.reportTitle) ?? base + " 财报业绩解读"
             let siblings = f.topicId.flatMap { shared[$0] } ?? []
             let peer = siblings.first(where: { $0.accessionNumber != f.accessionNumber && $0.sourceForm != nil })
             let sharedLabel = peer?.sourceForm.map { "与 \($0) 共用研读" } ?? (f.sharedReport == true ? "同季共用研读" : "")
@@ -315,17 +321,25 @@ extension SpontraStore {
                 publicationId: f.publicationId,
                 overallSignal: !repeatArticle && f.overallSignal?.isValid == true ? f.overallSignal : nil,
                 highlights: repeatArticle ? [] : (f.highlights ?? []),
-                fallbackHeadline: f.headline.trimmedNonEmpty,
+                fallbackHeadline: readable(f.headline),
                 filingForm: f.sourceForm,
                 filingTopic: f.topicId
             ))
         }
 
+        // SEC sequence numbers can repeat across owners. Only expand the ID for ambiguous rows.
+        func ownershipKey(_ event: CompanyEventDTO) -> String {
+            let owner = event.insider?.ownerName.trimmedNonEmpty ?? ""
+            return "\(event.filedAt.prefix(10))|\(owner)|\(event.id.suffix(6))"
+        }
+        let form4Numbers = Dictionary(
+            grouping: events.filter { $0.form == "4" || $0.form == "4/A" }, by: ownershipKey
+        )
         for e in events where !seenAccessions.contains(e.id) {
-            if let insider = e.insider {
+            if e.reviewStatus == nil, let insider = e.insider,
+               ((insider.sold?.shares ?? 0) > 0) != ((insider.bought?.shares ?? 0) > 0) {
                 let soldShares = insider.sold?.shares ?? 0
                 let boughtShares = insider.bought?.shares ?? 0
-                guard soldShares > 0 || boughtShares > 0 else { continue }
 
                 let isSell = soldShares >= boughtShares
                 let actionWord = isSell ? "卖出" : "买入"
@@ -335,7 +349,7 @@ extension SpontraStore {
 
                 var detailParts: [String] = ["申报人：\(insider.ownerName)（\(roleText)）"]
                 if isSell {
-                    var line = "公开市场卖出：\(Int(soldShares).formatted()) 股"
+                    var line = "卖出：\(soldShares.formatted()) 股"
                     if let avg = insider.sold?.averagePrice {
                         line += "，均价 \(FinanceFormat.price(avg))"
                     }
@@ -344,7 +358,7 @@ extension SpontraStore {
                     }
                     detailParts.append(line)
                 } else {
-                    var line = "公开市场买入：\(Int(boughtShares).formatted()) 股"
+                    var line = "买入：\(boughtShares.formatted()) 股"
                     if let avg = insider.bought?.averagePrice {
                         line += "，均价 \(FinanceFormat.price(avg))"
                     }
@@ -357,59 +371,87 @@ extension SpontraStore {
                     detailParts.append("交易计划：依据 Rule 10b5-1 预设交易计划执行。")
                 }
 
+                if let analysis = e.summary?.analystView.trimmedNonEmpty {
+                    detailParts.append(analysis)
+                }
                 entries.append(CompanyStreamItem(
                     id: "event-\(e.id)",
                     kind: isSell ? .insiderSale : .insiderPurchase,
-                    accessionNumber: nil,
+                    accessionNumber: e.id,
                     category: .management,
-                    title: "\(insider.ownerName) \(actionWord)",
+                    title: readable(e.summary?.headline) ?? "\(insider.ownerName) \(actionWord) \(max(soldShares,boughtShares).formatted()) 股",
                     disclosure: StreamDisclosure(
                         filedAt: e.filedAt, acceptedAt: e.acceptedAt, accession: e.id,
                         category: "内部人交易", form: e.form, details: [roleText]
                     ),
                     quarterHeading: quarter,
                     detailBody: detailParts.joined(separator: "\n\n"),
-                    edgarUrl: e.edgarUrl
+                    edgarUrl: e.documentUrl ?? e.edgarUrl, embeddedNotice: true, importance: e.importance
                 ))
             } else {
                 let matchingFiling = filingsByAccession[e.id]
-                let headline = e.summary?.headline.trimmedNonEmpty ?? matchingFiling?.headline.trimmedNonEmpty
-                guard let headline else { continue }
+                let security = e.items?.contains("1.05") == true
+                let isOwnership = e.form == "4" || e.form == "4/A"
+                let name = readable(e.summary?.headline) ?? readable(matchingFiling?.headline)
+                    ?? readable(e.title) ?? (security ? "重大网络安全事件" : nil)
+                let status = name != nil && e.analysisStatus == "pending" ? " · 分析中" : ""
+                let headline: String
+                if isOwnership && name == nil {
+                    let number = form4Numbers[ownershipKey(e)]?.count == 1 ? String(e.id.suffix(6)) : e.id
+                    let owner = e.insider?.ownerName.trimmedNonEmpty ?? "内部人持股变动"
+                    headline = "\(owner) · #\(number)"
+                } else {
+                    headline = (name ?? (e.analysisStatus == "unavailable" ? "原文暂不可用" : "正在核实原文")) + status
+                }
+                let reviewLabel: String? = switch e.reviewStatus {
+                case "pending": "等待深度分析"
+                case "running": "深度分析中"
+                case "failed": "深度分析暂不可用"
+                case "verify": "待复核"
+                default: nil
+                }
 
                 seenAccessions.insert(e.id)
-                let isMgmt = e.eventClass == "executive"
-                let classWord = eventClassLabel(e.eventClass)
+                let isMgmt = isOwnership || e.eventClass == "executive" || e.eventClass == "insider"
+                let classWord = security ? "网络安全" : (isOwnership ? "持股变动" : eventClassLabel(e.eventClass))
+                let trade = e.subtype == "trade"
+                let kind: CompanyStreamItem.Kind = trade ? ((e.insider?.bought?.shares ?? 0) > 0 ? .insiderPurchase : .insiderSale) : (isMgmt ? .executive : .other)
                 let quarter = inferQuarterHeading(from: e.eventDate ?? e.filedAt)
 
                 let detailBody: String
                 if let view = e.summary?.analystView.trimmedNonEmpty {
                     detailBody = view
-                } else if let matchingFiling {
-                    detailBody = buildFilingDetailBody(matchingFiling)
+                } else if let view = matchingFiling?.analystView.trimmedNonEmpty {
+                    detailBody = view
                 } else {
-                    detailBody = headline
+                    detailBody = e.analysisStatus == "pending" ? "已收到这份申报，解读完成后会在这里更新。" : "已收录这份申报，暂时没有可用的中文解读。"
                 }
 
                 entries.append(CompanyStreamItem(
                     id: "event-\(e.id)",
-                    kind: isMgmt ? .executive : .other,
+                    kind: kind,
                     accessionNumber: e.id,
-                    category: isMgmt ? .management : .reports,
+                    category: isMgmt ? .management : (e.financial ?? (e.eventClass == "earnings") ? .reports : .notices),
                     title: headline,
                     disclosure: StreamDisclosure(
                         filedAt: e.filedAt, acceptedAt: e.acceptedAt ?? matchingFiling?.acceptedAt, accession: e.id,
-                        category: classWord, form: e.form
+                        category: classWord, form: e.form, details: [reviewLabel]
                     ),
                     quarterHeading: quarter,
                     detailBody: detailBody,
-                    edgarUrl: e.edgarUrl ?? matchingFiling?.edgarUrl,
-                    expectsLongReport: (matchingFiling?.expectsLongReport ?? false) || detailBody.count >= FilingDetailAPIResponse.longReportCharThreshold
+                    edgarUrl: e.documentUrl ?? e.edgarUrl ?? matchingFiling?.edgarUrl,
+                    expectsLongReport: (matchingFiling?.expectsLongReport ?? false) || detailBody.count >= FilingDetailAPIResponse.longReportCharThreshold,
+                    embeddedNotice: true,
+                    importance: security || e.financial == true ? "key" : e.importance,
+                    subtype: e.subtype,
+                    group: e.group,
+                    needsVerification: name == nil || e.importance == nil && !security && e.analysisStatus == "unavailable"
                 ))
             }
         }
 
         for f in filings where !seenAccessions.contains(f.accessionNumber) {
-            guard let headline = f.headline.trimmedNonEmpty else { continue }
+            guard let headline = readable(f.headline) else { continue }
             seenAccessions.insert(f.accessionNumber)
             let dateStr = f.earningsDay
             let detailBody = buildFilingDetailBody(f)

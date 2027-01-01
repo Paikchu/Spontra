@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import test from "node:test";
+import { signAccessToken } from "../../foundation/auth/index.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 import worker from "../../worker.ts";
 import { handleProfileRequest } from "./profile-router.ts";
@@ -38,27 +39,14 @@ async function createProfileHarness(t: test.TestContext) {
     batch: async (stmts: { all(): Promise<unknown> }[]) => Promise.all(stmts.map((s) => s.all())),
   } as unknown as D1Database;
 
-  const kid = crypto.randomUUID();
-  const teamDomain = `${kid}.invalid`;
-  const pair = await crypto.subtle.generateKey(
-    { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
-    true,
-    ["sign", "verify"],
-  );
-  const jwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
-  t.mock.method(globalThis, "fetch", async () => Response.json({ keys: [{ ...jwk, kid }] }));
-
-  const encode = (data: unknown) => Buffer.from(JSON.stringify(data)).toString("base64url");
+  const secret = "test-session-secret-0123456789";
   const payload = {
-    iss: `https://${teamDomain}`,
-    aud: "profile",
-    exp: Math.floor(Date.now() / 1000) + 300,
     sub: "verified-user",
     email: "user@test.invalid",
+    sid: "ses_csrf_test",
   };
-  const signed = `${encode({ alg: "RS256", kid })}.${encode(payload)}`;
-  const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", pair.privateKey, new TextEncoder().encode(signed));
-  const jwt = `${signed}.${Buffer.from(signature).toString("base64url")}`;
+  const { token } = await signAccessToken(secret, payload);
+  const authHeader = `Bearer ${token}`;
 
   const calls = {
     markAllBriefingsRead: 0,
@@ -99,15 +87,15 @@ async function createProfileHarness(t: test.TestContext) {
 
   const env = {
     DB: db,
-    ACCESS_TEAM_DOMAIN: teamDomain,
-    PROFILE_ACCESS_AUD: "profile",
+    AUTH_SESSION_SECRET: secret,
+    AUTH_ALLOWED_EMAILS: payload.email,
     USER_AGENTS: {
       idFromName: (name: string) => name,
       get: () => stub,
     },
   } as unknown as AnalysisEnv;
 
-  return { env, jwt, calls };
+  return { env, authHeader, calls };
 }
 
 function assertSecurityHeaders(res: Response) {
@@ -116,12 +104,12 @@ function assertSecurityHeaders(res: Response) {
 }
 
 test("blocks cross-origin POST /agent/briefings/read-all and /agent/messages via worker.fetch with HTTP 403", async (t) => {
-  const { env, jwt, calls } = await createProfileHarness(t);
+  const { env, authHeader, calls } = await createProfileHarness(t);
 
   const crossOriginReadAllReq = new Request(`${ORIGIN}/api/profile/v1/agent/briefings/read-all`, {
     method: "POST",
     headers: {
-      "cf-access-jwt-assertion": jwt,
+      authorization: authHeader,
       origin: "https://untrusted.example",
       "sec-fetch-site": "cross-site",
       "content-type": "text/plain",
@@ -136,7 +124,7 @@ test("blocks cross-origin POST /agent/briefings/read-all and /agent/messages via
   const crossOriginMsgReq = new Request(`${ORIGIN}/api/profile/v1/agent/messages`, {
     method: "POST",
     headers: {
-      "cf-access-jwt-assertion": jwt,
+      authorization: authHeader,
       origin: "https://untrusted.example",
       "sec-fetch-site": "cross-site",
       "content-type": "text/plain",
@@ -151,13 +139,13 @@ test("blocks cross-origin POST /agent/briefings/read-all and /agent/messages via
 });
 
 test("blocks mismatched Origin or cross-site/same-site Sec-Fetch-Site on profile mutations", async (t) => {
-  const { env, jwt, calls } = await createProfileHarness(t);
+  const { env, authHeader, calls } = await createProfileHarness(t);
 
   const originOnlyRes = await handleProfileRequest(
     new Request(`${ORIGIN}/api/profile/v1/agent/briefings/read-all`, {
       method: "POST",
       headers: {
-        "cf-access-jwt-assertion": jwt,
+        authorization: authHeader,
         origin: "https://untrusted.example",
       },
     }),
@@ -171,7 +159,7 @@ test("blocks mismatched Origin or cross-site/same-site Sec-Fetch-Site on profile
     new Request(`${ORIGIN}/api/profile/v1/agent/messages`, {
       method: "POST",
       headers: {
-        "cf-access-jwt-assertion": jwt,
+        authorization: authHeader,
         "sec-fetch-site": "cross-site",
         "content-type": "application/json",
       },
@@ -187,7 +175,7 @@ test("blocks mismatched Origin or cross-site/same-site Sec-Fetch-Site on profile
     new Request(`${ORIGIN}/api/profile/v1/agent/messages`, {
       method: "POST",
       headers: {
-        "cf-access-jwt-assertion": jwt,
+        authorization: authHeader,
         "sec-fetch-site": "same-site",
         "content-type": "application/json",
       },
@@ -201,13 +189,13 @@ test("blocks mismatched Origin or cross-site/same-site Sec-Fetch-Site on profile
 });
 
 test("rejects non-JSON Content-Type with HTTP 415 on JSON-body profile mutation routes", async (t) => {
-  const { env, jwt, calls } = await createProfileHarness(t);
+  const { env, authHeader, calls } = await createProfileHarness(t);
 
   const textPlainMessages = await handleProfileRequest(
     new Request(`${ORIGIN}/api/profile/v1/agent/messages`, {
       method: "POST",
       headers: {
-        "cf-access-jwt-assertion": jwt,
+        authorization: authHeader,
         "content-type": "text/plain",
       },
       body: JSON.stringify({ text: "hello" }),
@@ -234,7 +222,7 @@ test("rejects non-JSON Content-Type with HTTP 415 on JSON-body profile mutation 
       new Request(`${ORIGIN}${route.path}`, {
         method: route.method,
         headers: {
-          "cf-access-jwt-assertion": jwt,
+          authorization: authHeader,
           "content-type": "text/plain",
         },
         body: route.body,
@@ -251,13 +239,13 @@ test("rejects non-JSON Content-Type with HTTP 415 on JSON-body profile mutation 
 });
 
 test("allows legitimate native iOS and same-origin profile mutations with HTTP 200", async (t) => {
-  const { env, jwt, calls } = await createProfileHarness(t);
+  const { env, authHeader, calls } = await createProfileHarness(t);
 
   // Native iOS style: no Origin, no Sec-Fetch-Site
   const iosReadAll = await handleProfileRequest(
     new Request(`${ORIGIN}/api/profile/v1/agent/briefings/read-all`, {
       method: "POST",
-      headers: { "cf-access-jwt-assertion": jwt },
+      headers: { authorization: authHeader },
     }),
     env,
   );
@@ -268,7 +256,7 @@ test("allows legitimate native iOS and same-origin profile mutations with HTTP 2
     new Request(`${ORIGIN}/api/profile/v1/agent/messages`, {
       method: "POST",
       headers: {
-        "cf-access-jwt-assertion": jwt,
+        authorization: authHeader,
         "content-type": "application/json",
       },
       body: JSON.stringify({ text: "hello from iOS" }),
@@ -283,7 +271,7 @@ test("allows legitimate native iOS and same-origin profile mutations with HTTP 2
     new Request(`${ORIGIN}/api/profile/v1/agent/briefings/read-all`, {
       method: "POST",
       headers: {
-        "cf-access-jwt-assertion": jwt,
+        authorization: authHeader,
         origin: ORIGIN,
         "sec-fetch-site": "same-origin",
       },
@@ -297,7 +285,7 @@ test("allows legitimate native iOS and same-origin profile mutations with HTTP 2
     new Request(`${ORIGIN}/api/profile/v1/agent/messages`, {
       method: "POST",
       headers: {
-        "cf-access-jwt-assertion": jwt,
+        authorization: authHeader,
         origin: ORIGIN,
         "sec-fetch-site": "same-origin",
         "content-type": "application/json; charset=utf-8",
@@ -314,7 +302,7 @@ test("allows legitimate native iOS and same-origin profile mutations with HTTP 2
     new Request(`${ORIGIN}/api/profile/v1/agent/abort`, {
       method: "POST",
       headers: {
-        "cf-access-jwt-assertion": jwt,
+        authorization: authHeader,
         "sec-fetch-site": "none",
         "content-type": "application/json",
       },

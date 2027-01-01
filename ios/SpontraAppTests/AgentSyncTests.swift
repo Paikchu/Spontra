@@ -91,14 +91,17 @@ struct AgentSyncTests {
     @Test func newsDetailRequiresAnExactCompletedMessageIncludingSources() {
         let route = BriefingAnalysisRoute(topic: .portfolioNews, threadItemId: "news_1", briefingId: "brf_1",
                                           generation: 7, owner: "one")
-        func item(_ id: String = "news_1", status: String = "completed", sources: String = "原文") -> UserThreadItemDTO {
+        func item(_ id: String = "news_1", status: String = "completed", fact: String = "已核实",
+                  impact: String = "可能影响", sources: String = "原文") -> UserThreadItemDTO {
             .init(seq: 2, itemId: id, clientMessageId: nil, role: "assistant", status: status,
-                  bubbles: [.init(bubbleId: id + "_fact", text: "已核实", emphasis: nil),
-                            .init(bubbleId: id + "_impact", text: "可能影响", emphasis: nil),
+                  bubbles: [.init(bubbleId: id + "_fact", text: fact, emphasis: nil),
+                            .init(bubbleId: id + "_impact", text: impact, emphasis: nil),
                             .init(bubbleId: id + "_sources", text: sources, emphasis: nil)],
                   cards: [], attachments: [], createdAt: "")
         }
         #expect(route.matches(item()))
+        #expect(route.matches(item(impact: "")))
+        #expect(!route.matches(item(fact: " ")))
         #expect(!route.matches(row(1, id: "news_1")))
         #expect(!route.matches(item("news_2")))
         #expect(!route.matches(item(status: "failed")))

@@ -72,14 +72,6 @@ export type MacroSignalTransition =
   | "eased"
   | "steady";
 
-export type MacroValuationChannel =
-  | "risk_free"
-  | "erp"
-  | "cost_of_debt"
-  | "terminal_growth"
-  | "earnings_cyclicality"
-  | "multiple_duration";
-
 export const MACRO_YIELD_CURVE_STATUSES = [
   "normal",
   "flat",
@@ -121,12 +113,6 @@ export type MacroYieldCurveAnalysis = {
   spreads: MacroYieldCurveSpreadPoint[];
   headlineZh: string;
   headlineEn: string;
-  whatItMeansZh: string;
-  whatItMeansEn: string;
-  portfolioImpactZh: string;
-  portfolioImpactEn: string;
-  valuationImpactZh: string;
-  valuationImpactEn: string;
 };
 
 export type MacroSignalMetric = {
@@ -153,18 +139,12 @@ export type MacroSignal = {
   titleEn: string;
   summaryZh: string;
   summaryEn: string;
-  whatItMeansZh: string;
-  whatItMeansEn: string;
-  portfolioImpactZh: string;
-  portfolioImpactEn: string;
-  valuationImpactZh: string;
-  valuationImpactEn: string;
-  invalidationConditionZh: string;
-  invalidationConditionEn: string;
+  /** Configured thresholds for the nominal and real yield alerts, if triggered. */
+  rateThresholds?: { nominalBps?: number; realPct?: number };
+  invalidationConditionZh?: string;
+  invalidationConditionEn?: string;
   metrics: MacroSignalMetric[];
   relatedSeriesIds: string[];
-  valuationChannels: MacroValuationChannel[];
-  portfolioStance: "defensive" | "cautious" | "neutral" | "opportunistic";
 };
 
 export type MacroSignalSummary = Pick<
@@ -177,19 +157,13 @@ export type MacroSignalSummary = Pick<
   | "transition"
   | "nominal10yChangeBps"
   | "nominal10yShock"
+  | "rateThresholds"
   | "titleZh"
   | "titleEn"
   | "summaryZh"
   | "summaryEn"
-  | "whatItMeansZh"
-  | "whatItMeansEn"
-  | "portfolioImpactZh"
-  | "portfolioImpactEn"
-  | "valuationImpactZh"
-  | "valuationImpactEn"
-  | "valuationChannels"
-  | "portfolioStance"
->;
+> & { metrics?: MacroSignalMetric[] };
+
 export type MacroYieldCurvePoint = {
   tenor: "3m" | "6m" | "1y" | "2y" | "5y" | "10y" | "20y" | "30y";
   label: string;
@@ -243,7 +217,6 @@ export type MacroValuationPack = {
     hyOasBps: number | null;
     policyRateBps: number | null;
     effectiveCostOfDebtAnchor: number | null;
-    waccSpreadSignal: "tightening" | "neutral" | "widening";
     yieldCurve: MacroYieldCurvePoint[];
     yieldCurveAnalysis?: MacroYieldCurveAnalysis | null;
   };
@@ -252,7 +225,6 @@ export type MacroValuationPack = {
     longRunInflation: number | null;
     longRunNominalGrowth: number;
     terminalGrowthCeiling: number;
-    corporateProfitShareRegime: "expanding" | "stable" | "compressing";
   };
   scenarioBridge: {
     upside: MacroValuationScenarioBridgeItem;
@@ -354,7 +326,6 @@ export type MacroSnapshotSummary = {
   };
   pillarScores: Record<MacroPillar, {
     score: number;
-    stance: "supportive" | "neutral" | "headwind";
     headlineEn: string;
     headlineZh: string;
   }>;

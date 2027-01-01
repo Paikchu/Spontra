@@ -16,6 +16,7 @@ export type ResearchAgentRpcStub = {
   startRun(spec: ResearchRunLaunchSpec): Promise<{ ok: boolean; status: string }>;
   updatePlan(patch: unknown): Promise<{ ok: boolean; plan?: ResearchPlan; error?: string }>;
   confirmAndStart(): Promise<{ ok: boolean; status?: string; error?: string }>;
+  steer(instruction: string): Promise<{ ok: boolean; error?: string }>;
   cancel(): Promise<{ ok: boolean }>;
   reportState(): Promise<{ status: string | null; updatedAt: string | null }>;
 };

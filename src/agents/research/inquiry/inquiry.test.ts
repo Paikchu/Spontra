@@ -96,9 +96,18 @@ test("private research survives a cold start, refuses other owners, and expires 
   const owner = "b".repeat(24);
   assert.equal(cold.status(owner), null);
   assert.equal(cold.report(owner), null);
+  assert.equal(cold.steer(owner, "x", "改为美元").ok, false);
+  assert.equal(cold.steer(request.owner, "x", "改为美元").ok, true);
+  assert.equal(privateInquiry(sql).steer(request.owner, "x", "改为美元").ok, true);
+  assert.equal(cold.steer(request.owner, "x", "改为欧元").ok, false);
+  assert.equal(cold.steer(request.owner, "y", "a".repeat(2001)).ok, false);
+  assert.equal(db.prepare("SELECT count(*) n FROM inquiry_steering").get()?.n, 1);
+  db.exec("INSERT INTO inquiry_steering VALUES('','')");
+  assert.equal(cold.steer(request.owner, "z", "行业对比").ok, false);
   assert.throws(() => cold.start({ ...now, owner }), /unavailable/);
   db.prepare("UPDATE inquiry SET request=?").run(JSON.stringify({ ...request, asOf: "2001-01-01" }));
   assert.equal(cold.status(request.owner)?.status, "failed");
+  assert.equal(cold.steer(request.owner, "expired", "重新测算").ok, false);
   await cold.execute({} as AnalysisEnv, request.owner);
   assert.equal(db.prepare("SELECT attempts FROM inquiry").get()?.attempts, 0);
   assert.equal(cold.report(request.owner), null);
@@ -223,4 +232,15 @@ test("only opened public material is evidence, never search snippets, fabricated
   assert.equal(book.requested.length,1);
   assert.doesNotMatch(book.sources[0]!.text,/999|Ignore/);
   assert.equal(book.sources[0]!.kind,"web");
+});
+
+test("a correction arriving during writing forces a revision before review", async () => {
+  const stages: string[] = [];
+  const result = await writeInquiry(request, evidence, async stage => {
+    stages.push(stage);
+    if (stage === "review") return { approved: true, issues: [], checks };
+    return stage === "draft" ? draft : { ...draft, summary: "已按新要求区分销量与单价。" };
+  }, () => stages.length > 1);
+  assert.deepEqual(stages, ["draft", "revise", "review"]);
+  assert.equal(result.summary, "已按新要求区分销量与单价。");
 });

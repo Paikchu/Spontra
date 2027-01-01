@@ -41,24 +41,25 @@ function focusTabForCategory(category: MacroSignal["category"]): string {
   }
 }
 
+const topic: Record<MacroSignalCategory, string> = {
+  yield_curve: "美债曲线",
+  credit_stress: "信用利差",
+  real_rates: "美债利率",
+  liquidity: "美元流动性",
+  inflation: "通胀",
+  growth_labor: "就业与增长",
+  volatility_positioning: "市场波动",
+};
+
 function badgeForSignal(signal: Pick<MacroSignal, "severity" | "category">): string {
-  const prefix = signal.severity === "critical" ? "高危预警" : signal.severity === "alert" ? "宏观预警" : "宏观观察";
-  switch (signal.category) {
-    case "yield_curve":
-      return `美债曲线 · ${prefix}`;
-    case "credit_stress":
-      return `信用利差 · ${prefix}`;
-    case "real_rates":
-      return `美债利率 · ${prefix}`;
-    case "liquidity":
-      return `美元流动性 · ${prefix}`;
-    case "inflation":
-      return `通胀 · ${prefix}`;
-    case "growth_labor":
-      return `就业与增长 · ${prefix}`;
-    case "volatility_positioning":
-      return `波动与杠杆 · ${prefix}`;
-  }
+  const status = signal.severity === "critical" ? "重点预警" : signal.severity === "alert" ? "预警" : "监测";
+  return `${topic[signal.category]} · ${status}`;
+}
+
+// Stored signal titles and summaries can contain old interpretations. Only carry
+// the measurements into new alerts, follow-up questions and model context.
+function metricText(metrics: MacroSignal["metrics"]) {
+  return metrics.map((m) => `${m.labelZh} ${m.value}`).join(" · ");
 }
 
 export type PersonalizedMacroDelivery = {
@@ -70,7 +71,7 @@ export type PersonalizedMacroDelivery = {
 };
 
 type MacroCardInput = Pick<MacroSignal,
-  "signalId" | "category" | "severity" | "transition" | "titleZh" | "asOf" | "metrics" | "nominal10yShock"
+  "signalId" | "category" | "severity" | "transition" | "asOf" | "metrics" | "nominal10yShock"
 >;
 
 function buildMacroCard(signal: MacroCardInput, context: MacroPortfolioContext, badge: string) {
@@ -85,22 +86,17 @@ function buildMacroCard(signal: MacroCardInput, context: MacroPortfolioContext, 
     transition: signal.transition,
     nominal10yShock: signal.nominal10yShock,
     badge,
-    title: signal.titleZh,
+    title: metricText(signal.metrics.slice(0, 2)) || topic[signal.category],
     asOf: signal.asOf,
     metrics: signal.metrics.slice(0, 4),
     ...impact,
-    suggestedFollowUps: primary
-      ? [
-          `解释 ${primary.ticker} 对这次压力测试的贡献和局限`,
-          `结合我的最新持仓，哪些因素会放大或抵消「${signal.titleZh}」的影响？`,
-          "按最新持仓复核现金和保证金缓冲",
-        ]
-      : [
-          `应该用哪些指标验证「${signal.titleZh}」？`,
-          context.hasPortfolioAccess
-            ? "刷新后按最新可用持仓重新分析这次宏观变化"
-            : "结合我的自选股分析哪些公司可能受影响",
-        ],
+    suggestedFollowUps: [
+      `请结合最新数据解读${topic[signal.category]}指标，说明依据和不确定性`,
+      ...(primary ? [`解释 ${primary.ticker} 的压力测试结果和测算局限`] : []),
+      context.hasPortfolioAccess
+        ? `结合我的持仓分析${topic[signal.category]}数据`
+        : `结合我的自选股分析${topic[signal.category]}数据`,
+    ],
     target: {
       kind: "macro_stage",
       focusTab: focusTabForCategory(signal.category),
@@ -120,7 +116,7 @@ export function buildPersonalizedMacroSignalDelivery(input: MacroPortfolioContex
   return {
     card,
     bubbles: [{ bubbleId: `mb_${crypto.randomUUID().slice(0, 8)}`, text: brief }],
-    briefingTitle: `${card.badge} · ${signal.titleZh}`,
+    briefingTitle: `${card.badge} · ${card.title}`,
     briefingSummary: brief,
     severity: signal.severity === "critical" ? "high" : signal.severity === "alert" ? "watch" : "info",
   };
@@ -146,7 +142,7 @@ export function buildMacroGuardrailDelivery(
     const { category, label, seriesId } = macroRules[rule.kind as keyof typeof macroRules];
     const group = groups.get(category) ?? {
       signalId: `guardrail_${category}`, category, severity: "alert", transition: "new",
-      titleZh: rule.label, asOf, metrics: [] as MacroSignal["metrics"],
+      asOf, metrics: [] as MacroSignal["metrics"],
     };
     if (!group.metrics.some((m) => m.seriesId === seriesId)) {
       group.metrics.push({
@@ -154,7 +150,6 @@ export function buildMacroGuardrailDelivery(
         value: `${rule.lastObservedValue}${rule.unit === "bps" ? "bp" : "%"}`,
       });
     }
-    if (group.metrics.length > 1) group.titleZh = "多条美债期限利差红线触发";
     groups.set(category, group);
   }
   const deliveries = [...groups.values()].map((rule) => {
@@ -173,7 +168,7 @@ export function buildMacroGuardrailDelivery(
   return {
     text: `**宏观风控红线已触发**\n${details.map((detail) => `- ${detail}`).join("\n")}`,
     cards: deliveries.map((d) => d.card),
-    summary: [details[0], deliveries[0]?.brief, ...(breaches.length > 1 ? [`共触发 ${breaches.length} 条红线，点开查看全部分析。`] : [])].filter(Boolean).join(" "),
+    summary: [details[0], deliveries[0]?.brief, ...(breaches.length > 1 ? [`共触发 ${breaches.length} 条红线。`] : [])].filter(Boolean).join(" "),
   };
 }
 
@@ -185,8 +180,6 @@ export function formatCompactMacroSystemContext(
     return "- 宏观实时账本：暂未同步（需要时可调用 read_macro_monitor 核查）";
   }
   const asOf = summary?.asOf ?? pack?.asOf ?? "--";
-  const regime = summary?.regime ?? pack?.regime ?? "unknown";
-  const liq = summary?.liquidityRegime ?? "unavailable";
   const rf10y = pack?.discountAnchors.riskFree10y != null ? `${(pack.discountAnchors.riskFree10y * 100).toFixed(2)}%` : "--";
   const erp = pack?.discountAnchors.impliedErp != null ? `${(pack.discountAnchors.impliedErp * 100).toFixed(2)}%` : "--";
   const s10y2y = pack?.discountAnchors.curveSlope10y2yBps != null ? `${Math.round(pack.discountAnchors.curveSlope10y2yBps)}bps` : "--";
@@ -201,22 +194,22 @@ export function formatCompactMacroSystemContext(
   const activeSignals = hydrated.signals.filter((s) => s.active || s.severity !== "normal");
 
   const lines: string[] = [
-    `- 宏观账本日期：${asOf}｜宏观体制：${regime}｜流动性体制：${liq}`,
+    `- 宏观账本日期：${asOf}`,
     `- 关键估值锚：10Y 美债 ${rf10y}｜10Y-2Y ${s10y2y}｜10Y-3M ${s10y3m}｜隐含 ERP ${erp}｜HY OAS ${hy}`,
   ];
   if (curve) {
     lines.push(
-      `- 美债收益率曲线状态：${curve.status}（${curve.isInverted ? `已倒挂 ${curve.inversionDurationDays} 个交易日` : "未倒挂"}）— ${curve.headlineZh}`,
+      `- 美债收益率曲线状态：${curve.status}（${curve.isInverted ? `已倒挂 ${curve.inversionDurationDays} 个交易日` : "未倒挂"}）`,
     );
   }
   if (activeSignals.length) {
     const top = activeSignals
       .slice(0, 4)
-      .map((s) => `[${s.severity}/${s.transition}] ${s.titleZh}（${s.summaryZh.slice(0, 70)}）`)
+      .map((s) => `[${s.severity}/${s.transition}] ${topic[s.category]}（${metricText(s.metrics.slice(0, 4))}）`)
       .join("；");
     lines.push(`- 当前活跃宏观监测信号（${activeSignals.length} 项）：${top}`);
   } else {
-    lines.push("- 当前活跃宏观监测信号：无高危/预警级异动（正常监控中）");
+    lines.push("- 当前活跃宏观监测信号：0 项");
   }
   return lines.join("\n");
 }

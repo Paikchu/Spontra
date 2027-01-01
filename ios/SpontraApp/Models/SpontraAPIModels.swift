@@ -1,6 +1,7 @@
 import Foundation
 
 struct HomeDigestResponse: Decodable, Sendable {
+    var status: String? = nil
     let companies: [HomeCompanyDTO]
 }
 
@@ -290,19 +291,36 @@ struct EventsPayload: Decodable, Sendable {
     let events: [CompanyEventDTO]
 }
 
+struct StreamGroupInfo: Decodable, Hashable, Sendable {
+    let key: String
+    let owner: String
+    let shares: Decimal
+    let director: Bool
+}
+
 struct CompanyEventDTO: Decodable, Sendable {
     let id: String
     let form: String
     let filedAt: String
     let acceptedAt: String?
     let eventDate: String?
+    let importance: String?
+    let subtype: String?
+    let group: StreamGroupInfo?
+    let reviewStatus: String?
+    let documentUrl: String?
     let eventClass: String?
+    let title: String?
+    let analysisStatus: String?
+    let financial: Bool?
+    let items: [String]?
     let edgarUrl: String?
     let summary: EventSummaryDTO?
     let insider: InsiderTransactionDTO?
 
     enum CodingKeys: String, CodingKey {
-        case id, form, filedAt, acceptedAt, eventDate
+        case id, form, filedAt, acceptedAt, eventDate, title, analysisStatus, financial, items
+        case importance, subtype, group, reviewStatus, documentUrl
         case eventClass = "class"
         case edgarUrl, summary, insider
     }
@@ -330,12 +348,13 @@ struct InsiderAggregateDTO: Decodable, Sendable {
 }
 
 enum StreamFilterCategory: String, CaseIterable, Identifiable {
-    case reports, management
+    case reports, notices, management
     var id: String { rawValue }
 
     var label: String {
         switch self {
         case .reports: "财报"
+        case .notices: "公告"
         case .management: "管理层动态"
         }
     }
@@ -403,6 +422,11 @@ struct CompanyStreamItem: Identifiable, Hashable, Sendable {
     var fallbackHeadline: String? = nil
     var filingForm: String? = nil
     var filingTopic: String? = nil
+    var embeddedNotice = false
+    var importance: String?
+    var subtype: String?
+    var group: StreamGroupInfo?
+    var needsVerification = false
 }
 
 enum CompanyStreamBlock: Identifiable, Hashable, Sendable {
@@ -607,5 +631,69 @@ enum FinanceFormat {
     static func relativeTimestamp(_ raw: String) -> String {
         guard let date = parseISO(raw) else { return String(raw.prefix(16)) }
         return relativeTimestamp(date)
+    }
+}
+
+struct StreamFilter: Codable, Equatable {
+    enum Level: String, Codable, CaseIterable {
+        case all = "全部动态"
+        case excludeRoutine = "隐藏日常事项"
+        case key = "仅看重大动态"
+
+        var hint: String {
+            switch self {
+            case .all: "包含财报、重大事件和日常事项"
+            case .excludeRoutine: "保留财报、重大事件和一般动态"
+            case .key: "只保留财报和重大事件"
+            }
+        }
+    }
+
+    var level: Level = .all
+    var hidden: Set<String> = []
+
+    func includes(_ item: CompanyStreamItem) -> Bool {
+        if item.kind == .earningsReport { return true }
+        if item.importance == "routine" {
+            return level == .all && !hidden.contains(item.subtype ?? "")
+        }
+        return level != .key || item.importance == "key"
+    }
+
+    func blocks(_ blocks: [CompanyStreamBlock], categories: Set<StreamFilterCategory>) -> [CompanyStreamBlock] {
+        var result: [CompanyStreamBlock] = []
+        var positions: [String: Int] = [:]
+        for block in blocks {
+            let items = block.items.filter { !$0.needsVerification && categories.contains($0.category) && includes($0) }
+            guard let first = items.first else { continue }
+            if items.count > 1 {
+                result.append(.insiderDay(first.disclosure.day, items))
+            } else if first.importance == "routine", let group = first.group,
+                      ["dividend", "withholding"].contains(first.subtype), !first.disclosure.day.isEmpty {
+                let key = first.disclosure.day + ":" + group.key
+                if let index = positions[key] {
+                    result[index] = .insiderDay(first.disclosure.day, result[index].items + items)
+                } else {
+                    positions[key] = result.count
+                    result.append(.standalone(first))
+                }
+            } else {
+                result.append(.standalone(first))
+            }
+        }
+        return result
+    }
+
+    static func groupTitle(_ items: [CompanyStreamItem]) -> String {
+        let groups = items.compactMap(\.group)
+        let people = Set(groups.map(\.owner)).count
+        switch items.first?.subtype {
+        case "dividend":
+            return "\(people) 名" + (groups.allSatisfy(\.director) ? "董事" : "内部人") + "因分红获得额外限制性股票单位"
+        case "withholding":
+            let total = groups.reduce(Decimal.zero) { $0 + $1.shares }
+            return "\(people) 名内部人合计以 \(total.formatted(.number.precision(.fractionLength(0...10)))) 股支付税款或行权款"
+        default: return "\(items.count) 条内部人买入"
+        }
     }
 }

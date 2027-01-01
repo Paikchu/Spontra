@@ -179,6 +179,12 @@ test("independent reviewer is metered, completeness and final inputs are compuls
   fixture.documents.push({ id: "financials", title: "单季", text: "periodEnd,revenue\n2026-09-30,250" });
   fixture.documents.push({ id: "ref-1", title: "无关材料", text: "unrelated-private-text" });
   fixture.proposal.analysis = [{ id: "margin", driver: 1, reason: "检验续约折扣对利润的影响" }];
+  // Two overlapping quote windows and one far-away quote on the same source.
+  fixture.documents.push({ id: "ref-overlap", title: "重叠原文", text: "A".repeat(350) + "第一项公开披露" + "B".repeat(50) + "第二项公开披露" + "C".repeat(800) + "第三项公开披露" + "D".repeat(350) });
+  fixture.proposal.assumptions[0]!.evidence = [
+    ...fixture.proposal.assumptions[0]!.evidence,
+    ...["第一项公开披露", "第二项公开披露", "第三项公开披露"].map(quote => ({ sourceId: "ref-overlap", quote })),
+  ];
   const draft = await compile(fixture);
   const figures = revisionFigures(draft);
   assert.match(figures, /base 年度盈利 .*FCFF .*最大资金缺口/);
@@ -210,6 +216,10 @@ test("independent reviewer is metered, completeness and final inputs are compuls
     assert.match(JSON.stringify(payload), /营业利润率与每股估值/);
     assert.match(JSON.stringify(payload), /2026-09-30,250/);
     assert.doesNotMatch(JSON.stringify(payload), /unrelated-private-text/);
+    const excerpts = (payload as { evidence: { source: string; excerpt: string }[] }).evidence.filter(entry => entry.source === "ref-overlap");
+    assert.equal(excerpts.length, 2);
+    assert.equal(excerpts[0]!.excerpt, "A".repeat(340) + "第一项公开披露" + "B".repeat(50) + "第二项公开披露" + "C".repeat(340));
+    assert.equal(excerpts[1]!.excerpt, "C".repeat(340) + "第三项公开披露" + "D".repeat(340));
     tuning!.onMetrics!({
       usage: { prompt_tokens: 90, completion_tokens: 21, prompt_tokens_details: { cached_tokens: 30 } },
     });
@@ -256,7 +266,15 @@ test("independent reviewer is metered, completeness and final inputs are compuls
   await assert.rejects(approveDraft(draft, declined), /未解决/);
   const budget = await reviewValuation({ ...opts, remainingMs: 100 }, async () => assert.fail("no call"));
   assert.equal(budget.requests, 0);
-  await assert.rejects(approveDraft(draft, budget));
+  assert.equal(budget.budgetCause, "time");
+  assert.ok(budget.inputBytes! > 0);
+  await assert.rejects(approveDraft(draft, budget), /剩余时间不足/);
+  const tokenBudget = await reviewValuation({ ...opts, runId: "token-budget", skill: { ...opts.skill, maxTokens: 1 } }, async () => assert.fail("no call"));
+  assert.equal(tokenBudget.budgetCause, "tokens");
+  const cancelled = await reviewValuation({ ...opts, runId: "cancel", cancelled: () => true }, async () => assert.fail("no call"));
+  assert.equal(cancelled.budgetCause, "cancelled");
+  const oversized = await reviewValuation({ ...opts, runId: "oversized", docs: fixture.documents.map(doc => doc.id === "financials" ? { ...doc, text: doc.text + "X".repeat(160_001) } : doc) }, async () => assert.fail("no call"));
+  assert.equal(oversized.budgetCause, "input_size");
   const changed: Draft = structuredClone(draft);
   changed.scenarios.base.value.price++;
   await assert.rejects(approveDraft(changed, result));
