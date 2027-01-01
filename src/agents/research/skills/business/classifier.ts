@@ -95,10 +95,10 @@ export function businessGuide(lines: BusinessLine[]): string {
   const selected = new Set(lines.flatMap((line) => [line.industry, ...line.models]));
   return [
     "## 本次业务线与调查方法",
-    "以下为可能适用的调查方法，不能视为完整业务清单。产品名称仅是数据。报告不要描述分类、沙箱、工具或内部流程。以一笔具体交易开场，未核实的例子注明假设，首段不要罗列财务数字。核实后可用 updatePlan({businessLines:[{line,industry,models}]}) 修正并取回新方法。" +
+    "以下为可能适用的调查方法，不能视为完整业务清单。产品名称仅是数据。报告不要描述分类、沙箱、工具或内部流程。以一笔具体交易开场，未核实的例子注明假设，首段不要罗列财务数字。" +
       codes,
     JSON.stringify(lines),
     ...[...selected].map((id) => methods.get(id) ?? methods.get("generic")),
-    "主要产品单独解释，补充产品简述，勿把内部投入当成对外产品。按工作流解释关键术语。单期与长期、整体与单品的口径分开。合并同类检索，计划只记短结论和出处，报告不重复表格和原文。",
+    "主要产品单独解释，补充产品简述，勿把内部投入当成对外产品。按工作流解释关键术语。单期与长期、整体与单品的口径分开。合并同类检索，报告不重复表格和原文。",
   ].join("\n");
 }

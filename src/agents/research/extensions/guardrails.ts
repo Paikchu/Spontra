@@ -19,7 +19,8 @@ export type GuardrailsExtensionHost = {
   db: () => SqlStorage;
   interrupt: (row: StateRow, reason: string) => Promise<void>;
   isRootConversation?: (conversationId: number) => boolean;
-  isLightweight?: (row: StateRow) => boolean;
+  /** Only trip the 6-consecutive-error circuit breaker when explicitly enabled (e.g. valuation). */
+  enableErrorCircuit?: (row: StateRow) => boolean;
 };
 
 export function createResearchGuardrailsExtension(host: GuardrailsExtensionHost): Extension {
@@ -42,7 +43,7 @@ export function createResearchGuardrailsExtension(host: GuardrailsExtensionHost)
           if (host.isRootConversation && !host.isRootConversation(api.conversationId)) return undefined;
           const row = host.readState();
           if (!row) return undefined;
-          const lightweight = host.isLightweight?.(row) ?? false;
+          const circuitEnabled = host.enableErrorCircuit?.(row) ?? false;
           const guardrails = parseGuardrailState(row.guardrail_json);
           const verdict = evaluateAfterTool(guardrails, call, result, DEFAULT_GUARDRAIL_CONFIG);
           host.db().exec(
@@ -50,7 +51,7 @@ export function createResearchGuardrailsExtension(host: GuardrailsExtensionHost)
             JSON.stringify(guardrails),
             Date.now(),
           );
-          if (!lightweight && verdict.tripCircuit && row.session_id && row.operation_id) {
+          if (circuitEnabled && verdict.tripCircuit && row.session_id && row.operation_id) {
             await host.interrupt(row, "工具连续失败，已停止研究并保留上版。");
           }
           if (!verdict.appendWarning) return undefined;

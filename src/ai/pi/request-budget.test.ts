@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import type { AssistantMessage, Models } from "@earendil-works/pi-ai";
-import { initializeRequestMeter, installProviderRequestGate, researchBudgetNotice, reserveRequest } from "./request-budget.ts";
+import { initializeRequestMeter, installProviderRequestGate, reserveRequest } from "./request-budget.ts";
 
 test("a retry and a continuation share the first attempt's token allowance", () => {
   const db = new DatabaseSync(":memory:");
@@ -23,25 +23,6 @@ test("a retry and a continuation share the first attempt's token allowance", () 
   retry({stopReason:"error",usage:{} as AssistantMessage["usage"]});
   assert.equal(reserveRequest(sql,"run","retry",1,100),null);
   assert.ok(reserveRequest(sql,"other","first",100,100));
-  db.close();
-});
-
-test("research prompts see the request limit before the turn limit, including cached input, without spending a reservation",async () => {
-  const db = new DatabaseSync(":memory:");
-  const sql = {exec(query:string, ...params:(string|number|null)[]) {
-    const rows = db.prepare(query).all(...params);
-    return {toArray:()=>rows};
-  }} as unknown as SqlStorage;
-  initializeRequestMeter(sql);
-  assert.equal(researchBudgetNotice(sql,"run",1000),undefined);
-  const first = reserveRequest(sql,"run","a",100,1000)!;
-  first({stopReason:"toolUse",usage:{input:10,cacheRead:80,cacheWrite:0,output:10} as AssistantMessage["usage"]});
-  assert.match(researchBudgetNotice(sql,"run",1000)!,/9 次/);
-  assert.ok(reserveRequest(sql,"run","b",650,1000));
-  assert.match(researchBudgetNotice(sql,"run",1000)!,/强制收束/);
-  assert.equal(researchBudgetNotice(sql,"unrelated",1000),undefined);
-  assert.ok(reserveRequest(sql,"run","b",250,1000));
-  assert.equal(reserveRequest(sql,"run","b",1,1000),null);
   db.close();
 });
 
@@ -100,21 +81,6 @@ test("installProviderRequestGate enforces maxTokens window bounds and releases r
   assert.ok(reserveRequest(sql, "retry-op", "attempt2", 100, 100));
   db.close();
 });
-
-test("budget notices ask for Markdown at the soft and hard research limits", () => {
-  function noticeAt(spent: number, last: number) {
-    const sql = { exec: () => ({ toArray: () => [{ spent, last }] }) } as unknown as SqlStorage;
-    return researchBudgetNotice(sql, "research", 10_000);
-  }
-
-  assert.equal(noticeAt(6_499, 100), undefined);
-  assert.match(noticeAt(6_500, 100)!, /report\.md/);
-  assert.match(noticeAt(8_000, 100)!, /强制收束/);
-  assert.equal(noticeAt(4_500, 500), undefined);
-  assert.match(noticeAt(5_000, 500)!, /10 次/);
-  assert.match(noticeAt(4_000, 1_500)!, /强制收束/);
-});
-
 
 test("a capped operation counts every reserved provider request including superseded retries", () => {
   const db = new DatabaseSync(":memory:");

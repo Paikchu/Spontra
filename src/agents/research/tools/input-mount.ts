@@ -12,6 +12,7 @@ export type PriorFilingManifestEntry = {
   form: string;
   filingDate: string;
   reportDate?: string | null;
+  acceptedAt?: string | null;
   documentUrl?: string | null;
   fileName: string;
 };

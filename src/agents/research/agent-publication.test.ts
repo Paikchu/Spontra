@@ -29,8 +29,11 @@ function fixture(t: TestContext) {
     CREATE TABLE pipeline_outbox(id TEXT, type TEXT, ticker TEXT, cik TEXT, task TEXT, detail TEXT, cause_id TEXT, created_at TEXT);
     CREATE TABLE research_state(k INTEGER, run_id TEXT, status TEXT, spec_json TEXT, stopped INTEGER, data_as_of TEXT,
       session_id TEXT, operation_id TEXT, progress_summary TEXT, updated_at INTEGER, skill_json TEXT,
-      last_model_error TEXT, yield_repairs INTEGER DEFAULT 0, execution_started_at INTEGER);
+      last_model_error TEXT, yield_repairs INTEGER DEFAULT 0, execution_started_at INTEGER,
+      web_state_json TEXT DEFAULT '{}');
     CREATE TABLE research_journal(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE research_web_pages(id TEXT PRIMARY KEY, url TEXT NOT NULL, final_url TEXT NOT NULL, title TEXT NOT NULL,
+      published_at TEXT, sha256 TEXT NOT NULL, r2_key TEXT, text TEXT NOT NULL, created_at INTEGER NOT NULL);
     INSERT INTO research_runs(run_id, skill_id, skill_version, trigger_mode, subject_key, ticker, objective, status, created_at, updated_at)
     VALUES ('run','expectations',1,'auto','expectations:TEST','TEST','study','running','2026-12-01','2026-12-01');
   `);
@@ -348,8 +351,8 @@ function runtimeFixture(t: TestContext) {
     transaction: async (fn: (tx: unknown) => Promise<void>) => fn(storage),
   };
   type Handlers = {
-    beforeRequest(req: object, api: { conversationId: number }): Promise<unknown>;
-    beforeCompact(req: object, api: { conversationId: number }): Promise<{ summary: string }>;
+    beforeRequest(req: { messages: unknown[] }, api: { conversationId: number }): Promise<{ messages?: Array<{ content: Array<{ text: string }> }> } | undefined>;
+    beforeCompact(req: { reason: string; messages: unknown[] }, api: { conversationId: number }): Promise<unknown>;
   };
   const handlers = {} as Handlers;
   Object.assign(agent, {
@@ -357,7 +360,7 @@ function runtimeFixture(t: TestContext) {
     ctx: { storage },
     cachedPrepared: {},
     emitLiveState: () => {},
-    workspace: { fs: { find: async () => [] } },
+    workspace: { fs: { find: async () => [], readFile: async () => "" } },
     harness: { sessions: { get: () => ({ steer: async () => {} }) } },
     db: () => ({ exec: (q: string, ...args: SQLInputValue[]) => {
       const rows = sql.prepare(q).all(...args);
@@ -371,30 +374,37 @@ function runtimeFixture(t: TestContext) {
   return { agent, sql, handlers, storage };
 }
 
-test("concurrent child requests share web tools and count calls without advancing root progress", async t => {
-  const { agent, sql, handlers, storage } = runtimeFixture(t);
-  const request = (conversationId: number) => handlers.beforeRequest({}, { conversationId });
+test("concurrent child requests share prepared context and count calls without advancing root progress", async t => {
+  const { agent, sql, handlers } = runtimeFixture(t);
+  let rehydrateCalls = 0;
+  agent["cachedPrepared"] = null;
+  agent["restoreExecution"] = async () => {
+    rehydrateCalls += 1;
+    await new Promise((r) => setTimeout(r, 5));
+    agent["cachedPrepared"] = { workspaceFiles: [], contextSummary: "", dataAsOf: "2026-12-01", initialSources: [] };
+  };
+  const request = (conversationId: number) => handlers.beforeRequest({ messages: [] }, { conversationId });
   await Promise.all([request(2), request(3)]);
-  const web = agent["cachedHostModules"]?.web;
-  assert.ok(web);
   await request(2);
-  assert.equal(agent["cachedHostModules"]?.web, web);
-  assert.equal(storage.list.mock.callCount(), 1);
+  assert.equal(rehydrateCalls, 1);
   const row = sql.prepare("SELECT model_calls, guardrail_json FROM research_state").get()!;
   assert.equal(row.model_calls, 3);
   assert.equal(row.guardrail_json, null);
 });
 
-test("accepted steering survives repeated compaction without relying on assistant text", async t => {
+test("accepted steering survives repeated Pi native compaction via beforeRequest reminder", async t => {
   const { agent, handlers } = runtimeFixture(t);
   const latest = "金额使用美元。" + "补充".repeat(990);
   for (const instruction of ["旧".repeat(2000), "排除已出售部门", latest]) {
     assert.equal((await agent.steer(instruction)).ok, true);
   }
   for (let i = 0; i < 2; i++) {
-    const { summary } = await handlers.beforeCompact({ reason: "auto", messages: [] }, { conversationId: 1 });
-    assert.ok(summary.includes("排除已出售部门\n" + latest));
-    assert.ok(!summary.includes("旧"));
-    assert.ok(summary.length <= 4000);
+    // Native Pi compaction is preserved (beforeCompact returns undefined instead of replacing LLM summary).
+    assert.equal(await handlers.beforeCompact({ reason: "auto", messages: [] }, { conversationId: 1 }), undefined);
+    const out = await handlers.beforeRequest({ messages: [] }, { conversationId: 1 });
+    const reminder = out?.messages?.at(-1)?.content?.[0]?.text ?? "";
+    assert.ok(reminder.includes("排除已出售部门\n" + latest));
+    assert.ok(!reminder.includes("旧"));
+    assert.ok(reminder.length <= 2400);
   }
 });

@@ -37,14 +37,20 @@ function matchLinkedSources(text: string, candidates: SourceDocument[]) {
     });
   if (/https?:\/\/|\]\(|\]\[[^\]]*\]|^\s*\[[^\]]+\]:\s+/i.test(plain)) return null;
   const tokens = new Set(plain.split(/[^A-Za-z0-9_-]+/));
-  const sources = new Map<string, { id: string; url?: string }>();
+  const sources = new Map<string, { id: string; url?: string; finalUrl?: string }>();
   for (const url of links) {
-    const all = candidates.filter((d) => d.url && bodyOf(d.url) === url);
+    const all = candidates.filter((d) => (d.url && bodyOf(d.url) === url) || (d.finalUrl && bodyOf(d.finalUrl) === url));
     if (!all.length) return null;
     const named = all.filter((d) => tokens.has(d.id));
-    for (const d of named.length ? named : all) sources.set(d.id, { id: d.id, url: d.url });
+    for (const d of named.length ? named : all) {
+      sources.set(d.id, d.finalUrl ? { id: d.id, url: d.url, finalUrl: d.finalUrl } : { id: d.id, url: d.url });
+    }
   }
-  for (const d of candidates) if (tokens.has(d.id) && !sources.has(d.id)) sources.set(d.id, { id: d.id, url: d.url });
+  for (const d of candidates) {
+    if (tokens.has(d.id) && !sources.has(d.id)) {
+      sources.set(d.id, d.finalUrl ? { id: d.id, url: d.url, finalUrl: d.finalUrl } : { id: d.id, url: d.url });
+    }
+  }
   for (const token of tokens)
     if (/^(?:ref-\d+|call-\d{4}-\d{2}-\d{2}|w[a-f\d]{16}|sec-\d[\d-]+)$/.test(token) && !sources.has(token))
       return null;
@@ -90,7 +96,7 @@ function bindChecks(body: string, docs: SourceDocument[], entries: EvidenceEntry
     const marker = (url: string) =>
       "〔" +
       sources
-        .filter((s) => s.url && bodyOf(s.url) === bodyOf(url))
+        .filter((s) => (s.url && bodyOf(s.url) === bodyOf(url)) || (s.finalUrl && bodyOf(s.finalUrl) === bodyOf(url)))
         .map((s) => s.id)
         .join(",") +
       "〕";
@@ -227,7 +233,7 @@ export function citationIssue(body: string, docs: SourceDocument[], entries: Evi
       return "第" + n + "个非空行 " + (unknown.length ? unknown.join(" ") : line).slice(0, 260);
     });
     return (
-      "部分引用未能匹配已读材料。用 await collectEvidence() 核对目录，按实际来源改成【sourceId】或原始链接。删除无依据的断言和失效链接。“同上”若有歧义，请补全引用。\n" +
+      "部分引用未能匹配已读材料。请核对实际读取的网页链接或本地材料 ID（如 ref-1、call-YYYY-MM-DD、financials、sec-...），按实际来源改成【sourceId】或原始链接。删除无依据的断言和失效链接。“同上”若有歧义，请补全引用。\n" +
       problems.join("\n").slice(0, 4000)
     );
   }

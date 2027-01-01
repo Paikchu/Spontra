@@ -23,7 +23,6 @@ import {
 import type { MaterialSnapshot, MaterialState } from "../../foundation/filing-material/contract.ts";
 import { materialSnapshotKey, materialStateKey } from "../../foundation/filing-material/store.ts";
 import type { AnalysisEnv } from "../../operations.ts";
-import { createResearchCompactionExtension } from "./extensions/compaction.ts";
 import { createResearchGuardrailsExtension } from "./extensions/guardrails.ts";
 import { getSkillAdapter, REPORT_PATH, resolveBeforeRequestSteer } from "./runtime/skill-adapters.ts";
 import {
@@ -328,12 +327,7 @@ describe("earnings pure SDK execution", () => {
         interrupt: async () => {
           interrupted = true;
         },
-        isLightweight: () => getSkillAdapter("earnings").lightweightGuardrails,
-      }),
-    );
-    registry.install(
-      createResearchCompactionExtension({
-        snapshot: async () => (getSkillAdapter("earnings").nativeCompaction ? null : ({} as never)),
+        enableErrorCircuit: () => getSkillAdapter("earnings").circuitBreakerErrors,
       }),
     );
 
@@ -358,7 +352,7 @@ describe("earnings pure SDK execution", () => {
       assert.equal(readSdkWebCounters(sql).webReads, 1);
 
       const draft = await workspace.fs.readFile(REPORT_PATH, "utf8");
-      assert.equal(earningsSkill.reportIssue?.(draft, skillConfig, { used: { searches: 1, webReads: 1 }, hits: [], fetched: {} }), null);
+      assert.equal(earningsSkill.reportIssue?.(draft, skillConfig, { used: { searches: 1, webReads: 1 }, pages: [] }), null);
 
       const published = await publishMarkdownReport(env, {
         subjectKey: "earnings:ACME:0001-26-0001",
@@ -550,7 +544,7 @@ describe("earnings pure SDK execution", () => {
         interrupt: async () => {
           interrupted = true;
         },
-        isLightweight: () => true,
+        enableErrorCircuit: () => false,
       }),
     );
 

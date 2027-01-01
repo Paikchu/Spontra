@@ -1,10 +1,6 @@
-import type { ComputerFsLike } from "../computer/contract.ts";
-
 export type GuardrailConfig = {
   dedupWindow: number;
   maxIdenticalCalls: number;
-  stagnationWarnTurns: number;
-  stagnationStopTurns: number;
   consecutiveErrorWarn: number;
   consecutiveErrorTrip: number;
   maxYieldRepairs: number;
@@ -13,59 +9,39 @@ export type GuardrailConfig = {
 export const DEFAULT_GUARDRAIL_CONFIG: GuardrailConfig = {
   dedupWindow: 10,
   maxIdenticalCalls: 2,
-  stagnationWarnTurns: 6,
-  stagnationStopTurns: 10,
   consecutiveErrorWarn: 3,
   consecutiveErrorTrip: 6,
   maxYieldRepairs: 2,
 };
 
-export type GuardrailStopReason = "stagnation" | "consecutive_errors" | null;
+export type GuardrailStopReason = "consecutive_errors" | null;
 
 export type GuardrailStats = {
   blockedDuplicates: number;
   maxConsecutiveErrors: number;
-  maxZeroDeltaTurns: number;
-  stagnationWarnings: number;
   errorCircuitWarnings: number;
   stopReason: GuardrailStopReason;
 };
 
 export type GuardrailState = {
   recentCalls: Array<{ fp: string; tool: string }>;
-  readPaths: string[];
-  lastOutDigest: string;
-  mutatedSinceCheck: boolean;
-  newInfoSinceCheck: boolean;
-  zeroDeltaTurns: number;
   consecutiveErrors: number;
-  lastCheckedTurn?: number;
   totalRequests?: number;
   resumeRequests?: number;
   stats: GuardrailStats;
 };
 
 const MUTATING_TOOLS = new Set(["write", "edit", "delete"]);
-const READ_TOOLS = new Set(["read", "grep", "ls", "find"]);
-const MAX_TRACKED_READS = 500;
 
 export function createGuardrailState(): GuardrailState {
   return {
     recentCalls: [],
-    readPaths: [],
-    lastOutDigest: "",
-    mutatedSinceCheck: false,
-    newInfoSinceCheck: false,
-    zeroDeltaTurns: 0,
     consecutiveErrors: 0,
-    lastCheckedTurn: 0,
     totalRequests: 0,
     resumeRequests: 0,
     stats: {
       blockedDuplicates: 0,
       maxConsecutiveErrors: 0,
-      maxZeroDeltaTurns: 0,
-      stagnationWarnings: 0,
       errorCircuitWarnings: 0,
       stopReason: null,
     },
@@ -79,13 +55,7 @@ export function parseGuardrailState(raw: string | null | undefined): GuardrailSt
     const base = createGuardrailState();
     return {
       recentCalls: Array.isArray(parsed.recentCalls) ? parsed.recentCalls : [],
-      readPaths: Array.isArray(parsed.readPaths) ? parsed.readPaths : [],
-      lastOutDigest: typeof parsed.lastOutDigest === "string" ? parsed.lastOutDigest : "",
-      mutatedSinceCheck: Boolean(parsed.mutatedSinceCheck),
-      newInfoSinceCheck: Boolean(parsed.newInfoSinceCheck),
-      zeroDeltaTurns: typeof parsed.zeroDeltaTurns === "number" ? parsed.zeroDeltaTurns : 0,
       consecutiveErrors: typeof parsed.consecutiveErrors === "number" ? parsed.consecutiveErrors : 0,
-      lastCheckedTurn: typeof parsed.lastCheckedTurn === "number" ? parsed.lastCheckedTurn : 0,
       totalRequests: typeof parsed.totalRequests === "number" ? parsed.totalRequests : 0,
       resumeRequests: typeof parsed.resumeRequests === "number" ? parsed.resumeRequests : 0,
       stats: {
@@ -171,14 +141,6 @@ export function evaluateBeforeTool(
   return {};
 }
 
-function normalizeVolatileOutput(text: string): string {
-  return text
-    .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?/g, "<ts>")
-    .replace(/"durationMs"\s*:\s*\d+/g, '"durationMs":0')
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 export function evaluateAfterTool(
   state: GuardrailState,
   call: { name: string; arguments: unknown },
@@ -189,18 +151,6 @@ export function evaluateAfterTool(
     state.consecutiveErrors = 0;
     if (MUTATING_TOOLS.has(call.name)) {
       state.recentCalls = [];
-      state.mutatedSinceCheck = true;
-    } else if (READ_TOOLS.has(call.name) || call.name === "exec") {
-      const rawText = result.output?.map(p => p.text ?? "").join("").trim() ?? "";
-      if (rawText) {
-        const fp = canonicalToolFingerprint(call.name, call.arguments);
-        const normalized = call.name === "exec" ? `${fp}:${normalizeVolatileOutput(rawText)}` : rawText;
-        const digest = fnv1aHex(normalized);
-        if (!state.readPaths.includes(digest)) {
-          state.readPaths = [...state.readPaths.slice(1 - MAX_TRACKED_READS), digest];
-          state.newInfoSinceCheck = true;
-        }
-      }
     }
     return {};
   }
@@ -228,94 +178,8 @@ export function evaluateAfterTool(
   return {};
 }
 
-export function evaluateTurnProgress(
-  state: GuardrailState,
-  outDigest: string,
-  turnCount: number,
-  config: GuardrailConfig = DEFAULT_GUARDRAIL_CONFIG,
-): { steerMessage?: string; earlyExit?: boolean } {
-  const prevTurn = state.lastCheckedTurn ?? 0;
-  if (turnCount <= prevTurn) {
-    return {};
-  }
-  state.lastCheckedTurn = turnCount;
-
-  if (turnCount <= 1) {
-    state.lastOutDigest = outDigest;
-    state.mutatedSinceCheck = false;
-    state.newInfoSinceCheck = false;
-    return {};
-  }
-
-  const outChanged = outDigest !== state.lastOutDigest;
-  const progressed = state.mutatedSinceCheck || state.newInfoSinceCheck || outChanged;
-  state.lastOutDigest = outDigest;
-  state.mutatedSinceCheck = false;
-  state.newInfoSinceCheck = false;
-
-  if (progressed) {
-    state.zeroDeltaTurns = 0;
-    if (outChanged) {
-      state.recentCalls = [];
-    }
-    return {};
-  }
-
-  state.zeroDeltaTurns += 1;
-  if (state.zeroDeltaTurns > state.stats.maxZeroDeltaTurns) {
-    state.stats.maxZeroDeltaTurns = state.zeroDeltaTurns;
-  }
-
-  if (state.zeroDeltaTurns >= config.stagnationStopTurns) {
-    state.stats.stopReason = "stagnation";
-    return { earlyExit: true };
-  }
-
-  if (state.zeroDeltaTurns >= config.stagnationWarnTurns) {
-    state.stats.stagnationWarnings += 1;
-    return {
-      steerMessage: `系统提示 [进度停滞]：已连续 ${state.zeroDeltaTurns} 轮未产生新研究资料或输出变化。请停止发散性试探，直接整理已核实发现并撰写 /workspace/out/report.md（对尚无证据的问题请坦诚说明局限）。`,
-    };
-  }
-
-  return {};
-}
-
 export function recordModelRequest(state: GuardrailState): number {
   state.totalRequests = (state.totalRequests ?? 0) + 1;
   state.resumeRequests = (state.resumeRequests ?? 0) + 1;
   return state.totalRequests;
-}
-
-export function resetGuardrailsForResume(state: GuardrailState): void {
-  state.recentCalls = [];
-  state.lastOutDigest = "";
-  state.mutatedSinceCheck = false;
-  state.newInfoSinceCheck = false;
-  state.zeroDeltaTurns = 0;
-  state.consecutiveErrors = 0;
-  state.lastCheckedTurn = 0;
-  state.resumeRequests = 0;
-  state.stats.stopReason = null;
-}
-
-export async function computeWorkspaceOutDigest(fs: ComputerFsLike, outDir = "/workspace/out"): Promise<string> {
-  try {
-    const found = await fs.find(outDir);
-    const files = found
-      .filter((entry) => entry.type === "file")
-      .map((entry) => entry.path)
-      .sort();
-    const lines = await Promise.all(
-      files.map(async (path) => {
-        const st = (await fs.stat(path).catch(() => null)) as { size?: number; mtimeMs?: number; mtime?: number | string } | null;
-        const size = typeof st?.size === "number" ? st.size : -1;
-        const mtime = typeof st?.mtimeMs === "number" ? st.mtimeMs : st?.mtime ?? "";
-        return `${path}:${size}:${mtime}`;
-      }),
-    );
-    return fnv1aHex(lines.join("\n"));
-  } catch {
-    return "empty";
-  }
 }

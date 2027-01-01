@@ -8,44 +8,6 @@ export type WorkspaceFile = {
   readOnly?: boolean;
 };
 
-export type WorkspaceWebPolicy = {
-  operationId: string;
-  ticker?: string;
-  asOf?: string;
-  preservePublishedTime?: boolean;
-  cache?: { scope: string; maxAgeMs: number };
-  allowedDomains?: readonly string[];
-  maxSearches: number;
-  maxWebReads: number;
-};
-
-export type WorkspaceWebHit = {
-  id: string;
-  url: string;
-  title: string;
-  snippet: string;
-  publishedAt: string | null;
-};
-
-export type WorkspaceWebFetchedPage = {
-  id: string;
-  url: string;
-  /** Absent for legacy snapshots and readers with no verifiable destination. */
-  finalUrl?: string;
-  requestedUrl?: string;
-  title: string;
-  publishedAt: string | null;
-  text: string;
-  sha256: string;
-  r2Key?: string;
-};
-
-export type WorkspaceWebState = {
-  used: { searches: number; webReads: number };
-  hits: WorkspaceWebHit[];
-  fetched: Record<string, WorkspaceWebFetchedPage>;
-};
-
 export type ComputerFsLike = {
   readFile(path: string, encoding: "utf8"): Promise<string>;
   readFile(path: string): Promise<ReadableStream<Uint8Array>>;

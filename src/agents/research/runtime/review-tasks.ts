@@ -5,14 +5,15 @@ import type { ResearchRunLaunchSpec, ResearchSkillConfig } from "../contract.ts"
 import type { EvidenceEntry, SourceDocument } from "../skills/business/evidence.ts";
 import {
   challengeFeedback,
+  finalizeBusinessReviewResult,
   MAX_REVIEW_ROUNDS,
   nextReviewRound,
+  prepareBusinessReviewPlan,
   reviewBatches,
   reviewHash,
   reviewInput,
   verifyBusinessReviewBatch,
   withInferenceChecks,
-  type BusinessReview,
   type BusinessReviewDecision,
   type BusinessReviewObjection,
   type StoredReview,
@@ -81,7 +82,6 @@ export type ReviewTasksHost = {
 
 const BUSINESS_REVIEW_KEY = "business-review";
 const VALUATION_REVIEW_KEY = "valuation-review";
-const BUSINESS_BATCH_LIMIT = 19;
 
 export function createResearchReviewTasks(host: ReviewTasksHost) {
   const verifyBatch = host.verifyBatch ?? verifyBusinessReviewBatch;
@@ -117,7 +117,14 @@ export function createResearchReviewTasks(host: ReviewTasksHost) {
         const remainingMs = row.execution_started_at
           ? skill.maxWallMs - (Date.now() - row.execution_started_at)
           : 0;
-        if (remainingMs < 90_000 || !body.trim()) {
+        const plan = await prepareBusinessReviewPlan({
+          remainingMs,
+          body,
+          docs: materials.docs,
+          entries: materials.entries,
+          prior: snapshot.prior,
+        });
+        if (!plan.ok) {
           await runtime.commit(
             () => ({
               status: "running",
@@ -125,30 +132,8 @@ export function createResearchReviewTasks(host: ReviewTasksHost) {
                 phase: "finalize",
                 round: snapshot.round!,
                 draftHash: hash,
-                expectedChecks: 0,
-                failure: "budget",
-                decisions: [],
-                challenges: [],
-                requests: 0,
-                tokens: 0,
-              },
-            }),
-            context,
-          );
-          return;
-        }
-
-        const input = withInferenceChecks(reviewInput(body, materials.docs, materials.entries));
-        if (input.missing.length || !input.checks.some((c) => c.line > 0 && c.sourceIds.length > 0)) {
-          await runtime.commit(
-            () => ({
-              status: "running",
-              checkpoint: {
-                phase: "finalize",
-                round: snapshot.round!,
-                draftHash: hash,
-                expectedChecks: input.checks.length,
-                failure: "unavailable",
+                expectedChecks: plan.expectedChecks,
+                failure: plan.failure,
                 decisions: [],
                 challenges: [],
                 requests: 0,
@@ -174,28 +159,7 @@ export function createResearchReviewTasks(host: ReviewTasksHost) {
           : null;
         await runtime.memo("prior-review", priorForMemo, context);
 
-        const { batches, reusable } = await reviewBatches(input, snapshot.prior, materials.docs);
-        if (batches.length > BUSINESS_BATCH_LIMIT) {
-          await runtime.commit(
-            () => ({
-              status: "running",
-              checkpoint: {
-                phase: "finalize",
-                round: snapshot.round!,
-                draftHash: hash,
-                expectedChecks: input.checks.length,
-                failure: "budget",
-                decisions: [],
-                challenges: [],
-                requests: 0,
-                tokens: 0,
-              },
-            }),
-            context,
-          );
-          return;
-        }
-
+        const { batches, reusable, expectedChecks } = plan;
         await runtime.commit(
           () => ({
             status: "running",
@@ -205,7 +169,7 @@ export function createResearchReviewTasks(host: ReviewTasksHost) {
                     phase: "finalize",
                     round: snapshot.round!,
                     draftHash: hash,
-                    expectedChecks: input.checks.length,
+                    expectedChecks,
                     decisions: reusable,
                     challenges: [],
                     requests: 0,
@@ -217,7 +181,7 @@ export function createResearchReviewTasks(host: ReviewTasksHost) {
                     draftHash: hash,
                     nextBatch: 0,
                     totalBatches: batches.length,
-                    expectedChecks: input.checks.length,
+                    expectedChecks,
                     decisions: reusable,
                     challenges: [],
                     requests: 0,
@@ -351,23 +315,14 @@ export function createResearchReviewTasks(host: ReviewTasksHost) {
       finalize: async (task, runtime, context) => {
         const cp = task.state.checkpoint;
         const row = host.readState();
-        const failed = Boolean(cp.failure) || cp.decisions.length !== cp.expectedChecks;
-        const review: BusinessReview = failed
-          ? {
-              status: cp.failure ?? "unavailable",
-              challenges: [],
-              called: cp.requests > 0,
-              requests: cp.requests,
-              tokens: cp.tokens,
-            }
-          : {
-              status: "reviewed",
-              challenges: [...cp.challenges].sort((a, b) => a.line - b.line),
-              decisions: [...cp.decisions].sort((a, b) => a.id - b.id),
-              called: true,
-              requests: cp.requests,
-              tokens: cp.tokens,
-            };
+        const review = finalizeBusinessReviewResult({
+          expectedChecks: cp.expectedChecks,
+          failure: cp.failure,
+          decisions: cp.decisions,
+          challenges: cp.challenges,
+          requests: cp.requests,
+          tokens: cp.tokens,
+        });
 
         await host.storage().put<StoredReview>(BUSINESS_REVIEW_KEY, {
           ...review,

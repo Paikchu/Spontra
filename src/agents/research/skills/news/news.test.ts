@@ -6,15 +6,22 @@ import test, { type TestContext } from "node:test";
 import { sha256 } from "../../../../lib/sha256.ts";
 import { launchResearchRun } from "../../binding.ts";
 import type { AnalysisEnv } from "../../../../operations.ts";
-import { emptyWorkspaceWebState } from "../../../../ai/computer/index.ts";
+import {
+  createDeepSeekWebFetchSource,
+  createDeepSeekWebSearchSource,
+  emptySdkWebCounters,
+  type StoredSdkWebPage,
+} from "../../../../ai/pi/web-sources.ts";
 import { readEventMessage } from "../../../../pipeline/messages.ts";
 import { createResearchRunRow, syncResearchRunProjection } from "../../store/runs.ts";
 import { getNewsRunResult, readNewsResult, reusableNewsRun, saveNewsFinding } from "../../store/news.ts";
 import type { ResearchRunLaunchSpec } from "../../contract.ts";
+import { emptyResearchWebSnapshot } from "../types.ts";
 import { newsSkill, parseNewsLead, type NewsContext } from "./index.ts";
 import { newsFinding } from "./result.ts";
 import { isFreshNews, isFreshPublication, newsArticleFingerprint } from "../../news-contract.ts";
-import { executeWebRead, executeWebSearch } from "../../../../ai/computer/web-module.ts";
+
+const emptyWorkspaceWebState = () => ({ ...emptyResearchWebSnapshot(), fetched: {} as Record<string, { id: string; url: string; finalUrl?: string; title: string; publishedAt?: string | null; text: string; sha256?: string }> });
 
 const lead = {
   ticker: "DEMO",
@@ -451,20 +458,66 @@ test("supplemental verification pins only completed public findings, rejects sta
   assert.equal(assess("已获得正式许可","取得许可").change,"已获得正式许可");
 });
 
-test("news web search and page reads preserve instants and reject future hits without changing other research", async () => {
+test("news SDK web search and fetch preserve instants and reject future hits without breaking date-only skills", async () => {
   const stamp = "2025-01-05T20:15:00+08:00";
   const ir = "https://ir.example.org/press/item";
-  for (const preservePublishedTime of [true,false]) {
-    const state = emptyWorkspaceWebState();
-    const policy = { operationId:"run", preservePublishedTime, asOf:indexed.asOf, maxSearches:1,maxWebReads:1 };
-    const hit = { title:"News",url:ir,snippet:"News",publishedAt:stamp };
-    const hits = await executeWebSearch({} as AnalysisEnv, policy,state,"new factory", {
-      searchProvider:async()=>[hit,{...hit,url:ir+"2",publishedAt:"2025-01-05T16:00:00Z"}],
+  for (const asOf of [indexed.asOf, indexed.asOf.slice(0, 10)]) {
+    const hasTime = asOf.includes("T");
+    let counters = emptySdkWebCounters();
+    let stored: StoredSdkWebPage | null = null;
+    const search = createDeepSeekWebSearchSource({
+      env: {} as AnalysisEnv,
+      runId: "run",
+      ticker: "DEMO",
+      asOf,
+      maxSearches: 1,
+      getCounters: () => counters,
+      saveCounters: (next) => {
+        counters = next;
+      },
+      searchFn: async () => ({
+        kind: "search",
+        results: [
+          { title: "News", url: ir, snippet: "News", publishedAt: stamp, score: null },
+          { title: "Future", url: ir + "2", snippet: "Future", publishedAt: "2025-01-05T16:00:00Z", score: null },
+        ],
+      }),
     });
-    assert.equal(hits.hits.length,preservePublishedTime ? 1 : 2);
-    const page = await executeWebRead({} as AnalysisEnv, policy,state,"h1",{
-      fetchPage:async url=>({finalUrl:url,text:"company disclosure"}),
+    const fetch = createDeepSeekWebFetchSource({
+      env: {} as AnalysisEnv,
+      runId: "run",
+      ticker: "DEMO",
+      asOf,
+      maxReads: 1,
+      getCounters: () => counters,
+      saveCounters: (next) => {
+        counters = next;
+      },
+      onPageStored: (page, next) => {
+        stored = page;
+        counters = next;
+      },
+      directSource: {
+        async fetch(req) {
+          const text = "company disclosure ".repeat(10);
+          return {
+            url: req.url,
+            finalUrl: req.url,
+            status: 200,
+            contentType: "text/plain",
+            via: "raw",
+            content: text,
+            totalChars: text.length,
+            headers: {},
+            bytes: text.length,
+            redirects: [],
+          };
+        },
+      },
     });
-    assert.equal(page.publishedAt,preservePublishedTime ? "2025-01-05T12:15:00.000Z" : "2025-01-05");
+    const res = await search.search({ query: "new factory" });
+    assert.equal(res.items.length, hasTime ? 1 : 2);
+    await fetch.fetch({ url: ir });
+    assert.equal((stored as StoredSdkWebPage | null)?.publishedAt, hasTime ? "2025-01-05T12:15:00.000Z" : "2025-01-05");
   }
 });
