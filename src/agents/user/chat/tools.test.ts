@@ -171,10 +171,33 @@ test("only supported destinations can create new report cards", async t => {
   assert.deepEqual(chat.progress.slice(-2), ["running", "done"]);
 });
 
-test("web tools return a configuration error when no DeepSeek key is available", async () => {
+test("SDK web tools expose pagination schemas, block SEC URLs, and report missing configuration", async () => {
   const chat = chatWithoutPortfolio();
-  assert.match((await chat.run("web_search", { query: "earnings" })).error, /not configured/);
-  assert.match((await chat.run("web_fetch", { url: "https://example.test/news" })).error, /not configured/);
+  const searchTool = chat.tools.find((t) => t.name === "web_search");
+  const fetchTool = chat.tools.find((t) => t.name === "web_fetch");
+  assert.ok(searchTool && fetchTool);
+  assert.equal(searchTool.replay, "safe");
+  assert.equal(fetchTool.replay, "safe");
+  assert.ok("limit" in (searchTool.parameters.properties as Record<string, unknown>));
+  assert.ok("offset" in (fetchTool.parameters.properties as Record<string, unknown>));
+  assert.ok("format" in (fetchTool.parameters.properties as Record<string, unknown>));
+
+  const searchMissing = await searchTool.executeResult!({ query: "earnings" }, { conversationId: 1, callId: "s1" });
+  assert.equal(searchMissing.isError, true);
+  assert.match(searchMissing.text, /web_search_unauthorized/);
+  assert.match(String((searchMissing.details as { message?: string } | undefined)?.message), /not configured/);
+
+  const fetchMissing = await fetchTool.executeResult!({ url: "https://ir.example.com/news" }, { conversationId: 1, callId: "f1" });
+  assert.equal(fetchMissing.isError, true);
+  assert.match(String((fetchMissing.details as { message?: string } | undefined)?.message), /not configured/);
+
+  const secBlocked = await fetchTool.executeResult!(
+    { url: "https://www.sec.gov/Archives/edgar/data/1/10k.htm" },
+    { conversationId: 1, callId: "f2" },
+  );
+  assert.equal(secBlocked.isError, true);
+  assert.equal((secBlocked.details as { code?: string } | undefined)?.code, "web_fetch_disallowed_url");
+  assert.match(String((secBlocked.details as { message?: string } | undefined)?.message), /read_sec_filing/);
 });
 
 test("invalid guardrail kinds and rebalance actions fail tool schema validation", async () => {

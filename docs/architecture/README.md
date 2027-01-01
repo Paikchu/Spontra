@@ -113,8 +113,8 @@ ResearchAgent 全部 5 个研究技能统一使用纯 SDK 内置工具栈，不�
 | `save_investment_profile` | 保存投资偏好 | 写入用户资料，更新汇报节奏 |
 | `manage_watchlist` | 增删或列出自选股 | 读写本人的自选列表 |
 | `prompt_brokerage_connection` | 提示绑定只读持仓 | 显示入口，不提交交易 |
-| `web_search` | 检索公开财经信息 | DeepSeek Search，需要服务密钥，查询排除 SEC 域名 |
-| `web_fetch` | 获取公开网页正文节选 | DeepSeek Fetch，需要服务密钥。网页内容按不可信资料处理 |
+| `web_search` | 检索公开财经信息 | 经 `agents/websearch/pi` 接入 DeepSeek Search，需要服务密钥，自动排除 SEC 域名与受限站点 |
+| `web_fetch` | 获取公开网页正文（支持 `offset` 分页续读） | 经 `agents/webfetch/pi` 优先走原生直读（`env.AI.toMarkdown`），必要时回退 DeepSeek Fetch，网页内容按不可信外部资料隔离 |
 
 [主动简报](../../src/agents/user/chat/events.ts) 覆盖以下来源：新研报与新申报（`research_published`、`filing_published`，按自选或授权持仓筛选，共享 `sec_activity` 解读）、[持仓新闻](../portfolio-snaptrade.md#持仓新闻)（`portfolio_news`，同一报道经 `news` 技能调研一次后，由 [UserAgent](../../src/agents/user/chat/news-impact.ts) 在单次无检索工具的简报模型请求中批量结合仓位与持有理由，晚到分析保留原消息 ID 与已读状态）、宏观变化（`macro_signal`、`macro_sync`，检查个人规则并支持宏观深度复核与影响卡片）、持仓预热与行情日历（`portfolio_sync`、`market_signals_batch`、`earnings_preview`、`option_expiry`，触发风控红线、技术信号、财报预告与期权到期提醒），以及个人定时任务与周期汇报（`runScheduledTask`、`scheduled_digest`）。满足设备设置与免打扰时段时，经 [APNs 推送](../../src/agents/user/chat/macro-push.ts) 发送不含私人持仓细节的公开摘要；券商断连只在侧边栏的持仓旁标记，不生成主动消息或简报。并非每个事件都调用模型。分发会限制订阅者数量，个人实例还会去重并限制提醒频率。
 

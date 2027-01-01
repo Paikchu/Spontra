@@ -562,3 +562,215 @@ export function createResearchSdkWebTools(resolve: () => Promise<{ search: WebSe
     }),
   ];
 }
+
+export type UserChatSdkWebContext = {
+  env: AnalysisEnv;
+  userHash: string;
+  conversationId: string;
+};
+
+export type UserChatSdkWebOptions = {
+  getContext: () => UserChatSdkWebContext;
+  directSource?: WebFetchSource;
+  searchFn?: (input: { query: string; limit: number; signal?: AbortSignal }) => Promise<SearchData>;
+  fallbackFetch?: (url: string, signal?: AbortSignal) => Promise<{ url: string; finalUrl?: string; text: string }>;
+};
+
+export function createUserChatSdkWebSearchSource(options: UserChatSdkWebOptions): WebSearchSource {
+  return {
+    async search(request, callOptions?: WebSearchCallOptions): Promise<WebSearchResponse> {
+      const started = Date.now();
+      const limit = Math.max(1, Math.min(8, request.limit ?? 6));
+      const { env, userHash, conversationId } = options.getContext();
+      try {
+        const data = options.searchFn
+          ? await options.searchFn({ query: request.query, limit, signal: callOptions?.signal })
+          : await (async () => {
+              const apiKey = resolveDeepSeekSearchKey(env);
+              if (!apiKey) {
+                throw new WebSearchError("DeepSeek official API key is not configured for web search.", {
+                  status: 503,
+                  code: "web_search_unauthorized",
+                  retryable: false,
+                });
+              }
+              return createDeepSeekWebProvider(
+                env,
+                apiKey,
+                { kind: "user-chat", userHash, conversationId },
+                callOptions?.signal,
+              ).search({
+                query: request.query,
+                maxResults: limit,
+                excludeDomains: [SEC_DOMAIN, ...EXCLUDED_HOSTS],
+              });
+            })();
+
+        const items: WebSearchResponse["items"] = [];
+        for (const hit of data.results) {
+          if (isEdgarUrl(hit.url) || isExcludedHost(hit.url)) continue;
+          const normalizedDate = normalizePublishedAt(hit.publishedAt, false);
+          items.push({
+            url: hit.url,
+            title: hit.title,
+            description: hit.snippet,
+            ...(normalizedDate ? { lastModifiedDate: normalizedDate } : {}),
+          });
+        }
+        return {
+          items,
+          metadata: {
+            query: request.query,
+            requestId: `uc_${conversationId}_${started}`,
+            latencyMs: Math.max(0, Date.now() - started),
+          },
+        };
+      } catch (error) {
+        throw toSdkSearchError(error);
+      }
+    },
+  };
+}
+
+export function createUserChatSdkWebFetchSource(options: UserChatSdkWebOptions): WebFetchSource {
+  return {
+    async fetch(request: WebFetchRequest, callOptions?: WebFetchCallOptions): Promise<WebFetchPage> {
+      let cleanUrl: string;
+      try {
+        cleanUrl = normalizeUrlKey(publicUrl(request.url));
+      } catch (error) {
+        throw new WebFetchError(error instanceof Error ? error.message : "仅允许读取公开的 HTTPS/HTTP 网页。", {
+          status: 400,
+          code: "web_fetch_disallowed_url",
+          retryable: false,
+          url: request.url,
+        });
+      }
+      if (isEdgarUrl(cleanUrl)) {
+        throw new WebFetchError("SEC EDGAR 申报文件请使用 read_sec_filing 工具读取，禁止通过 web_fetch 抓取。", {
+          status: 403,
+          code: "web_fetch_disallowed_url",
+          retryable: false,
+          url: cleanUrl,
+        });
+      }
+      if (isExcludedHost(cleanUrl)) {
+        throw new WebFetchError("该域名不支持抓取。", {
+          status: 403,
+          code: "web_fetch_disallowed_url",
+          retryable: false,
+          url: cleanUrl,
+        });
+      }
+
+      const { env, userHash, conversationId } = options.getContext();
+      const directSource =
+        options.directSource ??
+        (env?.AI
+          ? createDirectWebFetch({
+              binding: env.AI as Parameters<typeof createDirectWebFetch>[0]["binding"],
+              blockedHosts: BLOCKED_DIRECT_HOSTS,
+              maxBytes: 5_000_000,
+              maxRedirects: 5,
+              userAgent: "SpontraAssistant/1.0",
+            })
+          : null);
+
+      let page: WebFetchPage | null = null;
+      let directError: unknown = null;
+
+      if (directSource) {
+        try {
+          page = await directSource.fetch({ url: cleanUrl, format: request.format ?? "auto" }, callOptions);
+          if (isEdgarUrl(page.finalUrl) || isExcludedHost(page.finalUrl)) {
+            throw new WebFetchError("网页重定向到了受限域名，已拦截。", {
+              status: 403,
+              code: "web_fetch_disallowed_redirect",
+              retryable: false,
+              url: page.finalUrl,
+            });
+          }
+          if (page.status >= 400 || page.content.trim().length < 80) {
+            directError = new WebFetchError(`Direct fetch returned status ${page.status} with insufficient body`, {
+              status: page.status >= 400 ? page.status : 502,
+              code: page.status >= 400 ? "web_fetch_http_error" : "web_fetch_blocked",
+              retryable: true,
+              url: page.finalUrl,
+            });
+            page = null;
+          }
+        } catch (error) {
+          if (error instanceof WebFetchError && !DIRECT_FALLBACK_CODES.has(error.code)) {
+            throw error;
+          }
+          directError = error;
+        }
+      }
+
+      if (!page) {
+        try {
+          const fallbackData = options.fallbackFetch
+            ? await options.fallbackFetch(cleanUrl, callOptions?.signal)
+            : await (async () => {
+                const apiKey = resolveDeepSeekSearchKey(env);
+                if (!apiKey) {
+                  throw directError ?? new WebFetchError("DeepSeek official API key is not configured for web fetch.", {
+                    status: 503,
+                    code: "web_fetch_unavailable",
+                    retryable: false,
+                    url: cleanUrl,
+                  });
+                }
+                const data = await createDeepSeekWebProvider(
+                  env,
+                  apiKey,
+                  { kind: "user-chat", userHash, conversationId },
+                  callOptions?.signal,
+                ).fetchContent({ url: cleanUrl });
+                return { url: data.url || cleanUrl, finalUrl: data.finalUrl, text: data.text };
+              })();
+          const checkTarget = fallbackData.finalUrl || fallbackData.url;
+          if (isEdgarUrl(checkTarget) || isExcludedHost(checkTarget)) {
+            throw new WebFetchError("目标网址指向受限域名，已拦截。", {
+              status: 403,
+              code: "web_fetch_disallowed_url",
+              retryable: false,
+              url: checkTarget,
+            });
+          }
+          page = toFallbackPage(cleanUrl, fallbackData);
+        } catch (error) {
+          if (error instanceof WebFetchError) throw error;
+          throw new WebFetchError(error instanceof Error ? error.message : String(error), {
+            status: 502,
+            code: "web_fetch_unavailable",
+            retryable: true,
+            url: cleanUrl,
+            cause: error,
+          });
+        }
+      }
+
+      return page;
+    },
+  };
+}
+
+export function createUserChatSdkWebTools(options: UserChatSdkWebOptions): ToolRegistration[] {
+  return [
+    webSearchTool({
+      source: createUserChatSdkWebSearchSource(options),
+      limit: 8,
+      timeoutMs: 30_000,
+      description:
+        "Search the live web via DeepSeek Search for real-time financial news, market moves, earnings commentary, macro releases, and industry developments. Never use for SEC EDGAR filings (use read_sec_filing instead).",
+    }),
+    webFetchTool({
+      source: createUserChatSdkWebFetchSource(options),
+      pageChars: 12_000,
+      timeoutMs: 30_000,
+      description:
+        "Fetch full Markdown/text content of a public financial news or article URL (supports offset pagination for long pages). Never use for SEC EDGAR filings (use read_sec_filing instead).",
+    }),
+  ];
+}

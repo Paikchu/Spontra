@@ -8,6 +8,7 @@ import {
   createDeepSeekWebFetchSource,
   createDeepSeekWebSearchSource,
   createResearchSdkWebTools,
+  createUserChatSdkWebTools,
   emptySdkWebCounters,
   isPublishedAfterAsOf,
   type SdkWebCounters,
@@ -402,5 +403,99 @@ describe("createResearchSdkWebTools", () => {
     assert.equal(stored[0]?.publishedAt, "2026-06-01T12:00:00.000Z");
     assert.equal(stored[0]?.title, "Official PR 1");
     assert.equal(stored[1]?.publishedAt, "2026-06-01T12:30:00.000Z");
+  });
+});
+
+describe("createUserChatSdkWebTools", () => {
+  it("runs official web_search and web_fetch with SEC filtering, direct-to-fallback fetch, and offset pagination", async () => {
+    const longPage = `START_PAGE\n${"Quarterly revenue guidance beat consensus by 4%. ".repeat(350)}\nEND_PAGE`;
+    let directAttempts = 0;
+    let fallbackAttempts = 0;
+    const tools = createUserChatSdkWebTools({
+      getContext: () => ({
+        env: {} as AnalysisEnv,
+        userHash: "user_1",
+        conversationId: "op_1",
+      }),
+      searchFn: async () => ({
+        kind: "search",
+        results: [
+          { title: "SEC Filing", url: `https://www.${SEC_DOMAIN}/Archives/edgar/1.htm`, snippet: "filing", publishedAt: "2026-05-01", score: null },
+          { title: "Reddit Post", url: "https://www.reddit.com/r/investing/1", snippet: "rumor", publishedAt: "2026-05-01", score: null },
+          { title: "Reuters", url: "https://ir.example.com/markets/chip-demand", snippet: "demand rose", publishedAt: "2026-05-01", score: null },
+        ],
+      }),
+      directSource: {
+        async fetch(req) {
+          directAttempts += 1;
+          if (req.url.includes("sec-redirect")) {
+            return {
+              url: req.url,
+              finalUrl: `https://www.${SEC_DOMAIN}/Archives/edgar/data/1/filing.htm`,
+              status: 200,
+              contentType: "text/plain",
+              via: "raw",
+              content: "SEC filing text ".repeat(20),
+              totalChars: 320,
+              headers: {},
+              bytes: 320,
+              redirects: [req.url],
+            };
+          }
+          throw new WebFetchError("403 blocked", {
+            status: 403,
+            code: "web_fetch_blocked",
+            retryable: true,
+            url: req.url,
+          });
+        },
+      },
+      fallbackFetch: async (url) => {
+        fallbackAttempts += 1;
+        return { url, finalUrl: url, text: longPage };
+      },
+    });
+
+    assert.deepEqual(tools.map((t) => t.name), ["web_search", "web_fetch"]);
+    const [searchTool, fetchTool] = tools;
+    const searchRes = await searchTool!.execute({ query: "chip demand", limit: 5 }, {} as never, {} as never);
+    assert.equal(searchRes.isError, undefined);
+    const searchText = (searchRes.output ?? []).map((p) => (p.type === "text" ? p.text : "")).join("\n");
+    assert.match(searchText, /ir\.example\.com\/markets\/chip-demand/);
+    assert.doesNotMatch(searchText, /sec\.gov|reddit\.com/);
+
+    // Direct blocked -> DeepSeek fallback + SDK pagination + <untrusted_web_content> wrapper.
+    const page1 = await fetchTool!.execute(
+      { url: "https://ir.example.com/markets/chip-demand", offset: 0 },
+      {} as never,
+      {} as never,
+    );
+    assert.equal(page1.isError, undefined);
+    assert.equal(directAttempts, 1);
+    assert.equal(fallbackAttempts, 1);
+    const text1 = (page1.output ?? []).map((p) => (p.type === "text" ? p.text : "")).join("\n");
+    assert.match(text1, /<untrusted_web_content>/);
+    assert.match(text1, /START_PAGE/);
+    assert.doesNotMatch(text1, /END_PAGE/);
+
+    const nextOffset = (page1.structuredOutput as { nextOffset?: number | null } | undefined)?.nextOffset;
+    assert.equal(typeof nextOffset, "number");
+    const page2 = await fetchTool!.execute(
+      { url: "https://ir.example.com/markets/chip-demand", offset: nextOffset! },
+      {} as never,
+      {} as never,
+    );
+    assert.equal(page2.isError, undefined);
+    const text2 = (page2.output ?? []).map((p) => (p.type === "text" ? p.text : "")).join("\n");
+    assert.match(text2, /END_PAGE/);
+
+    // Redirect to SEC is rejected without invoking fallback.
+    const secRedirect = await fetchTool!.execute(
+      { url: "https://ir.example.com/sec-redirect" },
+      {} as never,
+      {} as never,
+    );
+    assert.equal(secRedirect.isError, true);
+    assert.equal(fallbackAttempts, 2);
   });
 });
