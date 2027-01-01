@@ -86,7 +86,7 @@ async function dispatchAdminApi(
     const read = request.method === "GET" && /^(?:skills|runs|runs\/[A-Za-z0-9._:-]{1,128}|publications|publications\/[A-Za-z0-9._:-]{1,128})$/.test(route);
     const put = request.method === "PUT" && path.length === 3 && path[1] === "skills" && isResearchSkillId(path[2]);
     const patch = request.method === "PATCH" && /^runs\/[A-Za-z0-9._:-]{1,128}\/plan$/.test(route);
-    const post = request.method === "POST" && (route === "runs" || /^runs\/[A-Za-z0-9._:-]{1,128}\/(?:start|cancel|retry)$/.test(route));
+    const post = request.method === "POST" && (route === "runs" || /^runs\/[A-Za-z0-9._:-]{1,128}\/(?:start|cancel|retry|steer)$/.test(route));
     if (!read && !put && !patch && !post) return json({ error: "Not found" }, 404);
   }
   if (path[0] === "portfolio") {

@@ -826,15 +826,10 @@ describe("research workspace permissions", () => {
     const earnings = await workspaceFor("earnings");
     const context = {} as WorkspaceModuleCallContext;
     assert.match(business.instructions, /readFiling/);
-    assert.doesNotMatch(business.instructions, /readOriginal|readPriorFiling|readTranscript/);
     assert.doesNotMatch(earnings.instructions, /readFiling/);
-    for (const method of ["readOriginal", "readPriorFiling", "readTranscript"] as const) {
-      assert.ok(earnings.instructions.includes(method));
-      await assert.rejects(async () => business.modules["codemode:sec"][method]([], context), /未授权/);
-    }
+    assert.equal(earnings.host.sec, undefined);
+    assert.equal(earnings.host.web, undefined);
     await assert.rejects(async () => earnings.modules["codemode:sec"].readFiling([], context), /未授权/);
-    const unavailable = await earnings.modules["codemode:sec"].readTranscript([], context);
-    assert.deepEqual(unavailable, { available: false, message: "本期尚未收录财报电话会" });
     assert.deepEqual(await business.modules["codemode:research"].getPlan([], context), { summary: "读取申报", items: [] });
   });
 

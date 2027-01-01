@@ -1,6 +1,7 @@
 import type { Workspace, WorkspaceModuleFunctions } from "@cloudflare/computer";
 import { createPiTools } from "@cloudflare/computer/tools/pi-ai";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
+import { WORKSPACE_IN } from "../../../ai/computer/contract.ts";
 import { UTILS_MODULE_SOURCE } from "../../../ai/computer/utils-source.ts";
 import { BUSINESS_TOOLS } from "../skills/business/evidence.ts";
 import { PLAN_TOOLS, SEC_SIGNATURES, WEB_TOOLS } from "./policy.ts";
@@ -15,6 +16,7 @@ export type ResearchHostModules = {
 export type ResearchModuleResolver = () => ResearchHostModules | Promise<ResearchHostModules>;
 
 export const READ_ONLY_CODEMODE_BACKEND_ID = "codemode-readonly";
+export const UTILS_ONLY_CODEMODE_BACKEND_ID = "codemode-utils";
 const READ_ONLY_RESEARCH_TOOLS = ["getPlan"] as const;
 
 function isMutatingHostMethod(namespace: keyof ResearchHostModules, method: string): boolean {
@@ -81,26 +83,83 @@ export function createReadOnlyResearchModules(dispatch: ResearchModuleResolver) 
   };
 }
 
+export function createUtilsOnlyResearchModules() {
+  return {
+    "codemode:utils": {
+      source: UTILS_MODULE_SOURCE,
+      description:
+        "CSV 与财务精度计算工具：parseCsvRows(text), parseCsv(text), round(n, d=2), safeDiv(a, b, d?), pctChange(cur, prior, d=2), bpsDiff(curPct, priorPct, d=1), cagr(start, end, periods, d=2), reverseMultiple(input)。",
+    },
+  };
+}
+
+function normalizePosixPath(raw: string): string {
+  const parts: string[] = [];
+  for (const part of raw.split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") parts.pop();
+    else parts.push(part);
+  }
+  return "/" + parts.join("/");
+}
+
+function targetsReadOnlyInput(args: unknown): boolean {
+  if (!args || typeof args !== "object" || Array.isArray(args)) return false;
+  const candidate = (args as Record<string, unknown>).path;
+  if (typeof candidate !== "string" || !candidate.trim()) return false;
+  const resolved = normalizePosixPath(candidate.startsWith("/") ? candidate : `/workspace/${candidate}`);
+  return resolved === WORKSPACE_IN || resolved.startsWith(`${WORKSPACE_IN}/`);
+}
+
 const READ_ONLY_TOOLS = new Set(["read", "ls", "find", "grep"]);
 const MUTATING_TOOLS = new Set(["write", "edit", "delete"]);
 
 const CODEMODE_DESCRIPTION = "在隔离的 V8 工作区执行 JavaScript 模块。只支持 ESM 源码，不能执行终端命令。可读写 /workspace，并导入本次研究授权的 codemode 模块。";
 const READ_ONLY_CODEMODE_DESCRIPTION = "在只读 V8 工作区执行 JavaScript 模块（只支持 ESM 源码）。禁止修改 /workspace，仅可导入只读 codemode 模块（utils、web、sec 以及 research.getPlan）。";
-const CODEMODE_EXAMPLE = 'import { getPlan } from "codemode:research"; export default async function () { return await getPlan(); }';
+const UTILS_ONLY_CODEMODE_DESCRIPTION = "在隔离的 V8 工作区执行 JavaScript ESM 计算模块（仅支持 codemode:utils 做 CSV 解析与财务精度计算，无网络权限，/workspace/in 只读）。";
+const CODEMODE_EXAMPLE = 'import { parseCsv, pctChange } from "codemode:utils"; export default async function () { return pctChange(120, 100); }';
 
 export type ResearchPiToolsOptions = {
   isReadOnlyConversation?: (conversationId: number) => boolean;
+  isUtilsOnlyConversation?: (conversationId: number) => boolean;
 };
+
+function withExistingDirSafeMkdir(workspace: Workspace): Workspace {
+  const fsProxy = new Proxy(workspace.fs, {
+    get(target, prop) {
+      if (prop === "mkdir") {
+        return async (dir: string, opts?: { recursive?: boolean }) => {
+          if (opts?.recursive) {
+            const st = await target.stat(dir).catch(() => null);
+            if (st?.isDirectory) return;
+          }
+          return target.mkdir(dir, opts);
+        };
+      }
+      const value = Reflect.get(target, prop, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return new Proxy(workspace, {
+    get(target, prop) {
+      if (prop === "fs") return fsProxy;
+      const value = Reflect.get(target, prop, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
 
 export function createResearchPiTools(
   workspace: Workspace,
   options?: ResearchPiToolsOptions,
 ): ToolRegistration[] {
-  const backends = workspace.runtime.backends();
+  const toolWorkspace = withExistingDirSafeMkdir(workspace);
+  const backends = toolWorkspace.runtime.backends();
   const hasCodemode = backends.some(backend => backend.id === "codemode");
   const hasReadOnlyCodemode = backends.some(backend => backend.id === READ_ONLY_CODEMODE_BACKEND_ID);
+  const hasUtilsOnlyCodemode = backends.some(backend => backend.id === UTILS_ONLY_CODEMODE_BACKEND_ID);
   const { tools, execute } = createPiTools({
-    workspace,
+    workspace: toolWorkspace,
     read: { maxLines: 1000, maxBytes: 128 * 1024 },
     write: { maxBytes: 2 * 1024 * 1024 },
     edit: { maxBytes: 2 * 1024 * 1024 },
@@ -108,8 +167,14 @@ export function createResearchPiTools(
   });
   const readOnlyPi = hasReadOnlyCodemode
     ? createPiTools({
-        workspace,
+        workspace: toolWorkspace,
         exec: { backends: { [READ_ONLY_CODEMODE_BACKEND_ID]: { description: READ_ONLY_CODEMODE_DESCRIPTION } } },
+      })
+    : null;
+  const utilsOnlyPi = hasUtilsOnlyCodemode
+    ? createPiTools({
+        workspace: toolWorkspace,
+        exec: { backends: { [UTILS_ONLY_CODEMODE_BACKEND_ID]: { description: UTILS_ONLY_CODEMODE_DESCRIPTION } } },
       })
     : null;
 
@@ -141,9 +206,16 @@ export function createResearchPiTools(
       executionMode: readOnly ? "parallel" : "sequential",
       execute: async (args, api, context) => {
         const readOnlyConv = options?.isReadOnlyConversation?.(api.conversationId) ?? false;
+        const utilsOnlyConv = options?.isUtilsOnlyConversation?.(api.conversationId) ?? false;
         if (mutating && readOnlyConv) {
           return {
             output: [{ type: "text" as const, text: "只读子研究会话禁止修改工作区文件。" }],
+            isError: true,
+          };
+        }
+        if (mutating && targetsReadOnlyInput(args)) {
+          return {
+            output: [{ type: "text" as const, text: "输入目录 /workspace/in 为只读挂载，禁止修改或删除原始输入文件。" }],
             isError: true,
           };
         }
@@ -157,6 +229,13 @@ export function createResearchPiTools(
             };
           }
           targetExecute = readOnlyPi.execute;
+          if (args && typeof args === "object" && !Array.isArray(args)) {
+            callArgs = Object.fromEntries(
+              Object.entries(args as Record<string, unknown>).filter(([key]) => key !== "backend"),
+            );
+          }
+        } else if (runsCode && utilsOnlyConv && utilsOnlyPi) {
+          targetExecute = utilsOnlyPi.execute;
           if (args && typeof args === "object" && !Array.isArray(args)) {
             callArgs = Object.fromEntries(
               Object.entries(args as Record<string, unknown>).filter(([key]) => key !== "backend"),

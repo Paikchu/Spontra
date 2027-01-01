@@ -122,11 +122,20 @@ test("report skills mount matching financials while short news tasks receive eve
       assert.equal(JSON.parse(workspace.contextSummary).article.title, event.title);
       continue;
     }
+    const earningsJournal = new Map<string, string>();
     const workspace = await skill.prepareWorkspace(env, {
-      journal: { get: key => key === "snapshot" ? JSON.stringify(snapshot) : key === "valuation" ? JSON.stringify({
-        basis:{ticker:flow.ticker,asOf:snapshot.asOf,business:{drivers:{ticker:flow.ticker,drivers:[]}}},
-        documents:[{id:"financials",title:"测试财务数据",text:snapshot.financials}],filings:[],previous:null,
-      }) : null, putOnce: () => assert.fail("unexpected write") },
+      journal: skill.id === "earnings"
+        ? {
+            get: (key) => earningsJournal.get(key) ?? null,
+            putOnce: (key, value) => {
+              if (!earningsJournal.has(key)) earningsJournal.set(key, value);
+              return earningsJournal.get(key)!;
+            },
+          }
+        : { get: key => key === "snapshot" ? JSON.stringify(snapshot) : key === "valuation" ? JSON.stringify({
+            basis:{ticker:flow.ticker,asOf:snapshot.asOf,business:{drivers:{ticker:flow.ticker,drivers:[]}}},
+            documents:[{id:"financials",title:"测试财务数据",text:snapshot.financials}],filings:[],previous:null,
+          }) : null, putOnce: () => assert.fail("unexpected write") },
       runId: "test", ticker: flow.ticker, objective: "check inputs", referenceInputs: [],
       accessionNumber: skill.id === "earnings" ? accession : null,
     });

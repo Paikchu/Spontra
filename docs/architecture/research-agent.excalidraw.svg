@@ -207,21 +207,21 @@
 </g>
 <g><path d="M470 894 L506 894" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M494.1 899.3 L506.0 894.0 L494.1 888.7" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
 <g transform="translate(517 878) rotate(0 118 12)">
-<text x="0" y="18.4300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">codemode:sec  ·  财报</text>
+<text x="0" y="18.4300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">SDK 原生联网工具  ·  财报</text>
 </g>
 <g transform="translate(517 912) rotate(0 144 21.5)">
-<text x="0" y="16.4900" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="17px" fill="#374151" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">readOriginal  readTranscript</text>
-<text x="0" y="37.7400" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="17px" fill="#374151" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">readPriorFiling</text>
+<text x="0" y="16.4900" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="17px" fill="#374151" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">web_search</text>
+<text x="0" y="37.7400" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="17px" fill="#374151" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">web_fetch</text>
 </g>
 <g><path d="M990 894 L1048 894" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M1036.1 899.3 L1048.0 894.0 L1036.1 888.7" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
 <g transform="translate(1063 878) rotate(0 105 12)">
-<text x="0" y="18.4300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">财报 · 核对本期与往期</text>
+<text x="0" y="18.4300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">财报 · 只读挂载与原生联网</text>
 </g>
 <g transform="translate(1063 912) rotate(0 156 9.5)">
-<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">R2 原件与分页材料 · D1 电话会与历史财务</text>
+<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">只读 /workspace/in（本期、电话会与往期申报）</text>
 </g>
 <g transform="translate(1063 938) rotate(0 137 9.5)">
-<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">电话会含 Alpha Vantage 与网页来源</text>
+<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">DeepSeek Search + 原生直读/降级抓取</text>
 </g>
 <g><path d="M470 1014 L506 1014" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M494.1 1019.3 L506.0 1014.0 L494.1 1008.7" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
 <g transform="translate(517 998) rotate(0 175.5 12)">

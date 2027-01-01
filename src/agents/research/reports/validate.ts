@@ -11,7 +11,7 @@ const DANGEROUS_URI_RE = /\]\(\s*(?:javascript|vbscript|data|file):/i;
 
 export function readerSourceIssue(markdown: string): string | null {
   const prose = markdown.replace(/https?:\/\/[^\s)）]+/g, "");
-  if (/\/workspace\/(?:in|out)\/|\bcodemode:\w+|\bread(?:Original|PriorFiling|Transcript)\s*\(|\b(?:financials(?:-history)?\.csv|(?:market|filing-meta|basis)\.json|(?:references|transcript|capital)\.md)\b/i.test(prose))
+  if (/\/workspace\/(?:in|out)\/|\bcodemode:\w+|\b(?:read(?:Original|PriorFiling|Transcript)|web_(?:search|fetch))\s*\(|\b(?:financials(?:-history)?\.csv|(?:market|filing-meta|basis)\.json|(?:references|transcript|capital)\.md)\b/i.test(prose))
     return "来源中含读者无法访问的内部文件或工具。请改用可核对的公开链接、报告期和表名，保留资料局限与计算依据。";
   return null;
 }

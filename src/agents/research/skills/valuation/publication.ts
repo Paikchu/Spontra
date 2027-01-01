@@ -67,11 +67,22 @@ export async function decodeModel(json: string, publicationId: string, reportSha
   return artifact.model as ReviewedModel;
 }
 
-export function lineageInsert(db: D1Database, model: ReviewedModel, publicationId: string, runId: string) {
+export function lineageInsert(
+  db: D1Database,
+  model: ReviewedModel,
+  publicationId: string,
+  runId: string,
+  guarded = false,
+) {
   const b = model.basis;
   return db
     .prepare(
-      `INSERT INTO research_valuation_versions
+      guarded
+        ? `INSERT INTO research_valuation_versions
+    (publication_id,run_id,ticker,previous_id,business_id,earnings_id,financial_version,review_on,review_digest)
+    SELECT ?,?,?,?,?,?,?,?,?
+    WHERE EXISTS (SELECT 1 FROM research_publications WHERE publication_id = ?)`
+        : `INSERT INTO research_valuation_versions
     (publication_id,run_id,ticker,previous_id,business_id,earnings_id,financial_version,review_on,review_digest)
     VALUES (?,?,?,?,?,?,?,?,?)`,
     )
@@ -85,5 +96,6 @@ export function lineageInsert(db: D1Database, model: ReviewedModel, publicationI
       b.financialVersion,
       model.proposal.reviewAt,
       model.review.digest,
+      ...(guarded ? [publicationId] : []),
     );
 }

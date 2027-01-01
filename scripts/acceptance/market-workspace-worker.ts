@@ -51,7 +51,7 @@ export class MarketWorkspace extends DurableObject<{ LOADER: WorkspaceRuntimeLoa
       return {
         research,
         web: { read: offline, search: offline },
-        sec: { readFiling: offline, readOriginal: offline, readTranscript: offline, readPriorFiling: offline },
+        sec: { readFiling: offline },
       };
     },
   });
