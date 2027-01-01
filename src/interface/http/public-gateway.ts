@@ -69,6 +69,7 @@ function companyRevalidated(request: Request, response: Response): Response {
 
 function companyResourceOf(subpath?: string): MapResource | null {
   if (!subpath) return "company";
+  if (subpath?.startsWith("/filings/")) return "filings";
   if (subpath === "/events" || subpath === "/filings") {
     return subpath.slice(1) as MapResource;
   }
@@ -119,7 +120,7 @@ async function readCachedRevisionState(
 
 function companyCacheKey(url: URL, liveConfig: string, liveRev?: string): Request {
   const key = new URL(url.href);
-  if (/\/filings(?:\/|$)|\/events$/.test(url.pathname)) key.searchParams.set("filing-view", "accession-v1");
+  if (/\/filings(?:\/|$)|\/events$/.test(url.pathname)) key.searchParams.set("filing-view", "sec-acceptance-v1");
   key.searchParams.set("cfg", liveConfig);
   if (liveRev && !key.searchParams.has("rev")) key.searchParams.set("rev", liveRev);
   key.searchParams.sort();

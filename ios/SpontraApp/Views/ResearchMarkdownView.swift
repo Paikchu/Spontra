@@ -1,13 +1,4 @@
 import SwiftUI
-import UIKit
-
-struct ResearchTocEntryDTO: Codable, Identifiable, Hashable, Sendable {
-    var id: String { anchor }
-    let index: Int
-    let level: Int
-    let title: String
-    let anchor: String
-}
 
 struct ResearchVersionInfoDTO: Codable, Identifiable, Hashable, Sendable {
     var id: String { publicationId }
@@ -17,23 +8,6 @@ struct ResearchVersionInfoDTO: Codable, Identifiable, Hashable, Sendable {
     let publishedAt: String
     let dataAsOf: String
     let runId: String
-    let isCurrent: Bool
-}
-
-struct ResearchPublicationSummaryDTO: Codable, Identifiable, Hashable, Sendable {
-    var id: String { publicationId }
-    let publicationId: String
-    let subjectKey: String
-    let skillId: String
-    let ticker: String
-    let accessionNumber: String?
-    let versionNumber: Int
-    let runId: String
-    let title: String
-    let summary: String
-    let toc: [ResearchTocEntryDTO]
-    let dataAsOf: String
-    let publishedAt: String
     let isCurrent: Bool
 }
 
@@ -48,7 +22,6 @@ struct ResearchPublicationDetailDTO: Codable, Identifiable, Hashable, Sendable {
     let runId: String
     let title: String
     let summary: String
-    let toc: [ResearchTocEntryDTO]
     let dataAsOf: String
     let publishedAt: String
     let isCurrent: Bool
@@ -67,10 +40,6 @@ struct ResearchPublicationDetailDTO: Codable, Identifiable, Hashable, Sendable {
         default: "公司研究"
         }
     }
-}
-
-struct ResearchPublicationsListResponseDTO: Decodable, Sendable {
-    let publications: [ResearchPublicationSummaryDTO]
 }
 
 enum MarkdownBlock: Identifiable, Sendable {
@@ -99,7 +68,7 @@ enum MarkdownBlock: Identifiable, Sendable {
 }
 
 enum MarkdownBlockParser {
-    static func parse(_ markdown: String, tocAnchors: [String: String] = [:]) -> [MarkdownBlock] {
+    static func parse(_ markdown: String) -> [MarkdownBlock] {
         let normalized = markdown.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         let lines = normalized.components(separatedBy: "\n")
         var blocks: [MarkdownBlock] = []
@@ -147,8 +116,7 @@ enum MarkdownBlockParser {
             }
 
             if let heading = parseHeading(trimmed) {
-                let anchor = tocAnchors[heading.text] ?? nextId("h\(heading.level)")
-                blocks.append(.heading(id: anchor, level: heading.level, text: heading.text))
+                blocks.append(.heading(id: nextId("h\(heading.level)"), level: heading.level, text: heading.text))
                 i += 1
                 continue
             }
@@ -316,11 +284,7 @@ final class MarkdownBlockCache {
         if let hit = entries[key] {
             return hit
         }
-        let anchors = Dictionary(
-            publication.toc.map { ($0.title.trimmingCharacters(in: .whitespaces), $0.anchor) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        let parsed = MarkdownBlockParser.parse(publication.bodyMarkdown, tocAnchors: anchors)
+        let parsed = MarkdownBlockParser.parse(publication.bodyMarkdown)
         entries[key] = parsed
         order.append(key)
         if order.count > maxEntries {
@@ -332,185 +296,69 @@ final class MarkdownBlockCache {
 }
 
 struct ResearchMarkdownView: View {
-    @Environment(SpontraStore.self) private var store
     let publication: ResearchPublicationDetailDTO
-    var onSelectVersion: ((Int) -> Void)? = nil
     var topPadding: CGFloat = 16
-
-    @State private var copied = false
-
-    private var blocks: [MarkdownBlock] {
-        MarkdownBlockCache.shared.blocks(for: publication)
-    }
+    @State private var reading: ResearchPublicationDetailDTO?
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
-                    headerSection(proxy: proxy)
-
-                    ForEach(blocks) { block in
-                        blockView(block)
-                            .id(block.id)
-                    }
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 14) {
+                headerSection
+                ForEach(MarkdownBlockCache.shared.blocks(for: reading ?? publication)) { block in
+                    blockView(block)
                 }
-                .frame(maxWidth: DesignTokens.Layout.readingWidth, alignment: .leading)
-                .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
-                .padding(.top, topPadding)
-                .padding(.bottom, DesignTokens.Layout.bottomSafeClearance)
-                .frame(maxWidth: .infinity)
             }
+            .frame(maxWidth: DesignTokens.Layout.readingWidth, alignment: .leading)
+            .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
+            .padding(.top, topPadding)
+            .padding(.bottom, DesignTokens.Layout.bottomSafeClearance)
+            .frame(maxWidth: .infinity)
+        }
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.contentOffset.y + geometry.contentInsets.top > 60
+        } action: { _, awayFromTop in
+            // Keep the same edition under the reader's finger until they return to the top.
+            reading = awayFromTop ? publication : nil
         }
         .background(DesignTokens.Colors.canvas.ignoresSafeArea())
     }
 
-    private func headerSection(proxy: ScrollViewProxy) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if publication.skillId != "valuation" {
-                HStack(spacing: 8) {
-                    Text(publication.researchLabel)
-                        .font(DesignTokens.Typography.badge)
-                        .foregroundStyle(DesignTokens.Colors.techBlue)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(DesignTokens.Colors.techBlue.opacity(0.12), in: Capsule())
-
-                    Text(publication.ticker)
-                        .font(DesignTokens.Typography.tickerCompact)
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-
-                    Text("v\(publication.versionNumber) · 数据截至 \(publication.dataAsOf.prefix(10))")
-                        .font(DesignTokens.Typography.metaNumeric)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-
-                    Spacer(minLength: 0)
-                }
-            }
-
+    private var headerSection: some View {
+        let publication = reading ?? self.publication
+        return VStack(alignment: .leading, spacing: 12) {
             Text(publication.title)
                 .font(DesignTokens.Typography.reportTitle)
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("report.title")
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    if !publication.toc.isEmpty {
-                        Menu {
-                            ForEach(publication.toc) { entry in
-                                Button {
-                                    DesignTokens.selectionTick()
-                                    withAnimation(.easeInOut(duration: 0.25)) {
-                                        proxy.scrollTo(entry.anchor, anchor: .top)
-                                    }
-                                } label: {
-                                    Text(entry.level == 3 ? "  · \(entry.title)" : entry.title)
-                                }
-                            }
-                        } label: {
-                            Label("目录", systemImage: "list.bullet")
-                                .font(DesignTokens.Typography.pillLabel)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
-                                .background(DesignTokens.Colors.elevated, in: Capsule())
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                    }
-
-                    if let onSelectVersion, publication.availableVersions.count > 1 {
-                        Menu {
-                            ForEach(publication.availableVersions) { ver in
-                                Button {
-                                    DesignTokens.selectionTick()
-                                    onSelectVersion(ver.versionNumber)
-                                } label: {
-                                    if publication.skillId == "valuation" {
-                                        Text(ValuationHistory.timestamp(ver.publishedAt, precise: true))
-                                    } else {
-                                        Text("v\(ver.versionNumber)\(ver.isCurrent ? "（当前）" : "") · \(FinanceFormat.isoDay(ver.publishedAt))")
-                                    }
-                                }
-                            }
-                        } label: {
-                            Label(publication.skillId == "valuation" ? "历史" : "v\(publication.versionNumber)", systemImage: "clock.arrow.circlepath")
-                                .font(DesignTokens.Typography.pillLabel)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
-                                .background(DesignTokens.Colors.elevated, in: Capsule())
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                    }
-
-                    Button {
-                        let attachments: [UserChatAttachmentDTO] = publication.ticker.isEmpty
-                            ? []
-                            : [.init(kind: "ticker", ticker: publication.ticker, label: publication.ticker)]
-                        store.askAgent(
-                            prompt: "请结合《\(publication.title)》帮我提炼最重要的 3 个判断与核心风险点。",
-                            attachments: attachments
-                        )
-                    } label: {
-                        Label("问 Spontra", systemImage: "sparkles")
-                            .font(DesignTokens.Typography.pillLabelSelected)
+            if publication.skillId != "valuation" {
+                AdaptiveRow(spacing: 8, verticalSpacing: 6, horizontalAlignment: .center) {
+                    HStack(spacing: 8) {
+                        Text(publication.researchLabel)
+                            .font(DesignTokens.Typography.badge)
                             .foregroundStyle(DesignTokens.Colors.techBlue)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
                             .background(DesignTokens.Colors.techBlue.opacity(0.12), in: Capsule())
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
+                            .accessibilityIdentifier("report.category")
 
-                    Button {
-                        UIPasteboard.general.string = publication.bodyMarkdown
-                        copied = true
-                        DesignTokens.notifySuccess()
-                        store.showToast("已复制研报全文")
-                        Task {
-                            try? await Task.sleep(for: .seconds(1.6))
-                            copied = false
-                        }
-                    } label: {
-                        Label(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "doc.on.doc")
-                            .font(DesignTokens.Typography.pillLabel)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(DesignTokens.Colors.elevated, in: Capsule())
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
+                        Text(publication.ticker)
+                            .font(DesignTokens.Typography.tickerCompact)
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
                     }
+                    .layoutPriority(1)
 
-                    ShareLink(item: publication.bodyMarkdown, subject: Text(publication.title)) {
-                        Label("分享", systemImage: "square.and.arrow.up")
-                            .font(DesignTokens.Typography.pillLabel)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(DesignTokens.Colors.elevated, in: Capsule())
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
+                    let date = publication.skillId == "earnings"
+                        ? FinanceFormat.dotDate(publication.dataAsOf) : FinanceFormat.isoDay(publication.dataAsOf)
+                    Text("v\(publication.versionNumber) · 数据截至 \(date)")
+                        .font(DesignTokens.Typography.metaNumeric)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("report.date")
                 }
-                .foregroundStyle(DesignTokens.Colors.textPrimary)
             }
-
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "info.circle")
-                    .font(DesignTokens.Typography.meta)
-                    .foregroundStyle(DesignTokens.Colors.financialShift)
-                    .padding(.top, 2)
-                Text(publication.aiDisclaimer)
-                    .font(DesignTokens.Typography.meta)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .lineSpacing(2.5)
-            }
-            .padding(11)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(DesignTokens.Colors.warningFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(DesignTokens.Colors.warningBorder, lineWidth: 0.75)
-            )
 
             Divider().overlay(DesignTokens.Colors.hairline)
         }
@@ -671,35 +519,28 @@ struct ResearchPublicationLoaderView: View {
     var showCloseButton: Bool = true
     var topPadding: CGFloat = 16
 
-    @State private var detail: ResearchPublicationDetailDTO?
-    @State private var loading = true
-    @State private var errorMessage: String?
-
     var body: some View {
+        let page = store.researchPage(.publication(publicationId))
         NavigationStack {
             Group {
-                if loading && detail == nil {
-                    StageLoadingRow("正在加载研究报告…", axis: .vertical, verticalPadding: 0)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if let detail {
-                    ResearchMarkdownView(
-                        publication: detail,
-                        onSelectVersion: { ver in
-                            Task { await load(version: ver) }
-                        },
-                        topPadding: topPadding
-                    )
-                } else {
+                if let detail = page.document {
+                    ResearchMarkdownView(publication: detail, topPadding: topPadding)
+                        .id(publicationId)
+                        .refreshable { await page.load(force: true) }
+                        .cachedReportNotice(page)
+                } else if page.error != nil || page.missing {
                     ContentUnavailableView {
                         Label("报告暂不可用", systemImage: "doc.text")
                     } description: {
-                        Text(errorMessage ?? "未找到对应研究报告")
+                        Text(page.error ?? "未找到对应研究报告")
                     } actions: {
-                        Button("重试") { Task { await load() } }
+                        Button("重试") { Task { await page.load(force: true) } }
                     }
+                } else {
+                    ReportPlaceholder(topPadding: topPadding)
                 }
             }
-            .navigationTitle(detail?.title ?? "研究报告")
+            .navigationTitle(page.document?.title ?? "研究报告")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if showCloseButton {
@@ -709,19 +550,37 @@ struct ResearchPublicationLoaderView: View {
                 }
             }
         }
-        .task(id: publicationId) {
-            await load()
-        }
+        .task(id: ObjectIdentifier(page)) { await page.load() }
     }
+}
 
-    private func load(version: Int? = nil) async {
-        loading = true
-        errorMessage = nil
-        do {
-            detail = try await store.loadResearchPublicationDetail(publicationId: publicationId, version: version)
-        } catch {
-            errorMessage = error.localizedDescription
+struct ReportPlaceholder: View {
+    let topPadding: CGFloat
+
+    var body: some View {
+        StageSkeletonList(rowCount: 4)
+            .padding(.top, topPadding)
+            .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .accessibilityIdentifier("report.loading")
+    }
+}
+
+extension View {
+    func cachedReportNotice(_ page: ResearchPage) -> some View {
+        safeAreaInset(edge: .bottom) {
+            if page.error != nil {
+                Button {
+                    Task { await page.load(force: true) }
+                } label: {
+                    Label("刷新失败，显示上次内容 · 重试", systemImage: "arrow.clockwise")
+                        .font(.footnote)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 44)
+                        .background(.regularMaterial, in: Capsule())
+                }
+                .padding(.bottom, 8)
+            }
         }
-        loading = false
     }
 }

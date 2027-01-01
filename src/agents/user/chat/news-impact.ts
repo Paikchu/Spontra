@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { aiToolEnvironment, effectiveProviderFor, isConfiguredDeepSeekChatProvider, modelFor } from "../../../ai/config.ts";
-import { OPENROUTER_GUARD_DEFAULT_MODEL, resolveModelTarget, resolveProviders } from "../../../ai/providers/index.ts";
+import { aiToolEnvironment } from "../../../ai/config.ts";
+import { resolveModelTarget } from "../../../ai/providers/index.ts";
 import { stripInstructions } from "../../../ai/web-search/read-page.ts";
-import { callWorkerSecModel, SecModelHttpError, type AnalysisEnv } from "../../../operations.ts";
+import { callWorkerSecModel, type AnalysisEnv } from "../../../operations.ts";
+import { withBriefingModel } from "./briefing-model.ts";
 import type { NewsFinding } from "../../research/news-contract.ts";
 
 export type NewsImpact = { ticker: string; relevant: boolean; impact: string; watchFor: string };
@@ -70,8 +71,6 @@ export async function analyzeNewsImpacts(
   const tickers = [...new Set(input.tickers.map(t => t.trim().toUpperCase()).filter(t => symbol.test(t)))];
   if (!tickers.length || !["confirmed", "clarified", "reported"].includes(input.finding.research.verdict)) return [];
   const ai = await aiToolEnvironment(env);
-  const model = modelFor(ai, "user-briefing");
-  const providerId = effectiveProviderFor(ai, "user-briefing");
   const facts = { tickers, event: eventFacts(input.finding) };
   const deadline = Date.now() + 25_000;
   async function invoke(id: string | undefined, name: string) {
@@ -89,15 +88,5 @@ export async function analyzeNewsImpacts(
     );
     return parseImpacts(tickers, result.companies);
   }
-  try {
-    return await invoke(providerId, model);
-  } catch (error) {
-    // The legacy Muse endpoint can return 404 before inference. Follow the chat
-    // fallback only for that missing route, never after generation or a timeout.
-    if (!(error instanceof SecModelHttpError) || error.status !== 404 || model !== OPENROUTER_GUARD_DEFAULT_MODEL) throw error;
-    const primary = resolveModelTarget(ai, model, { providerId });
-    const backup = resolveProviders(ai).providers.find(isConfiguredDeepSeekChatProvider);
-    if (primary.thinkingProtocol !== "openrouter" || !backup) throw error;
-    return invoke(backup.id, backup.defaultAnalysisModel);
-  }
+  return withBriefingModel(ai, invoke);
 }

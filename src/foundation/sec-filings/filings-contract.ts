@@ -1,4 +1,4 @@
-import type { FilingCardHighlight, FilingHighlightSignal, FilingOverallSignal, SecFilingSummary, SecFiscalPeriod } from "./report-contract.ts";
+import type { FilingCardHighlight, FilingHighlightSignal, FilingOverallSignal, FilingReportCard, SecFilingSummary, SecFiscalPeriod } from "./report-contract.ts";
 import { ANALYSIS_API_SCHEMA_VERSION } from "../../lib/common.ts";
 
 export type { FilingCardHighlight, FilingHighlightSignal, FilingOverallSignal };
@@ -12,7 +12,7 @@ export type AnalysisRunSummary = {
   errorCode: string | null;
 };
 
-export type PublicSecFiling = {
+export type PublicSecFiling = Partial<FilingReportCard> & {
   fiscalPeriod?: SecFiscalPeriod | null;
   fiscalYearEndMonth?: number | null;
   isEarningsReport?: boolean;
@@ -21,6 +21,7 @@ export type PublicSecFiling = {
   companyName: string;
   form: string;
   filingDate: string;
+  acceptedAt?: string;
   reportDate: string;
   description: string;
   summary: SecFilingSummary | null;

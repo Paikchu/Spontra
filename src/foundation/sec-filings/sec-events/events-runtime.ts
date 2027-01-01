@@ -1,3 +1,4 @@
+import { acceptanceTime, newestDisclosure } from "../sec/chronology.ts";
 import { z } from "zod";
 import type { CompanyEvent, EventClass, EventForm, EventImportance, EventsPublication, OfferingForm, ProxyForm } from "./events-contract.ts";
 import { TICKER_PATTERN } from "../../financials/runtime/policy.ts";
@@ -163,10 +164,8 @@ export function eventImportance(event: CompanyEvent, events?: readonly CompanyEv
     if (events && isProgramIssuer(events)) return "routine";
     return isProspectusSupplement(event.form) ? "key" : "normal";
   }
-  if (event.class === "earnings" || event.class === "guidance" || event.class === "executive" || event.class === "vote") return "key";
-  const current = event.form.startsWith("8-K") || event.form.startsWith("6-K");
-  if (current && event.summary?.headline) return "key";
-  if (current && !event.summary?.headline && !filingDocumentTitle(event)) return "routine";
+  if (event.class === "earnings" || event.class === "guidance" || event.class === "executive" ||
+    event.items.some(item => ["1.03", "1.05", "2.01", "2.04", "4.02"].includes(item))) return "key";
   return "normal";
 }
 
@@ -178,8 +177,8 @@ export function annotateEvent(event: Omit<CompanyEvent, "title" | "importance"> 
 
 const text = (max: number) => z.string().max(max);
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
-const https = z.string().url().max(500).refine(u => u.startsWith("https://"), "https only");
-const finite = z.number().finite();
+const https = z.url().max(500).refine(u => u.startsWith("https://"), "https only");
+const finite = z.number();
 
 const insiderLine = z.object({
   date, code: z.enum(["S", "P", "M", "F", "A", "G", "D", "C", "J", "X", "W", "I", "Z", "L", "U", "O", "E", "H", "K"]),
@@ -187,6 +186,7 @@ const insiderLine = z.object({
   ownership: z.enum(["D", "I"]), derivative: z.boolean(),
 });
 const insider = z.object({
+  completeTransaction: z.boolean().optional(),
   issuerCik: z.string().regex(/^\d{1,10}$/).nullable().optional(), issuerTradingSymbol: text(20).nullable().optional(),
   ownerCik: text(20), ownerName: text(160), title: text(120).nullable(), isDirector: z.boolean(), isOfficer: z.boolean(), isTenPercentOwner: z.boolean(),
   rule10b51: z.boolean().nullable(), planAdoptedOn: date.nullable(), securityTitle: text(120), lines: z.array(insiderLine).max(200),
@@ -201,6 +201,7 @@ const summary = z.object({
 });
 const event = z.object({
   id: text(40), ticker: z.string().regex(TICKER_PATTERN), form: z.enum(EVENT_FORMS as [EventForm, ...EventForm[]]), filedAt: date, eventDate: date,
+  acceptedAt: z.string().optional().catch(undefined).transform(acceptanceTime),
   items: z.array(z.string().regex(/^\d\.\d\d$/)).max(20),
   class: z.enum(["earnings", "guidance", "executive", "insider", "deal", "financing", "capital_return", "vote", "legal", "other"]),
   description: text(300), title: text(300).nullable().optional(), importance: z.enum(["key", "normal", "routine"]).optional(),
@@ -217,7 +218,7 @@ export function readEventsPublication(value: unknown, ticker: string): EventsPub
   const parsed = eventsPublicationSchema.safeParse(value);
   if (!parsed.success || parsed.data.ticker !== ticker) return null;
   const events = parsed.data.events.filter(e => e.ticker === ticker && (isInsiderForm(e.form) ? e.class === "insider" : e.class !== "insider"))
-    .sort((a, b) => b.filedAt.localeCompare(a.filedAt) || b.eventDate.localeCompare(a.eventDate))
+    .sort(newestDisclosure)
     .map(event => annotateEvent(event));
   return { ...parsed.data, events: events.map(event => ({ ...event, importance: eventImportance(event, events) })) };
 }

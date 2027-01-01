@@ -12,8 +12,6 @@ struct HomeStageView<Header: View>: View {
     @State private var pendingSheetJump: UserBriefingItemDTO?
     @State private var jump: ConversationJump?
     @State private var visibleJumpRow: String?
-    @State private var unavailableBriefingId: String?
-    @State private var dismissedOnboardingBanner = false
 
     @State private var verifiedNewsID: UUID?
 
@@ -26,6 +24,15 @@ struct HomeStageView<Header: View>: View {
     @State private var scrolling = HomeChatScroll()
     @State private var sendRevision = 0
     @State private var lastSequence: Int?
+    @State private var visualPages = ChatVisualPages()
+
+    private var homeVisible: Bool { store.activeDestination == .home }
+
+    private var canRead: Bool {
+        homeVisible && scenePhase == .active && !store.isMenuOpen && store.homeSheet == nil
+            && store.companyLookupSheet == nil && store.briefingAnalysis == nil && store.privateResearch == nil
+            && replySelection == nil && store.account.isSignedIn && store.homeChatDraft.pendingSuggestion == nil
+    }
 
     private func resumeConversation() {
         replySelection = nil
@@ -34,7 +41,7 @@ struct HomeStageView<Header: View>: View {
     }
 
     private var replyActions: ChatReplyActions {
-        ChatReplyActions(selection: $replySelection) { reference in
+        ChatReplyActions(selection: $replySelection, showOriginal: showOriginal) { reference in
             DesignTokens.selectionTick()
             replySelection = nil
             // 选中引用只更新草稿，保留键盘状态和当前阅读位置。
@@ -43,7 +50,7 @@ struct HomeStageView<Header: View>: View {
     }
 
     private func showOriginal(_ reply: UserChatReplyDTO) {
-        guard store.homeChatDraft.replyTo?.itemId == reply.itemId else { return }
+        guard !reply.requiresPortfolioAccess || store.agentHasPortfolioAccess else { return }
         DesignTokens.selectionTick()
         beginJump(ConversationJump(quote: reply))
     }
@@ -58,7 +65,39 @@ struct HomeStageView<Header: View>: View {
                 signedOutStage
             } else {
                 chatStreamStage
+                    .contentShape(Rectangle())
+                    // 只处理对话区的轻点，避免与气泡长按或底部输入栏争抢手势。
+                    .onTapGesture {
+                        isComposerFocused = false
+                        replySelection = nil
+                    }
             }
+        }
+        .background {
+            if store.account.isSignedIn {
+                ChatVisualStandby(pages: visualPages)
+                    .frame(height: 220)
+                    .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .environment(visualPages)
+        .task(id: homeVisible && scenePhase == .active ? store.streamingClientMessageId : nil) {
+            if !homeVisible || scenePhase != .active {
+                visualPages.discard()
+            } else if store.streamingClientMessageId != nil {
+                // Allow the send animation to settle before starting WebKit.
+                // A card arriving sooner can still load immediately on demand.
+                do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+                await visualPages.prepare()
+            } else if visualPages.hasSpare {
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                visualPages.discard()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            visualPages.discard()
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if store.account.isSignedIn {
@@ -70,8 +109,14 @@ struct HomeStageView<Header: View>: View {
                 .simultaneousGesture(TapGesture().onEnded { replySelection = nil })
             }
         }
-        // 不与气泡的长按同时识别，否则松手时会立刻收起刚出现的按钮。
-        .onTapGesture { replySelection = nil }
+        .onChange(of: homeVisible) { _, visible in
+            guard !visible else { return }
+            replySelection = nil
+            isComposerFocused = false
+            cancelJump()
+            scrolling.cancel()
+            visualPages.discard()
+        }
         .onChange(of: store.isMenuOpen) { _, open in
             replySelection = nil
             if open, jump?.isQuote == true { cancelJump() }
@@ -82,15 +127,13 @@ struct HomeStageView<Header: View>: View {
         .onChange(of: store.agentHasPortfolioAccess) { _, allowed in
             if !allowed, store.homeChatDraft.replyTo?.requiresPortfolioAccess == true { store.homeChatDraft.replyTo = nil }
         }
-        .sheet(isPresented: $bindableStore.isHomeBriefingSheetPresented, onDismiss: finishSheetDismissal) {
-            HomeBriefingSheetView(unavailableBriefingId: unavailableBriefingId) { item in
-                pendingSheetJump = item
-            }
-            .environment(store)
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
+        .sheet(item: $bindableStore.homeSheet, onDismiss: finishSheetDismissal) { _ in
+            HomeScheduledTasksView { pendingSheetJump = $0 }
+                .environment(store)
+                .presentationDragIndicator(.visible)
         }
-        .task {
+        .task(id: homeVisible) {
+            guard homeVisible else { return }
             if store.account.isSignedIn {
                 await store.loadAgentState(incremental: !store.agentItems.isEmpty)
             }
@@ -98,15 +141,15 @@ struct HomeStageView<Header: View>: View {
             await runAgentPreviewScript()
             #endif
         }
-        .task(id: scenePhase == .active && store.account.isSignedIn) {
-            guard scenePhase == .active, store.account.isSignedIn else { return }
+        .task(id: homeVisible && scenePhase == .active && store.account.isSignedIn) {
+            guard homeVisible, scenePhase == .active, store.account.isSignedIn else { return }
             #if DEBUG
             if SpontraAccount.isAgentPreview { return }
             #endif
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(25)) } catch { return }
+                do { try await Task.sleep(for: .seconds(store.pendingResearchCount > 0 ? 8 : 25)) } catch { return }
                 guard !Task.isCancelled, scenePhase == .active, store.account.isSignedIn else { return }
-                if !store.isAgentStreaming, !store.isMenuOpen {
+                if homeVisible, !store.isAgentStreaming, !store.isMenuOpen {
                     await store.loadAgentState(incremental: true)
                 }
             }
@@ -121,7 +164,7 @@ struct HomeStageView<Header: View>: View {
             cancelJump()
         }
         .onChange(of: store.normalizedAccountOwner) { _, owner in
-            if owner != nil, store.account.isSignedIn {
+            if homeVisible, owner != nil, store.account.isSignedIn {
                 Task { await store.loadAgentState(incremental: true) }
             }
         }
@@ -132,9 +175,9 @@ struct HomeStageView<Header: View>: View {
             cancelJump()
             scrolling.cancel()
             scrolling = HomeChatScroll()
+            visualPages.discard()
             lastSequence = nil
             pendingSheetJump = nil
-            unavailableBriefingId = nil
         }
         .onChange(of: store.shouldFocusHomeComposer, initial: true) { _, shouldFocus in
             guard shouldFocus, store.account.isSignedIn else { return }
@@ -148,6 +191,7 @@ struct HomeStageView<Header: View>: View {
             replySelection = nil
             cancelJump()
             scrolling.cancel()
+            visualPages.discard()
         }
     }
 
@@ -202,7 +246,7 @@ struct HomeStageView<Header: View>: View {
                         capabilityRow(
                             icon: "waveform.path.ecg",
                             tint: DesignTokens.Colors.techCyan,
-                            title: "宏观雷达与利差预警",
+                            title: "宏观分析与利差预警",
                             subtitle: "八大宏观支柱、美债曲线倒挂与美联储净流动性跟踪"
                         )
                         capabilityRow(
@@ -231,12 +275,12 @@ struct HomeStageView<Header: View>: View {
 
                         Button {
                             DesignTokens.selectionTick()
-                            store.selectDestination(.macro)
+                            store.companyLookupSheet = .search
                         } label: {
                             HStack(spacing: 6) {
-                                Image(systemName: "globe.asia.australia")
+                                Image(systemName: "magnifyingglass")
                                     .font(DesignTokens.Typography.bodyCompactEmphasis)
-                                Text("先浏览公开宏观与公司研究")
+                                Text("浏览公开公司研究")
                                     .font(DesignTokens.Typography.ctaLabel)
                             }
                             .foregroundStyle(DesignTokens.Colors.textPrimary)
@@ -285,7 +329,6 @@ struct HomeStageView<Header: View>: View {
     // MARK: - 跳到首条未读消息
 
     private func finishSheetDismissal() {
-        unavailableBriefingId = nil
         defer { pendingSheetJump = nil }
         guard let pendingSheetJump, store.account.isSignedIn, store.briefingAnalysis == nil,
               store.requestedConversationJump == nil, jump?.notification == nil else { return }
@@ -306,18 +349,12 @@ struct HomeStageView<Header: View>: View {
 
     @ViewBuilder
     private func unreadShortcut(isLoading: Bool) -> some View {
-        if let shortcut = HomeUnread.shortcut(
-            in: store.agentBriefings, items: store.agentItems,
-            lastSeq: store.agentLastSeq, after: store.dismissedUnreadBatch
-        ) {
-            UnreadMessageButton(count: shortcut.count, isLoading: isLoading,
-                                risk: shortcut.first.isRiskBriefing ? shortcut.first : nil) {
+        if let shortcut = store.unreadConversationShortcut {
+            UnreadMessageButton(isLoading: isLoading) {
                 guard jump == nil, shortcut.request.stillAvailable(in: store.agentBriefings) else { return }
                 beginJump(shortcut.request)
             }
             .disabled(jump != nil)
-        } else {
-            Color.clear.frame(height: 44).allowsHitTesting(false)
         }
     }
 
@@ -342,13 +379,7 @@ struct HomeStageView<Header: View>: View {
     private func handleUnavailableJump(_ request: ConversationJump) {
         guard jump == request, store.account.isSignedIn else { return }
         cancelJump()
-        if request.isQuote {
-            store.showToast("暂时找不到原消息", icon: "exclamationmark.circle")
-            return
-        }
-        unavailableBriefingId = request.briefingId
-            ?? store.agentBriefings.first(where: { $0.conversationItemId == request.itemId })?.id
-        store.isHomeBriefingSheetPresented = true
+        store.showToast("暂时找不到原消息", icon: "exclamationmark.circle")
     }
 
     private func finishJump(_ request: ConversationJump) {
@@ -360,7 +391,7 @@ struct HomeStageView<Header: View>: View {
             return
         }
         guard let briefing = request.briefingToMarkRead(in: store.unreadAgentBriefings) else { return }
-        store.markBriefingRead(briefing)
+        store.submitBriefingRead(briefing.id)
     }
 
     // MARK: - 对话流与贴底跟随
@@ -370,7 +401,6 @@ struct HomeStageView<Header: View>: View {
             streamingKey: store.isAgentStreaming ? (store.streamingClientMessageId ?? "live") : nil,
             streamingBubbles: store.streamingBubbles,
             streamingCards: store.streamingCards,
-            toolStatus: store.agentActiveToolStatus,
             outgoing: store.agentOutbox
         )
     }
@@ -381,6 +411,8 @@ struct HomeStageView<Header: View>: View {
             let ready = request.notification == nil || request.notification?.id == verifiedNewsID
             return JumpLocation(request: request, rowId: ready ? timeline.firstRowIDs[request.itemId] : nil)
         }
+        let targets = store.homeUnread.targets
+        let readEnabled = !targets.isEmpty && canRead && jump == nil && scrolling.isSettled
         let targetRow = location?.rowId
         let incoming = lastSequence.map { timeline.arrivals(after: $0) } ?? []
 
@@ -407,6 +439,9 @@ struct HomeStageView<Header: View>: View {
                                 }
                             }
                             .overlay(alignment: .top) {
+                                if let ids = targets[row.id] {
+                                    UnreadVisibilityMarker(ids: ids, enabled: readEnabled)
+                                }
                                 if targetRow == row.id {
                                     // 长卡片可能高于整屏，只检查消息开头是否进入视口。
                                     Color.clear
@@ -427,11 +462,8 @@ struct HomeStageView<Header: View>: View {
                         agentErrorBanner(error)
                     }
 
-                    if shouldShowStarterPrompts(for: timeline) {
-                        starterPromptsSection
-                    }
-
                     Color.clear
+                        .onAppear { scrolling.endAppeared() }
                         .frame(height: 24)
                         .id(HomeChatScroll.end)
                 }
@@ -440,28 +472,32 @@ struct HomeStageView<Header: View>: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, 8)
             }
-            .overlay(alignment: .bottomTrailing) {
+            .accessibilityIdentifier("chat.timeline")
+            .overlay(alignment: .bottom) {
                 if scrolling.showsJumpToBottom && !timeline.rows.isEmpty && !store.isMenuOpen {
                     Button {
                         DesignTokens.lightImpact()
+                        isComposerFocused = false
                         cancelJump()
                         scrolling.revealEnd(proxy, animation: reduceMotion ? nil : DesignTokens.Motion.chatInsert)
                     } label: {
                         Image(systemName: "arrow.down")
-                            .font(.system(size: 15, weight: .bold))
+                            .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(DesignTokens.Colors.textPrimary)
-                            .frame(width: 44, height: 44)
+                            .frame(width: 34, height: 34)
                             .liquidGlass(Circle())
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
                     }
                     .buttonStyle(LiquidGlassPressStyle())
-                    .padding(.trailing, DesignTokens.Layout.horizontalPadding)
-                    .padding(.bottom, 12)
+                    .padding(.bottom, 8)
                     .transition(.scale(scale: 0.85).combined(with: .opacity))
                     .accessibilityLabel("回到底部最新消息")
                 }
             }
             .animation(DesignTokens.Motion.resolved(DesignTokens.Motion.snappySpring, reduceMotion: reduceMotion), value: scrolling.showsJumpToBottom)
-            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            // On first layout the stack only knows estimated row heights.
+            // HomeChatScroll locates the actual end marker without animation.
             .defaultScrollAnchor(incoming.isEmpty ? scrolling.resizeAnchor : nil, for: .sizeChanges)
             // 流式文字换行仍由聊天滚动动画接管，避免每行都瞬间跳到底部。
             .transaction(value: store.streamingBubbles) { transaction in
@@ -470,11 +506,6 @@ struct HomeStageView<Header: View>: View {
             .homeTopBar {
                 VStack(spacing: 0) {
                     header
-                    if !dismissedOnboardingBanner,
-                       let profile = store.account.profile?.investmentProfile,
-                       profile.onboardingStatus == "not_started" {
-                        onboardingBanner
-                    }
                     unreadShortcut(isLoading: jump?.isQuote == false && targetRow == nil)
                 }
             }
@@ -489,12 +520,14 @@ struct HomeStageView<Header: View>: View {
                 }
                 scrolling.phaseChanged(from: old, to: next, geometry: context.geometry)
             }
-            .onScrollGeometryChange(for: ChatViewport.self) { ChatViewport($0) } action: { _, new in
+            .onScrollGeometryChange(for: ChatViewport.self) { [lastID = timeline.rows.last?.id, bubbles = store.streamingBubbles] in
+                ChatViewport($0, lastRowID: lastID, streamingBubbles: bubbles)
+            } action: { _, new in
                 scrolling.changed(new, proxy: proxy, reduceMotion: reduceMotion)
             }
             .onChange(of: timeline.latestSequence, initial: true) { old, new in
                 lastSequence = new
-                if let old, let row = timeline.arrivals(after: old).first, jump == nil {
+                if homeVisible, let old, let row = timeline.arrivals(after: old).first, jump == nil {
                     scrolling.showIncoming(row, proxy: proxy, reduceMotion: reduceMotion)
                 }
             }
@@ -507,8 +540,11 @@ struct HomeStageView<Header: View>: View {
                 store.requestedConversationJump = nil
                 beginJump(request)
             }
-            .onChange(of: store.isHomeBriefingSheetPresented) { _, presented in
-                if presented { cancelJump() }
+            .onChange(of: store.companyLookupSheet != nil || store.homeSheet != nil) { _, isPresented in
+                if isPresented {
+                    isComposerFocused = false
+                    cancelJump()
+                }
             }
             .onChange(of: store.agentBriefings) { _, briefings in
                 if let jump, !jump.stillAvailable(in: briefings) { cancelJump() }
@@ -557,171 +593,13 @@ struct HomeStageView<Header: View>: View {
                 guard !Task.isCancelled, visibleJumpRow != targetRow else { return }
                 handleUnavailableJump(request)
             }
-            .task(id: scenePhase == .active && !store.isMenuOpen ? visibleJumpRow : nil) {
-                guard scenePhase == .active, !store.isMenuOpen, let jump, let targetRow, visibleJumpRow == targetRow,
-                      store.briefingAnalysis == nil, !store.isHomeBriefingSheetPresented else { return }
-                // 到达时立即收起本批提示。已读回执仍需正文持续可见，且只确认这一条。
-                if let batch = jump.unreadBatch, !unrelatedWelcome(jump) {
-                    store.dismissedUnreadBatch = batch
-                }
+            .task(id: canRead ? visibleJumpRow : nil) {
+                guard canRead, let jump, let targetRow, visibleJumpRow == targetRow else { return }
                 try? await Task.sleep(for: .milliseconds(jump.isQuote ? 950 : 500))
-                guard !Task.isCancelled, visibleJumpRow == targetRow, !store.isMenuOpen,
-                      store.briefingAnalysis == nil, !store.isHomeBriefingSheetPresented else { return }
+                guard !Task.isCancelled, visibleJumpRow == targetRow, canRead else { return }
                 finishJump(jump)
             }
         }
-    }
-
-    private var onboardingBanner: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "sparkles")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(DesignTokens.Colors.techBlue)
-            Text("花 1 分钟定制你的投资体系与主动提醒")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                .lineLimit(1)
-            Spacer(minLength: 4)
-            Button("开始设置") {
-                dismissedOnboardingBanner = true
-                DesignTokens.lightImpact()
-                if store.sendAgentMessage(
-                    text: "帮我构建我的个人投资体系画像并配置主动提醒",
-                    attachments: [UserChatAttachmentDTO(kind: "onboarding_choice", ticker: nil, label: "start_onboarding")]
-                ) {
-                    resumeConversation()
-                }
-            }
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(DesignTokens.Colors.techBlue)
-            Button {
-                dismissedOnboardingBanner = true
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.textTertiary)
-                    .frame(width: 24, height: 24)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("稍后再说")
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(DesignTokens.Colors.techBlue.opacity(0.24), lineWidth: 0.75)
-        }
-        .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
-        .padding(.top, 4)
-    }
-
-    private func shouldShowStarterPrompts(for timeline: HomeChatTimeline) -> Bool {
-        guard !store.isLoadingAgentState,
-              !store.isAgentStreaming,
-              store.agentOutbox.isEmpty else {
-            return false
-        }
-        return !timeline.rows.contains { row in
-            if case .user = row { return true }
-            return false
-        }
-    }
-
-    private struct StarterPromptItem: Identifiable {
-        let id: String
-        let icon: String
-        let tint: Color
-        let title: String
-        let prompt: String
-        let attachments: [UserChatAttachmentDTO]
-    }
-
-    private var starterPrompts: [StarterPromptItem] {
-        var items: [StarterPromptItem] = []
-        if store.agentHasPortfolioAccess {
-            items.append(.init(
-                id: "portfolio_risk",
-                icon: "shield.lefthalf.filled",
-                tint: DesignTokens.Colors.financialUp,
-                title: "复盘持仓集中度与回撤风险",
-                prompt: "帮我基于最新持仓快照复盘组合的集中度、杠杆和潜在回撤风险。",
-                attachments: [.init(kind: "portfolio_snapshot", ticker: nil, label: "当前持仓快照")]
-            ))
-        }
-        items.append(.init(
-            id: "macro_radar",
-            icon: "waveform.path.ecg",
-            tint: DesignTokens.Colors.techCyan,
-            title: "解读当前宏观与美债利差",
-            prompt: "当前美债收益率曲线、通胀和流动性有什么值得关注的变化？对科技成长股意味着什么？",
-            attachments: [.init(kind: "macro_monitor", ticker: nil, label: "当前宏观市场状态")]
-        ))
-        let topTicker = store.sidebarCompanies.first?.company.ticker ?? "NVDA"
-        items.append(.init(
-            id: "company_focus",
-            icon: "doc.text.magnifyingglass",
-            tint: DesignTokens.Colors.techBlue,
-            title: "梳理 \(topTicker) 最新财报与估值",
-            prompt: "帮我梳理 \(topTicker) 最新财报的核心变化、估值位置以及接下来要盯紧的关键指标。",
-            attachments: [.init(kind: "ticker", ticker: topTicker, label: topTicker)]
-        ))
-        if store.agentHasPortfolioAccess {
-            items.append(.init(
-                id: "guardrail_setup",
-                icon: "slider.horizontal.3",
-                tint: DesignTokens.Colors.financialShift,
-                title: "设定组合风控红线或调仓推演",
-                prompt: "帮我检查当前风控红线是否足够，如果我想把单一标的权重压到 25% 以下，给我一个只读调仓推演。",
-                attachments: [.init(kind: "rebalance_request", ticker: nil, label: "调仓压测推演")]
-            ))
-        }
-        return items
-    }
-
-    private var starterPromptsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("快捷提问")
-                .font(DesignTokens.Typography.sectionEyebrow)
-                .foregroundStyle(DesignTokens.Colors.textTertiary)
-                .padding(.leading, 2)
-
-            VStack(spacing: 8) {
-                ForEach(starterPrompts) { item in
-                    Button {
-                        if store.sendAgentMessage(text: item.prompt, attachments: item.attachments) {
-                            resumeConversation()
-                        }
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: item.icon)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(item.tint)
-                                .frame(width: 24, height: 24)
-                                .accessibilityHidden(true)
-
-                            Text(item.title)
-                                .font(DesignTokens.Typography.rowTitle)
-                                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                                .multilineTextAlignment(.leading)
-
-                            Spacer(minLength: 4)
-
-                            Image(systemName: "arrow.up.right")
-                                .font(DesignTokens.Typography.badge)
-                                .foregroundStyle(DesignTokens.Colors.textTertiary)
-                                .accessibilityHidden(true)
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 11)
-                        .frame(minHeight: 46)
-                        .cardSurface(radius: 16, lineWidth: 0.75)
-                    }
-                    .buttonStyle(LiquidGlassPressStyle())
-                }
-            }
-        }
-        .padding(.top, 8)
     }
 
     private func agentErrorBanner(_ error: String) -> some View {
@@ -769,13 +647,13 @@ struct HomeStageView<Header: View>: View {
             timestampDivider(label)
         case .user(_, let item):
             if let id = item.clientMessageId, let outgoing = store.agentOutbox.first(where: { $0.id == id }) {
-                OutgoingMessageRow(message: outgoing, retry: resumeConversation)
+                OutgoingMessageRow(message: outgoing, replyActions: replyActions, retry: resumeConversation)
             } else {
                 ChatUserMessageRow(item: item, replyActions: replyActions)
                     .modifier(ChatRowAppearModifier(shouldAnimate: item.status == "streaming"))
             }
         case .outgoing(let outgoing):
-            OutgoingMessageRow(message: outgoing, retry: resumeConversation)
+            OutgoingMessageRow(message: outgoing, replyActions: replyActions, retry: resumeConversation)
         case .agentMessage(_, let paragraphs, let reference):
             let canReply = reference?.requiresPortfolioAccess != true || store.agentHasPortfolioAccess
             ChatAgentMessageBubble(
@@ -796,14 +674,11 @@ struct HomeStageView<Header: View>: View {
             )
         case .agentCard(_, let card, let isLive):
             HomeAgentCardView(card: card, onExpand: scrolling.pause) { followUp in
-                if store.sendAgentMessage(text: followUp) { resumeConversation() }
+                store.askAgent(prompt: followUp)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 2)
             .modifier(ChatRowAppearModifier(shouldAnimate: isLive))
-        case .liveStatus(let text):
-            AgentActivityPill(text: text)
-                .modifier(ChatRowAppearModifier(shouldAnimate: true))
         }
     }
 
@@ -820,16 +695,29 @@ struct HomeStageView<Header: View>: View {
     #if DEBUG
     private func runAgentPreviewScript() async {
         let args = ProcessInfo.processInfo.arguments
-        guard SpontraAccount.isAgentPreview else { return }
+        guard SpontraAccount.isAgentPreview || SpontraAccount.isLocalChartDemo else { return }
         if args.contains("-agentFocusComposer") {
             try? await Task.sleep(for: .seconds(1.5))
             isComposerFocused = true
         }
-        if let idx = args.firstIndex(of: "-agentAutoSend"), idx + 1 < args.count {
-            try? await Task.sleep(for: .seconds(3))
-            store.homeChatDraft.text = args[idx + 1]
-            try? await Task.sleep(for: .milliseconds(600))
+        // Exercise successive turns in one local app session. Never replace a
+        // draft the tester has begun editing or send after leaving the screen.
+        let prompts = args.indices.compactMap { index in
+            args[index] == "-agentAutoSend" && index + 1 < args.count ? args[index + 1] : nil
+        }
+        let draft = store.homeChatDraft
+        let generation = store.account.sessionGeneration
+        for (index, prompt) in prompts.enumerated() {
+            do { try await Task.sleep(for: .seconds(index == 0 ? 3 : 1.5)) } catch { return }
+            guard !Task.isCancelled, store.account.sessionGeneration == generation,
+                  draft.replyTo == nil, !draft.hasPayload, !store.isAgentStreaming else { return }
+            draft.text = prompt
+            do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
+            guard draft.replyTo == nil, draft.text == prompt, draft.attachments.isEmpty,
+                  store.account.sessionGeneration == generation else { return }
             submitDraft()
+            guard SpontraAccount.isLocalChartDemo, let turn = store.activeAgentStreamTask else { return }
+            await turn.value
         }
     }
     #endif
@@ -863,134 +751,56 @@ private extension View {
     }
 }
 
-private struct UnreadMessageButton: View {
-    let count: Int
-    let isLoading: Bool
-    let risk: UserBriefingItemDTO?
-    let action: () -> Void
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var appeared = false
-    @State private var bounce = false
+private struct UnreadVisibilityMarker: View {
+    @Environment(SpontraStore.self) private var store
+    let ids: [String]
+    let enabled: Bool
+    @State private var visible = false
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Group {
-                    if isLoading {
-                        ProgressView().controlSize(.small).tint(DesignTokens.Colors.techBlue)
-                    } else {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: 16, weight: .heavy))
-                            .foregroundStyle(DesignTokens.Colors.techBlue)
-                            .symbolEffect(.bounce.up, value: bounce)
-                    }
-                }
-                .frame(width: 17, height: 17)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(risk?.title ?? "跳到未读消息")
-                        .font(DesignTokens.Typography.bodyCompactEmphasis)
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        .lineLimit(1)
-                    if let risk {
-                        Text(risk.summary)
-                            .font(DesignTokens.Typography.meta)
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                    }
+        // Bound the sample so a message taller than the screen can still be read.
+        Color.clear
+            .frame(maxHeight: 96)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onScrollVisibilityChange(threshold: 0.75) { visible = $0 }
+            .task(id: enabled && visible ? ids : []) {
+                guard enabled, visible else { return }
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                guard !Task.isCancelled, visible, enabled else { return }
+                for id in ids where !store.failedAutomaticReads.contains(id)
+                    && store.unreadAgentBriefings.contains(where: { $0.id == id }) {
+                    store.submitBriefingRead(id)
                 }
             }
-            .padding(.leading, 10)
-            .padding(.trailing, 12)
-            .padding(.vertical, 6)
-            .liquidGlass(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .padding(.horizontal, 12)
-            .frame(minHeight: 44)
-            .contentShape(RoundedRectangle(cornerRadius: 18))
-        }
-        .buttonStyle(LiquidGlassPressStyle())
-        .accessibilityLabel("跳到第一条未读消息")
-        .accessibilityValue(["\(count) 条未读", risk?.title, risk?.summary].compactMap { $0 }.joined(separator: "，"))
-        .scaleEffect(appeared || reduceMotion ? 1 : 0.72)
-        .offset(y: appeared || reduceMotion ? 0 : 10)
-        .opacity(appeared ? 1 : 0)
-        .onAppear {
-            withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.42, bounce: 0.32)) {
-                appeared = true
-            }
-        }
-        .onChange(of: count) { old, new in
-            if new > old && !reduceMotion { bounce.toggle() }
-        }
     }
 }
 
-// MARK: - Agent 实时思考与工具执行胶囊
-
-private struct AgentActivityPill: View {
-    let text: String
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var pulsing = false
-
-    private var iconName: String {
-        if text.contains("持仓") || text.contains("组合") || text.contains("调仓") {
-            return "briefcase.fill"
-        }
-        if text.contains("财报") || text.contains("SEC") || text.contains("报告") || text.contains("研究") {
-            return "doc.text.magnifyingglass"
-        }
-        if text.contains("宏观") || text.contains("利差") || text.contains("利率") || text.contains("流动性") {
-            return "waveform.path.ecg"
-        }
-        if text.contains("红线") || text.contains("风控") {
-            return "shield.lefthalf.filled"
-        }
-        if text.contains("搜索") || text.contains("检索") || text.contains("查") {
-            return "magnifyingglass"
-        }
-        return "sparkles"
-    }
+private struct UnreadMessageButton: View {
+    let isLoading: Bool
+    let action: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
-            ZStack {
-                Circle()
-                    .fill(DesignTokens.Colors.techCyan.opacity(0.16))
-                    .frame(width: 22, height: 22)
-                    .scaleEffect(!reduceMotion && pulsing ? 1.15 : 0.94)
-                Image(systemName: iconName)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(DesignTokens.Colors.techCyan)
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if isLoading {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: "arrow.up")
+                }
+                Text("跳到未读消息")
             }
-            .accessibilityHidden(true)
-
-            Text(text)
-                .font(DesignTokens.Typography.pillLabelSelected)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                .contentTransition(.opacity)
-                .animation(.easeInOut(duration: 0.2), value: text)
-
-            ProgressView()
-                .controlSize(.mini)
-                .tint(DesignTokens.Colors.techCyan)
+            .font(DesignTokens.Typography.bodyCompactEmphasis)
+            .foregroundStyle(DesignTokens.Colors.techBlue)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .liquidGlass(Capsule())
+            .frame(minHeight: 44)
+            .contentShape(Capsule())
         }
-        .padding(.leading, 8)
-        .padding(.trailing, 12)
-        .padding(.vertical, 7)
-        .background(DesignTokens.Colors.agentBubbleFill, in: Capsule())
-        .overlay {
-            Capsule()
-                .strokeBorder(DesignTokens.Colors.techCyan.opacity(0.24), lineWidth: 0.75)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Spontra 状态：\(text)")
-        .onAppear {
-            guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 1.15).repeatForever(autoreverses: true)) {
-                pulsing = true
-            }
-        }
+        .buttonStyle(LiquidGlassPressStyle())
+        .accessibilityLabel("跳到未读消息")
+        .accessibilityHint("定位到第一条未读消息")
     }
 }
 
@@ -1112,11 +922,12 @@ private struct ChatAgentMessageBubble: View {
 private struct OutgoingMessageRow: View {
     @Environment(SpontraStore.self) private var store
     let message: AgentOutgoingMessage
+    let replyActions: ChatReplyActions
     let retry: () -> Void
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 2) {
-            ChatUserMessageRow(item: message.item)
+            ChatUserMessageRow(item: message.item, replyActions: replyActions)
             HStack(spacing: 6) {
                 Text(message.failure ?? "等待发送")
                     .font(DesignTokens.Typography.meta)
@@ -1156,17 +967,17 @@ private struct ChatUserMessageRow: View {
     var body: some View {
         VStack(alignment: .trailing, spacing: 5) {
             if !item.attachments.isEmpty {
-                HStack(spacing: 6) {
+                VStack(alignment: .trailing, spacing: 5) {
                     ForEach(item.attachments) { att in
                         HStack(spacing: 4) {
                             AttachmentBadgeIcon(attachment: att, size: 11)
-                            Text(att.label)
+                            Text(att.displayLabel)
                                 .font(DesignTokens.Typography.badge)
                                 .foregroundStyle(DesignTokens.Colors.techCyan)
                         }
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
-                        .background(DesignTokens.Colors.techCyan.opacity(0.14), in: Capsule())
+                        .background(DesignTokens.Colors.techCyan.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
                     }
                 }
             }
@@ -1190,10 +1001,19 @@ private struct ChatUserMessageRow: View {
                     VStack(alignment: .leading, spacing: 8) {
                         if let reply = item.replyTo, bubble.id == item.bubbles.first?.id,
                            !reply.requiresPortfolioAccess || store.agentHasPortfolioAccess {
-                            ChatReplyPreview(reply: reply, sent: true)
-                                .equatable()
-                                .padding(8)
-                                .background(.black.opacity(0.13), in: RoundedRectangle(cornerRadius: 10))
+                            Button {
+                                replyActions?.showOriginal(reply)
+                            } label: {
+                                ChatReplyPreview(reply: reply, sent: true)
+                                    .equatable()
+                                    .padding(8)
+                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                    .background(.black.opacity(0.13), in: RoundedRectangle(cornerRadius: 10))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(replyActions == nil)
+                            .accessibilityLabel("查看引用原文")
+                            .accessibilityValue(reply.text)
                         }
                         Text(bubble.text)
                             .font(DesignTokens.Typography.reportBody)
@@ -1210,6 +1030,7 @@ private struct ChatUserMessageRow: View {
                         Button {
                             UIPasteboard.general.string = bubble.text
                             DesignTokens.notifySuccess()
+                            store.showToast("已复制消息")
                         } label: {
                             Label("复制消息", systemImage: "doc.on.doc")
                         }

@@ -1,14 +1,59 @@
 import SwiftUI
 
 struct HomeAgentCardView: View {
+    @Environment(SpontraStore.self) private var store
     let card: UserAgentCardDTO
     let onExpand: () -> Void
     let onPromptFollowUp: (String) -> Void
 
     var body: some View {
         switch card {
+        case .composition(_, let restricted, let ui):
+            if let ui, !restricted || store.agentHasPortfolioAccess {
+                ComposedCardView(surface: ui)
+            }
+        case .reportLink(let report) where report.composition != nil:
+            if let preview = ComposedSurface(id: "viz_" + report.cardId, message: report.composition) {
+                VStack(alignment: .leading, spacing: 6) {
+                    AdaptiveRow(spacing: 8, verticalSpacing: 4, horizontalAlignment: .center) {
+                        Text(report.title).font(DesignTokens.Typography.sectionTitle)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button { store.openBriefingTarget(report.target) } label: {
+                            HStack(spacing: 3) {
+                                Text("完整报告").font(DesignTokens.Typography.ctaLabel)
+                                Image(systemName: "chevron.right").font(DesignTokens.Typography.badge)
+                            }.frame(minHeight: 44)
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundStyle(DesignTokens.Colors.techBlue)
+                        .buttonStyle(LiquidGlassPressStyle())
+                        .accessibilityIdentifier("research.overview")
+                    }
+                    ComposedCardView(surface: preview)
+                }
+            } else { original }
+        case .insight:
+            surface
+        case .rebalanceSim(let value) where value.ui != nil:
+            surface
+        case .reportLink(let value) where value.ui != nil:
+            surface
+        default:
+            original
+        }
+    }
+
+    private var surface: some View {
+        ChatSurfaceHost(session: ChatSurfaceSession(card)) { original }
+    }
+
+    @ViewBuilder
+    private var original: some View {
+        switch card {
+        case .insight, .composition:
+            EmptyView()
         case .rebalanceSim(let simCard):
-            RebalanceSimCardView(card: simCard, onPromptFollowUp: onPromptFollowUp)
+            RebalanceSummaryCard(card: simCard)
         case .guardrailProposal(let proposal):
             GuardrailProposalCardView(card: proposal)
         case .reportLink(let report):
@@ -18,7 +63,7 @@ struct HomeAgentCardView: View {
         case .macroSignal(let macroCard):
             MacroSignalCardView(card: macroCard, onExpand: onExpand, onPromptFollowUp: onPromptFollowUp)
         case .onboardingChoice(let choice):
-            OnboardingChoiceCardView(card: choice, onPromptFollowUp: onPromptFollowUp)
+            OnboardingChoiceCardView(card: choice)
         case .watchlistSync(let syncCard):
             WatchlistSyncCardView(card: syncCard)
         case .brokerageConnect(let connectCard):
@@ -42,219 +87,40 @@ struct HomeAgentCardView: View {
     }
 }
 
-private struct RebalanceSimCardView: View {
-    @Environment(SpontraStore.self) private var store
-    let card: RebalanceSimCardDTO
-    let onPromptFollowUp: (String) -> Void
-
-    @State private var activeSimulation: RebalanceSimulationResultDTO?
-    @State private var adjustedTrimPct: Double?
-    @State private var isSimulating = false
-
-    private var simulation: RebalanceSimulationResultDTO {
-        activeSimulation ?? card.simulation
-    }
-
-    private var primaryTrimAction: RebalanceActionInputDTO? {
-        simulation.actions.first(where: { $0.action == "trim_pct" || $0.action == "add_pct" })
-    }
+private struct ChatSurfaceHost<Fallback: View>: View {
+    @StateObject var session: ChatSurfaceSession
+    @ViewBuilder let fallback: () -> Fallback
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: "slider.horizontal.below.square.and.square.filled")
-                    .font(DesignTokens.Typography.cardTitle)
-                    .foregroundStyle(DesignTokens.Colors.techCyan)
-
-                Text(card.title)
-                    .font(DesignTokens.Typography.cardTitle)
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-
-                Spacer(minLength: 4)
-
-                if isSimulating {
-                    ProgressView().controlSize(.mini)
-                } else {
-                    Text("只读推演")
-                        .font(DesignTokens.Typography.badge)
-                        .foregroundStyle(DesignTokens.Colors.techCyan)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(DesignTokens.Colors.techCyan.opacity(0.14), in: Capsule())
-                }
-            }
-
-            if !card.summary.isEmpty {
-                Text(card.summary)
-                    .font(DesignTokens.Typography.bodyCompact)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                metricDeltaCell(
-                    title: "最大单票权重",
-                    before: FinanceFormat.pct(simulation.before.top1WeightPct),
-                    after: FinanceFormat.pct(simulation.after.top1WeightPct),
-                    improved: simulation.after.top1WeightPct <= simulation.before.top1WeightPct
-                )
-                metricDeltaCell(
-                    title: "现金占比",
-                    before: FinanceFormat.pct(simulation.before.cashWeightPct),
-                    after: FinanceFormat.pct(simulation.after.cashWeightPct),
-                    improved: simulation.after.cashWeightPct >= simulation.before.cashWeightPct
-                )
-                metricDeltaCell(
-                    title: "净敞口",
-                    before: FinanceFormat.compactMoney(simulation.before.netExposure, currency: simulation.baseCurrency, compactThousands: true),
-                    after: FinanceFormat.compactMoney(simulation.after.netExposure, currency: simulation.baseCurrency, compactThousands: true),
-                    improved: abs(simulation.after.netExposure) <= abs(simulation.before.netExposure)
-                )
-                metricDeltaCell(
-                    title: "杠杆倍数",
-                    before: String(format: "%.2fx", simulation.before.leverageRatio),
-                    after: String(format: "%.2fx", simulation.after.leverageRatio),
-                    improved: simulation.after.leverageRatio <= simulation.before.leverageRatio
-                )
-            }
-
-            if !simulation.stressComparison.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("压力测试回撤对比")
-                        .font(DesignTokens.Typography.badge)
-                        .foregroundStyle(DesignTokens.Colors.textTertiary)
-
-                    ForEach(simulation.stressComparison.prefix(2)) { row in
-                        HStack(spacing: 6) {
-                            Text(row.label)
-                                .font(DesignTokens.Typography.meta)
-                                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                                .lineLimit(1)
-                            Spacer(minLength: 6)
-                            Text("\(FinanceFormat.signedPct(row.beforeDrawdownPct)) → \(FinanceFormat.signedPct(row.afterDrawdownPct))")
-                                .font(DesignTokens.Typography.tickerCompact)
-                                .foregroundStyle(
-                                    row.deltaPnl >= 0
-                                        ? DesignTokens.Colors.financialUp
-                                        : DesignTokens.Colors.financialDown
-                                )
-                        }
-                    }
-                }
-                .padding(10)
-                .background(DesignTokens.Colors.elevated.opacity(0.65), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
-
-            if card.editable, let firstAction = primaryTrimAction {
-                let currentPct = adjustedTrimPct ?? firstAction.value
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("\(firstAction.ticker) \(firstAction.action == "trim_pct" ? "减仓" : "加仓")比例")
-                            .font(DesignTokens.Typography.metaEmphasis)
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        Spacer()
-                        Text("\(Int(round(currentPct)))%")
-                            .font(DesignTokens.Typography.tickerCompact)
-                            .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    }
-                    HStack(spacing: 8) {
-                        ForEach([15.0, 25.0, 40.0, 50.0], id: \.self) { step in
-                            let selected = abs(currentPct - step) < 0.5
-                            Button {
-                                rerunWithPct(step, baseAction: firstAction)
-                            } label: {
-                                Text("\(Int(step))%")
-                                    .font((selected ? DesignTokens.Typography.pillLabelSelected : DesignTokens.Typography.pillLabel).monospacedDigit())
-                                    .foregroundStyle(selected ? .white : DesignTokens.Colors.textPrimary)
-                                    .frame(maxWidth: .infinity)
-                                    .frame(minHeight: 34)
-                                    .background(
-                                        selected ? DesignTokens.Colors.techBlue : DesignTokens.Colors.elevated,
-                                        in: Capsule()
-                                    )
-                                    .frame(minHeight: 44)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(selected ? .isSelected : [])
-                            .disabled(isSimulating)
-                        }
-                    }
-                }
-            }
-
-            Button {
-                DesignTokens.lightImpact()
-                let detail = simulation.appliedSummary.joined(separator: "、")
-                onPromptFollowUp("基于「\(detail)」的推演结果，帮我细化分批执行的价格区间与触发条件。")
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "sparkles")
-                        .font(DesignTokens.Typography.metaEmphasis)
-                        .foregroundStyle(DesignTokens.Colors.techCyan)
-                    Text("细化分批执行计划")
-                        .font(DesignTokens.Typography.ctaLabel)
-                }
-                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: 44)
-                .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            }
-            .buttonStyle(LiquidGlassPressStyle())
+        switch session.visual {
+        case .insight(let chart):
+            InsightCardView(chart: chart)
+        case .research(let report, let preview):
+            ResearchSurfaceCard(card: report, impact: preview)
+        case .rebalance(let sim, let scenario):
+            RebalanceSurfaceCard(card: sim, scenario: scenario)
+        case nil: fallback()
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Read-only fallback for history without a compatible or valid surface.
+private struct RebalanceSummaryCard: View {
+    let card: RebalanceSimCardDTO
+
+    var body: some View {
+        let result = card.simulation
+        VStack(alignment: .leading, spacing: 10) {
+            Text(card.title).font(DesignTokens.Typography.cardTitle)
+            LabeledContent("最大单票权重", value: "\(FinanceFormat.pct(result.before.top1WeightPct)) → \(FinanceFormat.pct(result.after.top1WeightPct))")
+            LabeledContent("现金占比", value: "\(FinanceFormat.pct(result.before.cashWeightPct)) → \(FinanceFormat.pct(result.after.cashWeightPct))")
+            LabeledContent("净敞口", value: "\(FinanceFormat.compactMoney(result.before.netExposure, currency: result.baseCurrency)) → \(FinanceFormat.compactMoney(result.after.netExposure, currency: result.baseCurrency))")
+            LabeledContent("杠杆倍数", value: String(format: "%.2f× → %.2f×", result.before.leverageRatio, result.after.leverageRatio))
+        }
+        .font(DesignTokens.Typography.bodyCompactNumeric)
+        .foregroundStyle(DesignTokens.Colors.textPrimary)
+        .padding(DesignTokens.Layout.cardSpacing)
         .cardSurface(lineWidth: 0.75)
-    }
-
-    private func rerunWithPct(_ pct: Double, baseAction: RebalanceActionInputDTO) {
-        adjustedTrimPct = pct
-        isSimulating = true
-        let updatedActions = simulation.actions.map { act in
-            if act.id == baseAction.id {
-                return RebalanceActionInputDTO(
-                    ticker: act.ticker,
-                    positionId: act.positionId,
-                    action: act.action,
-                    value: pct,
-                    note: act.note
-                )
-            }
-            return act
-        }
-        Task {
-            defer { isSimulating = false }
-            if let next = await store.simulateRebalance(actions: updatedActions) {
-                withAnimation(.easeOut(duration: 0.2)) {
-                    activeSimulation = next
-                }
-                DesignTokens.selectionTick()
-            }
-        }
-    }
-
-    private func metricDeltaCell(title: String, before: String, after: String, improved: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title)
-                .font(DesignTokens.Typography.micro)
-                .foregroundStyle(DesignTokens.Colors.textTertiary)
-            HStack(spacing: 4) {
-                Text(before)
-                    .font(DesignTokens.Typography.metaNumeric)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                Image(systemName: "arrow.right")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(DesignTokens.Colors.textTertiary)
-                Text(after)
-                    .font(DesignTokens.Typography.compactValue)
-                    .foregroundStyle(improved ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialShift)
-            }
-            .lineLimit(1)
-            .minimumScaleFactor(0.85)
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DesignTokens.Colors.elevated.opacity(0.55), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 
@@ -265,7 +131,10 @@ private struct GuardrailProposalCardView: View {
     @State private var isSaving = false
 
     private var effectiveDecision: String {
-        store.guardrailCardDecisions[card.cardId] ?? card.decision
+        if let rule = store.agentGuardrails.first(where: { $0.ruleId == card.confirmation.ruleId }) {
+            return rule.enabled ? "accepted" : "disabled"
+        }
+        return store.guardrailCardDecisions[card.cardId] ?? card.decision
     }
 
     var body: some View {
@@ -285,6 +154,8 @@ private struct GuardrailProposalCardView: View {
                     Label("已生效", systemImage: "checkmark.circle.fill")
                         .font(DesignTokens.Typography.badge)
                         .foregroundStyle(DesignTokens.Colors.financialUp)
+                } else if effectiveDecision == "disabled" {
+                    Text("已停用").font(DesignTokens.Typography.badge)
                 } else if effectiveDecision == "dismissed" {
                     Text("已忽略")
                         .font(DesignTokens.Typography.badge)
@@ -292,10 +163,12 @@ private struct GuardrailProposalCardView: View {
                 }
             }
 
-            Text(card.rationale)
-                .font(DesignTokens.Typography.bodyCompact)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
+            if let rationale = card.rationale.trimmedNonEmpty {
+                Text(rationale)
+                    .font(DesignTokens.Typography.bodyCompact)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             if effectiveDecision == "pending" {
                 HStack(spacing: 10) {
@@ -341,14 +214,12 @@ private struct GuardrailProposalCardView: View {
     }
 
     private func applyGuardrail() {
+        guard !isSaving else { return }
         isSaving = true
         Task {
             defer { isSaving = false }
-            if await store.saveGuardrail(card.guardrail) {
+            if await store.saveGuardrail(card.confirmation) {
                 DesignTokens.notifySuccess()
-                withAnimation(.easeOut(duration: 0.2)) {
-                    store.guardrailCardDecisions[card.cardId] = "accepted"
-                }
             }
         }
     }
@@ -394,31 +265,33 @@ private struct ReportLinkCardView: View {
                 Spacer(minLength: 0)
             }
 
-            if !card.summary.isEmpty {
-                Text(card.summary)
+            if let summary = card.summary.trimmedNonEmpty {
+                Text(summary)
                     .font(DesignTokens.Typography.bodyCompact)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .lineLimit(3)
+                    .lineLimit(card.target.hasDetailDestination ? 3 : nil)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            Button {
-                DesignTokens.selectionTick()
-                store.openBriefingTarget(card.target)
-            } label: {
-                HStack(spacing: 6) {
-                    Text("查看完整分析报告")
-                        .font(DesignTokens.Typography.ctaLabel)
-                    Image(systemName: "arrow.right")
-                        .font(DesignTokens.Typography.metaEmphasis)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+            if card.target.hasDetailDestination {
+                Button {
+                    DesignTokens.selectionTick()
+                    store.openBriefingTarget(card.target)
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("查看完整分析报告")
+                            .font(DesignTokens.Typography.ctaLabel)
+                        Image(systemName: "arrow.right")
+                            .font(DesignTokens.Typography.metaEmphasis)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    }
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 44)
+                    .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
-                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: 44)
-                .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .buttonStyle(LiquidGlassPressStyle())
             }
-            .buttonStyle(LiquidGlassPressStyle())
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -513,13 +386,13 @@ struct BriefingAnalysisDetailView: View {
                                     .onScrollVisibilityChange(threshold: 0.01) { firstCardVisible = $0 }
                             case .companionAlerts:
                                 VStack(alignment: .leading, spacing: 12) {
-                                    ForEach(item.bubbles) { bubble in
+                                    ForEach(item.bubbles.filter { $0.text.trimmedNonEmpty != nil }) { bubble in
                                         AgentMarkdownParagraph(text: bubble.text, isMuted: bubble.isMuted)
                                     }
                                     ForEach(item.cards) { card in
                                         HomeAgentCardView(card: card, onExpand: {}) { prompt in
                                             guard store.isCurrentAnalysis(route) else { return }
-                                            if store.sendAgentMessage(text: prompt) { store.briefingAnalysis = nil }
+                                            store.askAgent(prompt: prompt)
                                         }
                                     }
                                 }
@@ -529,7 +402,7 @@ struct BriefingAnalysisDetailView: View {
                                 ForEach(cards, id: \.cardId) { card in
                                     MacroSignalCardView(card: card, isDetail: true, onExpand: {}) { prompt in
                                         guard store.isCurrentAnalysis(route) else { return }
-                                        if store.sendAgentMessage(text: prompt) { store.briefingAnalysis = nil }
+                                        store.askAgent(prompt: prompt)
                                     }
                                     .onScrollVisibilityChange(threshold: 0.01) { visible in
                                         if card.cardId == cards.first?.cardId { firstCardVisible = visible }
@@ -563,7 +436,7 @@ struct BriefingAnalysisDetailView: View {
 
     private func newsAnalysis(_ item: UserThreadItemDTO) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            ForEach(item.bubbles) { bubble in
+            ForEach(item.bubbles.filter { $0.text.trimmedNonEmpty != nil }) { bubble in
                 if bubble.id != item.bubbles.first?.id { Divider() }
                 if bubble.id == item.bubbles.last?.id {
                     Text("核查来源与相关报道")
@@ -612,7 +485,6 @@ struct BriefingAnalysisDetailView: View {
 }
 
 private struct MacroSignalCardView: View {
-    @Environment(SpontraStore.self) private var store
     let card: MacroSignalCardDTO
     var isDetail = false
     let onExpand: () -> Void
@@ -628,7 +500,8 @@ private struct MacroSignalCardView: View {
 
     var body: some View {
         let sections = MacroSignalCardDTO.portfolioSections(card.portfolioImpact)
-        let portfolioDetails = isDetail ? sections.details : card.portfolioImpact
+        let portfolioDetails = (isDetail ? sections.details : card.portfolioImpact).trimmedNonEmpty
+        let followUps = card.suggestedFollowUps.compactMap(\.trimmedNonEmpty)
         VStack(alignment: .leading, spacing: 11) {
             HStack(alignment: .top, spacing: 8) {
                 Text(card.badge)
@@ -677,16 +550,16 @@ private struct MacroSignalCardView: View {
                 }
             }
 
-            if !card.whatItMeans.isEmpty {
-                Text(card.whatItMeans)
+            if let meaning = card.whatItMeans.trimmedNonEmpty {
+                Text(meaning)
                     .font(DesignTokens.Typography.bodyCompact)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            if !portfolioDetails.isEmpty || !card.affectedHoldings.isEmpty {
+            if portfolioDetails != nil || !card.affectedHoldings.isEmpty {
                 Divider()
-                if !portfolioDetails.isEmpty {
+                if let portfolioDetails {
                     analysisSection(isDetail ? "测算依据" : "对组合的影响", text: portfolioDetails)
                 }
                 ForEach(card.affectedHoldings.prefix(4)) { holding in
@@ -696,52 +569,40 @@ private struct MacroSignalCardView: View {
 
             if !isDetail { companyAnalysis }
 
-            if let next = card.valuationImpact, !next.isEmpty, next != card.portfolioImpact, next != card.whatItMeans {
+            if let next = card.valuationImpact.trimmedNonEmpty,
+               next != card.portfolioImpact.trimmedNonEmpty, next != card.whatItMeans.trimmedNonEmpty {
                 Divider()
                 analysisSection("接下来看什么", text: next)
             }
 
-            if !card.suggestedFollowUps.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(card.suggestedFollowUps.prefix(3), id: \.self) { prompt in
-                            Button {
-                                DesignTokens.selectionTick()
-                                onPromptFollowUp(prompt)
-                            } label: {
+            if !followUps.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(followUps.prefix(3), id: \.self) { prompt in
+                        Button {
+                            onPromptFollowUp(prompt)
+                        } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Text(prompt)
-                                    .font(DesignTokens.Typography.pillLabel)
-                                    .foregroundStyle(DesignTokens.Colors.techBlue)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 7)
-                                    .background(DesignTokens.Colors.techBlue.opacity(0.12), in: Capsule())
-                                    .frame(minHeight: 44)
-                                    .contentShape(Rectangle())
+                                    .font(DesignTokens.Typography.bodyCompactEmphasis)
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Image(systemName: "arrow.up.left")
+                                    .font(.caption.weight(.semibold))
+                                    .accessibilityHidden(true)
                             }
-                            .buttonStyle(.plain)
+                            .foregroundStyle(DesignTokens.Colors.techBlue)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                            .frame(minHeight: 44)
+                            .background(DesignTokens.Colors.techBlue.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(LiquidGlassPressStyle())
+                        .accessibilityHint("填入输入框，可编辑后发送")
                     }
                 }
             }
-
-            Button {
-                DesignTokens.selectionTick()
-                if isDetail { store.briefingAnalysis = nil }
-                store.openBriefingTarget(card.target)
-            } label: {
-                HStack(spacing: 6) {
-                    Text("查看宏观数据")
-                        .font(DesignTokens.Typography.ctaLabel)
-                    Image(systemName: "arrow.right")
-                        .font(DesignTokens.Typography.metaEmphasis)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                }
-                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: 44)
-                .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            }
-            .buttonStyle(LiquidGlassPressStyle())
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -750,9 +611,11 @@ private struct MacroSignalCardView: View {
 
     @ViewBuilder
     private var companyAnalysis: some View {
-        if let report = card.companyAnalysis {
+        if let report = card.companyAnalysis, report.summary.trimmedNonEmpty != nil || !report.companies.isEmpty {
             Divider()
-            analysisSection("逐家公司看影响", text: report.summary)
+            if let summary = report.summary.trimmedNonEmpty {
+                analysisSection("逐家公司看影响", text: summary)
+            }
             let first = report.companies.first { $0.status == "analyzed" }?.ticker
             ForEach(report.companies) { company in
                 MacroCompanyDisclosure(company: company, onExpand: onExpand, expanded: isDetail && company.ticker == first)
@@ -803,11 +666,16 @@ private struct MacroCompanyDisclosure: View {
     var body: some View {
         DisclosureGroup(isExpanded: $expanded) {
             VStack(alignment: .leading, spacing: 12) {
-                paragraph("盈利", company.earnings)
-                paragraph("估值", company.valuation)
-                paragraph("投资逻辑", company.thesis)
-                paragraph("后续观察", company.watch)
-                if let evidence = company.evidence, !evidence.isEmpty {
+                if company.status == "unavailable" {
+                    // Unavailable results carry a verification status in the earnings field.
+                    paragraph("核对状态", company.earnings)
+                } else {
+                    paragraph("盈利", company.earnings)
+                    paragraph("估值", company.valuation)
+                    paragraph("投资逻辑", company.thesis)
+                    paragraph("后续观察", company.watch)
+                }
+                if let evidence = company.evidence.trimmedNonEmpty {
                     DisclosureGroup("查看原文") {
                         Text(evidence)
                             .font(DesignTokens.Typography.bodyCompact)
@@ -818,10 +686,10 @@ private struct MacroCompanyDisclosure: View {
                 }
                 if let url = company.sourceLink {
                     Link(destination: url) {
-                        Label(company.sourceLabel.isEmpty ? "打开来源" : company.sourceLabel, systemImage: "arrow.up.right.square")
+                        Label(company.sourceLabel.trimmedNonEmpty ?? "打开来源", systemImage: "arrow.up.right.square")
                     }
-                } else if !company.sourceLabel.isEmpty {
-                    Text(company.sourceLabel)
+                } else if let label = company.sourceLabel.trimmedNonEmpty {
+                    Text(label)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
                 DisclosureGroup("如何管理我的投资逻辑") {
@@ -843,7 +711,7 @@ private struct MacroCompanyDisclosure: View {
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
                 if company.status != "analyzed" {
-                    Text("资料不足")
+                    Text("暂无分析")
                         .font(DesignTokens.Typography.meta)
                         .foregroundStyle(DesignTokens.Colors.financialShift)
                 }
@@ -856,7 +724,7 @@ private struct MacroCompanyDisclosure: View {
 
     @ViewBuilder
     private func paragraph(_ title: String, _ body: String) -> some View {
-        if !body.isEmpty {
+        if let body = body.trimmedNonEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
                     .font(DesignTokens.Typography.bodyCompactEmphasis)
@@ -876,7 +744,6 @@ private struct MacroCompanyDisclosure: View {
 private struct OnboardingChoiceCardView: View {
     @Environment(SpontraStore.self) private var store
     let card: OnboardingChoiceCardDTO
-    let onPromptFollowUp: (String) -> Void
     @State private var chosenValue: String?
 
     var body: some View {
@@ -895,11 +762,12 @@ private struct OnboardingChoiceCardView: View {
 
             VStack(spacing: 8) {
                 ForEach(card.options) { option in
-                    let isSelected = chosenValue == option.value || (card.selectedValues?.contains(option.value) ?? false)
+                    let original = card.selectedValues?.contains(option.value) ?? false
+                    let isSelected = card.multiSelect ? original || chosenValue == option.value
+                        : chosenValue.map { $0 == option.value } ?? original
                     Button {
-                        chosenValue = option.value
-                        DesignTokens.lightImpact()
-                        store.sendAgentMessage(
+                        guard !isSelected else { return }
+                        if store.sendAgentMessage(
                             text: "我选择：\(option.label)",
                             attachments: [
                                 UserChatAttachmentDTO(
@@ -908,7 +776,9 @@ private struct OnboardingChoiceCardView: View {
                                     label: "\(card.step):\(option.value)（\(option.label)）"
                                 )
                             ]
-                        )
+                        ) {
+                            chosenValue = option.value
+                        }
                     } label: {
                         HStack(spacing: 10) {
                             VStack(alignment: .leading, spacing: 2) {
@@ -943,7 +813,9 @@ private struct OnboardingChoiceCardView: View {
                         )
                     }
                     .buttonStyle(.plain)
-                    .disabled(store.isAgentStreaming)
+                    .disabled(isSelected)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    .accessibilityHint(isSelected ? "当前选择" : "发送这项选择")
                 }
             }
         }
@@ -1183,10 +1055,12 @@ private struct ProactiveSignalCardView: View {
             Text(card.title)
                 .font(.subheadline.weight(.bold))
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
-            Text(card.summary)
-                .font(.caption)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
+            if let summary = card.summary.trimmedNonEmpty {
+                Text(summary)
+                    .font(.caption)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             if !card.metrics.isEmpty {
                 HStack(spacing: 8) {
@@ -1203,7 +1077,7 @@ private struct ProactiveSignalCardView: View {
             }
 
             HStack(spacing: 8) {
-                if let followUp = card.suggestedFollowUp, !followUp.isEmpty {
+                if let followUp = card.suggestedFollowUp.trimmedNonEmpty {
                     Button {
                         onPromptFollowUp(followUp)
                     } label: {
@@ -1216,17 +1090,19 @@ private struct ProactiveSignalCardView: View {
                     }
                     .buttonStyle(.plain)
                 }
-                Button {
-                    store.openBriefingTarget(card.target)
-                } label: {
-                    Text(card.actionLabel ?? "查看详情")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 36)
-                        .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                if card.target.hasDetailDestination {
+                    Button {
+                        store.openBriefingTarget(card.target)
+                    } label: {
+                        Text(card.actionLabel ?? "查看详情")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 36)
+                            .background(DesignTokens.Colors.elevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
             Text("仅作只读研究与风控提醒，不构成投资建议。")
                 .font(.caption2)

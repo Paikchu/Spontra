@@ -1,3 +1,4 @@
+import { packFacts } from "./observations.ts";
 import { sha256 } from "../../lib/sha256.ts";
 import {
   YIELD_CURVE_INVERSION_RECESSION_SHOCK,
@@ -169,31 +170,14 @@ export async function buildAndFreezeMacroLedger(
   return frozen;
 }
 
-export async function readFrozenMacroLedger(
-  env: MacroSnapshotEnv,
-  snapshotId?: string,
-): Promise<MacroFrozenLedger | null> {
-  let r2Key: string | null = null;
-  if (snapshotId) {
-    const row = await env.DB.prepare("SELECT r2_key FROM macro_snapshots WHERE snapshot_id = ?").bind(snapshotId).first<{ r2_key: string }>();
-    r2Key = row?.r2_key ?? null;
-  } else {
-    const latest = await readLatestMacroSnapshotRecord(env.DB);
-    r2Key = latest?.r2Key ?? null;
-  }
-  if (!r2Key) return null;
-  const obj = await env.SEC_FILINGS.get(r2Key);
-  if (!obj) return null;
-  return JSON.parse(await obj.text()) as MacroFrozenLedger;
-}
-
 export function hydrateMacroValuationPack(input: {
   pack: MacroValuationPack;
   summary?: MacroSnapshotSummary | null;
   asOf?: string;
 }): MacroValuationPack {
-  const safeAsOf = input.asOf ?? input.pack.asOf;
-  const d = input.pack.discountAnchors;
+  const pack = packFacts(input.pack, input.summary);
+  const safeAsOf = input.asOf ?? pack.asOf;
+  const d = pack.discountAnchors;
   const hasCurveTenors = (d.yieldCurve?.length ?? 0) >= 2;
   const needsSlopeBackfill =
     hasCurveTenors
@@ -203,21 +187,21 @@ export function hydrateMacroValuationPack(input: {
       || d.curveSlope2y3mBps == null);
   const needsSignalHydration =
     !d.yieldCurveAnalysis
-    || input.pack.activeSignals === undefined
+    || pack.activeSignals === undefined
     || needsSlopeBackfill;
-  const hasInversionShock = input.pack.stressShocks.some(
+  const hasInversionShock = pack.stressShocks.some(
     s => s.id === YIELD_CURVE_INVERSION_RECESSION_SHOCK.id,
   );
 
-  if (!needsSignalHydration && hasInversionShock && safeAsOf === input.pack.asOf) {
-    return input.pack;
+  if (!needsSignalHydration && hasInversionShock && safeAsOf === pack.asOf) {
+    return pack;
   }
 
   const hydrated = needsSignalHydration
     ? hydrateMacroSignalsFromSnapshot({
         asOf: safeAsOf,
         summary: input.summary ?? null,
-        valuationPack: input.pack,
+        valuationPack: pack,
       })
     : null;
 
@@ -229,17 +213,17 @@ export function hydrateMacroValuationPack(input: {
     (resolvedYieldCurveAnalysis?.spreads ?? []).map(sp => [sp.pair, sp.spreadBps]),
   );
   const resolvedActiveSignals =
-    input.pack.activeSignals !== undefined
-      ? input.pack.activeSignals
+    pack.activeSignals !== undefined
+      ? pack.activeSignals
       : (hydrated?.signals ?? [])
           .filter(s => s.active || s.severity !== "normal")
           .map(toMacroSignalSummary);
   const resolvedStressShocks = hasInversionShock
-    ? input.pack.stressShocks
-    : [...input.pack.stressShocks, YIELD_CURVE_INVERSION_RECESSION_SHOCK];
+    ? pack.stressShocks
+    : [...pack.stressShocks, YIELD_CURVE_INVERSION_RECESSION_SHOCK];
 
   return {
-    ...input.pack,
+    ...pack,
     asOf: safeAsOf,
     discountAnchors: {
       ...d,
@@ -252,19 +236,4 @@ export function hydrateMacroValuationPack(input: {
     stressShocks: resolvedStressShocks,
     activeSignals: resolvedActiveSignals,
   };
-}
-
-export async function readLatestMacroValuationPack(db: D1Database): Promise<MacroValuationPack | null> {
-  const latest = await readLatestMacroSnapshotRecord(db);
-  if (!latest) return null;
-  const todayIso = new Date().toISOString().slice(0, 10);
-  const fallbackAsOf = latest.createdAt.slice(0, 10);
-  const safeAsOf = latest.valuationPack.asOf <= todayIso
-    ? latest.valuationPack.asOf
-    : (fallbackAsOf <= todayIso ? fallbackAsOf : todayIso);
-  return hydrateMacroValuationPack({
-    pack: latest.valuationPack,
-    summary: latest.summary,
-    asOf: safeAsOf,
-  });
 }

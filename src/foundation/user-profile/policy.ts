@@ -319,7 +319,7 @@ export function classifyDeliveryTier(
   return input.severity === "high" ? "p1_buffer" : "p2_silent";
 }
 
-function zonedDateParts(date: Date, timeZone: string): {
+export function zonedDateParts(date: Date, timeZone: string): {
   year: number;
   month: number;
   day: number;
@@ -354,7 +354,7 @@ function zonedDateParts(date: Date, timeZone: string): {
 }
 
 /** Converts a local wall-clock time in an IANA timezone to the exact UTC Date (DST-safe). */
-function zonedTimeToUtc(
+export function zonedTimeToUtc(
   target: { year: number; month: number; day: number; hour: number; minute: number },
   timeZone: string,
 ): Date {

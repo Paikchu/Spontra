@@ -6,6 +6,18 @@ struct UserChatAttachmentDTO: Codable, Equatable, Sendable, Identifiable {
     let label: String
 
     var id: String { "\(kind):\(ticker ?? ""):\(label)" }
+
+    var displayLabel: String {
+        guard kind == "onboarding_choice" else { return label }
+        // The user's bubble already contains the option. Only display its category here.
+        switch label.prefix(while: { $0 != ":" }) {
+        case "style": return "投资方式"
+        case "horizon": return "持有周期"
+        case "risk": return "风险偏好"
+        case "cadence": return "汇报频率"
+        default: return "投资偏好"
+        }
+    }
 }
 
 struct UserChatReplyDTO: Codable, Equatable, Sendable {
@@ -32,7 +44,47 @@ struct UserAgentBubbleDTO: Codable, Equatable, Sendable, Identifiable {
     var isMuted: Bool { emphasis == "muted" }
 }
 
+enum AgentActivity: Equatable {
+    case preparing, thinking, writing, tool(String), research(Int)
+
+    var title: String {
+        switch self {
+        case .preparing: "Spontra"
+        case .thinking: "正在思考"
+        case .writing: "正在回复"
+        case .research(let count): count == 1 ? "深度研究中" : "正在研究 \(count) 个课题"
+        case .tool(let name):
+            switch name {
+            case "get_portfolio_snapshot": "核对持仓"
+            case "read_company_research": "查阅公司资料"
+            case "read_sec_filing": "核对申报原文"
+            case "read_research_report": "阅读研报"
+            case "read_macro_monitor": "查询宏观数据"
+            case "manage_scheduled_task": "核对定时任务"
+            case "manage_risk_guardrails": "检查风险限额"
+            case "simulate_position_change": "模拟调仓"
+            case "attach_report_card": "整理报告"
+            case "web_search": "搜索资料"
+            case "web_fetch": "阅读网页"
+            case "save_investment_profile": "保存投资偏好"
+            case "manage_watchlist": "更新自选股"
+            case "prompt_brokerage_connection": "准备券商连接"
+            case "present_onboarding_choices": "整理选项"
+            case "deep_research": "启动深度研究"
+            default: "正在处理"
+            }
+        }
+    }
+}
+
 struct UserToolStepDTO: Decodable, Equatable, Sendable {
+    var toolName: String? = nil
+    var activity: AgentActivity {
+        guard status == "running" else { return .thinking }
+        guard let toolName, toolName != "financial_guard" else { return .preparing }
+        return .tool(toolName)
+    }
+
     let label: String
     let status: String
 }
@@ -47,6 +99,12 @@ enum UserBriefingTargetDTO: Codable, Equatable, Sendable {
     case macroStage(focusTab: String?, seriesId: String?, signalId: String?)
     case portfolio
     case threadItem(threadItemId: String)
+
+    // 保留服务端及旧缓存的 macro_stage 元数据。宏观分析直接在对话和预警卡中阅读。
+    var hasDetailDestination: Bool {
+        if case .macroStage = self { return false }
+        return true
+    }
 
     private enum CodingKeys: String, CodingKey {
         case kind, publicationId, skillId, ticker, filingKey, accessionNumber, researchKind, reportId, focusTab, seriesId, signalId, threadItemId
@@ -152,7 +210,6 @@ struct UserBriefingItemDTO: Codable, Equatable, Sendable, Identifiable {
 
     var id: String { briefingId }
     var isUnread: Bool { readAt == nil }
-    var isRiskBriefing: Bool { category == "macro_signal" || category == "guardrail_breach" }
     var isMacroBriefing: Bool {
         category == "macro_signal" || (category == "guardrail_breach" && eventKey?.hasPrefix("macro-guardrail:") == true)
     }
@@ -172,7 +229,7 @@ struct UserBriefingItemDTO: Codable, Equatable, Sendable, Identifiable {
         return .portfolioNews
     }
 
-    // target 是简报详情的入口（如宏观页），对话定位使用独立的消息 ID。旧缓存只有 target。
+    // 对话定位使用独立的消息 ID。旧缓存只有 target。
     var conversationItemId: String? {
         if let id = threadItemId?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty {
             return id
@@ -201,6 +258,7 @@ struct UserBriefingItemDTO: Codable, Equatable, Sendable, Identifiable {
         case "earnings_preview": "财报前瞻"
         case "option_alert": "期权提醒"
         case "digest": "定期复盘"
+        case "market" where eventKey?.hasPrefix("scheduled-task:") == true: "定时任务"
         case "market": analysisTopic == .portfolioNews ? "持仓新闻" : "市场研报"
         default: "简报"
         }
@@ -236,7 +294,6 @@ struct RebalanceActionInputDTO: Codable, Equatable, Sendable, Identifiable {
     let positionId: String?
     let action: String
     let value: Double
-    let note: String?
 
     var id: String { "\(ticker):\(positionId ?? ""):\(action):\(value)" }
 }
@@ -261,16 +318,15 @@ struct RebalanceStressComparisonDTO: Codable, Equatable, Sendable, Identifiable 
 struct RebalanceSimulationResultDTO: Codable, Equatable, Sendable {
     let baseCurrency: String
     let actions: [RebalanceActionInputDTO]
-    let appliedSummary: [String]
     let before: RebalanceMetricsSnapshotDTO
     let after: RebalanceMetricsSnapshotDTO
     let stressComparison: [RebalanceStressComparisonDTO]
 }
 
 struct RebalanceSimCardDTO: Codable, Equatable, Sendable {
+    var ui: ChatSurfaceMessage? = nil
     let cardId: String
     let title: String
-    let summary: String
     let simulation: RebalanceSimulationResultDTO
     let editable: Bool
 }
@@ -281,6 +337,13 @@ struct GuardrailProposalCardDTO: Codable, Equatable, Sendable {
     let rationale: String
     let guardrail: UserRiskGuardrailInputDTO
     let decision: String
+
+    var confirmation: UserRiskGuardrailInputDTO {
+        guard guardrail.ruleId == nil else { return guardrail }
+        // Before proposal IDs were persisted, each historical card still had a stable ID.
+        return .init(ruleId: "gr_proposal_" + cardId, kind: guardrail.kind, ticker: guardrail.ticker,
+                     label: guardrail.label, threshold: guardrail.threshold, enabled: guardrail.enabled)
+    }
 }
 
 struct PrivateResearchReport: Decodable, Sendable, Identifiable {
@@ -376,6 +439,9 @@ struct PrivateResearchReport: Decodable, Sendable, Identifiable {
 }
 
 struct ReportLinkCardDTO: Codable, Equatable, Sendable {
+    var composition: ChatSurfaceMessage? = nil
+    var impactPreview: ImpactPreview? = nil
+    var ui: ChatSurfaceMessage? = nil
     let cardId: String
     let badge: String
     let title: String
@@ -383,6 +449,29 @@ struct ReportLinkCardDTO: Codable, Equatable, Sendable {
     let ticker: String?
     let publishedAt: String?
     let target: UserBriefingTargetDTO
+}
+
+// A malformed optional chart must never make the private report or the timeline unreadable.
+extension ReportLinkCardDTO {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        cardId = try c.decode(String.self, forKey: .cardId)
+        badge = try c.decode(String.self, forKey: .badge)
+        title = try c.decode(String.self, forKey: .title)
+        ticker = try c.decodeIfPresent(String.self, forKey: .ticker)
+        publishedAt = try c.decodeIfPresent(String.self, forKey: .publishedAt)
+        target = try c.decode(UserBriefingTargetDTO.self, forKey: .target)
+        if case .privateResearch(let id) = target {
+            summary = ""
+            if cardId == id {
+                composition = try? c.decode(ChatSurfaceMessage.self, forKey: .composition)
+                impactPreview = try? c.decode(ImpactPreview.self, forKey: .impactPreview)
+                ui = try? c.decode(ChatSurfaceMessage.self, forKey: .ui)
+            }
+        } else {
+            summary = try c.decode(String.self, forKey: .summary)
+        }
+    }
 }
 
 struct BrokerageStatusCardDTO: Codable, Equatable, Sendable {
@@ -456,7 +545,7 @@ struct MacroSignalCardDTO: Codable, Equatable, Sendable {
     let target: UserBriefingTargetDTO
 
     static func portfolioSections(_ text: String) -> (summary: String, details: String) {
-        var lines = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        var lines = text.split(whereSeparator: \.isNewline).compactMap { String($0).trimmedNonEmpty }
         guard !lines.isEmpty else { return ("", "") }
         let index = lines.firstIndex { $0.contains("假设情景") } ?? 0
         let summary = lines.remove(at: index)
@@ -572,6 +661,7 @@ struct ReportingPreferencesDTO: Codable, Equatable, Sendable {
 }
 
 struct DecisionFrameworkDTO: Codable, Equatable, Sendable {
+    var styleText: String?
     var hurdleRatePct: Double?
     var marginOfSafetyPct: Double?
     var sbcTreatment: String?
@@ -608,14 +698,12 @@ struct DerivedReportingPolicyDTO: Codable, Equatable, Sendable {
 }
 
 struct InvestmentProfilePatchDTO: Encodable, Sendable {
-    var onboardingStatus: String?
-    var onboardingStep: String?
-    var primaryStyle: String?
-    var holdingHorizon: String?
-    var riskTolerance: String?
-    var maxDrawdownPct: Double?
-    var reportingPrefs: ReportingPreferencesDTO?
-    var timezone: String?
+    static let maximumLength = 2_000
+    let decisionFramework: DecisionFrameworkDTO
+
+    init(styleText: String) {
+        decisionFramework = .init(styleText: styleText)
+    }
 }
 
 struct CatalogSearchHitDTO: Codable, Equatable, Sendable, Identifiable {
@@ -628,6 +716,8 @@ struct CatalogSearchHitDTO: Codable, Equatable, Sendable, Identifiable {
 }
 
 enum UserAgentCardDTO: Codable, Equatable, Sendable, Identifiable {
+    case composition(cardId: String, requiresPortfolio: Bool, ui: ComposedSurface?)
+    case insight(cardId: String, ui: ChatSurfaceMessage?)
     case rebalanceSim(RebalanceSimCardDTO)
     case guardrailProposal(GuardrailProposalCardDTO)
     case reportLink(ReportLinkCardDTO)
@@ -642,6 +732,8 @@ enum UserAgentCardDTO: Codable, Equatable, Sendable, Identifiable {
 
     var id: String {
         switch self {
+        case .composition(let id, _, _): id
+        case .insight(let id, _): id
         case .rebalanceSim(let c): c.cardId
         case .guardrailProposal(let c): c.cardId
         case .reportLink(let c): c.cardId
@@ -656,12 +748,20 @@ enum UserAgentCardDTO: Codable, Equatable, Sendable, Identifiable {
         }
     }
 
-    private enum CodingKeys: String, CodingKey { case kind, cardId, title }
+    private enum CodingKeys: String, CodingKey { case kind, cardId, title, ui, requiresPortfolio }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let kind = try c.decode(String.self, forKey: .kind)
         switch kind {
+        case "composition":
+            let id = (try? c.decode(String.self, forKey: .cardId)) ?? ""
+            let restricted = try? c.decode(Bool.self, forKey: .requiresPortfolio)
+            let wire = try? c.decode(ChatSurfaceMessage.self, forKey: .ui)
+            self = .composition(cardId: id, requiresPortfolio: restricted ?? true,
+                                ui: restricted == nil ? nil : ComposedSurface(id: id, message: wire))
+        case "insight":
+            self = .insight(cardId: try c.decode(String.self, forKey: .cardId), ui: try? c.decode(ChatSurfaceMessage.self, forKey: .ui))
         case "rebalance_sim":
             self = .rebalanceSim(try RebalanceSimCardDTO(from: decoder))
         case "guardrail_proposal":
@@ -692,6 +792,15 @@ enum UserAgentCardDTO: Codable, Equatable, Sendable, Identifiable {
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         switch self {
+        case .composition(let cardID, let restricted, let ui):
+            try c.encode("composition", forKey: .kind)
+            try c.encode(cardID, forKey: .cardId)
+            try c.encode(restricted, forKey: .requiresPortfolio)
+            try c.encodeIfPresent(ui?.message, forKey: .ui)
+        case .insight(let cardID, let ui):
+            try c.encode("insight", forKey: .kind)
+            try c.encode(cardID, forKey: .cardId)
+            try c.encodeIfPresent(ui, forKey: .ui)
         case .rebalanceSim(let card):
             try c.encode("rebalance_sim", forKey: .kind)
             try card.encode(to: encoder)
@@ -778,6 +887,22 @@ struct UserAgentStateResponseDTO: Codable, Equatable, Sendable {
     let items: [UserThreadItemDTO]
     let briefings: [UserBriefingItemDTO]
     let guardrails: [UserRiskGuardrailDTO]
+    var scheduledTasks: [UserScheduledTaskDTO]? = nil
+    var pendingResearchCount: Int? = nil
+}
+
+extension UserAgentStateResponseDTO {
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        hasPortfolioAccess = try values.decode(Bool.self, forKey: .hasPortfolioAccess)
+        lastSeq = try values.decode(Int.self, forKey: .lastSeq)
+        items = try values.decode([UserThreadItemDTO].self, forKey: .items)
+        briefings = try values.decode([UserBriefingItemDTO].self, forKey: .briefings)
+        guardrails = try values.decode([UserRiskGuardrailDTO].self, forKey: .guardrails)
+        // 任务字段缺失或不兼容时，仍然同步对话、简报与风控规则。
+        pendingResearchCount = try? values.decode(Int.self, forKey: .pendingResearchCount)
+        scheduledTasks = try? values.decode([UserScheduledTaskDTO].self, forKey: .scheduledTasks)
+    }
 }
 
 struct UserAgentBriefingsResponseDTO: Decodable, Equatable, Sendable {
@@ -869,10 +994,35 @@ enum AgentPreviewFixtures {
         return try? JSONDecoder().decode(PrivateResearchReport.self, from: data)
     }
 
+    // Debug only. Keep the two unread rows more than a screen apart.
+    static func unreadHistory() -> (items: [UserThreadItemDTO], briefings: [UserBriefingItemDTO]) {
+        var items: [UserThreadItemDTO] = []
+        var briefings: [UserBriefingItemDTO] = []
+        for seq in 1...24 {
+            let id = "sample_\(seq)"
+            let date = iso(minutesAgo: Double(25 - seq))
+            let unread = seq == 1 || seq == 14
+            let title = unread ? "市场提醒第\(seq)条" : "历史消息第\(seq)条"
+            let body = title + "。本周关注通胀、利率与企业盈利变化。比较数据时，请确认时间范围与统计口径一致。"
+            items.append(UserThreadItemDTO(
+                seq: seq, itemId: id, clientMessageId: nil, role: "assistant", status: "completed",
+                bubbles: [.init(bubbleId: id, text: body, emphasis: nil)], cards: [], attachments: [], createdAt: date
+            ))
+            if unread {
+                briefings.append(UserBriefingItemDTO(
+                    briefingId: "brief_\(seq)", category: "macro_signal", severity: "high", title: title,
+                    summary: body, ticker: nil, target: .threadItem(threadItemId: id), threadItemId: id,
+                    threadSeq: seq, readAt: nil, dismissedAt: nil, createdAt: date
+                ))
+            }
+        }
+        return (items, briefings)
+    }
+
     static var initialItems: [UserThreadItemDTO] {
         if let report = research {
             let link = ReportLinkCardDTO(cardId: report.id, badge: "深度研究", title: report.title,
-                                         summary: "已核对 \(report.sources.count) 处原文", ticker: nil,
+                                         summary: "", ticker: nil,
                                          publishedAt: report.asOf, target: .privateResearch(reportId: report.id))
             return [
                 UserThreadItemDTO(seq: 1, itemId: "prompt", clientMessageId: "preview", role: "user", status: "completed",
@@ -933,9 +1083,9 @@ enum AgentPreviewFixtures {
                 )
                 try await Task.sleep(for: .milliseconds(350))
                 continuation.yield(.ack(userItem: userItem, operationId: op))
-                continuation.yield(.toolStatus(step: UserToolStepDTO(label: "正在读取持仓快照…", status: "running")))
+                continuation.yield(.toolStatus(step: UserToolStepDTO(toolName: "get_portfolio_snapshot", label: "正在读取持仓快照…", status: "running")))
                 try await Task.sleep(for: .milliseconds(900))
-                continuation.yield(.toolStatus(step: UserToolStepDTO(label: "正在读取持仓快照…", status: "done")))
+                continuation.yield(.toolStatus(step: UserToolStepDTO(toolName: "get_portfolio_snapshot", label: "正在读取持仓快照…", status: "done")))
 
                 for (index, full) in replyBubbles.enumerated() {
                     let chars = Array(full)

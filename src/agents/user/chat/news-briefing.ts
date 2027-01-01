@@ -72,8 +72,8 @@ export function newsCompany(item: PortfolioNewsImpact): NewsCompany | null {
     ticker, eventKey, story, publishedAt, title, summary, sources, eventEvidence: item.eventEvidence,
     developmentAt: item.developmentAt, change: newsText(item.change ?? "", 240),
     verdict: newsVerdict(research), correction: research.verdict === "clarified",
-    impact: newsText(item.impact, 360) || "对公司经营的具体影响仍需观察。",
-    watchFor: newsText(research.watchFor, 240) || "关注公司或监管机构的下一次披露。",
+    impact: newsText(item.impact, 360),
+    watchFor: newsText(research.watchFor, 240),
     report: research.sources.some(s => s.url === item.sourceUrl) ? "" : report,
   };
 }
@@ -187,13 +187,23 @@ function companyAnalysis(
     limit ? `你为该标的设置的单票仓位上限为 ${limit.threshold}%。` : "",
     reason ? `你在报道前记录的持有理由是「${inlineText(reason.length > 120 ? reason.slice(0, 120) + "…" : reason)}」。` : "",
   ].filter(Boolean).join("\n");
-  const heading = `**${part.ticker} · ${commonEvidence || part.eventEvidence ? "可能影响" : part.verdict}**`;
-  const evidence = part.eventEvidence && !commonEvidence ? `事件核查 · ${part.verdict}\n` : "";
-  if (part.legacyImpact) return heading + "\n" + part.legacyImpact;
   const impact = inlineText(part.impact);
   const next = inlineText(part.watchFor);
-  if (multiple) return `${heading}\n${evidence}${impact}\n${personal}\n**接下来关注**　${next}`;
-  return `**与你持仓的关系**\n${personal}\n\n**可能影响**\n${impact}\n\n**接下来关注**\n${next}`;
+  if (multiple) {
+    const label = commonEvidence || part.eventEvidence ? (impact || part.legacyImpact ? "可能影响" : "") : part.verdict;
+    const heading = `**${part.ticker}${label ? " · " + label : ""}**`;
+    if (part.legacyImpact) return heading + "\n" + part.legacyImpact;
+    const lines = [
+      part.eventEvidence && !commonEvidence && `事件核查 · ${part.verdict}`,
+      impact, personal, next && `**接下来关注**　${next}`,
+    ].filter(Boolean);
+    return lines.length ? [heading, ...lines].join("\n") : "";
+  }
+  return [
+    personal && `**与你持仓的关系**\n${personal}`,
+    impact && `**可能影响**\n${impact}`,
+    next && `**接下来关注**\n${next}`,
+  ].filter(Boolean).join("\n\n");
 }
 
 // Keep the three stable bubble IDs used by both iOS navigation and old notifications.
@@ -231,7 +241,7 @@ export function renderNews(
     attachments: codes.map(ticker => ({ kind: "ticker" as const, ticker, label: ticker })),
     bubbles: [
       { bubbleId: threadId + "_fact", text: fact },
-      { bubbleId: threadId + "_impact", text: analyses.join("\n\n") },
+      { bubbleId: threadId + "_impact", text: analyses.filter(Boolean).join("\n\n") },
       { bubbleId: threadId + "_sources", text: links.join("\n\n") },
     ],
   };

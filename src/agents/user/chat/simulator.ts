@@ -143,6 +143,42 @@ function scalePosition(pos: PortfolioPosition, factor: number): number {
   return round2(pos.estimatedBaseMarketValue - prevValue);
 }
 
+function buildSyntheticPosition(params: {
+  ticker: string;
+  positionIndex: number;
+  marketValue: number;
+  weightPct: number;
+  baseCurrency: string;
+}): PortfolioPosition {
+  const { ticker, positionIndex, marketValue, weightPct, baseCurrency } = params;
+  const absValue = Math.abs(marketValue);
+  return {
+    positionId: `sim_${ticker}_${positionIndex}`,
+    accountId: "simulated",
+    accountName: "Simulated Rebalance",
+    brokerageName: "Simulated",
+    ticker,
+    displaySymbol: ticker,
+    description: `${ticker} (模拟新增)`,
+    assetType: "equity",
+    quantity: marketValue >= 0 ? 1 : -1,
+    price: absValue,
+    costBasis: absValue,
+    marketValue,
+    estimatedBaseMarketValue: round2(marketValue),
+    unrealizedPnl: 0,
+    unrealizedPnlPct: 0,
+    weightPct,
+    currency: baseCurrency,
+    fxRateToBase: 1,
+    sector: null,
+    beta: 1.05,
+    cashEquivalent: false,
+    optionDetails: null,
+    researchLink: null,
+  };
+}
+
 export function simulatePortfolioRebalance(
   snapshot: PortfolioRiskSnapshot,
   actions: readonly RebalanceActionInput[],
@@ -154,7 +190,6 @@ export function simulatePortfolioRebalance(
   let cashTotal = snapshot.exposure.cashTotal;
   let marginDebt = snapshot.margin?.marginDebt ?? 0;
   const hasMarginAccount = snapshot.margin ? snapshot.margin.basis !== "cash_only" : false;
-  const appliedSummary: string[] = [];
 
   const beforeWeightByTicker = new Map<string, number>();
   for (const u of snapshot.exposure.underlyingExposures) {
@@ -181,21 +216,18 @@ export function simulatePortfolioRebalance(
       for (const pos of matched) {
         totalDeltaBase += scalePosition(pos, 0);
       }
-      appliedSummary.push(`平仓 ${ticker}（释放/变动 ${round2(-totalDeltaBase)} ${snapshot.baseCurrency}）`);
     } else if (action.action === "trim_pct") {
       const pct = Math.min(100, Math.max(0, action.value));
       const factor = 1 - pct / 100;
       for (const pos of matched) {
         totalDeltaBase += scalePosition(pos, factor);
       }
-      appliedSummary.push(`减仓 ${ticker} ${round2(pct)}%（变动 ${round2(totalDeltaBase)} ${snapshot.baseCurrency}）`);
     } else if (action.action === "add_pct") {
       const pct = Math.min(500, Math.max(0, action.value));
       const factor = 1 + pct / 100;
       for (const pos of matched) {
         totalDeltaBase += scalePosition(pos, factor);
       }
-      appliedSummary.push(`加仓 ${ticker} +${round2(pct)}%（变动 +${round2(totalDeltaBase)} ${snapshot.baseCurrency}）`);
     } else if (action.action === "set_target_weight_pct") {
       const targetPct = Math.min(100, Math.max(0, action.value));
       const targetValue = (targetPct / 100) * denom;
@@ -210,63 +242,29 @@ export function simulatePortfolioRebalance(
           totalDeltaBase += scalePosition(pos, 0);
         }
         if (targetValue > 0) {
-          positions.push({
-            positionId: `sim_${ticker}_${positions.length}`,
-            accountId: "simulated",
-            accountName: "Simulated Rebalance",
-            brokerageName: "Simulated",
-            ticker,
-            displaySymbol: ticker,
-            description: `${ticker} (模拟新增)`,
-            assetType: "equity",
-            quantity: 1,
-            price: targetValue,
-            costBasis: targetValue,
-            marketValue: targetValue,
-            estimatedBaseMarketValue: round2(targetValue),
-            unrealizedPnl: 0,
-            unrealizedPnlPct: 0,
-            weightPct: round2(targetPct),
-            currency: snapshot.baseCurrency,
-            fxRateToBase: 1,
-            sector: null,
-            beta: 1.05,
-            cashEquivalent: false,
-            optionDetails: null,
-            researchLink: null,
-          });
+          positions.push(
+            buildSyntheticPosition({
+              ticker,
+              positionIndex: positions.length,
+              marketValue: targetValue,
+              weightPct: round2(targetPct),
+              baseCurrency: snapshot.baseCurrency,
+            }),
+          );
           totalDeltaBase = round2(totalDeltaBase + targetValue);
         }
       } else if (targetValue > 0) {
-        const synthetic: PortfolioPosition = {
-          positionId: `sim_${ticker}_${positions.length}`,
-          accountId: "simulated",
-          accountName: "Simulated Rebalance",
-          brokerageName: "Simulated",
-          ticker,
-          displaySymbol: ticker,
-          description: `${ticker} (模拟新增)`,
-          assetType: "equity",
-          quantity: 1,
-          price: targetValue,
-          costBasis: targetValue,
-          marketValue: targetValue,
-          estimatedBaseMarketValue: round2(targetValue),
-          unrealizedPnl: 0,
-          unrealizedPnlPct: 0,
-          weightPct: round2(targetPct),
-          currency: snapshot.baseCurrency,
-          fxRateToBase: 1,
-          sector: null,
-          beta: 1.05,
-          cashEquivalent: false,
-          optionDetails: null,
-          researchLink: null,
-        };
-        positions.push(synthetic);
+        positions.push(
+          buildSyntheticPosition({
+            ticker,
+            positionIndex: positions.length,
+            marketValue: targetValue,
+            weightPct: round2(targetPct),
+            baseCurrency: snapshot.baseCurrency,
+          }),
+        );
         totalDeltaBase = round2(targetValue);
       }
-      appliedSummary.push(`将 ${ticker} 目标权重调整至 ${round2(targetPct)}%`);
     } else if (action.action === "delta_amount") {
       const delta = round2(action.value);
       const currentValue = matched.reduce((sum, p) => sum + p.estimatedBaseMarketValue, 0);
@@ -288,66 +286,31 @@ export function simulatePortfolioRebalance(
             totalDeltaBase += scalePosition(pos, 0);
           }
           if (nextTotal > 0.01) {
-            positions.push({
-              positionId: `sim_${ticker}_${positions.length}`,
-              accountId: "simulated",
-              accountName: "Simulated Rebalance",
-              brokerageName: "Simulated",
-              ticker,
-              displaySymbol: ticker,
-              description: `${ticker} (模拟新增)`,
-              assetType: "equity",
-              quantity: 1,
-              price: nextTotal,
-              costBasis: nextTotal,
-              marketValue: nextTotal,
-              estimatedBaseMarketValue: round2(nextTotal),
-              unrealizedPnl: 0,
-              unrealizedPnlPct: 0,
-              weightPct: round2((nextTotal / denom) * 100),
-              currency: snapshot.baseCurrency,
-              fxRateToBase: 1,
-              sector: null,
-              beta: 1.05,
-              cashEquivalent: false,
-              optionDetails: null,
-              researchLink: null,
-            });
+            positions.push(
+              buildSyntheticPosition({
+                ticker,
+                positionIndex: positions.length,
+                marketValue: nextTotal,
+                weightPct: round2((nextTotal / denom) * 100),
+                baseCurrency: snapshot.baseCurrency,
+              }),
+            );
             totalDeltaBase = round2(totalDeltaBase + nextTotal);
           }
         }
       } else if (delta !== 0) {
         const nextDelta = delta;
-        positions.push({
-          positionId: `sim_${ticker}_${positions.length}`,
-          accountId: "simulated",
-          accountName: "Simulated Rebalance",
-          brokerageName: "Simulated",
-          ticker,
-          displaySymbol: ticker,
-          description: `${ticker} (模拟新增)`,
-          assetType: "equity",
-          quantity: nextDelta >= 0 ? 1 : -1,
-          price: Math.abs(nextDelta),
-          costBasis: Math.abs(nextDelta),
-          marketValue: nextDelta,
-          estimatedBaseMarketValue: nextDelta,
-          unrealizedPnl: 0,
-          unrealizedPnlPct: 0,
-          weightPct: round2((Math.abs(nextDelta) / denom) * 100),
-          currency: snapshot.baseCurrency,
-          fxRateToBase: 1,
-          sector: null,
-          beta: 1.05,
-          cashEquivalent: false,
-          optionDetails: null,
-          researchLink: null,
-        });
+        positions.push(
+          buildSyntheticPosition({
+            ticker,
+            positionIndex: positions.length,
+            marketValue: nextDelta,
+            weightPct: round2((Math.abs(nextDelta) / denom) * 100),
+            baseCurrency: snapshot.baseCurrency,
+          }),
+        );
         totalDeltaBase = nextDelta;
       }
-      appliedSummary.push(
-        `${delta >= 0 ? "增持" : "减持"} ${ticker} ${delta >= 0 ? "+" : ""}${round2(delta)} ${snapshot.baseCurrency}`,
-      );
     }
 
     if (totalDeltaBase < 0) {
@@ -397,14 +360,21 @@ export function simulatePortfolioRebalance(
     margin: afterMargin,
   });
 
-  const beforeStressMap = new Map(snapshot.stressTests.map((s) => [s.scenarioId, s]));
+  // Older snapshots may predate a scenario. Rebuild missing baselines from
+  // those same positions instead of displaying a fabricated zero drawdown.
+  const beforeStressMap = new Map((snapshot.stressTests ?? []).map(s => [s.scenarioId, s]));
+  if (afterStress.some(s => !beforeStressMap.has(s.scenarioId))) {
+    for (const row of computeStressTests(snapshot)) {
+      if (!beforeStressMap.has(row.scenarioId)) beforeStressMap.set(row.scenarioId, row);
+    }
+  }
   const baselineComparisons: RebalanceStressComparison[] = afterStress.map((afterItem) => {
-    const beforeItem = beforeStressMap.get(afterItem.scenarioId);
-    const beforePnl = beforeItem?.estimatedPnl ?? 0;
+    const beforeItem = beforeStressMap.get(afterItem.scenarioId)!;
+    const beforePnl = beforeItem.estimatedPnl;
     return {
       scenarioId: afterItem.scenarioId,
       label: afterItem.label,
-      beforeDrawdownPct: round2(beforeItem?.estimatedDrawdownPct ?? 0),
+      beforeDrawdownPct: round2(beforeItem.estimatedDrawdownPct),
       afterDrawdownPct: round2(afterItem.estimatedDrawdownPct),
       beforePnl: round2(beforePnl),
       afterPnl: round2(afterItem.estimatedPnl),
@@ -468,7 +438,6 @@ export function simulatePortfolioRebalance(
   return {
     baseCurrency: snapshot.baseCurrency,
     actions: [...actions],
-    appliedSummary,
     tickerDeltas,
     before: toMetricsSnapshot(snapshot.exposure, snapshot.margin),
     after: toMetricsSnapshot(afterExposure, afterMargin),
@@ -484,6 +453,23 @@ export type GuardrailEvaluationResult = {
   observedValue: number | null;
   detail: string;
 };
+
+function buildGuardrailEvaluationResult(
+  rule: UserRiskGuardrail,
+  breached: boolean,
+  observedValue: number | null,
+  detail: string,
+): GuardrailEvaluationResult {
+  const nextState: "ok" | "breached" = breached ? "breached" : "ok";
+  return {
+    ruleId: rule.ruleId,
+    previousState: rule.lastState,
+    nextState,
+    newlyBreached: rule.lastState !== "breached" && nextState === "breached",
+    observedValue,
+    detail,
+  };
+}
 
 export function evaluateRiskGuardrails(
   snapshot: PortfolioRiskSnapshot | null,
@@ -585,15 +571,7 @@ export function evaluateRiskGuardrails(
         continue;
     }
 
-    const nextState: "ok" | "breached" = breached ? "breached" : "ok";
-    results.push({
-      ruleId: rule.ruleId,
-      previousState: rule.lastState,
-      nextState,
-      newlyBreached: rule.lastState !== "breached" && nextState === "breached",
-      observedValue: observed,
-      detail,
-    });
+    results.push(buildGuardrailEvaluationResult(rule, breached, observed, detail));
   }
 
   return results;
@@ -654,15 +632,7 @@ export function evaluateMacroGuardrails(
         continue;
     }
 
-    const nextState: "ok" | "breached" = breached ? "breached" : "ok";
-    results.push({
-      ruleId: rule.ruleId,
-      previousState: rule.lastState,
-      nextState,
-      newlyBreached: rule.lastState !== "breached" && nextState === "breached",
-      observedValue: observed,
-      detail,
-    });
+    results.push(buildGuardrailEvaluationResult(rule, breached, observed, detail));
   }
 
   return results;

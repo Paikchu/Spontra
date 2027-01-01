@@ -59,8 +59,22 @@ enum DesignTokens {
 
         static let techBlue = adaptive(light: 0x0071E3, dark: 0x0A84FF)
         static let techCyan = adaptive(light: 0x006F91, dark: 0x29C7FF)
-        static let holdings = adaptive(light: 0x007E78, dark: 0x5FD8C6)
-        static let watchlist = adaptive(light: 0xAC6900, dark: 0xFFCC59)
+        static let sidebarTabIndicator = adaptive(
+            light: 0x455850,
+            dark: 0x98989F,
+            lightAlpha: 0.72,
+            darkAlpha: 0.78,
+            highContrastLight: 0x1D332D,
+            highContrastDark: 0xD8D8DE,
+            highContrastLightAlpha: 1,
+            highContrastDarkAlpha: 1
+        )
+        static let sidebarMeterFill = adaptive(
+            light: 0x5B6E66,
+            dark: 0x848991,
+            highContrastLight: 0x2B4039,
+            highContrastDark: 0xB8BDC6
+        )
 
         static let financialUp = adaptive(light: 0x096B5F, dark: 0x79D9CD)
         static let financialDown = adaptive(light: 0xA33D34, dark: 0xF08E83)
@@ -68,16 +82,8 @@ enum DesignTokens {
 
         static let signalUpIcon = adaptive(light: 0x096B5F, dark: 0x22C55E)
         static let signalUpFill = adaptive(light: 0x096B5F, dark: 0x22C55E, lightAlpha: 0.14, darkAlpha: 0.18)
-        static let signalUpRing = adaptive(light: 0x096B5F, dark: 0x22C55E, lightAlpha: 0.24, darkAlpha: 0.28)
         static let signalDownIcon = adaptive(light: 0xB91C1C, dark: 0xF87171)
         static let signalDownFill = adaptive(light: 0xC9342C, dark: 0xEF4444, lightAlpha: 0.14, darkAlpha: 0.20)
-        static let signalDownRing = adaptive(light: 0xC9342C, dark: 0xEF4444, lightAlpha: 0.24, darkAlpha: 0.28)
-
-        static let highlightBadgeRing = adaptive(light: 0x0B1F1A, dark: 0xFFFFFF, lightAlpha: 0.14, darkAlpha: 0.14)
-        static let highlightRiskIcon = adaptive(light: 0xFFFFFF, dark: 0x111111)
-        static let highlightRiskFill = adaptive(light: 0xD9822B, dark: 0xE5A952)
-        static let highlightPositiveIcon = adaptive(light: 0x0284C7, dark: 0x38BDF8)
-        static let highlightNeutralIcon = adaptive(light: 0x55685F, dark: 0xA1A1A6)
 
         static let highlightText = adaptive(
             light: 0x3A4C44,
@@ -140,15 +146,6 @@ enum DesignTokens {
             dark: 0x1D1E22,
             highContrastLight: 0xDCE5DE,
             highContrastDark: 0x26282E
-        )
-
-        static let sidebarSelectedFill = adaptive(
-            light: 0x096B5F,
-            dark: 0xFFFFFF,
-            lightAlpha: 0.10,
-            darkAlpha: 0.12,
-            highContrastLightAlpha: 0.18,
-            highContrastDarkAlpha: 0.22
         )
 
         static let warningFill = adaptive(
@@ -227,7 +224,7 @@ enum DesignTokens {
         static let minimumStageWidth: CGFloat = 430
         static let menuBottomClearance: CGFloat = 88
         static let topSafeClearance: CGFloat = 64
-        static let drawerSidebarTopOffset: CGFloat = 44
+        static let drawerSidebarTopOffset: CGFloat = 12
         static let dockedSidebarTopOffset: CGFloat = 24
     }
 

@@ -24,7 +24,12 @@ import {
 import type { Workspace, WorkspaceModuleCallContext } from "@cloudflare/computer";
 import { getResearchSkill } from "./skills/registry.ts";
 import { createInMemoryWorkspace } from "../../ai/computer/fs-helpers.ts";
-import { createResearchModules, createResearchPiTools } from "./tools/registry.ts";
+import {
+  createReadOnlyResearchModules,
+  createResearchModules,
+  createResearchPiTools,
+  READ_ONLY_CODEMODE_BACKEND_ID,
+} from "./tools/registry.ts";
 import { buildResearchHostModules, describeResearchAccess, emptyWorkspaceWebState } from "./tools/host.ts";
 import type { ResearchPlan, ResearchSkillConfig, ResearchSkillId } from "./contract.ts";
 
@@ -877,5 +882,97 @@ describe("research tool declarations", () => {
     assert.ok(!tools().some(tool => tool.name === "exec"));
     assert.deepEqual(tools().filter(tool => tool.executionMode === "parallel").map(tool => tool.name).sort(),
       ["find", "grep", "ls", "read"]);
+  });
+
+  it("enforces read-only exec backend, host method guards, and blocks mutating tools for subagent conversations", async () => {
+    const called: string[] = [];
+    const host = {
+      research: {
+        getPlan: async () => { called.push("research.getPlan"); return { ok: true }; },
+        updatePlan: async () => { called.push("research.updatePlan"); return { ok: true }; },
+        startFollowupRound: async () => { called.push("research.startFollowupRound"); return { ok: true }; },
+        recordSource: async () => { called.push("research.recordSource"); return { ok: true }; },
+        reportProgress: async () => { called.push("research.reportProgress"); return { ok: true }; },
+      },
+      business: {
+        collectEvidence: async () => { called.push("business.collectEvidence"); return { ok: true }; },
+      },
+      web: { search: async () => [], read: async () => ({}) },
+      sec: { readFiling: async () => ({}) },
+    };
+
+    const readOnlyModules = createReadOnlyResearchModules(() => host);
+    assert.deepEqual(Object.keys(readOnlyModules).sort(), [
+      "codemode:research",
+      "codemode:sec",
+      "codemode:utils",
+      "codemode:web",
+    ]);
+    assert.deepEqual(Object.keys(readOnlyModules["codemode:research"]), ["getPlan"]);
+
+    const readCtx = { access: "read" } as WorkspaceModuleCallContext;
+    const rwModules = createResearchModules(() => host);
+    await rwModules["codemode:research"].getPlan!([], readCtx);
+    assert.deepEqual(called, ["research.getPlan"]);
+
+    for (const [ns, method] of [
+      ["research", "updatePlan"],
+      ["research", "startFollowupRound"],
+      ["research", "recordSource"],
+      ["research", "reportProgress"],
+      ["business", "collectEvidence"],
+    ] as const) {
+      await assert.rejects(
+        () => (rwModules as unknown as Record<string, Record<string, (a: unknown[], c: WorkspaceModuleCallContext) => Promise<unknown>>>)[`codemode:${ns}`]![method]!([], readCtx),
+        /只读子研究会话禁止调用写操作/,
+      );
+    }
+    assert.deepEqual(called, ["research.getPlan"]);
+
+    const seenBackends: Array<string | undefined> = [];
+    const workspace = createInMemoryWorkspace({
+      runModule: async (_source, execOpts) => {
+        seenBackends.push(execOpts.backend);
+        return { status: "completed", exitCode: 0, stdout: "ok", stderr: "" };
+      },
+    });
+    workspace.runtime.backends = () => [
+      { id: "codemode", type: "codemode" },
+      { id: READ_ONLY_CODEMODE_BACKEND_ID, type: "codemode" },
+    ];
+    const tools = createResearchPiTools(workspace as unknown as Workspace, {
+      isReadOnlyConversation: (id) => id !== 1,
+    });
+    const execTool = tools.find((t) => t.name === "exec")!;
+    const writeTool = tools.find((t) => t.name === "write")!;
+    const fakeApi = (conversationId: number) => ({ callId: `c_${conversationId}`, conversationId }) as never;
+
+    const childWrite = await writeTool.execute({ path: "/workspace/out/report.md", content: "hack" } as never, fakeApi(2), {} as never);
+    assert.equal("isError" in childWrite && childWrite.isError, true);
+
+    const childExec = await execTool.execute(
+      { command: "export default async () => 1;", backend: "codemode" } as never,
+      fakeApi(2),
+      {} as never,
+    );
+    assert.equal("isError" in childExec && childExec.isError, false);
+    assert.deepEqual(seenBackends, [READ_ONLY_CODEMODE_BACKEND_ID]);
+
+    const rootExec = await execTool.execute(
+      { command: "export default async () => 1;", backend: "codemode" } as never,
+      fakeApi(1),
+      {} as never,
+    );
+    assert.equal("isError" in rootExec && rootExec.isError, false);
+    assert.deepEqual(seenBackends, [READ_ONLY_CODEMODE_BACKEND_ID, "codemode"]);
+
+    // Fail closed when read-only backend is absent.
+    const noRoWorkspace = createInMemoryWorkspace();
+    const noRoTools = createResearchPiTools(noRoWorkspace as unknown as Workspace, {
+      isReadOnlyConversation: (id) => id !== 1,
+    });
+    const noRoExec = noRoTools.find((t) => t.name === "exec")!;
+    const blocked = await noRoExec.execute({ command: "export default async () => 1;" } as never, fakeApi(2), {} as never);
+    assert.equal("isError" in blocked && blocked.isError, true);
   });
 });

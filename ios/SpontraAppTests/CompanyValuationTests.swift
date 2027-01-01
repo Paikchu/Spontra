@@ -6,7 +6,7 @@ struct CompanyValuationTests {
     private func report(state: String = "ready", currency: String = "USD", bull: Double = 62, additional: String = "") throws -> ResearchPublicationDetailDTO {
         let body = """
         {"publicationId":"pub_valuation_TEST_1","subjectKey":"valuation:TEST","skillId":"valuation","ticker":"TEST",
-         "versionNumber":1,"runId":"run","title":"估值","summary":"说明","toc":[],"dataAsOf":"2026-12-24",
+         "versionNumber":1,"runId":"run","title":"估值","summary":"说明","dataAsOf":"2026-12-24",
          "publishedAt":"2026-12-24","isCurrent":true,"bodyMarkdown":"# 估值","contentSha256":"digest",
          "availableVersions":[],"aiDisclaimer":"示例",
          "valuationView":{"schemaVersion":"valuation-screen.v1","state":"\(state)","explanation":"示例比较","currency":"USD",
@@ -116,5 +116,91 @@ struct CompanyValuationTests {
         let view = try #require(try report(additional: ",\"analysis\":[\(invalid),\(trend),\(breakdown)]").valuationView)
         #expect(view.charts.count == 1)
         #expect(view.charts.first?.points.first?.value == 0.7)
+    }
+}
+
+@MainActor
+struct ResearchCacheTests {
+    private func report(_ ticker: String, version: Int = 1) -> ResearchPublicationDetailDTO {
+        .init(publicationId: "pub_business_\(ticker)_\(version)_example",
+              subjectKey: "business:\(ticker)", skillId: "business", ticker: ticker, accessionNumber: nil,
+              versionNumber: version, runId: "test", title: ticker, summary: "", dataAsOf: "2026-12-01",
+              publishedAt: "2026-12-01", isCurrent: true, bodyMarkdown: "正文", contentSha256: "test",
+              availableVersions: [], aiDisclaimer: "", valuationView: nil)
+    }
+
+    private actor Source {
+        var calls = 0
+        func next(_ value: ResearchPublicationDetailDTO) async throws -> ResearchPage.Response {
+            calls += 1
+            try await Task.sleep(for: .milliseconds(80))
+            return (value, try JSONEncoder().encode(value))
+        }
+    }
+
+    @Test func concurrentReadersShareOneRefreshAndManualRefreshBypassesCooldown() async {
+        let ticker = UUID().uuidString
+        let key = ResearchKey.business(ticker)
+        defer { LocalDiskCache.shared.remove(forKey: key.diskKey) }
+        let fresh = report(ticker, version: 2)
+        let source = Source()
+        let page = ResearchPage(key: key, disk: .shared) { _ in try await source.next(fresh) }
+        async let a: Void = page.load()
+        async let b: Void = page.load()
+        _ = await (a,b)
+        await page.load()
+        #expect(await source.calls == 1)
+        #expect(page.document?.versionNumber == 2)
+        await page.load(force: true)
+        #expect(await source.calls == 2)
+    }
+
+    @Test func oldBusinessEntryIsVisibleBeforeNetworkAndSurvivesOffline() async {
+        let ticker = UUID().uuidString
+        let cached = report(ticker)
+        let old = ResearchKey.publication(cached.publicationId)
+        let key = ResearchKey.business(ticker)
+        defer {
+            LocalDiskCache.shared.remove(forKey: old.diskKey)
+            LocalDiskCache.shared.remove(forKey: key.diskKey)
+        }
+        LocalDiskCache.shared.saveValue(cached, forKey: old.diskKey)
+        let page = ResearchPage(key: key, disk: .shared) { _ in
+            try await Task.sleep(for: .milliseconds(400))
+            throw URLError(.notConnectedToInternet)
+        }
+        let task = Task { await page.load() }
+        for _ in 0..<30 where page.document == nil { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(page.document?.title == ticker)
+        #expect(page.error == nil)
+        await task.value
+        #expect(page.document?.title == ticker)
+        #expect(page.error != nil)
+    }
+
+    @Test func wrongCompanyIsRejectedAndWithdrawalInvalidatesCache() async {
+        let ticker = UUID().uuidString
+        let key = ResearchKey.business(ticker)
+        let wrong = report("WRONG")
+        let cached = report(ticker)
+        #expect(!key.accepts(wrong))
+        #expect(!ResearchKey.expectations(ticker).accepts(cached))
+        #expect(ResearchKey.valuation(ticker, 1).diskKey != ResearchKey.valuation(ticker, nil).diskKey)
+        LocalDiskCache.shared.saveValue(cached, forKey: key.diskKey)
+        let mismatch = ResearchPage(key: key, disk: .shared) { _ in (wrong, try JSONEncoder().encode(wrong)) }
+        await mismatch.load()
+        #expect(mismatch.document?.ticker == ticker && mismatch.error != nil)
+        let withdrawn = ResearchPage(key: key, disk: .shared) { _ in throw SpontraAPIError.httpStatus(404) }
+        await withdrawn.load()
+        #expect(withdrawn.document == nil && withdrawn.missing)
+        let old = ResearchKey.publication(cached.publicationId)
+        LocalDiskCache.shared.saveValue(cached, forKey: old.diskKey)
+        defer {
+            LocalDiskCache.shared.remove(forKey: key.diskKey)
+            LocalDiskCache.shared.remove(forKey: old.diskKey)
+        }
+        let reopened = ResearchPage(key: key, disk: .shared) { _ in throw URLError(.notConnectedToInternet) }
+        await reopened.load()
+        #expect(reopened.document == nil && reopened.error != nil)
     }
 }

@@ -80,6 +80,12 @@ struct TechnicalPriceChart: View {
             }
             if active != nil {
                 detail(point.bar)
+                if let rsi = point.displayedRSI {
+                    let mfi = point.displayedMFI.map { String(format: "%.1f", $0) } ?? "—"
+                    Text("当日指标 · 14 日  RSI \(String(format: "%.1f", rsi))   MFI \(mfi)")
+                        .font(DesignTokens.Typography.bodyCompactNumeric)
+                        .accessibilityIdentifier("technical.history.momentum")
+                }
             }
             averages(point)
             if active != nil {
@@ -246,7 +252,7 @@ private struct PricePlot: View {
                         context.stroke(grid, with: .color(C.textTertiary.opacity(0.24)),
                                        style: StrokeStyle(lineWidth: 0.6, dash: [3, 4]))
                         let label = Text(String(format: value >= 1000 ? "%.0f" : "%.2f", value))
-                            .font(DesignTokens.Typography.microNumeric).foregroundColor(C.textSecondary)
+                            .font(DesignTokens.Typography.microNumeric).foregroundStyle(C.textSecondary)
                         context.draw(label, at: .init(x: size.width, y: y(value)), anchor: .trailing)
                     }
                     let periodStart = series.first?.bar.close ?? 0
@@ -290,7 +296,7 @@ private struct PricePlot: View {
                             let color = bar.close >= bar.open ? C.financialUp : C.financialDown
                             context.fill(Path(rect), with: .color(color.opacity(0.6)))
                         }
-                        context.draw(Text("成交量").font(DesignTokens.Typography.micro).foregroundColor(C.textSecondary),
+                        context.draw(Text("成交量").font(DesignTokens.Typography.micro).foregroundStyle(C.textSecondary),
                                      at: .init(x: size.width, y: size.height - 10), anchor: .trailing)
                     }
                     let i = cursor.flatMap { series.indices.contains($0) ? $0 : nil } ?? series.endIndex - 1
@@ -301,7 +307,7 @@ private struct PricePlot: View {
                         context.stroke(guide, with: .color(C.textSecondary.opacity(0.8)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
                         let dateTag = Text(FinanceFormat.dotDate(series[i].id))
                             .font(DesignTokens.Typography.badgeNumeric)
-                            .foregroundColor(C.textPrimary)
+                            .foregroundStyle(C.textPrimary)
                         let clampedX = min(max(inset + 38, x(i)), inset + width - 38)
                         context.draw(dateTag, at: .init(x: clampedX, y: 6), anchor: .center)
                     }

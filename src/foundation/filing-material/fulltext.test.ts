@@ -167,7 +167,6 @@ test("mixed scales and EPS abbreviations do not turn share counts or per-share a
 test("compatibility export replays pinned receipt bytes on demand, rejects corruption and reads old archives as-is", async () => {
   const { indexMaterialBlocks, getMaterialMarkdown } = await import("./markdown.ts");
   const { planMaterialMarkdown } = await import("./document.ts");
-  const { readFilingMarkdown } = await import("./read.ts");
   const html = "<p>€ 初始段落</p>" + debt + "<p>" + "Long paragraph. ".repeat(4400) + "</p>";
   const { snapshot } = await fixture(html);
   const parsed = parseMaterialHtml(filing, snapshot.documents[0]!, html);
@@ -191,8 +190,9 @@ test("compatibility export replays pinned receipt bytes on demand, rejects corru
   assert.deepEqual(seen, []);
   const file = await getMaterialMarkdown(env, pinned);
   assert.equal(await file!.text(), expected);
-  const page = await readFilingMarkdown(env, pinned, { anchor: pinned.blocks[1]!.id, maxChars: 3000 });
-  assert.ok(page.text.includes("15,000"));
+  const range = pinned.blocks[1]!.range!;
+  const slice = await getMaterialMarkdown(env, pinned, { offset: range.offset, length: range.length });
+  assert.ok(new TextDecoder("utf-8", { fatal: true }).decode(await slice!.arrayBuffer()).includes("15,000"));
   assert.deepEqual(seen, ["pinned-receipt", "pinned-receipt"]);
   parsed.blocks.at(-1)!.text = "modified";
   await assert.rejects(getMaterialMarkdown(env, pinned), /MARKDOWN_BLOCK_MISMATCH/);

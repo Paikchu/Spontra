@@ -1,9 +1,10 @@
+import { acceptanceTime, newestDisclosure } from "./chronology.ts";
 import type { SecFilingWithSummary } from "../report-contract.ts";
 import { secArchiveDocumentUrl, secArchiveRoot } from "../../sec-archive/sec-sources.ts";
 import type { SecFiling } from "../../sec-archive/filing-types.ts";
 export type { SecFiling, SecFilingWithSummary };
 
-const BUSINESS_FILING_FORMS = new Set([
+export const BUSINESS_FILING_FORMS = [
   "10-K",
   "10-Q",
   "8-K",
@@ -16,7 +17,8 @@ const BUSINESS_FILING_FORMS = new Set([
   "20-F/A",
   "40-F/A",
   "6-K/A",
-]);
+] as const;
+const businessFilingForms = new Set<string>(BUSINESS_FILING_FORMS);
 
 export type SecFilingFeed = {
   ticker: string;
@@ -44,18 +46,10 @@ export function isEarningsFiling({ form, items }: Pick<SecFiling, "form" | "item
 }
 
 function isBusinessFiling(form: string): boolean {
-  return BUSINESS_FILING_FORMS.has(form);
+  return businessFilingForms.has(form);
 }
 
-function sortSecFilings(filings: SecFiling[]): SecFiling[] {
-  return [...filings].sort((left, right) => {
-    const filingDate = right.filingDate.localeCompare(left.filingDate);
-    if (filingDate !== 0) return filingDate;
-    return 0;
-  });
-}
-
-export function parseSecSubmissions(payload: unknown, company: SecCompany, limit = 5): SecFiling[] {
+export function parseSecSubmissions(payload: unknown, company: SecCompany, limit = 5, allForms = false): SecFiling[] {
   const root = asRecord(payload);
   const filingsRoot = asRecord(root?.filings);
   const recent = asRecord(filingsRoot?.recent);
@@ -72,8 +66,8 @@ export function parseSecSubmissions(payload: unknown, company: SecCompany, limit
   const filings = accessions.flatMap((accessionValue, index): SecFiling[] => {
     const accessionNumber = String(accessionValue ?? "");
     const form = String(forms[index] ?? "");
-    const primaryDocument = String(primaryDocuments[index] ?? "");
-    if (!isBusinessFiling(form) || !accessionNumber || !primaryDocument) return [];
+    const primaryDocument = String(primaryDocuments[index] ?? "").replace(/^xsl[\w.-]+\//i, "");
+    if (!form || (!allForms && !isBusinessFiling(form)) || !accessionNumber || !primaryDocument) return [];
     const archiveRoot = secArchiveRoot(company.cikNumber, accessionNumber);
     return [{
       ticker: company.ticker,
@@ -82,7 +76,7 @@ export function parseSecSubmissions(payload: unknown, company: SecCompany, limit
       companyName,
       form,
       filingDate: String(filingDates[index] ?? ""),
-      ...(typeof accepted[index] === "string" ? { acceptedAt: String(accepted[index]) } : {}),
+      acceptedAt: acceptanceTime(accepted[index]),
       reportDate: String(reportDates[index] ?? ""),
       accessionNumber,
       primaryDocument,
@@ -93,7 +87,7 @@ export function parseSecSubmissions(payload: unknown, company: SecCompany, limit
     }];
   });
 
-  return sortSecFilings(filings).slice(0, Math.max(0, limit));
+  return filings.sort(newestDisclosure).slice(0, Math.max(0, limit));
 }
 
 function asArray(value: unknown): unknown[] {

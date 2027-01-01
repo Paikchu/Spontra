@@ -15,6 +15,15 @@ const record = (v: unknown): Record<string, unknown> => v && typeof v === "objec
 const positive = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
 const text = (v: unknown): string | null => typeof v === "string" ? v : null;
 
+function chartDateFormatter(meta: Record<string, unknown>): Intl.DateTimeFormat {
+  const options = { year: "numeric", month: "2-digit", day: "2-digit" } as const;
+  try {
+    return new Intl.DateTimeFormat("en-CA", { ...options, timeZone: text(meta.exchangeTimezoneName) ?? "America/New_York" });
+  } catch {
+    return new Intl.DateTimeFormat("en-CA", { ...options, timeZone: "UTC" });
+  }
+}
+
 // Daily bars can encode a quoted decimal as a single-precision float. Only
 // remove the representation error when the rounded value round-trips exactly.
 function quotedPrice(value: number, hint: unknown): number {
@@ -45,9 +54,7 @@ export async function readYahooChart(url: URL, fetcher: typeof fetch, now: Date)
   const times = Array.isArray(result.timestamp) ? result.timestamp : [];
   const values = record((record(result.indicators).quote as unknown[] | undefined)?.[0]).close;
   if (!Array.isArray(values)) return null;
-  const timeZone = text(meta.exchangeTimezoneName) ?? "America/New_York";
-  let formatter: Intl.DateTimeFormat;
-  try { formatter = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }); } catch { formatter = new Intl.DateTimeFormat("en-CA", { timeZone: "UTC", year: "numeric", month: "2-digit", day: "2-digit" }); }
+  const formatter = chartDateFormatter(meta);
   const today = formatter.format(now);
   const regularEnd = record(record(meta.currentTradingPeriod).regular).end;
   const currentDailySessionClosed = url.searchParams.get("interval") === "1d" && positive(regularEnd)
@@ -55,7 +62,7 @@ export async function readYahooChart(url: URL, fetcher: typeof fetch, now: Date)
   const seen = new Set<string>();
   const points = times.flatMap((t, i) => positive(t) && t * 1000 <= now.getTime() && positive(values[i]) ? [{ date: formatter.format(new Date(t * 1000)), close: quotedPrice(values[i] as number, meta.priceHint) }] : [])
     .filter(p => { if (p.date > today || (p.date === today && !currentDailySessionClosed) || seen.has(p.date)) return false; seen.add(p.date); return true; }).sort((a, b) => a.date.localeCompare(b.date));
-  return { symbol: text(meta.symbol), currency: text(meta.currency), instrumentType: text(meta.instrumentType), timeZone, points, url: url.href,
+  return { symbol: text(meta.symbol), currency: text(meta.currency), instrumentType: text(meta.instrumentType), timeZone: formatter.resolvedOptions().timeZone, points, url: url.href,
     ...(currentDailySessionClosed && points.at(-1)?.date===today ? {closedAt:new Date(regularEnd*1000).toISOString()} : {}),
   };
 }
@@ -70,6 +77,23 @@ function sessionStateOf(meta: Record<string, unknown>, nowSec: number): MarketSe
   if (inWindow(periods.pre)) return "pre";
   if (inWindow(periods.post)) return "post";
   return "closed";
+}
+
+// A threshold alert needs the timestamp of the trade. Never substitute a daily
+// bar or the date of the polling request for a missing or delayed quote.
+export async function readYahooRegularQuote(ticker: string, now: Date, fetcher: typeof fetch = fetch) {
+  const symbol = yahooSymbol(ticker);
+  const url = yahooChartUrl(symbol, { range: "1d", interval: "1d", includePrePost: "false" });
+  const meta = record((await chartResult(url, fetcher))?.meta);
+  const { regularMarketPrice: price, regularMarketTime: time } = meta;
+  if (meta.symbol !== symbol || meta.currency !== "USD" || !positive(price) || !positive(time)) return null;
+  const age = now.getTime() - time * 1000;
+  const regular = sessionStateOf(meta, now.getTime() / 1000) === "regular";
+  if (age < 0 || age > (regular ? 30 * 60_000 : 4 * 86_400_000)) return null;
+  return {
+    price: quotedPrice(price, meta.priceHint), asOf: new Date(time * 1000).toISOString(),
+    url: `https://finance.yahoo.com/quote/${encodeURIComponent(symbol)}/`,
+  };
 }
 
 function shareVolume(value: unknown): number | null {
@@ -126,13 +150,7 @@ export async function readYahooDailyBars(
   const closes = Array.isArray(quote.close) ? quote.close : [];
   const volumes = Array.isArray(quote.volume) ? quote.volume : [];
 
-  const timeZone = text(meta.exchangeTimezoneName) ?? "America/New_York";
-  let formatter: Intl.DateTimeFormat;
-  try {
-    formatter = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
-  } catch {
-    formatter = new Intl.DateTimeFormat("en-CA", { timeZone: "UTC", year: "numeric", month: "2-digit", day: "2-digit" });
-  }
+  const formatter = chartDateFormatter(meta);
 
   const nowSec = Math.floor(now.getTime() / 1000);
   const regularEnd = record(record(meta.currentTradingPeriod).regular).end;
@@ -164,7 +182,10 @@ export async function readYahooDailyBars(
     });
   }
 
-  if (regPrice != null && liveDate) {
+  // A delayed regular quote can still name yesterday while the daily history
+  // already contains its completed bar. Do not rewrite that historical close,
+  // range or volume with potentially incomplete intraday metadata.
+  if (regPrice != null && liveDate && (liveDate === today || !byDate.has(liveDate))) {
     const existing = byDate.get(liveDate);
     const dayOpen = existing?.open ?? (positive(meta.regularMarketOpen) ? meta.regularMarketOpen : regPrice);
     // The quote summary rounds some sub-cent extremes. A completed daily bar

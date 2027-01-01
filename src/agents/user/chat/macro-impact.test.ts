@@ -20,8 +20,8 @@ import {
 import type { UserAgentCard, UserAgentStateResponse, UserProactiveEventInput } from "./contract.ts";
 import { dispatchMacroSignalEvents } from "./events.ts";
 import {
-  adaptUserAgentSseEventForLegacyClient,
-  adaptUserAgentStateForLegacyClient,
+  adaptUserAgentSseEventForClient,
+  adaptUserAgentStateForClient,
   adaptUserBriefingsForLegacyClient,
   buildMacroSignalDedupKeys,
   buildMacroGuardrailDelivery,
@@ -351,8 +351,10 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
     assert.match(delivered.card.portfolioImpact, /现金占比 10%/);
     assert.match(delivered.card.portfolioImpact, /22,260/);
     assert.match(delivered.card.portfolioImpact, /2026-11-12 16:00 UTC/);
-    assert.match(delivered.card.valuationImpact, /ALPHA.*失业率/);
-    assert.match(delivered.card.whatItMeans, /ALPHA.*60%.*-34.5%.*-20.7 个百分点/);
+    assert.equal(delivered.card.valuationImpact, "");
+    assert.equal(delivered.card.whatItMeans, "");
+    assert.match(delivered.card.affectedHoldings[0]!.note, /60%.*-20.7 个百分点.*-34.5%/);
+    assert.doesNotMatch(JSON.stringify(delivered), /重点核对|需重新核对|风险融资更贵|可抵消部分损失/);
     assert.deepEqual(delivered.card.affectedHoldings.map((h) => [h.ticker, h.stressDrawdownPct]), [
       ["ALPHA", -34.5], ["UTIL", -10.8], ["BOND", 6],
     ]);
@@ -368,6 +370,9 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
     assert.equal(watchlistOnly.bubbles.length, 1);
     assert.match(watchlistOnly.card.portfolioImpact, /未接入授权持仓.*自选股 ALPHA/);
     assert.equal(watchlistOnly.card.affectedHoldings.length, 0);
+    assert.equal(watchlistOnly.card.valuationImpact, "");
+    assert.equal(watchlistOnly.card.whatItMeans, "");
+    assert.equal(watchlistOnly.briefingSummary, "未接入授权持仓。自选股 ALPHA。");
 
     const digest = formatCompactMacroSystemContext(
       {
@@ -393,19 +398,45 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
     assert.match(digest, /已倒挂 12 个交易日/);
   });
 
+  it("uses observations rather than legacy interpretations in new cards, prompts and agent context", async () => {
+    const { evalRes, pack } = await buildInvertedMacroFixture();
+    const legacy = "旧版解读样本";
+    const signal = {
+      ...evalRes.signals.find((s) => s.category === "yield_curve")!,
+      titleZh: legacy, summaryZh: legacy, whatItMeansZh: legacy, portfolioImpactZh: legacy, valuationImpactZh: legacy,
+    };
+    const delivery = buildPersonalizedMacroSignalDelivery({ signal });
+    assert.match(delivery.card.title, /10Y-2Y.*-40/);
+    assert.doesNotMatch(JSON.stringify(delivery), new RegExp(legacy));
+    const digest = formatCompactMacroSystemContext({
+      ...evalRes, snapshotId: pack.snapshotId, asOf: pack.asOf, ledgerHash: "old", materialAnchorHash: pack.materialAnchorHash,
+      yieldCurveAnalysis: { ...evalRes.yieldCurveAnalysis!, headlineZh: legacy }, signals: [signal],
+      highlights: [], stageReportId: null, stageVersion: null, createdAt: "2026-11-12T00:00:00Z",
+    }, pack);
+    assert.match(digest, /10Y-2Y.*-40/);
+    assert.doesNotMatch(digest, new RegExp(legacy));
+  });
+
   it("selects the scenario from the trigger, including the direction of rate moves", () => {
     const context = { portfolioDashboard: dashboardFixture(), hasPortfolioAccess: true };
     const run = (category: Parameters<typeof analyzeMacroPortfolio>[0], direction?: "up" | "down") =>
       analyzeMacroPortfolio(category, context, direction);
-    assert.match(run("real_rates", "up").brief, /再升 100.*-9%/);
-    assert.match(run("inflation").brief, /再升 100.*-9%/);
-    assert.match(run("real_rates", "down").brief, /急跌.*-22.26%/);
-    assert.doesNotMatch(run("real_rates", "down").portfolioImpact, /再升/);
-    assert.match(run("growth_labor").brief, /需求收缩.*-22.26%/);
-    assert.match(run("credit_stress").brief, /高收益债利差.*-15.09%/);
-    assert.match(run("liquidity").brief, /资金紧张.*-15.09%/);
-    assert.match(run("volatility_positioning").brief, /大盘回落.*-16.05%/);
-    assert.match(run("yield_curve").brief, /增长转弱.*-22.26%/);
+    assert.match(run("real_rates", "up").brief, /利率 \+100bp.*-9%/);
+    assert.match(run("inflation").brief, /利率 \+100bp.*-9%/);
+    assert.match(run("real_rates", "down").brief, /权益 −20%.*债券 \+6%.*-22.26%/);
+    assert.doesNotMatch(run("real_rates", "down").portfolioImpact, /\+100bp|急跌源于避险/);
+    assert.match(run("growth_labor").brief, /权益 −20%.*-22.26%/);
+    assert.match(run("credit_stress").brief, /高收益债利差 \+220bp.*-15.09%/);
+    assert.match(run("liquidity").brief, /高收益债利差 \+220bp.*-15.09%/);
+    assert.match(run("volatility_positioning").brief, /大盘 −15%.*-16.05%/);
+    assert.match(run("yield_curve").brief, /权益 −20%.*-22.26%/);
+    for (const category of ["real_rates", "inflation", "growth_labor", "credit_stress",
+      "liquidity", "volatility_positioning", "yield_curve"] as const) {
+      const result = run(category);
+      assert.equal(result.valuationImpact, "");
+      assert.equal(result.whatItMeans, "");
+      assert.doesNotMatch(JSON.stringify(result), /可能|应该|重点核对|增长转弱|避险|传导|建议/);
+    }
   });
 
   it("ranks by net P&L across accounts and derivatives, includes small offsets and counts positions beyond the top four", () => {
@@ -480,7 +511,11 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
     assert.equal(delivery.cards[0]!.metrics[1]!.value, "-70bp");
     assert.match(delivery.summary, /10Y-2Y.*压力测试.*ALPHA.*共触发 4/);
     assert.match(delivery.cards[1]!.portfolioImpact, /高收益债/);
-    assert.match(delivery.cards[2]!.portfolioImpact, /利率再升/);
+    assert.match(delivery.cards[2]!.portfolioImpact, /利率 \+100bp/);
+    for (const card of delivery.cards) {
+      assert.equal(card.whatItMeans, "");
+      assert.equal(card.valuationImpact, "");
+    }
     const combined = buildMacroGuardrailDelivery(breaches, pack, context, evalRes.signals);
     assert.equal(combined.cards.length, 3);
     assert.equal(combined.cards[0]!.signalId, "sig_yield_curve_inversion");
@@ -557,16 +592,29 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
     } as unknown as D1Database;
 
     const ctx = await readPortfolioMarketContext(mockDb);
+    assert.deepEqual(ctx.macroReadings, []);
     assert.equal(ctx.yieldCurveInverted, true);
     assert.ok(ctx.yieldCurveHeadlineZh && ctx.yieldCurveHeadlineZh.length > 5);
-    assert.ok(ctx.yieldCurveWhatItMeansZh && ctx.yieldCurveWhatItMeansZh.length > 10);
-    assert.ok(ctx.yieldCurvePortfolioImpactZh && ctx.yieldCurvePortfolioImpactZh.length > 10);
-    assert.ok(ctx.yieldCurveValuationImpactZh && ctx.yieldCurveValuationImpactZh.length > 10);
+    assert.equal("yieldCurveWhatItMeansZh" in ctx, false);
+    assert.equal("yieldCurvePortfolioImpactZh" in ctx, false);
+    assert.equal("yieldCurveValuationImpactZh" in ctx, false);
+    assert.doesNotMatch(JSON.stringify(ctx.activeMacroSignals), /whatItMeansZh|portfolioImpactZh|valuationImpactZh|portfolioStance/);
     assert.ok((ctx.activeMacroSignals?.length ?? 0) >= 2);
 
     const legacyDigest = formatCompactMacroSystemContext(legacySummary, legacyPack);
     assert.match(legacyDigest, /美债收益率曲线状态：deeply_inverted/);
     assert.match(legacyDigest, /当前活跃宏观监测信号/);
+
+    const highlights = [
+      { seriesId: "macro_liq_sofr_iorb_spread", latestValue: 0, titleZh: "SOFR − IORB 融资利差", unit: "bps", latestDate: "2026-11-12" },
+      { seriesId: "macro_us_core_pce_yoy", latestValue: null, titleZh: "核心 PCE 物价同比", unit: "%", latestDate: null },
+      { seriesId: "macro_us_real_gdp_qoq", latestValue: 2.5, titleZh: "美国实际 GDP 环比折年率", unit: "%", latestDate: "2026-09-30" },
+    ];
+    Object.assign(legacySummary, { highlights });
+    assert.deepEqual((await readPortfolioMarketContext(mockDb)).macroReadings, [
+      { seriesId: "macro_us_real_gdp_qoq", value: 2.5, titleZh: "美国实际 GDP 环比折年率", unit: "%", asOf: "2026-09-30" },
+      { seriesId: "macro_liq_sofr_iorb_spread", value: 0, titleZh: "SOFR − IORB 融资利差", unit: "bps", asOf: "2026-11-12" },
+    ]);
   });
 
   it("returns unavailable when no verified company valuation exists in read_company_research, auto-emits MacroSignalCard on read_macro_monitor(all), and evaluates macro guardrails in get_portfolio_snapshot", async () => {
@@ -660,6 +708,14 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
         assert.equal(emittedCards[0].target.seriesId, null);
       }
     }
+
+    // Signal cards stay in chat, but the agent must not link users to the retired iOS destination.
+    const attach = tools.find((t) => t.name === "attach_report_card")!;
+    const obsolete = JSON.parse(await attach.execute({
+      kind: "macro_stage", badge: "宏观", title: "利差", summary: "查看数据",
+    }));
+    assert.ok(obsolete.error);
+    assert.equal(emittedCards.length, 1);
 
     const getPortfolio = tools.find((t) => t.name === "get_portfolio_snapshot")!;
     const portfolioJson = JSON.parse(await getPortfolio.execute({}));
@@ -769,7 +825,12 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
       syncedAt: "2026-11-12T00:00:00Z",
     };
 
-    const adapted = adaptUserAgentStateForLegacyClient(state);
+    const adapted = adaptUserAgentStateForClient(state, {
+      supportsMacroSignalCard: false,
+      supportsPrivateResearch: false,
+      supportsA2UI: false,
+      supportsCompanionV1: false,
+    });
     assert.equal(adapted.items[0]?.cards[0]?.kind, "report_link");
     assert.deepEqual(adapted.items[0]?.bubbles, delivered.bubbles);
     assert.equal(adapted.briefings[0]?.target.kind, "market_report");
@@ -777,11 +838,20 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
       assert.equal(adapted.briefings[0].target.researchKind, "macro");
     }
 
-    const adaptedSse = adaptUserAgentSseEventForLegacyClient({
-      type: "card",
-      operationId: "op1",
-      card: delivered.card,
-    });
+    const adaptedSse = adaptUserAgentSseEventForClient(
+      {
+        type: "card",
+        operationId: "op1",
+        card: delivered.card,
+      },
+      {
+        supportsMacroSignalCard: false,
+        supportsCompanionV1: false,
+        supportsPrivateResearch: false, supportsA2UI: false, hasPortfolioAccess: false,
+      },
+    );
+    assert.notEqual(adaptedSse, null);
+    assert.ok(adaptedSse);
     assert.equal(adaptedSse.type, "card");
     if (adaptedSse.type === "card") {
       assert.equal(adaptedSse.card.kind, "report_link");
@@ -879,59 +949,67 @@ describe("UserAgent macro impact, guardrails, portfolio macro stress & valuation
     assert.equal(gr3m[0]?.newlyBreached, true);
     assert.equal(gr3m[0]?.observedValue, -70);
 
-    const adaptedState = adaptUserAgentStateForLegacyClient({
-      schemaVersion: "user-agent-state.v1",
-      userId: "u1",
-      displayName: "U1",
-      hasPortfolioAccess: false,
-      lastSeq: 1,
-      activeOperationId: null,
-      items: [
-        {
-          seq: 1,
-          itemId: "i1",
-          clientMessageId: null,
-          role: "assistant",
-          origin: "proactive_event",
-          status: "completed",
-          bubbles: [],
-          cards: [
-            {
-              kind: "report_link",
-              cardId: "rl1",
-              badge: "宏观",
-              title: "利差预警",
-              summary: "摘要",
-              ticker: null,
-              publishedAt: "2026-11-12",
-              target: { kind: "macro_stage", focusTab: "yield_curve", seriesId: "macro_us_curve_10y_2y", signalId: "sig1" },
-            },
-          ],
-          toolSteps: [],
-          attachments: [],
-          createdAt: "2026-11-12T00:00:00Z",
-        },
-      ],
-      briefings: [
-        {
-          briefingId: "b1",
-          eventKey: "e1",
-          category: "macro_signal",
-          severity: "high",
-          title: "曲线倒挂",
-          summary: "摘要",
-          ticker: null,
-          target: { kind: "macro_stage", focusTab: "yield_curve", seriesId: null, signalId: "sig1" },
-          threadItemId: "i1",
-          readAt: null,
-          dismissedAt: null,
-          createdAt: "2026-11-12T00:00:00Z",
-        },
-      ],
-      unreadBriefingsCount: 1,
-      guardrails: [],
-      syncedAt: "2026-11-12T00:00:00Z",
-    });
+    const adaptedState = adaptUserAgentStateForClient(
+      {
+        schemaVersion: "user-agent-state.v1",
+        userId: "u1",
+        displayName: "U1",
+        hasPortfolioAccess: false,
+        lastSeq: 1,
+        activeOperationId: null,
+        items: [
+          {
+            seq: 1,
+            itemId: "i1",
+            clientMessageId: null,
+            role: "assistant",
+            origin: "proactive_event",
+            status: "completed",
+            bubbles: [],
+            cards: [
+              {
+                kind: "report_link",
+                cardId: "rl1",
+                badge: "宏观",
+                title: "利差预警",
+                summary: "摘要",
+                ticker: null,
+                publishedAt: "2026-11-12",
+                target: { kind: "macro_stage", focusTab: "yield_curve", seriesId: "macro_us_curve_10y_2y", signalId: "sig1" },
+              },
+            ],
+            toolSteps: [],
+            attachments: [],
+            createdAt: "2026-11-12T00:00:00Z",
+          },
+        ],
+        briefings: [
+          {
+            briefingId: "b1",
+            eventKey: "e1",
+            category: "macro_signal",
+            severity: "high",
+            title: "曲线倒挂",
+            summary: "摘要",
+            ticker: null,
+            target: { kind: "macro_stage", focusTab: "yield_curve", seriesId: null, signalId: "sig1" },
+            threadItemId: "i1",
+            readAt: null,
+            dismissedAt: null,
+            createdAt: "2026-11-12T00:00:00Z",
+          },
+        ],
+        unreadBriefingsCount: 1,
+        guardrails: [],
+        syncedAt: "2026-11-12T00:00:00Z",
+      },
+      {
+        supportsMacroSignalCard: false,
+        supportsPrivateResearch: false,
+        supportsA2UI: false,
+        supportsCompanionV1: false,
+      },
+    );
     const adaptedCard = adaptedState.items[0]!.cards[0]!;
     assert.equal(adaptedCard.kind, "report_link");
     assert.equal(adaptedCard.target.kind, "market_report");

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import test from "node:test";
+import { upsertUserInvestmentProfile, userInvestmentProfilePatchSchema } from "../../../foundation/user-profile/index.ts";
 import { readUserProfile, updateUserWatchlist } from "./profile.ts";
 
 function createTestDb(sql: DatabaseSync): D1Database {
@@ -38,6 +40,58 @@ function createTestDb(sql: DatabaseSync): D1Database {
       Promise.all(stmts.map((s) => (s.all ? s.all() : s.run?.()))),
   } as unknown as D1Database;
 }
+
+test("investment style text round-trips by owner, clears explicitly and leaves preferences unchanged", async (t) => {
+  const sql = new DatabaseSync(":memory:");
+  t.after(() => sql.close());
+  const db = createTestDb(sql);
+  sql.exec("CREATE TABLE research_current_publications (ticker TEXT, skill_id TEXT)");
+  for (const migration of ["0081_user_agent_subscribers", "0094_macro_push_devices", "0100_user_companion_system"]) {
+    sql.exec(readFileSync(new URL(`../../../../migrations/${migration}.sql`, import.meta.url), "utf8"));
+  }
+  const identity = { id: "settings", email: "settings@example.org" };
+  const save = (body: unknown) => upsertUserInvestmentProfile(db, identity, userInvestmentProfilePatchSchema.parse(body));
+  await save({
+    primaryStyle: "fundamental_long_term",
+    secondaryStyles: ["value_contrarian"],
+    maxDrawdownPct: 18,
+    decisionFramework: { hurdleRatePct: 12, marginOfSafetyPct: 20, sbcTreatment: "deduct_as_cash", focusThemes: ["cloud"] },
+    reportingPrefs: { cadence: "weekly_only", tonePersona: "partner", mutedDetectors: ["macro_signal"] },
+  });
+
+  const styleText = "我偏好有定价权的公司。\n单只股票仓位不超过 15%，不使用杠杆。";
+  const changed = await save({ decisionFramework: { styleText: "  " + styleText + "  " } });
+  assert.equal(changed.investmentProfile.decisionFramework.styleText, styleText);
+  assert.equal(changed.reportingPolicy.defaultCadence, "weekly_only");
+  assert.equal(changed.investmentProfile.maxDrawdownPct, 18);
+  assert.equal(changed.investmentProfile.onboardingStatus, "not_started");
+  assert.deepEqual(changed.investmentProfile.secondaryStyles, ["value_contrarian"]);
+  const other = await readUserProfile(db, { id: "other", email: "other@example.org" });
+  assert.equal(other.investmentProfile?.decisionFramework.styleText, undefined);
+  await save({ riskTolerance: "moderate" });
+  const loaded = await readUserProfile(db, identity);
+  assert.deepEqual(loaded.investmentProfile?.decisionFramework, {
+    styleText, hurdleRatePct: 12, marginOfSafetyPct: 20, sbcTreatment: "deduct_as_cash", focusThemes: ["cloud"],
+  });
+  assert.deepEqual(loaded.investmentProfile?.reportingPrefs, { cadence: "weekly_only", tonePersona: "partner", mutedDetectors: ["macro_signal"] });
+  await save({ decisionFramework: { styleText: "" } });
+  assert.equal((await readUserProfile(db, identity)).investmentProfile?.decisionFramework.styleText, "");
+  assert.equal(userInvestmentProfilePatchSchema.safeParse({ decisionFramework: { styleText: "字".repeat(2001) } }).success, false);
+  assert.equal(userInvestmentProfilePatchSchema.safeParse({ decisionFramework: { styleText: "字".repeat(2000) } }).success, true);
+});
+
+test("a failed read cannot turn a partial profile edit into a reset", async () => {
+  let wrote = false;
+  const db = {
+    prepare: () => ({ bind: () => ({ first: async () => { throw new Error("read failed"); } }) }),
+    batch: async () => { wrote = true; },
+  } as unknown as D1Database;
+  await assert.rejects(
+    upsertUserInvestmentProfile(db, { id: "settings", email: "settings@example.org" }, { riskTolerance: "moderate" }),
+    /read failed/,
+  );
+  assert.equal(wrote, false);
+});
 
 test("watchlist filters out ETFs on read, rejects adding ETFs, and still allows removing legacy ETFs", async (t) => {
   const sql = new DatabaseSync(":memory:");

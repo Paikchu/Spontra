@@ -1,6 +1,9 @@
 import type { Message } from "@earendil-works/pi-ai";
 
-const transientTools = new Set(["read_sec_filing", "read_company_research", "read_research_report", "web_search", "web_fetch"]);
+const transientTools = new Set([
+  "read_sec_filing", "read_company_research", "read_research_report", "web_search", "web_fetch",
+  "get_portfolio_snapshot", "read_macro_monitor", "manage_scheduled_task",
+]);
 
 // Only a receipt enters Pi history (including compaction). Restore the actual
 // excerpts for the calling turn, not the next question or a different run.
@@ -26,4 +29,17 @@ export class TurnResearchContext {
       return { ...m, content: [{ type: "text", text: value ?? "此前的研究材料已省略，请按需重新查询。" }] };
     });
   }
+}
+
+// 仅在发送给模型时附上当轮的投资风格。避免旧版文字留在 Pi 历史中，修改或清空后仍反复带回。
+export function withInvestmentStyle(messages: Message[], style: string): Message[] {
+  const index = messages.findLastIndex((message) => message.role === "user");
+  const user = messages[index];
+  if (!user || user.role !== "user") return messages;
+  const data = JSON.stringify({ investmentStyle: style }).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e");
+  const prefix = data + "\n\n";
+  const content = typeof user.content === "string"
+    ? prefix + user.content
+    : [{ type: "text" as const, text: prefix }, ...user.content];
+  return messages.with(index, { ...user, content });
 }

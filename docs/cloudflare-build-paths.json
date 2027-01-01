@@ -1,0 +1,35 @@
+{
+  "production_settings": {
+    "path_includes": ["*"],
+    "path_excludes": [
+      "ios/*",
+      "docs/*",
+      "README.md",
+      "AGENTS.md",
+      "CLAUDE.md",
+      "CHANGELOG.md",
+      "CONTRIBUTING.md",
+      "LICENSE",
+      ".agents/*",
+      ".github/*",
+      ".dev.vars.example",
+      ".gitignore",
+      "components.json",
+      "eslint.config.mjs",
+      "worker-configuration.d.ts",
+      "benchmarks/*",
+      "*.test.ts",
+      "*.test.tsx",
+      "*.test-fixture.ts",
+      "*/test-fixture.ts",
+      "scripts/acceptance/*",
+      "scripts/business-benchmark/*",
+      "scripts/setup-cloud.mjs",
+      "scripts/backfill-earnings-cards.sql",
+      "scripts/checks/check-architecture.ts",
+      "scripts/checks/check-analysis-boundary.ts",
+      "scripts/checks/check-business-review.mjs",
+      "scripts/checks/check-valuation.mjs"
+    ]
+  }
+}

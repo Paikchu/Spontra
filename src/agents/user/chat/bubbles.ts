@@ -16,6 +16,25 @@ export function stripTrailingPartialBubbleMarker(raw: string): string {
   return raw.replace(TRAILING_PARTIAL_TOKEN, "").trimEnd();
 }
 
+// Charts travel only over the validated card channel. A model sometimes
+// emits a Markdown image instead, even an unfinished URL. Drop the image
+// line as soon as its opening marker arrives, including in partial drafts.
+// Ordinary source links, including SEC citations, remain part of the answer.
+export function visualAnswerText(raw: string, streaming = false): string {
+  const lines = raw.replace(/\r\n/g, "\n").split("\n");
+  const output: string[] = [];
+  for (const [i, line] of lines.entries()) {
+    const index = line.search(/!\[|<img\b/i);
+    if (index >= 0) {
+      const preceding = line.slice(0, index).trimEnd();
+      if (preceding) output.push(preceding);
+      continue;
+    }
+    output.push(streaming && i === lines.length - 1 ? line.replace(/(?:!|<i?m?)$/i, "") : line);
+  }
+  return output.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
 export function splitIntoDotsBubbles(rawText: string, idPrefix = "b"): UserAgentBubble[] {
   const normalized = rawText.replace(/\r\n/g, "\n").trim();
   if (!normalized) return [];

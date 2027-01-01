@@ -8,7 +8,7 @@ struct AgentOutgoingMessage: Identifiable, Codable, Equatable, Sendable {
 
     let id: String
     let text: String
-    let attachments: [UserChatAttachmentDTO]
+    fileprivate(set) var attachments: [UserChatAttachmentDTO]
     let createdAt: String
     fileprivate(set) var replyTo: UserChatReplyDTO?
     fileprivate(set) var failure: String?
@@ -67,10 +67,18 @@ struct AgentOutbox {
     struct Snapshot: Codable {
         let owner: String
         let messages: [AgentOutgoingMessage]
+        var unconfirmedStops: Set<String>? = nil
     }
 
     private(set) var messages: [AgentOutgoingMessage] = []
-    private(set) var active: Attempt?
+    // Send in order, but wait only for acknowledgement, not the previous answer.
+    private(set) var inFlight: [Attempt] = []
+    private var awaitingAck: UUID?
+    var active: Attempt? { inFlight.first }
+
+    mutating func acknowledge(_ token: UUID) {
+        if awaitingAck == token { awaitingAck = nil }
+    }
     private(set) var aborting: UUID?
     private(set) var stoppingMessageId: String?
 
@@ -79,10 +87,11 @@ struct AgentOutbox {
     }
 
     mutating func startNext() -> Attempt? {
-        guard active == nil, aborting == nil,
+        guard awaitingAck == nil, aborting == nil,
               let index = messages.firstIndex(where: { $0.failure == nil }) else { return nil }
         let attempt = Attempt(message: messages.remove(at: index))
-        active = attempt
+        inFlight.append(attempt)
+        awaitingAck = attempt.token
         return attempt
     }
 
@@ -91,8 +100,9 @@ struct AgentOutbox {
         _ token: UUID, failure: String? = nil, cancelled: Bool = false,
         needsReply: Bool = false, invalidReply: Bool = false
     ) -> Bool {
-        guard let active, active.token == token else { return false }
-        self.active = nil
+        guard let index = inFlight.firstIndex(where: { $0.token == token }) else { return false }
+        let active = inFlight.remove(at: index)
+        acknowledge(token)
         if cancelled {
             aborting = token
             stoppingMessageId = active.message.id
@@ -131,6 +141,18 @@ struct AgentOutbox {
         enqueue(message)
     }
 
+    mutating func removeRestrictedContext() {
+        for i in messages.indices {
+            let restricted = messages[i].replyTo?.requiresPortfolioAccess == true
+                || messages[i].attachments.contains(where: \.requiresPortfolio)
+            guard restricted else { continue }
+            if messages[i].replyTo?.requiresPortfolioAccess == true { messages[i].replyTo = nil }
+            messages[i].attachments.removeAll(where: \.requiresPortfolio)
+            messages[i].failure = "持仓权限已变更，相关附件已移除"
+        }
+        messages.removeAll { $0.text.isEmpty && $0.attachments.isEmpty }
+    }
+
     mutating func discard(_ id: String) {
         messages.removeAll { $0.id == id }
     }
@@ -144,14 +166,14 @@ struct AgentOutbox {
     }
 
     func snapshot(owner: String) -> Snapshot {
-        let unsent = active.map { [$0.message] } ?? []
+        let unsent = inFlight.map(\.message)
         return Snapshot(owner: owner, messages: unsent + messages)
     }
 
     mutating func restore(_ snapshot: Snapshot, owner: String, items: [UserThreadItemDTO]) {
         guard snapshot.owner == owner, !owner.isEmpty else { return }
         var known = Set(messages.map(\.id))
-        if let active { known.insert(active.message.id) }
+        known.formUnion(inFlight.map { $0.message.id })
         let recovered = snapshot.messages.compactMap { original -> AgentOutgoingMessage? in
             guard known.insert(original.id).inserted else { return nil }
             var entry = original
@@ -160,5 +182,20 @@ struct AgentOutbox {
         }
         messages.insert(contentsOf: recovered, at: 0)
         reconcile(items)
+    }
+}
+
+extension UserChatAttachmentDTO {
+    var requiresPortfolio: Bool {
+        ["portfolio_snapshot", "rebalance_request", "guardrail_review"].contains(kind)
+    }
+}
+
+extension UserThreadItemDTO {
+    var withoutPortfolioNews: Self? {
+        guard !itemId.hasPrefix("news_") else { return nil }
+        var copy = self
+        if replyTo?.requiresPortfolioAccess == true { copy.replyTo = nil }
+        return copy
     }
 }

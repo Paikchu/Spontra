@@ -174,6 +174,12 @@ test("earnings research retains its direct Markdown publication path without a r
   assert.equal(f.state().status, "completed");
   assert.equal(f.count("research_publications"), 1);
   assert.equal(f.files.size, 1);
+  const request = f.sql.prepare("SELECT detail FROM pipeline_outbox WHERE type='earnings.card.requested'").get();
+  const edition = f.sql.prepare("SELECT publication_id, content_sha256 FROM research_publications").get()!;
+  assert.deepEqual(JSON.parse(String(request?.detail)), {
+    publicationId: edition.publication_id, contentSha256: edition.content_sha256,
+  });
+  assert.equal(f.count("pipeline_outbox"), 2);
 });
 
 test("business recovery cannot publish a cited but unreviewed draft under an edited prompt", async t => {
@@ -192,4 +198,73 @@ test("business recovery cannot publish a cited but unreviewed draft under an edi
   assert.equal(f.count("research_publications"), 0);
   assert.equal(f.count("pipeline_outbox"), 0);
   assert.equal(f.files.size, 0);
+});
+
+function runtimeFixture(t: TestContext) {
+  const { agent, sql } = fixture(t);
+  sql.exec(`
+    ALTER TABLE research_state ADD COLUMN conversation_id TEXT DEFAULT '1';
+    ALTER TABLE research_state ADD COLUMN model_calls INTEGER DEFAULT 0;
+    ALTER TABLE research_state ADD COLUMN guardrail_json TEXT;
+    UPDATE research_state SET spec_json = json_set(spec_json, '$.objective', 'study', '$.skillId', 'business'),
+      skill_json = json_set(skill_json, '$.skillId', 'business', '$.webSearchEnabled', 1, '$.maxSearches', 5);
+    CREATE TABLE pi_request_meter(id INTEGER, operation_id TEXT, input INTEGER, output INTEGER, reserved INTEGER);
+  `);
+  const values = new Map<string, unknown>();
+  const storage = {
+    get: async (key: string) => values.get(key),
+    put: async (key: string, value: unknown) => values.set(key, value),
+    list: t.mock.fn(async () => new Map()),
+    transaction: async (fn: (tx: unknown) => Promise<void>) => fn(storage),
+  };
+  type Handlers = {
+    beforeRequest(req: object, api: { conversationId: number }): Promise<unknown>;
+    beforeCompact(req: object, api: { conversationId: number }): Promise<{ summary: string }>;
+  };
+  const handlers = {} as Handlers;
+  Object.assign(agent, {
+    env: {},
+    ctx: { storage },
+    cachedPrepared: {},
+    emitLiveState: () => {},
+    workspace: { fs: { find: async () => [] } },
+    harness: { sessions: { get: () => ({ steer: async () => {} }) } },
+    db: () => ({ exec: (q: string, ...args: SQLInputValue[]) => {
+      const rows = sql.prepare(q).all(...args);
+      return { toArray: () => rows };
+    } }),
+    registry: { install(extension: { hooks?: { handlers: Partial<Handlers> }[] }) {
+      for (const hook of extension?.hooks ?? []) Object.assign(handlers, hook.handlers);
+    } },
+  });
+  agent["installExtensions"]();
+  return { agent, sql, handlers, storage };
+}
+
+test("concurrent child requests share web tools and count calls without advancing root progress", async t => {
+  const { agent, sql, handlers, storage } = runtimeFixture(t);
+  const request = (conversationId: number) => handlers.beforeRequest({}, { conversationId });
+  await Promise.all([request(2), request(3)]);
+  const web = agent["cachedHostModules"]?.web;
+  assert.ok(web);
+  await request(2);
+  assert.equal(agent["cachedHostModules"]?.web, web);
+  assert.equal(storage.list.mock.callCount(), 1);
+  const row = sql.prepare("SELECT model_calls, guardrail_json FROM research_state").get()!;
+  assert.equal(row.model_calls, 3);
+  assert.equal(row.guardrail_json, null);
+});
+
+test("accepted steering survives repeated compaction without relying on assistant text", async t => {
+  const { agent, handlers } = runtimeFixture(t);
+  const latest = "金额使用美元。" + "补充".repeat(990);
+  for (const instruction of ["旧".repeat(2000), "排除已出售部门", latest]) {
+    assert.equal((await agent.steer(instruction)).ok, true);
+  }
+  for (let i = 0; i < 2; i++) {
+    const { summary } = await handlers.beforeCompact({ reason: "auto", messages: [] }, { conversationId: 1 });
+    assert.ok(summary.includes("排除已出售部门\n" + latest));
+    assert.ok(!summary.includes("旧"));
+    assert.ok(summary.length <= 4000);
+  }
 });

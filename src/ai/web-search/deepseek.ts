@@ -79,10 +79,12 @@ export function createDeepSeekWebProvider(
   apiKey: string,
   ledger: WebLedgerContext,
   signal?: AbortSignal,
+  fetcher?: typeof fetch,
 ): DeepSeekWebProvider {
   return new DeepSeekWebProvider({
     apiKey,
     signal,
+    fetcher,
     record: (call) =>
       recordAiUsage(
         env,

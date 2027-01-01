@@ -5,9 +5,11 @@ import type { EventType } from "./registry.ts";
 const REVISES: Partial<Record<EventType, readonly MapResource[]>> = {
   "financials.published": ["company", "capital"],
   "map.derived": ["company", "capital"],
-  "research.published": ["company", "filings", "valuation"],
+  "research.published": ["company", "filings", "events", "valuation"],
   "filings.indexed": ["filings"],
   "feature.settings": ["company", "filings", "events", "valuation"],
+  "activity.indexed": ["events"],
+  "activity.published": ["events", "filings"],
   "events.published": ["events"],
 };
 

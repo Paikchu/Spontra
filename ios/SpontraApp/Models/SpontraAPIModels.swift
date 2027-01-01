@@ -1,6 +1,7 @@
 import Foundation
 
 struct HomeDigestResponse: Decodable, Sendable {
+    var status: String? = nil
     let companies: [HomeCompanyDTO]
 }
 
@@ -204,6 +205,10 @@ struct FilingDigestsPayload: Decodable, Sendable {
 struct FilingOverallSignalDTO: Decodable, Hashable, Sendable {
     let direction: String
     let strength: Int
+
+    var isValid: Bool {
+        (direction == "up" || direction == "down") && (1...3).contains(strength)
+    }
 }
 
 struct FilingHighlightDTO: Decodable, Hashable, Sendable {
@@ -216,6 +221,7 @@ struct PublicFilingDigestDTO: Decodable, Sendable {
     let accessionNumber: String
     let form: String
     let filingDate: String
+    let acceptedAt: String?
     let reportDate: String?
     let periodEnd: String?
     let periodLabel: String?
@@ -256,7 +262,7 @@ extension PublicFilingDigestDTO {
     }
 
     var earningsDay: String {
-        let dates = sourceForm == nil ? [earningsDate, date, filingDate] : [filingDate, date, earningsDate]
+        let dates = [filingDate, date, earningsDate]
         for candidate in dates {
             if let day = candidate.trimmedNonEmpty.map(FinanceFormat.isoDay),
                day.wholeMatch(of: /[0-9]{4}-[0-9]{2}-[0-9]{2}/) != nil {
@@ -285,18 +291,36 @@ struct EventsPayload: Decodable, Sendable {
     let events: [CompanyEventDTO]
 }
 
+struct StreamGroupInfo: Decodable, Hashable, Sendable {
+    let key: String
+    let owner: String
+    let shares: Decimal
+    let director: Bool
+}
+
 struct CompanyEventDTO: Decodable, Sendable {
     let id: String
     let form: String
     let filedAt: String
+    let acceptedAt: String?
     let eventDate: String?
+    let importance: String?
+    let subtype: String?
+    let group: StreamGroupInfo?
+    let reviewStatus: String?
+    let documentUrl: String?
     let eventClass: String?
+    let title: String?
+    let analysisStatus: String?
+    let financial: Bool?
+    let items: [String]?
     let edgarUrl: String?
     let summary: EventSummaryDTO?
     let insider: InsiderTransactionDTO?
 
     enum CodingKeys: String, CodingKey {
-        case id, form, filedAt, eventDate
+        case id, form, filedAt, acceptedAt, eventDate, title, analysisStatus, financial, items
+        case importance, subtype, group, reviewStatus, documentUrl
         case eventClass = "class"
         case edgarUrl, summary, insider
     }
@@ -324,31 +348,72 @@ struct InsiderAggregateDTO: Decodable, Sendable {
 }
 
 enum StreamFilterCategory: String, CaseIterable, Identifiable {
-    case reports, management
+    case reports, notices, management
     var id: String { rawValue }
 
     var label: String {
         switch self {
         case .reports: "财报"
+        case .notices: "公告"
         case .management: "管理层动态"
         }
     }
 }
 
+struct StreamDisclosure: Hashable, Sendable {
+    let day: String
+    let acceptedAt: Date?
+    let accession: String
+    let category: String
+    let form: String
+    let details: [String]
+
+    @MainActor
+    init(filedAt: String, acceptedAt: String?, accession: String, category: String, form: String, details: [String?] = []) {
+        let filed = filedAt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let timestamp = acceptedAt.flatMap(FinanceFormat.parseISO) ?? FinanceFormat.parseISO(filed)
+        self.day = FinanceFormat.parseDay(filed) == nil ? "" : FinanceFormat.isoDay(filed)
+        self.acceptedAt = timestamp
+        self.accession = accession
+        self.category = category
+        self.form = form == "4" || form == "4/A" ? "Form \(form)" : form
+        self.details = details.compactMap { $0.trimmedNonEmpty }
+    }
+
+    var dateLabel: String { FinanceFormat.dotDate(day) }
+
+    var descriptor: String {
+        [form, category].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    var line: String {
+        ([dateLabel, descriptor] + details).filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    // Keep the visible SEC day first. Compare absolute instants inside it,
+    // then use accession only for ties or records missing a time.
+    func isNewer(than other: Self) -> Bool {
+        if day != other.day { return day > other.day }
+        if acceptedAt != other.acceptedAt { return (acceptedAt ?? .distantPast) > (other.acceptedAt ?? .distantPast) }
+        return accession > other.accession
+    }
+}
+
 struct CompanyStreamItem: Identifiable, Hashable, Sendable {
     let id: String
-    enum Kind: Sendable { case earningsReport, insiderPurchase, other }
+    enum Kind: Sendable { case earningsReport, insiderPurchase, insiderSale, executive, other }
     var kind: Kind = .other
     let accessionNumber: String?
     let category: StreamFilterCategory
-    let iconName: String
-    let isNegativeSignal: Bool
     let title: String
-    let metaLine: String
-    let sortDate: String
+    let disclosure: StreamDisclosure
+    var metaLine: String { disclosure.line }
     let quarterHeading: String
     let detailBody: String
-    let sourceLabel: String
+    var sourceLabel: String {
+        ["SEC \(disclosure.form)", disclosure.day.isEmpty ? nil : "披露日 \(disclosure.dateLabel)"]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
     let edgarUrl: String?
     var expectsLongReport: Bool = false
     var publicationId: String? = nil
@@ -357,6 +422,11 @@ struct CompanyStreamItem: Identifiable, Hashable, Sendable {
     var fallbackHeadline: String? = nil
     var filingForm: String? = nil
     var filingTopic: String? = nil
+    var embeddedNotice = false
+    var importance: String?
+    var subtype: String?
+    var group: StreamGroupInfo?
+    var needsVerification = false
 }
 
 enum CompanyStreamBlock: Identifiable, Hashable, Sendable {
@@ -365,7 +435,7 @@ enum CompanyStreamBlock: Identifiable, Hashable, Sendable {
 
     var id: String {
         switch self {
-        case .insiderDay(let day, _): "insiders-\(day)"
+        case .insiderDay(let day, let trades): "insiders-\(day)-\(trades.first?.id ?? "")"
         case .standalone(let item): item.id
         }
     }
@@ -564,147 +634,66 @@ enum FinanceFormat {
     }
 }
 
-enum MacroSeriesRange: String, CaseIterable, Identifiable, Sendable {
-    case m1 = "1m"
-    case m3 = "3m"
-    case y1 = "1y"
-    case y3 = "3y"
+struct StreamFilter: Codable, Equatable {
+    enum Level: String, Codable, CaseIterable {
+        case all = "全部动态"
+        case excludeRoutine = "隐藏日常事项"
+        case key = "仅看重大动态"
 
-    var id: String { rawValue }
-    var labelZh: String {
-        switch self {
-        case .m1: "1M"
-        case .m3: "3M"
-        case .y1: "1Y"
-        case .y3: "3Y"
+        var hint: String {
+            switch self {
+            case .all: "包含财报、重大事件和日常事项"
+            case .excludeRoutine: "保留财报、重大事件和一般动态"
+            case .key: "只保留财报和重大事件"
+            }
         }
     }
-}
 
-struct MacroChartPointDTO: Decodable, Hashable, Sendable {
-    let date: String
-    let value: Double
-}
+    var level: Level = .all
+    var hidden: Set<String> = []
 
-struct MacroSignalMetricDTO: Decodable, Hashable, Sendable {
-    let labelZh: String
-    let labelEn: String
-    let value: String
-    let seriesId: String?
-}
+    func includes(_ item: CompanyStreamItem) -> Bool {
+        if item.kind == .earningsReport { return true }
+        if item.importance == "routine" {
+            return level == .all && !hidden.contains(item.subtype ?? "")
+        }
+        return level != .key || item.importance == "key"
+    }
 
-struct MacroStageSignalDTO: Decodable, Identifiable, Sendable {
-    var id: String { signalId }
-    let signalId: String
-    let category: String
-    let pillar: String?
-    let severity: String
-    let transition: String?
-    let titleZh: String
-    let summaryZh: String
-    let whatItMeansZh: String?
-    let portfolioImpactZh: String?
-    let valuationImpactZh: String?
-    let metrics: [MacroSignalMetricDTO]?
-    let active: Bool
-}
+    func blocks(_ blocks: [CompanyStreamBlock], categories: Set<StreamFilterCategory>) -> [CompanyStreamBlock] {
+        var result: [CompanyStreamBlock] = []
+        var positions: [String: Int] = [:]
+        for block in blocks {
+            let items = block.items.filter { !$0.needsVerification && categories.contains($0.category) && includes($0) }
+            guard let first = items.first else { continue }
+            if items.count > 1 {
+                result.append(.insiderDay(first.disclosure.day, items))
+            } else if first.importance == "routine", let group = first.group,
+                      ["dividend", "withholding"].contains(first.subtype), !first.disclosure.day.isEmpty {
+                let key = first.disclosure.day + ":" + group.key
+                if let index = positions[key] {
+                    result[index] = .insiderDay(first.disclosure.day, result[index].items + items)
+                } else {
+                    positions[key] = result.count
+                    result.append(.standalone(first))
+                }
+            } else {
+                result.append(.standalone(first))
+            }
+        }
+        return result
+    }
 
-struct MacroStageSeriesSummaryDTO: Decodable, Identifiable, Sendable {
-    var id: String { seriesId }
-    let seriesId: String
-    let pillar: String?
-    let tier: String?
-    let titleZh: String
-    let unit: String
-    let sourceName: String
-    let latestDate: String?
-    let latestValue: Double?
-    let deltaAbs: Double?
-    let deltaPct: Double?
-    let zScore3y: Double?
-    let pctRank3y: Double?
-    let status: String
-    let enabled: Bool
-}
-
-struct MacroPillarScoreDTO: Decodable, Hashable, Sendable {
-    let score: Double
-    let stance: String
-    let headlineZh: String?
-    let headlineEn: String?
-}
-
-struct MacroLiquiditySummaryDTO: Decodable, Hashable, Sendable {
-    let netLiquidityUsdBn: Double?
-    let netLiquidityDelta4wBn: Double?
-    let tgaPlusRrpDrainUsdBn: Double?
-    let sofrIorbSpreadBps: Double?
-    let vixTermRatio: Double?
-    let stablecoinMcapUsdBn: Double?
-}
-
-struct MacroYieldCurveSpreadDTO: Decodable, Identifiable, Hashable, Sendable {
-    var id: String { pair }
-    let pair: String
-    let seriesId: String
-    let spreadBps: Double?
-    let prevSpreadBps: Double?
-    let delta5dBps: Double?
-    let isInverted: Bool
-    let consecutiveInvertedDays: Int?
-}
-
-struct MacroYieldCurveAnalysisDTO: Decodable, Hashable, Sendable {
-    let status: String
-    let isInverted: Bool
-    let curveDynamics: String?
-    let spreads: [MacroYieldCurveSpreadDTO]?
-    let headlineZh: String?
-    let whatItMeansZh: String?
-    let portfolioImpactZh: String?
-}
-
-struct MacroStageSnapshotSummaryDTO: Decodable, Sendable {
-    let snapshotId: String?
-    let asOf: String?
-    let regime: String?
-    let regimeConfidence: Double?
-    let summaryZh: String?
-    let liquidityRegime: String?
-    let liquiditySummary: MacroLiquiditySummaryDTO?
-    let pillarScores: [String: MacroPillarScoreDTO]?
-}
-
-struct MacroStageResponseDTO: Decodable, Sendable {
-    let schemaVersion: String?
-    let latestSnapshot: MacroStageSnapshotSummaryDTO?
-    let series: [MacroStageSeriesSummaryDTO]?
-    let yieldCurveAnalysis: MacroYieldCurveAnalysisDTO?
-    let signals: [MacroStageSignalDTO]?
-    let notableSignals: [MacroStageSignalDTO]?
-}
-
-struct MacroSeriesRowDTO: Decodable, Sendable {
-    let titleZh: String
-    let unit: String
-    let sourceName: String
-    let sourceSeriesCode: String
-    let sourceUrl: String
-    let latestDate: String?
-    let latestValue: Double?
-    let deltaAbs: Double?
-}
-
-struct MacroSeriesStatsDTO: Decodable, Sendable {
-    let min: Double?
-    let max: Double?
-    let mean: Double?
-    let zScore3y: Double?
-    let pctRank3y: Double?
-}
-
-struct MacroSeriesDetailResponseDTO: Decodable, Sendable {
-    let series: MacroSeriesRowDTO
-    let points: [MacroChartPointDTO]
-    let stats: MacroSeriesStatsDTO
+    static func groupTitle(_ items: [CompanyStreamItem]) -> String {
+        let groups = items.compactMap(\.group)
+        let people = Set(groups.map(\.owner)).count
+        switch items.first?.subtype {
+        case "dividend":
+            return "\(people) 名" + (groups.allSatisfy(\.director) ? "董事" : "内部人") + "因分红获得额外限制性股票单位"
+        case "withholding":
+            let total = groups.reduce(Decimal.zero) { $0 + $1.shares }
+            return "\(people) 名内部人合计以 \(total.formatted(.number.precision(.fractionLength(0...10)))) 股支付税款或行权款"
+        default: return "\(items.count) 条内部人买入"
+        }
+    }
 }

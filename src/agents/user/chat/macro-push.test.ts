@@ -75,6 +75,17 @@ test("device rotations and account switches replace the previous binding without
   assert.deepEqual(rows(), []);
 });
 
+test("expired installations are removed before delivery", async t => {
+  const { db, sql } = database(t);
+  const { env } = await credentials(db);
+  await updateMacroPushDevice(env, db, alert.userId, "PUT", device("a1"));
+  sql.exec("UPDATE macro_push_devices SET registered_at = 0");
+  let attempted = false;
+  await sendMacroPush(env, alert, async () => { attempted = true; return new Response(); });
+  assert.equal(attempted, false);
+  assert.deepEqual(sql.prepare("SELECT * FROM macro_push_devices").all(), []);
+});
+
 test("APNs uses the right environment, valid ES256 signatures and only non-sensitive lock screen fields", async (t) => {
   const { db } = database(t);
   const { env, publicKey } = await credentials(db);
@@ -114,7 +125,7 @@ test("APNs uses the right environment, valid ES256 signatures and only non-sensi
       new TextEncoder().encode(`${header}.${claims}`),
     ));
     assert.deepEqual(await request.json(), {
-      aps: { alert: { title: "通胀", body: "宏观提醒已更新，点开查看分析。" }, sound: "default", "thread-id": "macro" },
+      aps: { alert: { title: "通胀", body: "宏观提醒已更新，点开查看数据。" }, sound: "default", "thread-id": "macro" },
       kind: "macro_signal", accountTag: receipt.accountTag, briefingId: alert.briefingId, threadItemId: alert.threadItemId,
     });
   }
@@ -376,6 +387,20 @@ test("companion alerts are opt-in with cmp_ routing and zero-PII lock-screen cop
       },
       kind: "companion_alerts", accountTag: await sha256("owner"),
       briefingId: "brf_cmp1", threadItemId: "cmp_abc123",
+    });
+  }
+  requests.length = 0;
+  const scheduled = await sendCompanionPush(env, {
+    userId: "owner", briefingId: "brf_task1", threadItemId: "cmp_task_abc123", category: "scheduled_task",
+  }, capture);
+  assert.equal(scheduled.accepted, 2);
+  assert.deepEqual(requests.map(r => r.url.split("/").at(-1)).sort(), [companion.deviceToken, allThree.deviceToken]);
+  for (const request of requests) {
+    assert.deepEqual(await request.json(), {
+      aps: { alert: { title: "定时任务有更新", body: "打开伴投，查看你关注的信息或任务状态。" },
+        sound: "default", "thread-id": "companion" },
+      kind: "companion_alerts", accountTag: await sha256("owner"),
+      briefingId: "brf_task1", threadItemId: "cmp_task_abc123",
     });
   }
 });

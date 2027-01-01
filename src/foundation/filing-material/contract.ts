@@ -101,8 +101,3 @@ export type MaterialState =
   | { status: "preparing"; filing: MaterialFiling; progress: string; files?: MaterialExtractFile[]; updatedAt?: string; stalled?: boolean }
   | { status: "blocked"; filing: MaterialFiling; issues: string[]; files?: MaterialExtractFile[] }
   | { status: "ready"; ref: MaterialRef; filing: MaterialFiling; snapshotKey: string; markdownKey: string; preparedAt: string; preparationVersion: string };
-
-export type MaterialPage = {
-  ref: MaterialRef; text: string; blockIds: string[]; nextCursor: string | null;
-  toc: MaterialSnapshot["toc"];
-};

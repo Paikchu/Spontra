@@ -196,6 +196,16 @@ struct AgentSendTests {
         #expect(retried.token != attempt.token)
     }
 
+    @Test func legacyProposalsHaveIndependentStableRuleIDs() {
+        let input = UserRiskGuardrailInputDTO(ruleId: nil, kind: "min_cash_pct", ticker: nil,
+                                               label: "现金", threshold: 10, enabled: true)
+        func card(_ id: String) -> GuardrailProposalCardDTO {
+            .init(cardId: id, title: "", rationale: "", guardrail: input, decision: "pending")
+        }
+        #expect(card("a").confirmation.ruleId == "gr_proposal_a")
+        #expect(card("a").confirmation.ruleId != card("b").confirmation.ruleId)
+    }
+
     @Test func accountCacheKeysAreStableAndIsolated() {
         let a = AgentOutbox.cacheKey(owner: "Person@EXAMPLE.com ")
         #expect(a == AgentOutbox.cacheKey(owner: "person@example.com"))
@@ -323,8 +333,22 @@ struct HomeChatScrollTests {
         #expect(!opened.needsAlignment(after: closed))
         #expect(!multiline.needsAlignment(after: opened))
         #expect(!closed.needsAlignment(after: multiline))
-        let streamed = ChatViewport(geometry(height: 383, content: 848, offset: 277))
+        let streamed = ChatViewport(
+            geometry(height: 383, content: 848, offset: 277),
+            streamingBubbles: [UserAgentBubbleDTO(bubbleId: "1", text: "换行", emphasis: nil)]
+        )
         #expect(streamed.needsAlignment(after: opened))
+    }
+
+    @Test func estimatedHeightsCannotRestartScrollingForTheSameReply() {
+        let empty = ChatViewport(geometry(height: 697, content: 32, offset: -165))
+        var previous = ChatViewport(geometry(height: 697, offset: -37), lastRowID: "reply")
+        #expect(previous.needsAlignment(after: empty))
+        for height in [1040, 825, 623, 825, 1040, 825] {
+            let next = ChatViewport(geometry(height: 697, content: CGFloat(height), offset: -37), lastRowID: "reply")
+            #expect(!next.needsAlignment(after: previous))
+            previous = next
+        }
     }
 
     @Test func shortChatFirstObscuredByKeyboardStillRevealsTheLastMessage() {
@@ -347,5 +371,51 @@ struct HomeChatScrollTests {
         scroll.phaseChanged(from: .interacting, to: .decelerating, geometry: history)
         scroll.phaseChanged(from: .decelerating, to: .idle, geometry: bottom)
         #expect(scroll.resizeAnchor == .bottom)
+    }
+}
+
+extension AgentSendTests {
+    @Test func plainChatCanReachUserAgentBeforeThePreviousAnswerFinishes() throws {
+        var queue = AgentOutbox()
+        let inputs = ["分析收入", "也看看客户集中度", "美债收益率是多少？"].map {
+            AgentOutgoingMessage(text: $0, attachments: [], createdAt: "now")
+        }
+        for input in inputs { queue.enqueue(input) }
+        let first = try start(&queue)
+        #expect(queue.startNext() == nil)
+        queue.acknowledge(first.token)
+        let correction = try start(&queue)
+        #expect(correction.message.request.text == inputs[1].text)
+        #expect(correction.message.request.replyToItemId == nil)
+        queue.acknowledge(first.token)
+        #expect(queue.startNext() == nil)
+        queue.acknowledge(correction.token)
+        let independent = try start(&queue)
+        #expect(queue.snapshot(owner: "me").messages == inputs)
+        queue.finish(correction.token)
+        #expect(queue.active?.token == first.token)
+        queue.finish(first.token)
+        #expect(queue.active?.token == independent.token)
+        queue.finish(independent.token)
+        #expect(queue.inFlight.isEmpty)
+    }
+
+    @Test func concurrentFailureAndStopKeepIndependentRetryState() throws {
+        var queue = AgentOutbox()
+        queue.enqueue(message("第一条"))
+        let first = try start(&queue)
+        queue.acknowledge(first.token)
+        queue.enqueue(AgentOutgoingMessage(text: "按美元计算", attachments: [], createdAt: "now"))
+        let second = try start(&queue)
+        queue.finish(second.token, failure: "网络中断")
+        queue.retry(second.message.id)
+        let retry = try start(&queue)
+        queue.finish(first.token, cancelled: true)
+        #expect(queue.active?.token == retry.token)
+        queue.finish(second.token)
+        #expect(queue.active?.token == retry.token)
+        _ = queue.finishAbort(first.token)
+        queue.finish(retry.token)
+        #expect(queue.snapshot(owner: "me").messages.isEmpty)
     }
 }

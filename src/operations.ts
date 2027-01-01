@@ -43,6 +43,7 @@ export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & MacroPushEnv & {
   AUTH_ALLOWED_EMAILS?: string;
   ADMIN_ALLOWED_EMAILS?: string;
   AUTH_ALLOW_OPEN_SIGNUP?: string;
+  SEC_BRIEF_BACKFILL?: string;
   PRESENTATION_DAILY_CALLS?: string;
   READ_NOTE_DAILY_CALLS?: string;
   BROWSER?: import("@cloudflare/puppeteer").BrowserWorker;
@@ -75,6 +76,7 @@ export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & MacroPushEnv & {
   RESEARCH_AGENTS?: import("./agents/research/binding.ts").ResearchAgentNamespace;
   PI_ACTIVE_MODEL?: string;
   LOADER?: import("@cloudflare/computer").WorkspaceRuntimeLoader;
+  OTLP?: import("agents/observability/pi").OTLPSink;
   CF_VERSION_METADATA?: { id: string; tag: string; timestamp: string };
 };
 

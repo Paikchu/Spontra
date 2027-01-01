@@ -157,7 +157,7 @@ function PortfolioNewsStandalone() {
       </header>
       <PortfolioNews configured standalone onUnauthorized={handleUnauthorized} />
       <p className="text-[13px] leading-relaxed text-muted-foreground">
-        在 iPhone 上用同一账户登录 Spontra，打开个人助手的「全部简报」查看与持仓相关的分析。待官方确认的报道会单独标明。
+        在 iPhone 上用同一账户登录 Spontra，即可在首页对话中查看与持仓相关的分析。待官方确认的报道会单独标明。
       </p>
     </main>
   );

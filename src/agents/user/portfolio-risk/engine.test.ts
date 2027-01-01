@@ -174,6 +174,9 @@ test("normalizePersonalPortfolio handles multi-currency accounts, option multipl
   assert.equal(acct1.isStale, true);
   assert.deepEqual(acct1.reportedNetValue, { currency: "CAD", amount: 50000 });
   assert.equal(acct1.estimatedBaseNetValue, 35000);
+  assert.equal(acct1.baseCash, 9000);
+  assert.equal(acct1.baseMarginDebt, 5000);
+  assert.equal(acct1.baseNetValueUnavailable, false);
   assert.equal(acct1.cashBalances.length, 2);
   assert.equal(acct1.buyingPower, null);
   assert.deepEqual(acct1.marginLoans, [{ currency: "USD", amount: 5000 }]);

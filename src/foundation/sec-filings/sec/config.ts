@@ -1,4 +1,4 @@
-export type FilingPageCursor = { filingDate: string; accessionNumber: string; isEarningsReport?: boolean };
+export type FilingPageCursor = { filingDate: string; acceptedAt?: string; accessionNumber: string; isEarningsReport?: boolean };
 
 export function encodePageCursor(value: FilingPageCursor): string {
   return bytesToBase64Url(new TextEncoder().encode(JSON.stringify(value)));
@@ -10,6 +10,7 @@ export function decodePageCursor(value: string | null): FilingPageCursor | null 
     const decoded = JSON.parse(new TextDecoder().decode(base64UrlToBytes(value))) as Record<string, unknown>;
     if (typeof decoded.filingDate !== "string" || typeof decoded.accessionNumber !== "string") return null;
     return { filingDate: decoded.filingDate, accessionNumber: decoded.accessionNumber,
+      ...(typeof decoded.acceptedAt === "string" ? { acceptedAt: decoded.acceptedAt } : {}),
       ...(typeof decoded.isEarningsReport === "boolean" ? { isEarningsReport: decoded.isEarningsReport } : {}) };
   } catch {
     return null;

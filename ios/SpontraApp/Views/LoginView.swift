@@ -123,7 +123,7 @@ struct LoginView: View {
         .padding(.vertical, 12)
         .background(DesignTokens.Colors.signalDownFill, in: shape)
         .overlay {
-            shape.strokeBorder(DesignTokens.Colors.signalDownRing, lineWidth: 0.75)
+            shape.strokeBorder(DesignTokens.Colors.signalDownIcon.opacity(0.28), lineWidth: 0.75)
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("login-error")

@@ -48,7 +48,15 @@ export const RESEARCH_TASKS = {
       if (!featureEnabled(policy, "filings") || !featureTickersFor(policy, "filings").includes(ticker)) {
         return { status: "done", detail: { skipped: "filings feature disabled" } };
       }
-      const resolved = await earningsTarget(db, ticker);
+      // A company wake can cover several releases. Start each new accession
+      // once before applying the usual latest-report/transcript refresh.
+      const pending = await db.prepare(`SELECT a.accession FROM sec_activity a
+        JOIN sec_filings f ON f.ticker=a.ticker AND f.accession_number=a.accession
+        JOIN sec_cache m ON m.cache_key='filing-material:state:v1:'||a.ticker||':'||a.accession
+        WHERE a.ticker=? AND a.historical=0 AND a.financial=1 AND json_extract(m.payload,'$.status')='ready'
+          AND NOT EXISTS (SELECT 1 FROM research_runs r WHERE r.subject_key='earnings:'||a.ticker||':'||a.accession)
+        ORDER BY a.filed_at DESC,a.accepted_at DESC LIMIT 1`).bind(ticker).first<{accession:string}>();
+      const resolved = await earningsTarget(db, ticker, pending?.accession);
       const target = resolved?.filing;
       if (!target) {
         return { status: "done", detail: { skipped: "no earnings filing indexed" } };
@@ -75,6 +83,7 @@ export const RESEARCH_TASKS = {
         triggerMode: "auto",
         sourceFingerprint: fingerprint,
       });
+      if (pending) return { status: "later", afterMs: 2000, detail: { runId: launched.run.runId, accession: pending.accession } };
       return { status: "done", detail: { runId: launched.run.runId, reused: Boolean(launched.reused) } };
     },
   },

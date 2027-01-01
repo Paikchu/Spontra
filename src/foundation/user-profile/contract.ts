@@ -90,6 +90,8 @@ export const COVERAGE_TIERS = ["full_research", "market_only"] as const;
 export type CoverageTier = (typeof COVERAGE_TIERS)[number];
 
 export const decisionFrameworkSchema = z.object({
+  // 缺少字段表示旧版结构化资料，空字符串表示用户主动清空。
+  styleText: z.string().trim().max(2000).optional(),
   hurdleRatePct: z.number().min(4).max(35).optional(),
   marginOfSafetyPct: z.number().min(0).max(60).optional(),
   sbcTreatment: z.enum(["deduct_as_cash", "dilute_shares_only"]).optional(),

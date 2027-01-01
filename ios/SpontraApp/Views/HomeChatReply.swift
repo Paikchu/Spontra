@@ -9,6 +9,7 @@ struct ChatReplyActions {
     }
 
     @Binding var selection: Selection?
+    let showOriginal: (UserChatReplyDTO) -> Void
     let quote: (UserChatReplyDTO) -> Void
 }
 
@@ -169,7 +170,7 @@ struct ChatReplyPreview: View, Equatable {
             HStack(spacing: 4) {
                 if !sent { Image(systemName: "quote.opening") }
                 Text(reply.role == "user" ? "我" : "Spontra")
-                if !sent { Image(systemName: "arrow.up.left").imageScale(.small) }
+                Image(systemName: "arrow.up.left").imageScale(.small)
             }
             .font(DesignTokens.Typography.metaEmphasis)
             .foregroundStyle(accent)

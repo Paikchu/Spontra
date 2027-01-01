@@ -34,7 +34,6 @@ struct AgentSyncTests {
                                           briefingId: push.briefingId, generation: 7, owner: "one")
         let briefing = newsBriefing()
         #expect(briefing.analysisTopic == push.topic)
-        #expect(briefing.categoryLabel == "持仓新闻")
         #expect(route.title == "持仓新闻分析")
         #expect(route.canMarkRead(nil))
         #expect(route.canMarkRead(briefing))
@@ -92,14 +91,17 @@ struct AgentSyncTests {
     @Test func newsDetailRequiresAnExactCompletedMessageIncludingSources() {
         let route = BriefingAnalysisRoute(topic: .portfolioNews, threadItemId: "news_1", briefingId: "brf_1",
                                           generation: 7, owner: "one")
-        func item(_ id: String = "news_1", status: String = "completed", sources: String = "原文") -> UserThreadItemDTO {
+        func item(_ id: String = "news_1", status: String = "completed", fact: String = "已核实",
+                  impact: String = "可能影响", sources: String = "原文") -> UserThreadItemDTO {
             .init(seq: 2, itemId: id, clientMessageId: nil, role: "assistant", status: status,
-                  bubbles: [.init(bubbleId: id + "_fact", text: "已核实", emphasis: nil),
-                            .init(bubbleId: id + "_impact", text: "可能影响", emphasis: nil),
+                  bubbles: [.init(bubbleId: id + "_fact", text: fact, emphasis: nil),
+                            .init(bubbleId: id + "_impact", text: impact, emphasis: nil),
                             .init(bubbleId: id + "_sources", text: sources, emphasis: nil)],
                   cards: [], attachments: [], createdAt: "")
         }
         #expect(route.matches(item()))
+        #expect(route.matches(item(impact: "")))
+        #expect(!route.matches(item(fact: " ")))
         #expect(!route.matches(row(1, id: "news_1")))
         #expect(!route.matches(item("news_2")))
         #expect(!route.matches(item(status: "failed")))
@@ -204,17 +206,18 @@ struct AgentSyncTests {
         #expect(!risk.isUnrelatedWelcome(nil))
     }
 
-    @Test func failedReadAllDoesNotUndoLaterSuccessfulDismiss() {
+    @Test func failedReadDoesNotUndoALaterReadOrAcceptAStaleSnapshot() {
         var edits = AgentBriefingChanges()
         let original = [notice(1), notice(2)]
         let revision = edits.revision
-        let read = edits.enqueue(.readAll, current: original, at: "time")
-        #expect(read.allSatisfy { !$0.isUnread })
+        let first = edits.enqueue(.init(id: "n1", time: "a"), current: original)
+        #expect(first.filter(\.isUnread) == [notice(2)])
         #expect(edits.confirmed == original)
-        _ = edits.enqueue(.dismiss("n1"), current: read, at: "time")
-        #expect(edits.finish(response: nil) == [notice(2)])
-        #expect(edits.next == .dismiss("n1"))
-        #expect(edits.finish(response: [notice(2)]) == [notice(2)])
+        _ = edits.enqueue(.init(id: "n2", time: "b"), current: first)
+        let rolledBack = edits.finish(response: nil)
+        #expect(rolledBack.filter(\.isUnread) == [notice(1)])
+        #expect(edits.nextID == "n2")
+        #expect(edits.finish(response: rolledBack) == rolledBack)
         #expect(!edits.acceptsSnapshot(startedAt: revision))
         #expect(edits.acceptsSnapshot(startedAt: edits.revision))
         #expect(edits.confirmed == nil)
@@ -316,5 +319,89 @@ extension AgentSyncTests {
         let invalid = data.replacingOccurrences(of: "https://stats.example.org", with: "http://stats.example.org")
         let other = try JSONDecoder().decode(PrivateResearchReport.self, from: Data(invalid.utf8))
         #expect(other.sources.first?.original == nil)
+    }
+}
+
+extension AgentSyncTests {
+    private func scheduledState(_ json: String?) throws -> UserAgentStateResponseDTO {
+        let tasks = json.map { ", \"scheduledTasks\": \($0)" } ?? ""
+        let payload = """
+        {"hasPortfolioAccess":false, "lastSeq":12, "items":[], "briefings":[], "guardrails":[] \(tasks)}
+        """
+        return try JSONDecoder().decode(UserAgentStateResponseDTO.self, from: Data(payload.utf8))
+    }
+
+    private func scheduledItem(id: String, status: String = "active", next: String = "2026-12-31T01:00:00.000Z") -> String {
+        """
+        {"taskId":"\(id)","title":"示例股价低于 150 美元","status":"\(status)",
+         "source":{"kind":"price","ticker":"TEST","operator":"lt","threshold":150},
+         "schedule":{"kind":"interval","minutes":30},"timezone":"Asia/Shanghai",
+         "notify":"on_change","stopAfterMatch":true,"until":null,
+         "nextRunAt":\(status == "active" ? "\"\(next)\"" : "null"),
+         "lastRunAt":"2026-12-29T01:00:00.000Z","lastOutcome":"notified",
+         "lastNotifiedAt":"2026-12-29T01:00:00.000Z","failures":0}
+        """
+    }
+
+    @Test func currentTasksAreOrderedAndUpdateWithoutNewMessages() async throws {
+        let entries = [
+            scheduledItem(id: "stopped", status: "cancelled"),
+            scheduledItem(id: "paused", status: "paused"),
+            scheduledItem(id: "later"),
+            scheduledItem(id: "finished", status: "completed"),
+            scheduledItem(id: "sooner", next: "2026-12-30T09:00:00.000Z"),
+        ]
+        let data = "[" + entries.joined(separator: ",") + "]"
+        let window = try await AgentSyncWindow.read(after: 12, refresh: false) { _, _ in
+            try scheduledState(data)
+        }
+        #expect(window.cursor == 12)
+        #expect(window.items.isEmpty)
+        let current = try #require(window.state.currentTasks)
+        #expect(current.map(\.id) == ["sooner", "later", "paused"])
+        #expect(current.last?.isPaused == true)
+        #expect(current.first?.schedule.frequency == "每 30 分钟")
+        #expect(current.first?.notificationRule == "仅有新进展时通知，首次命中后停止")
+        #expect(current.first?.outcome == "已发送提醒")
+        let cached = try JSONDecoder().decode(UserAgentStateResponseDTO.self, from: JSONEncoder().encode(window.state))
+        #expect(cached.currentTasks == current)
+    }
+
+    @Test func missingAndMalformedTaskListsStillAllowChatToSync() throws {
+        for raw in [nil, "null", "[{\"unexpected\":true}]"] {
+            let state = try scheduledState(raw)
+            #expect(state.lastSeq == 12)
+            #expect(state.currentTasks == nil)
+        }
+        let empty = try scheduledState("[]")
+        #expect(empty.currentTasks == [])
+    }
+
+    @Test func calendarCadenceRespectsWeekdayNumbersAndDoesNotAssumeTradingDays() throws {
+        func frequency(_ days: [Int]?) -> String {
+            UserScheduledTaskDTO.Schedule(kind: "calendar", minutes: nil, weekdays: days, time: "09:00", at: nil).frequency
+        }
+        #expect(frequency(nil) == "每天")
+        #expect(frequency([7,6]) == "周末")
+        #expect(frequency([1,2,3,4,5]) == "周一至周五")
+        #expect(frequency([7,1,1,3]) == "每周一、三、日")
+        #expect(frequency([0,8]) == "每周")
+    }
+
+    @Test func taskBriefingMatchesItsOwnVisibleReminderOnly() throws {
+        let task = try #require(scheduledState("[\(scheduledItem(id: "tsk_123456789abc"))]").currentTasks?.first)
+        var notice = UserBriefingItemDTO(
+            briefingId: "b", eventKey: "scheduled-task:tsk_123456789abc_123", category: "market",
+            severity: "info", title: "示例", summary: "达到条件", ticker: "TEST",
+            target: .threadItem(threadItemId: "cmp_task_1"), threadItemId: "cmp_task_1",
+            readAt: nil, dismissedAt: nil, createdAt: "2026-12-29T01:00:00.005Z"
+        )
+        #expect(notice.categoryLabel == "定时任务")
+        #expect(task.latestBriefing(in: [notice]) == notice)
+        notice.threadItemUnavailable = true
+        #expect(task.latestBriefing(in: [notice]) == nil)
+        notice.threadItemUnavailable = nil
+        notice.eventKey = "scheduled-task:tsk_123456789abcd_123"
+        #expect(task.latestBriefing(in: [notice]) == nil)
     }
 }

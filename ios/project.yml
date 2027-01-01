@@ -5,12 +5,22 @@ options:
     iOS: "18.0"
   xcodeVersion: "16.0"
 
+packages:
+  A2UI:
+    url: https://github.com/a2ui-project/a2ui.git
+    revision: bce719f454de76b5d2c9108f2eb76b180088e9ce # v0.14.0+swift
+
 targets:
   SpontraApp:
     type: application
     platform: iOS
     sources:
       - path: SpontraApp
+    dependencies:
+      - package: A2UI
+        product: A2UISwiftCore
+      - package: A2UI
+        product: BasicCatalog
     entitlements:
       path: SpontraApp/SpontraApp.entitlements
       properties:
@@ -29,7 +39,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.spontra.ios
         PRODUCT_NAME: Spontra
-        MARKETING_VERSION: "1.0"
+        MARKETING_VERSION: "1.0.1"
         CURRENT_PROJECT_VERSION: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         DEVELOPMENT_TEAM: QNQR296DT7
@@ -61,7 +71,26 @@ targets:
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Spontra.app/Spontra"
         SWIFT_VERSION: "6.0"
 
+  SpontraAppUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [SpontraAppUITests]
+    dependencies:
+      - target: SpontraApp
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: SpontraApp
+        SWIFT_VERSION: "6.0"
+
 schemes:
+  SpontraUI:
+    build:
+      targets:
+        SpontraApp: all
+    test:
+      targets: [SpontraAppUITests]
+
   SpontraApp:
     build:
       targets:
@@ -69,7 +98,19 @@ schemes:
     run:
       config: Debug
     test:
-      targets: [SpontraAppTests]
+      language: zh-Hans
+      region: CN
+      targets:
+        - SpontraAppTests
+        - name: SpontraAppUITests
+          parallelizable: false
+          selectedTests:
+            - GuestJourneyTests/testGuestLoginAndReturn()
+            - GuestJourneyTests/testGuestScheduledTasksRequiresLogin()
+            - GuestJourneyTests/testPublicSearchAndClear()
+            - GuestJourneyTests/testSidebarStockTabsAndAdd()
+            - GuestJourneyTests/testPortfolioRequiresLogin()
+            - GuestJourneyTests/testCancelCacheCleanup()
     profile:
       config: Release
     analyze:

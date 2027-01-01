@@ -514,6 +514,7 @@ export function normalizePersonalPortfolio(input: NormalizePersonalPortfolioInpu
         weightPct: 0,
         currency: posCurrency,
         fxRateToBase: rate,
+        fxRateUnavailable: usedFallbacks.has(posCurrency),
         sector,
         beta,
         cashEquivalent: Boolean(raw.cash_equivalent),
@@ -571,6 +572,11 @@ export function normalizePersonalPortfolio(input: NormalizePersonalPortfolioInpu
       buyingPower,
       marginLoans,
       estimatedBaseNetValue,
+      baseCash: cashBalances.length && cashBalances.length >= (balances?.cash?.length ?? 0)
+        && cashBalances.every(b => !usedFallbacks.has(b.currency)) ? roundMoney(accountCashBase) : null,
+      baseMarginDebt: marginLoans && marginLoans.length === balances?.margin?.loan_balances?.length
+        && marginLoans.every(b => !usedFallbacks.has(b.currency)) ? roundMoney(accountMarginDebtBase) : null,
+      baseNetValueUnavailable: reportedNetValue ? usedFallbacks.has(primaryCurrency) : usedFallbacks.size > 0,
       allocationPct: null,
       positionsCount: nonCashPositionsCount,
       balancesAsOf,
@@ -904,11 +910,11 @@ type StressScenario = {
 
 const ATTRIBUTED_SCENARIOS = {
   market_pullback_15: {
-    label: "大盘温和回调 −15%",
+    label: "大盘 −15%",
     pnl: (pos) => directionalShockPnl(pos, -0.15 * (pos.beta ?? 1), 0.55, 0.45),
   },
   rates_up_vol_spike: {
-    label: "利率上行 +100bp 与波动率飙升",
+    label: "利率 +100bp / 波动率上升",
     pnl(pos) {
       if (pos.assetType === "bond") return pos.estimatedBaseMarketValue * -0.06;
       if (pos.assetType === "option") {
@@ -920,10 +926,10 @@ const ATTRIBUTED_SCENARIOS = {
   },
   yield_curve_inversion_recession: {
     label: (context) => context?.yieldCurveInverted
-      ? "收益率倒挂衰退传导（当前倒挂 · 权益 −20% / 长债 +6%）"
+      ? "权益 −20% / 债券 +6%（美债曲线当前倒挂）"
       : context?.yieldCurveStatus === "bull_steepening_uninvert"
-        ? "收益率倒挂衰退传导（当前解倒挂窗口 · 权益 −20% / 长债 +6%）"
-        : "收益率倒挂衰退传导情景（权益 −20% / 长债 +6%）",
+        ? "权益 −20% / 债券 +6%（美债曲线解除倒挂）"
+        : "权益 −20% / 债券 +6%",
     pnl(pos) {
       if (pos.assetType === "bond") return pos.estimatedBaseMarketValue * 0.06;
       const beta = Math.max(0.75, pos.beta ?? 1);
@@ -938,7 +944,7 @@ const ATTRIBUTED_SCENARIOS = {
     },
   },
   credit_spread_widening_repricing: {
-    label: "信用利差走阔与风险溢价跳升（HY +220bp）",
+    label: "高收益债利差 +220bp",
     pnl(pos) {
       if (pos.assetType === "bond") return pos.estimatedBaseMarketValue * -0.025;
       const beta = Math.max(0.8, pos.beta ?? 1);
@@ -1021,11 +1027,7 @@ export function computePortfolioStressAttribution(
   return { result, positions };
 }
 
-export function computeStressTests(input: {
-  positions: PortfolioPosition[];
-  exposure: ExposureBreakdown;
-  margin: MarginBufferStatus;
-}): StressTestResult[] {
+export function computeStressTests(input: StressInput): StressTestResult[] {
   return [
     simulatePortfolioScenario(input, "market_pullback_15"),
     simulatePortfolioScenario(input, "growth_tech_25"),

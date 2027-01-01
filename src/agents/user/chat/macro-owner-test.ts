@@ -45,7 +45,7 @@ export async function resolveMacroOwner(env: AnalysisEnv): Promise<string | null
   return results.length === 1 && results[0]!.has_portfolio_access === 1 ? results[0]!.user_sub || null : null;
 }
 
-const usd = z.number().finite();
+const usd = z.number();
 const trialInput = z.strictObject({
   asOf: z.iso.datetime({ offset: true }),
   netEquity: usd.positive(),

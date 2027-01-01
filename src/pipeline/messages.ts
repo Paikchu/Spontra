@@ -18,7 +18,11 @@ const record = (value: unknown): value is Record<string, unknown> => typeof valu
 
 export function readEventMessage(body: unknown): EventMessage | null {
   if (!record(body) || body.v !== 1 || body.kind !== "event" || typeof body.id !== "string" || typeof body.ticker !== "string") return null;
-  if (body.type === "news.researched") {
+  if (body.type === "earnings.card.requested") {
+    if (!TICKER.test(body.ticker) || body.ticker === "*" || !record(body.detail)
+      || typeof body.detail.publicationId !== "string" || !/^pub_earnings_[A-Z0-9.-]+_\d+_[a-f0-9]{8}$/.test(body.detail.publicationId)
+      || typeof body.detail.contentSha256 !== "string" || !/^[a-f0-9]{64}$/.test(body.detail.contentSha256)) return null;
+  } else if (body.type === "news.researched") {
     if (!/^[A-Z0-9][A-Z0-9.-]{0,15}$/.test(body.ticker) || !record(body.detail)
       || typeof body.detail.runId !== "string" || !/^res_news_[A-Z0-9.-]+_[\w-]{1,64}$/.test(body.detail.runId)) return null;
   } else if (!TICKER.test(body.ticker)) return null;

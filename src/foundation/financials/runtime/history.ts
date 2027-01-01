@@ -12,7 +12,7 @@ const secUrl = z.string().refine(isSecUrl);
 const lineage = z.array(z.object({accession: z.string().regex(/^\d{10}-\d{2}-\d{6}$/), url: secUrl, concept: z.string().max(300), contextId: z.string().max(500), periodStart: date, periodEnd: date, parserVersion: z.string().max(100), dimensions: z.record(z.string(),z.string())})).max(80);
 const leaf = z.object({ id: z.string().min(1).max(200), name: z.string().max(200), value: amount, basis: z.enum(["reported", "derived"]).optional(), formula: z.string().max(500).optional(), lineage: lineage.optional() });
 const quarterSchema = z.object({
-  periodStart: date, periodEnd: date, currency: z.string().regex(/^[A-Z]{3}$/), scale: z.number().finite().positive(), revenue: amount,
+  periodStart: date, periodEnd: date, currency: z.string().regex(/^[A-Z]{3}$/), scale: z.number().positive(), revenue: amount,
   basis: z.enum(["reported", "derived"]), formula: z.string().max(500).optional(),
   presentation: z.string().max(500).optional(), lineage: lineage.optional(),
   segmentDisclosure: z.literal("single_reportable_segment").optional(),

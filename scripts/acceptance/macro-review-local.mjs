@@ -62,7 +62,7 @@ function loadAgent(ctx) {
   ]);
   function load(path) {
     if (modules.has(path)) return modules.get(path);
-    if (path === "zod" || path.startsWith("node:")) return nativeRequire(path);
+    if (path === "zod" || path === "unpdf" || path.startsWith("node:")) return nativeRequire(path);
     assert.ok(path.endsWith(".ts") && path.startsWith(resolve(root, "src") + "/"), "Unexpected module " + path);
     if (!compiled.has(path)) {
       const { outputText } = ts.transpileModule(source(path), {
@@ -113,6 +113,7 @@ function publicFixtures(db) {
   db.exec(source("migrations/0081_user_agent_subscribers.sql"));
   db.exec(source("migrations/0094_macro_push_devices.sql"));
   db.exec(source("migrations/0097_portfolio_news_push.sql"));
+  db.exec(source("migrations/0100_user_companion_system.sql").match(/^ALTER TABLE macro_push_devices .+$/m)[0]);
   db.exec(source("migrations/0095_macro_owner_check.sql"));
   db.exec(`CREATE TABLE sec_filings(ticker, cik, accession_number, form, filing_date, report_date, document_url, accepted_at, items, created_at);
     CREATE TABLE sec_cache(cache_key PRIMARY KEY, payload, fetched_at);

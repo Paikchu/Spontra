@@ -1,9 +1,10 @@
 import { INQUIRY_ID, type InquiryRequest, type InquiryReport, type InquiryStatus } from "./inquiry/contract.ts";
 import type { ResearchAgentNamespace } from "./binding.ts";
-export { INQUIRY_ID, INQUIRY_TIMEOUT, type InquiryStatus, type ResearchBrief } from "./inquiry/contract.ts";
+export { INQUIRY_ID, INQUIRY_TIMEOUT, type InquiryStatus, type ResearchBrief, type ImpactPreview } from "./inquiry/contract.ts";
 
 type InquiryAgent = {
   startInquiry(input: InquiryRequest): Promise<InquiryStatus>;
+  steerInquiry(owner: string, messageId: string, instruction: string): Promise<{ ok: boolean; error?: string }>;
   inquiryStatus(owner: string): Promise<InquiryStatus | null>;
   inquiryReport(owner: string): Promise<InquiryReport | null>;
   inquirySection(owner: string, section?: number): Promise<unknown>;

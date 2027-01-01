@@ -70,11 +70,6 @@ struct RootWorkspaceView: View {
                     }
                 }
             }
-            .overlay(alignment: .bottom) {
-                if !usesSplitLayout {
-                    WorkspaceBottomBar(progress: progress, isDrawerOpen: isDrawerOpen)
-                }
-            }
             .padding(.top, UIDevice.current.userInterfaceIdiom == .pad && !usesSplitLayout ? max(0, 32 - geo.safeAreaInsets.top) : 0)
             .background(DesignTokens.Colors.canvas.ignoresSafeArea())
             .onChange(of: usesSplitLayout) { _, _ in
@@ -121,8 +116,6 @@ struct RootWorkspaceView: View {
                     .keyboardShortcut("1", modifiers: .command)
                 Button("") { store.selectDestination(.portfolio) }
                     .keyboardShortcut("2", modifiers: .command)
-                Button("") { store.selectDestination(.macro) }
-                    .keyboardShortcut("3", modifiers: .command)
                 Button("") { store.companyLookupSheet = .search }
                     .keyboardShortcut("k", modifiers: .command)
             }
@@ -132,12 +125,19 @@ struct RootWorkspaceView: View {
             .accessibilityHidden(true)
         }
         .onChange(of: store.normalizedAccountOwner) { _, owner in
+            store.loadSidebarOrder()
             if let route = store.briefingAnalysis, route.owner != owner {
                 store.briefingAnalysis = nil
             }
             if owner != nil, store.account.macroPush.enabled {
                 Task { await store.account.macroPush.refresh(account: store.account) }
             }
+        }
+        .task(id: store.activeDestination == .company ? store.selectedTicker : nil) {
+            let ticker = store.selectedTicker
+            guard store.activeDestination == .company, store.isCoveredCompany(ticker) else { return }
+            do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+            await store.researchPage(.business(ticker)).load()
         }
         .task {
             await store.bootstrap()
@@ -260,14 +260,28 @@ struct RootWorkspaceView: View {
         ZStack(alignment: .top) {
             DesignTokens.Colors.canvas.ignoresSafeArea()
 
+            // Keep the chat's native scroll position, including offsets inside long messages.
+            let home = store.activeDestination == .home
+            if home || store.account.isSignedIn {
+                HomeStageView(header: Group {
+                    if home {
+                        topFloatingHeader(docked: docked)
+                    } else {
+                        Color.clear.frame(height: DesignTokens.Layout.floatingButtonSize + (docked ? 4 : 2))
+                    }
+                })
+                .opacity(home ? 1 : 0)
+                .allowsHitTesting(home)
+                .accessibilityElement(children: .contain)
+                .accessibilityHidden(!home)
+            }
+
             Group {
                 switch store.activeDestination {
                 case .home:
-                    HomeStageView(header: topFloatingHeader(docked: docked))
+                    EmptyView()
                 case .portfolio:
                     PortfolioStageView()
-                case .macro:
-                    MacroStageView()
                 case .company:
                     TabView(selection: companySubView) {
                         if store.isCoveredCompany(store.selectedTicker) {
@@ -349,7 +363,6 @@ struct RootWorkspaceView: View {
     }
 
     private func topFloatingHeader(docked: Bool) -> some View {
-        let isHome = store.activeDestination == .home
         let isCompany = store.activeDestination == .company
         let currentTicker = store.selectedTicker
         let isCovered = store.isCoveredCompany(currentTicker)
@@ -377,28 +390,23 @@ struct RootWorkspaceView: View {
             switch store.activeDestination {
             case .home:
                 Button {
+                    DesignTokens.selectionTick()
                     if store.account.isSignedIn {
-                        store.isHomeBriefingSheetPresented = true
+                        store.homeSheet = .scheduledTasks
                     } else {
                         store.companyLookupSheet = .login
                     }
                 } label: {
-                    homeDotsAvatarHeader
+                    homeActivityHeader
                 }
                 .buttonStyle(LiquidGlassPressStyle())
                 .accessibilityLabel("Spontra 金融智能体")
-                .accessibilityHint("查看离线简报与风控红线")
+                .accessibilityValue(store.agentActivity.map { $0 == .preparing ? "正在处理" : $0.title } ?? "")
+                .accessibilityIdentifier("home.scheduledTasks")
+                .accessibilityHint(store.account.isSignedIn ? "查看定时任务" : "登录后查看定时任务")
 
             case .company:
-                Button {
-                    store.companyLookupSheet = .search
-                } label: {
-                    companyHeaderLabel(ticker: currentTicker)
-                }
-                .buttonStyle(LiquidGlassPressStyle())
-                .accessibilityLabel("当前公司：\(currentTicker)")
-                .accessibilityHint("搜索并切换公司")
-                .contextMenu {
+                companyHeaderLabel(ticker: currentTicker).contextMenu {
                     Button {
                         let name = store.selectedCompany?.displayName ?? currentTicker
                         store.askAgent(
@@ -433,80 +441,32 @@ struct RootWorkspaceView: View {
                 }
 
             case .portfolio:
-                pageHeaderButton(title: "持仓", symbolName: nil, docked: docked)
-
-            case .macro:
-                pageHeaderButton(title: "宏观", symbolName: "globe.asia.australia.fill", docked: docked)
+                portfolioHeaderButton(docked: docked)
             }
 
             Spacer()
 
-            if isHome {
+            if store.activeDestination == .home {
                 Button {
-                    DesignTokens.selectionTick()
-                    if store.account.isSignedIn {
-                        store.isHomeBriefingSheetPresented = true
-                    } else {
-                        store.companyLookupSheet = .login
-                    }
+                    store.companyLookupSheet = .profile
                 } label: {
-                    let badge = store.homeHeaderBadgeCount
-                    ZStack(alignment: .topTrailing) {
-                        Image(systemName: badge > 0 ? "bell.badge" : "bell")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(
-                                badge > 0
-                                    ? DesignTokens.Colors.techCyan
-                                    : DesignTokens.Colors.textPrimary
-                            )
-                            .frame(
-                                width: DesignTokens.Layout.floatingButtonSize,
-                                height: DesignTokens.Layout.floatingButtonSize
-                            )
-                            .liquidGlass(Circle())
-
-                        if badge > 0 {
-                            Text(badge > 9 ? "9+" : "\(badge)")
-                                .font(DesignTokens.Typography.badgeNumeric)
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 5)
-                                .frame(minWidth: 18, minHeight: 18)
-                                .background(
-                                    store.breachedGuardrailsCount > 0
-                                        ? DesignTokens.Colors.financialDown
-                                        : DesignTokens.Colors.techBlue,
-                                    in: Capsule()
-                                )
-                                .offset(x: 2, y: -2)
-                        }
-                    }
+                    ProfileAvatar(profile: store.account.profile, size: 38)
+                        .frame(width: DesignTokens.Layout.floatingButtonSize,
+                               height: DesignTokens.Layout.floatingButtonSize)
+                        .contentShape(Circle())
                 }
                 .buttonStyle(LiquidGlassPressStyle())
-                .accessibilityLabel(store.homeHeaderBadgeCount > 0 ? "离线简报与风控红线，\(store.homeHeaderBadgeCount) 项待关注" : "离线简报与风控红线")
-            } else if store.activeDestination == .portfolio {
-                Color.clear
-                    .frame(
-                        width: DesignTokens.Layout.floatingButtonSize,
-                        height: DesignTokens.Layout.floatingButtonSize
-                    )
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            } else {
+                .accessibilityLabel("设置")
+                .accessibilityValue(store.account.profile?.name ?? "")
+                .accessibilityIdentifier("account-profile")
+            } else if isCompany {
                 Button {
-                    if isCompany {
-                        store.toggleWatchlist(currentTicker)
-                    } else {
-                        store.companyLookupSheet = .search
-                    }
+                    store.toggleWatchlist(currentTicker)
                 } label: {
                     let starred = store.isWatched(currentTicker)
-                    Image(systemName: isCompany ? (starred ? "star.fill" : "star") : "magnifyingglass")
+                    Image(systemName: starred ? "star.fill" : "star")
                         .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(
-                            isCompany && starred
-                                ? DesignTokens.Colors.techCyan
-                                : DesignTokens.Colors.textPrimary
-                        )
+                        .foregroundStyle(starred ? DesignTokens.Colors.techCyan : DesignTokens.Colors.textPrimary)
                         .frame(
                             width: DesignTokens.Layout.floatingButtonSize,
                             height: DesignTokens.Layout.floatingButtonSize
@@ -514,69 +474,55 @@ struct RootWorkspaceView: View {
                         .liquidGlass(Circle())
                 }
                 .buttonStyle(LiquidGlassPressStyle())
-                .disabled(isCompany && store.account.isBusy)
-                .accessibilityLabel(isCompany ? store.watchlistActionLabel(ticker: currentTicker, name: store.selectedCompany?.displayName ?? currentTicker) : "搜索公司")
+                .disabled(store.account.isBusy)
+                .accessibilityLabel(store.watchlistActionLabel(ticker: currentTicker, name: store.selectedCompany?.displayName ?? currentTicker))
+            } else {
+                Color.clear
+                    .frame(
+                        width: DesignTokens.Layout.floatingButtonSize,
+                        height: DesignTokens.Layout.floatingButtonSize
+                    )
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
         }
         .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
         .padding(.top, docked ? 4 : portraitTopPadding)
     }
 
-    private var homeDotsAvatarHeader: some View {
-        HStack(spacing: 8) {
-            ZStack {
-                if store.isAgentStreaming {
-                    Circle()
-                        .fill(DesignTokens.Colors.techCyan.opacity(0.28))
-                        .frame(width: 34, height: 34)
-                        .scaleEffect(reduceMotion ? 1.0 : 1.14)
-                        .animation(
-                            reduceMotion ? nil : .easeInOut(duration: 1.05).repeatForever(autoreverses: true),
-                            value: store.isAgentStreaming
-                        )
+    private var homeActivityHeader: some View {
+        let activity = store.agentActivity
+        return HStack(spacing: 10) {
+            Image("SpontraAvatar")
+                .resizable()
+                .scaledToFill()
+                .frame(width: 28, height: 28)
+                .clipShape(Circle())
+                .overlay {
+                    Circle().strokeBorder(
+                        colorScheme == .dark ? Color.white.opacity(0.22) : DesignTokens.Colors.glassBorder,
+                        lineWidth: 0.75
+                    )
+                    if activity != nil {
+                        AgentActivityRing(animated: !reduceMotion && scenePhase == .active)
+                            .frame(width: 35, height: 35)
+                    }
                 }
 
-                Image("SpontraAvatar")
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: 28, height: 28)
-                    .clipShape(Circle())
-                    .overlay {
-                        Circle()
-                            .strokeBorder(
-                                store.isAgentStreaming
-                                    ? DesignTokens.Colors.techCyan.opacity(0.9)
-                                    : (colorScheme == .dark ? Color.white.opacity(0.22) : DesignTokens.Colors.glassBorder),
-                                lineWidth: store.isAgentStreaming ? 1.4 : 0.75
-                            )
-                    }
-            }
-            .frame(width: 28, height: 28)
-
-            Text("Spontra")
+            Text(activity?.title ?? "Spontra")
                 .font(DesignTokens.Typography.rowTitleStrong)
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.72)
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-
-            if store.isAgentStreaming {
-                Circle()
-                    .fill(DesignTokens.Colors.techCyan)
-                    .frame(width: 6, height: 6)
-                    .accessibilityHidden(true)
-            } else if store.breachedGuardrailsCount > 0 {
-                Circle()
-                    .fill(DesignTokens.Colors.financialDown)
-                    .frame(width: 6, height: 6)
-                    .accessibilityHidden(true)
-            }
+                .contentTransition(.opacity)
         }
-        .padding(.leading, 9)
-        .padding(.trailing, 14)
+        .padding(.leading, 10)
+        .padding(.trailing, 15)
         .frame(height: DesignTokens.Layout.floatingButtonSize)
         .liquidGlass(Capsule())
         .contentShape(Capsule())
+        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: activity)
     }
 
     private func companyHeaderLabel(ticker: String) -> some View {
@@ -587,54 +533,29 @@ struct RootWorkspaceView: View {
                 .pageHeaderTitleStyle()
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
                 .lineLimit(1)
-
-            Image(systemName: "chevron.up.chevron.down")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                .accessibilityHidden(true)
         }
         .padding(.horizontal, 12)
         .frame(height: DesignTokens.Layout.floatingButtonSize)
         .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("当前公司：\(ticker)")
+        .accessibilityAddTraits(.isHeader)
     }
 
-    private func pageHeaderButton(title: String, symbolName: String?, docked: Bool) -> some View {
+    private func portfolioHeaderButton(docked: Bool) -> some View {
         Button {
             toggleSidebar(docked: docked)
         } label: {
-            HStack(spacing: 8) {
-                if let symbolName {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: [
-                                        DesignTokens.Colors.techBlue,
-                                        DesignTokens.Colors.techCyan.opacity(0.85)
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                            .frame(width: 28, height: 28)
-
-                        Image(systemName: symbolName)
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.white)
-                    }
-                }
-
-                Text(title)
-                    .pageHeaderTitleStyle()
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 12)
-            .frame(height: DesignTokens.Layout.floatingButtonSize)
-            .contentShape(Rectangle())
+            Text("持仓")
+                .pageHeaderTitleStyle()
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .frame(height: DesignTokens.Layout.floatingButtonSize)
+                .contentShape(Rectangle())
         }
         .buttonStyle(LiquidGlassPressStyle())
-        .accessibilityLabel("当前页面：\(title)")
+        .accessibilityLabel("当前页面：持仓")
         .accessibilityHint("切换侧边栏")
     }
 
@@ -848,25 +769,6 @@ private struct NativeTabBarMinimizeModifier: ViewModifier {
     }
 }
 
-private struct WorkspaceBottomBar: View, @MainActor Animatable {
-    var progress: CGFloat
-    let isDrawerOpen: Bool
-
-    var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
-    }
-
-    var body: some View {
-        let progress = min(max(progress, 0), 1)
-        MenuBottomFloatingBar()
-            .padding(.horizontal, 26)
-            .opacity(min(1, progress / 0.68))
-            .allowsHitTesting(isDrawerOpen)
-            .accessibilityHidden(!isDrawerOpen)
-    }
-}
-
 private struct HoldingAssetStageView: View {
     @Environment(SpontraStore.self) private var store
 
@@ -925,8 +827,7 @@ private struct HoldingAssetStageView: View {
     }
 
     private var totalUnrealizedPnl: Double? {
-        let vals = legs.compactMap(\.unrealizedPnl)
-        return vals.isEmpty ? nil : vals.reduce(0, +)
+        PortfolioHoldingsMetrics.totalUnrealizedPnl(legs, base: baseCurrency)
     }
 
     private var baseCurrency: String {
@@ -945,68 +846,39 @@ private struct HoldingAssetStageView: View {
 
                 if !legs.isEmpty {
                     holdingsSummarySection
-                } else {
+                } else if store.portfolioDenied {
+                    Label("暂无持仓访问权限", systemImage: "lock.shield")
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                } else if store.portfolioDashboard != nil {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("当前账户暂未持有 \(normalizedTicker)")
                             .font(DesignTokens.Typography.cardTitle)
                             .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        Text("该标的来自自选列表，暂无持仓头寸或深度研究报告。")
-                            .font(DesignTokens.Typography.bodyCompact)
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+
                     }
                     .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .cardSurface(radius: DesignTokens.Layout.subCardRadius)
                 }
 
-                VStack(spacing: 10) {
-                    Button {
-                        store.askAgent(
-                            prompt: legs.isEmpty
-                                ? "帮我查一下 \(normalizedTicker)（\(displayTitle)）的近期基本面与关键风险。"
-                                : "结合我当前持有的 \(normalizedTicker) 仓位，帮我分析主要风险和值得盯紧的催化剂。",
-                            attachments: legs.isEmpty
-                                ? [.init(kind: "ticker", ticker: normalizedTicker, label: normalizedTicker)]
-                                : [
-                                    .init(kind: "ticker", ticker: normalizedTicker, label: normalizedTicker),
-                                    .init(kind: "portfolio_snapshot", ticker: nil, label: "当前持仓快照")
-                                ]
-                        )
-                    } label: {
-                        HStack {
-                            Label("让 Spontra 分析 \(normalizedTicker)", systemImage: "sparkles")
-                                .font(DesignTokens.Typography.ctaLabel)
-                                .foregroundStyle(DesignTokens.Colors.techBlue)
-                            Spacer()
-                            Image(systemName: "arrow.up.right")
-                                .font(DesignTokens.Typography.metaEmphasis)
-                                .foregroundStyle(DesignTokens.Colors.techBlue)
-                        }
-                        .padding(14)
-                        .frame(minHeight: 48)
-                        .cardSurface(stroke: DesignTokens.Colors.techBlue.opacity(0.26), radius: DesignTokens.Layout.subCardRadius)
+                Button {
+                    DesignTokens.selectionTick()
+                    store.selectDestination(.portfolio)
+                } label: {
+                    HStack {
+                        Label("查看完整持仓与风控", systemImage: "briefcase.fill")
+                            .font(DesignTokens.Typography.ctaLabel)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(DesignTokens.Typography.metaEmphasis)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
                     }
-                    .buttonStyle(LiquidGlassPressStyle())
-
-                    Button {
-                        DesignTokens.selectionTick()
-                        store.selectDestination(.portfolio)
-                    } label: {
-                        HStack {
-                            Label("查看完整持仓与风控", systemImage: "briefcase.fill")
-                                .font(DesignTokens.Typography.ctaLabel)
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(DesignTokens.Typography.metaEmphasis)
-                                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        }
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        .padding(14)
-                        .frame(minHeight: 48)
-                        .cardSurface(radius: DesignTokens.Layout.subCardRadius)
-                    }
-                    .buttonStyle(LiquidGlassPressStyle())
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    .padding(14)
+                    .frame(minHeight: 48)
+                    .cardSurface(radius: DesignTokens.Layout.subCardRadius)
                 }
+                .buttonStyle(LiquidGlassPressStyle())
             }
             .frame(maxWidth: DesignTokens.Layout.readingWidth, alignment: .leading)
             .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
@@ -1031,6 +903,18 @@ private struct HoldingAssetStageView: View {
                 Text(displayTitle)
                     .font(DesignTokens.Typography.rowTitle)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
+                if store.catalogPhase == .ready && store.catalogComplete && !store.isCoveredCompany(normalizedTicker) {
+                    Text("深度研究未覆盖")
+                        .font(DesignTokens.Typography.metaEmphasis)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(DesignTokens.Colors.elevated, in: Capsule())
+                        .accessibilityIdentifier("research.notCovered")
+                } else if store.catalogPhase == .failed {
+                    Button("重新加载研究目录") { Task { await store.loadCatalog(force: true) } }
+                        .font(.footnote)
+                }
             }
 
             HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -1189,6 +1073,8 @@ private struct HoldingAssetStageView: View {
                             .font(DesignTokens.Typography.rowValue)
                             .foregroundStyle(pnl >= 0 ? DesignTokens.Colors.financialUp : DesignTokens.Colors.financialDown)
                     }
+                } else {
+                    Text("未实现盈亏 —").foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
             }
             .padding(14)
@@ -1255,4 +1141,29 @@ private struct HoldingAssetStageView: View {
     RootWorkspaceView()
         .environment(SpontraStore())
         .preferredColorScheme(.light)
+}
+
+private struct AgentActivityRing: View {
+    let animated: Bool
+    @State private var rotating = false
+
+    var body: some View {
+        let cyan = DesignTokens.Colors.techCyan
+        Circle()
+            .stroke(cyan.opacity(0.16), lineWidth: 2)
+            .overlay {
+                Circle()
+                    .trim(from: 0.06, to: 0.84)
+                    .stroke(
+                        AngularGradient(colors: [cyan.opacity(0), cyan, DesignTokens.Colors.techBlue],
+                                        center: .center, startAngle: .degrees(22), endAngle: .degrees(302)),
+                        style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(rotating ? 360 : 0))
+                    .animation(animated ? .linear(duration: 1.5).repeatForever(autoreverses: false) : nil,
+                               value: rotating)
+            }
+            .onChange(of: animated, initial: true) { _, enabled in rotating = enabled }
+            .accessibilityHidden(true)
+    }
 }

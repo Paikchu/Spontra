@@ -26,7 +26,6 @@ export {
   type MacroSnapshotSummary,
   type MacroStressShockSpec,
   type MacroSyncRunRecord,
-  type MacroValuationChannel,
   type MacroValuationPack,
   type MacroValuationScenarioBridgeItem,
   type MacroYieldCurveAnalysis,
@@ -64,8 +63,6 @@ export {
 export {
   buildAndFreezeMacroLedger,
   hydrateMacroValuationPack,
-  readFrozenMacroLedger,
-  readLatestMacroValuationPack,
   type MacroBucketLike,
   type MacroSnapshotEnv,
 } from "./snapshot.ts";
@@ -73,6 +70,7 @@ export {
   defaultMacroHarnessConfig,
   downsampleSeriesPoints,
   listMacroSeriesRows,
+  readMacroSeriesRow,
   readLatestMacroSnapshotRecord,
   readMacroHarnessConfig,
   readMacroSeriesPointsBatch,

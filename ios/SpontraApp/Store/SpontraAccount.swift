@@ -24,8 +24,11 @@ final class SpontraAccount: PushAccount {
     var pushEmail: String? { isSignedIn ? profile?.email : nil }
     #if DEBUG
     static let isAgentPreview = ProcessInfo.processInfo.arguments.contains("-agentPreview")
+    static let isLocalChartDemo = ProcessInfo.processInfo.environment["SPONTRA_PROFILE_ORIGIN"] == "http://127.0.0.1:8789"
+        && ProcessInfo.processInfo.environment["SPONTRA_DEBUG_BEARER"] == "local-simulator-only"
     #endif
-    var isBusy: Bool { isMutating || isReloading }
+    var isBusy: Bool { isMutating || (isReloading && profile == nil) }
+    private(set) var profileRefreshFailed = false
     var watchlist: [String] { profile?.watchlist ?? [] }
 
     init() {
@@ -40,7 +43,9 @@ final class SpontraAccount: PushAccount {
             self.profile = SpontraProfile(
                 email: "preview@businessview.info",
                 displayName: "Preview",
-                watchlist: ["NVDA", "AAPL", "MSFT"]
+                watchlist: ProcessInfo.processInfo.arguments.contains("-longWatchlist")
+                    ? ["NVDA", "AAPL", "MSFT", "ORCL", "META", "TSLA", "GOOGL", "NFLX", "AMZN", "AVGO", "NET", "CRWV", "AMD", "MRVL", "IBM", "INTC"]
+                    : ["NVDA", "AAPL", "MSFT"]
             )
             return
         }
@@ -114,7 +119,8 @@ final class SpontraAccount: PushAccount {
     }
 
     func reload(userInitiated: Bool = false) async {
-        guard isSignedIn else { return }
+        // 写入会带回完整的账号快照，避免同时发出的读取请求随后覆盖新值。
+        guard isSignedIn, !isMutating else { return }
         #if DEBUG
         if Self.isAgentPreview { return }
         #endif
@@ -153,7 +159,8 @@ final class SpontraAccount: PushAccount {
                 self.expireSession()
             } catch {
                 guard generation == self.sessionGeneration else { return }
-                if userInitiated {
+                self.profileRefreshFailed = self.profile != nil
+                if userInitiated && self.profile == nil {
                     self.error = error.localizedDescription
                 }
             }
@@ -163,9 +170,11 @@ final class SpontraAccount: PushAccount {
     }
 
     func setName(_ name: String) async {
+        let editingSession = sessionGeneration
         if let reload = inFlightReload {
             await reload.value
         }
+        guard isSignedIn, sessionGeneration == editingSession else { return }
         await performMutation { generation in
             let updated = try await withAuthorizedSession { session in
                 try await client.profile(session: session, method: "PATCH", displayName: name)
@@ -181,25 +190,42 @@ final class SpontraAccount: PushAccount {
     }
 
     @discardableResult
-    func updateInvestmentProfile(_ patch: InvestmentProfilePatchDTO) async -> Bool {
+    func updateInvestmentProfile(_ patch: InvestmentProfilePatchDTO, for profileID: String?) async -> Bool {
+        let editingSession = sessionGeneration
         if let reload = inFlightReload {
             await reload.value
+        }
+        guard isSignedIn, sessionGeneration == editingSession, profile?.investmentProfile?.profileId == profileID else {
+            return false
         }
         return await performMutation { generation in
             let updated = try await withAuthorizedSession { session in
                 try await client.updateInvestmentProfile(session: session, patch: patch)
             }
-            guard generation == sessionGeneration else { return }
+            try checkSession(generation)
             updateProfile(updated)
         }
     }
 
-    func toggle(_ ticker: String) async {
+    func setWatched(_ adding: Bool, ticker: String) async -> Bool {
+        #if DEBUG
+        if Self.isAgentPreview {
+            guard let current = profile else { return false }
+            try? await Task.sleep(for: .milliseconds(750))
+            if ProcessInfo.processInfo.arguments.contains("-watchlistSaveFailure") { return false }
+            var symbols = current.watchlist.filter { $0 != ticker }
+            if adding { symbols.append(ticker) }
+            profile = SpontraProfile(email: current.email, displayName: current.displayName, watchlist: symbols)
+            return true
+        }
+        #endif
+        let expectedSession = sessionGeneration
         if let reload = inFlightReload {
             await reload.value
         }
-        await performMutation { generation in
-            let method = watchlist.contains(ticker) ? "DELETE" : "PUT"
+        guard sessionGeneration == expectedSession, isSignedIn else { return false }
+        return await performMutation { generation in
+            let method = adding ? "PUT" : "DELETE"
             let updated = try await withAuthorizedSession { session in
                 try await client.profile(session: session, method: method, ticker: ticker)
             }
@@ -270,10 +296,16 @@ final class SpontraAccount: PushAccount {
         }
     }
 
+    func revokePush(installationId: String) async throws {
+        _ = try await withAuthorizedSession { session in
+            try await client.updateMacroPush(session: session, installationId: installationId, deviceToken: nil, topics: [])
+        }
+    }
+
     func disableMacroPush() {
         macroPush.disable { [client, session] installation in
-            guard let session else { return }
-            _ = try? await client.updateMacroPush(session: session, installationId: installation, deviceToken: nil, topics: [])
+            guard let session else { throw ProfileLoginError.expired }
+            _ = try await client.updateMacroPush(session: session, installationId: installation, deviceToken: nil, topics: [])
         }
     }
 
@@ -348,31 +380,15 @@ final class SpontraAccount: PushAccount {
         }) ?? false
     }
 
-    func updateAgentBriefing(
-        briefingId: String,
-        read: Bool = true,
-        dismiss: Bool = false
-    ) async throws -> UserAgentBriefingsResponseDTO {
+    func markAgentBriefingRead(briefingId: String) async throws -> UserAgentBriefingsResponseDTO {
         try await withAuthorizedSession { session in
-            try await client.updateAgentBriefing(session: session, briefingId: briefingId, read: read, dismiss: dismiss)
-        }
-    }
-
-    func markAllAgentBriefingsRead() async throws -> UserAgentBriefingsResponseDTO {
-        try await withAuthorizedSession { session in
-            try await client.markAllAgentBriefingsRead(session: session)
+            try await client.markAgentBriefingRead(session: session, briefingId: briefingId)
         }
     }
 
     func upsertAgentGuardrail(_ input: UserRiskGuardrailInputDTO) async throws -> UserAgentGuardrailsResponseDTO {
         try await withAuthorizedSession { session in
             try await client.upsertAgentGuardrail(session: session, input: input)
-        }
-    }
-
-    func deleteAgentGuardrail(ruleId: String) async throws -> UserAgentGuardrailsResponseDTO {
-        try await withAuthorizedSession { session in
-            try await client.deleteAgentGuardrail(session: session, ruleId: ruleId)
         }
     }
 
@@ -445,6 +461,8 @@ final class SpontraAccount: PushAccount {
         if let prior = self.profile, prior.email.lowercased() != profile.email.lowercased() {
             disableMacroPush()
         }
+        profileRefreshFailed = false
+        guard self.profile != profile else { return }
         self.profile = profile
         try? ProfileKeychain.saveProfile(profile)
     }

@@ -67,7 +67,7 @@ export async function reviewNextBatch(
   const companies = await runBatch(env, {
     asOf: review.asOf, holdings, cards: review.draft.cards, userHash, stillAuthorized, runId: `macro-${cursor.id}-${cursor.offset}`,
   }, (ticker) => readInvestmentThesis(db, ticker, review.asOf)).catch(() =>
-    holdings.map((h) => missingCompany(h, "财报读取或分析中断，未得出结论。")));
+    holdings.map((h) => missingCompany(h, "财报读取或分析中断。")));
   review.companies.push(...companies);
   const offset = review.companies.length;
   const saved = db.exec<{ id: string }>(
@@ -77,18 +77,35 @@ export async function reviewNextBatch(
   return saved.length ? { id: cursor.id, offset } : null;
 }
 
+// A review can span a deployment. Old drafts mixed interpretations with the
+// simulation text, so retain only their structured observations and verified
+// company results when publishing a still-pending review.
+function pendingDraft(draft: MacroDraft): MacroDraft {
+  if (!draft.cards.some(card => card.whatItMeans || card.valuationImpact)) return draft;
+  const cards = draft.cards.map(card => ({
+    ...card,
+    title: card.metrics.map(metric => `${metric.labelZh} ${metric.value}`).join(" · ") || "宏观指标",
+    whatItMeans: "", portfolioImpact: "", valuationImpact: "", suggestedFollowUps: [],
+    affectedHoldings: card.affectedHoldings.map(holding => ({
+      ...holding, note: holding.weightPct == null ? "—" : `净市值占比 ${holding.weightPct}%`,
+    })),
+  }));
+  return { ...draft, title: `${cards[0]!.badge} · ${cards[0]!.title}`, summary: "", bubbles: [], cards };
+}
+
 export function finishReview(review: MacroReview): MacroDraft {
-  const { companies, draft, holdings } = review;
+  const { companies, holdings } = review;
+  const draft = pendingDraft(review.draft);
   const analysis = summarizeCompanies([
-    ...companies,
-    ...holdings.slice(companies.length).map((h) => missingCompany(h, "后台分析未能完成，暂不提供公司结论。")),
+    ...companies.map(c => c.status === "analyzed" ? c : { ...c, valuation: "", thesis: "", watch: "" }),
+    ...holdings.slice(companies.length).map((h) => missingCompany(h, "后台分析未完成。")),
   ]);
   const [first, ...other] = draft.cards;
   const summary = analysis.summary;
   return {
     ...draft,
     cards: [{ ...first!, companyAnalysis: analysis }, ...other],
-    summary: `${summary} ${draft.summary}`.slice(0, 320),
+    summary: `${summary} ${draft.summary}`.trim().slice(0, 320),
     bubbles: [{ bubbleId: `review_${first!.cardId}`, text: summary }, ...draft.bubbles],
   };
 }

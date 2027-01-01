@@ -35,7 +35,7 @@ function optionContext(options: PortfolioPosition[]): string {
   }
   const side = legs.size ? `（${[...legs].join("、")}）` : "";
   const expiry = expiries.length === options.length ? `，最近到期日为 ${expiries.sort()[0]}` : "";
-  return `你持有相关期权${side}${expiry}。还需关注隐含波动率和剩余期限，不能按股票涨跌幅直接估算期权盈亏。`;
+  return `你持有相关期权${side}${expiry}。`;
 }
 
 function shareContext(shares: PortfolioPosition[], complete: boolean): string {

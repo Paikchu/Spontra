@@ -1,3 +1,4 @@
+import { parseJson } from "../../../foundation/storage/d1-support.ts";
 import type {
   ResearchPlan,
   ResearchReferenceInput,
@@ -52,15 +53,6 @@ type StepRow = {
   detail_json: string | null;
   created_at: string;
 };
-
-function parseJson<T>(raw: string | null | undefined, fallback: T): T {
-  if (!raw) return fallback;
-  try {
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
-}
 
 function rowToRun(row: RunRow): ResearchRunRecord {
   return {

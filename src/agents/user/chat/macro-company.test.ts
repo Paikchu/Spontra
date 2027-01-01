@@ -112,6 +112,9 @@ test("model receives only event facts, leg directions, weights and the correct p
   assert.match(rows[2]!.thesis, /未记录/);
   assert.equal(rows[0]!.sourceUrl, "https://example.org/report");
   assert.equal(rows[0]!.evidence, quote);
+  assert.equal(rows[0]!.earnings, answer("ALFA").earnings);
+  assert.equal(rows[0]!.valuation, answer("ALFA").valuation);
+  assert.equal(rows[0]!.watch, answer("ALFA").watch);
   assert.match(summarizeCompanies(rows).summary, /3\/3.*ALFA/);
 });
 
@@ -129,11 +132,18 @@ test("rejects mismatched, duplicate, invented or unsupported company results ind
     evidence: async (env, ticker) => ({ ...await evidence(env, ticker), latestFiling: null, status: "missing" }),
     model: async () => assert.fail("unavailable reports should never invoke inference"),
   });
-  assert.match(noFacts[0]!.earnings, /未沿用/);
+  assert.equal(noFacts[0]!.earnings, "没有与最新申报匹配的财报数据或研报。");
   const failure = await reviewCompanyBatch(env, request, () => null, {
     evidence, model: async () => { throw new Error("private provider error"); },
   });
   assert.equal(failure[0]?.status, "unavailable");
+  for (const result of [...results.slice(1), ...noFacts, ...failure]) {
+    assert.equal(result.valuation, "");
+    assert.equal(result.thesis, "");
+    assert.equal(result.watch, "");
+    assert.ok(result.earnings.length > 0);
+  }
+  assert.equal(summarizeCompanies(failure).summary, "已核对 0/1 家持仓公司。");
   assert.doesNotMatch(JSON.stringify(failure), /private provider/);
 });
 
@@ -170,6 +180,23 @@ test("recoverable four-issuer batches cover a portfolio beyond the card limit, s
   assert.equal(final.cards[0]!.portfolioImpact, card.portfolioImpact);
   discardReview(db, current);
   assert.equal(loadReview(db, current), null);
+});
+
+test("a pending older review publishes verified analysis without stored commentary", async () => {
+  const companies = await reviewCompanyBatch(env, request, () => null, {
+    evidence, model: async () => ({ companies: [answer("ALFA")] }),
+  });
+  const old = "旧版解读样本";
+  const pending = {
+    ...draft, title: old, summary: old, bubbles: [{ bubbleId: "old", text: old }],
+    cards: [{ ...card, badge: "美债利率", title: old, whatItMeans: old, portfolioImpact: old,
+      valuationImpact: old, affectedHoldings: [], suggestedFollowUps: [old] }],
+  };
+  const result = finishReview({ draft: pending, userId: "owner", asOf, holdings: request.holdings, companies });
+  assert.doesNotMatch(JSON.stringify(result), new RegExp(old));
+  assert.match(result.title, /实际利率 2.4%/);
+  assert.equal(result.cards[0]?.companyAnalysis?.companies[0]?.earnings, answer("ALFA").earnings);
+  assert.equal(pending.title, old);
 });
 
 test("rechecks portfolio permission before sending a paid request and validates the streamed JSON envelope", async () => {
