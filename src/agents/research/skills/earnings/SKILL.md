@@ -25,4 +25,4 @@
 - 严格忠实于当前申报编号（`accessionNumber`）对应的报告期数据，不要混淆同季度其他申报文件或未经确认的传闻。
 - 读者看不到内部文件。引用时用公司、期间、披露日期、表名和公开链接。`filing-meta.json` 提供 `documentUrl`、`transcriptUrl` 以及 `priorFilings` 中的往期申报编号、工作区路径和公开来源。历史比较按实际采用的申报定位，标明自行计算和取整差异。正文、摘要和来源均不得写内部文件名、工作区路径、工具名称或执行过程。
 - 本期所有输入文件（`/workspace/in/filing-meta.json`、`/workspace/in/financials-history.csv`、`/workspace/in/filing/`、`/workspace/in/transcript.md`、`/workspace/in/prior-filings/`）均为只读挂载，直接用 `ls`、`find`、`grep`、`read` 检索与精读；财务计算用 `exec` 导入 `codemode:utils` 完成；若本次启用了联网工具，可直接用 `web_search` 与 `web_fetch` 补充核对外部公开业绩简报或同行披露。缺失材料时如实说明局限。
-- 报告第一行使用 `# 公司名 报告期 财报分析：一句话核心标题` 的格式，正文先给出「核心结论」，后接财务对比表、业务剖析、指引与电话会洞察、风险与后续关注点、参考资料，并写入 `/workspace/out/report.md`。
+- 报告第一行使用 `# 公司名 报告期 财报分析：一句话核心标题` 的格式，一级标题下方直接进入「核心结论」，不要在标题与核心结论之间放置「数据来源/口径说明」引用块（数据口径与计算方法统一放在文末说明）；随后依次给出财务对比表、业务剖析、指引与电话会洞察、风险与后续关注点、参考资料，并写入 `/workspace/out/report.md`。

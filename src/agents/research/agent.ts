@@ -65,6 +65,7 @@ import {
   targetDraftPath,
 } from "./runtime/skill-adapters.ts";
 import {
+  claimPriorFilingReadStep,
   createSkillJournal,
   ensureResearchTables,
   findResearchWebPageByUrl,
@@ -672,15 +673,18 @@ export class ResearchAgent extends Agent<Env> {
               (call.name === "read" || call.name === "grep" || call.name === "ls" || call.name === "find")
               && (path === WORKSPACE_IN || path.startsWith(`${WORKSPACE_IN}/`))
             ) {
-              this.skillJournal().putOnce("earnings-inputs-read", "1");
-              if (path.startsWith(`${WORKSPACE_IN}/prior-filings/`) && this.analysisEnv.DB) {
-                const fileName = path.slice(`${WORKSPACE_IN}/prior-filings/`.length);
-                await appendResearchStep(this.analysisEnv.DB, {
-                  runId: row.run_id,
-                  phase: "research",
-                  stepType: "source_read",
-                  summary: `已查阅往期申报：${fileName}`,
-                }).catch(() => undefined);
+              const journal = this.skillJournal();
+              journal.putOnce("earnings-inputs-read", "1");
+              if ((call.name === "read" || call.name === "grep") && this.analysisEnv.DB) {
+                const fileName = claimPriorFilingReadStep(journal, row.run_id, path);
+                if (fileName) {
+                  await appendResearchStep(this.analysisEnv.DB, {
+                    runId: row.run_id,
+                    phase: "research",
+                    stepType: "source_read",
+                    summary: `已查阅往期申报：${fileName}`,
+                  }).catch(() => undefined);
+                }
               }
             } else if (call.name === "web_search" && typeof args?.query === "string" && this.analysisEnv.DB) {
               await appendResearchStep(this.analysisEnv.DB, {

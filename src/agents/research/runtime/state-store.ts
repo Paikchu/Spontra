@@ -1,3 +1,4 @@
+import { WORKSPACE_IN } from "../../../ai/computer/contract.ts";
 import { initializeRequestMeter } from "../../../ai/pi/request-budget.ts";
 import { emptySdkWebCounters, type SdkWebCounters, type StoredSdkWebPage } from "../../../ai/pi/web-sources.ts";
 import type { ResearchPlan, ResearchRunStatus } from "../contract.ts";
@@ -310,6 +311,21 @@ export function createSkillJournal(sql: SqlStorage): ResearchJournal {
       return get(key)!;
     },
   };
+}
+
+export function claimPriorFilingReadStep(
+  journal: ResearchJournal,
+  runId: string,
+  path: string,
+): string | null {
+  const prefix = `${WORKSPACE_IN}/prior-filings/`;
+  if (!path.startsWith(prefix)) return null;
+  const fileName = path.slice(prefix.length).replace(/^\/+|\/+$/g, "");
+  if (!fileName) return null;
+  const key = `step-prior-filing:${runId}:${fileName}`;
+  if (journal.get(key) !== null) return null;
+  journal.putOnce(key, "1");
+  return fileName;
 }
 
 export function buildLiveState(
