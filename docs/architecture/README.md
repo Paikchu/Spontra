@@ -92,7 +92,9 @@ ResearchAgent 全部 5 个研究技能统一使用纯 SDK 内置工具栈，不�
 
 [UserAgent](../../src/agents/user/chat/durable-agent.ts) 在金融检查后，按当前会话和[本人的委派记录](../../src/agents/user/chat/inquiry.ts)选择目标。当前回答通过 Pi 的 `steer` 接收要求，空闲时拒绝。委派的[私有研究](../../src/agents/research/inquiry/state.ts)按消息编号去重并持久保存要求，每条最多 2000 字，累计约 6000 字。后续检索决策、写稿和审阅均读取要求。写稿期间收到补充时须先修订，再审阅。进入终审或预算仅够收尾时停止接收。聊天不提供修改公共研究的权限。
 
-主页聊天和金融范围检查优先使用已启用且有密钥的 DeepSeek 官方 API。默认推理强度分别为 `high` 和 `low`，管理员指定的服务商、模型和强度优先。使用官方 Flash 时，请为 `user-chat` 与 `user-chat-guard` 同时选择 `https://api.deepseek.com` 下的 `deepseek-flash`。主动简报使用独立设置。模型调用按实际用量计费。
+启用 OpenAI 官方接口 `https://api.openai.com/v1` 并配置 `OPENAI_API_KEY` 或后台密钥后，主页聊天、金融范围检查和主动简报默认使用 `gpt-6-luna`。需要工具的对话和简报通过 Responses API 调用，默认推理强度为 `low`。金融检查通过 Chat Completions 请求 JSON，默认关闭推理。两种请求都设置 `store: false`。OpenAI 调用失败时不会把消息转发给其他供应商。
+
+迁移 `0108` 只将匹配旧配置的三项恢复为跟随默认值。管理员仍可单独指定服务商、模型和推理强度。没有可用的官方 OpenAI 配置时沿用原有选路。研究技能、独立审查、持仓诊断和网页检索各自使用原配置。
 
 若管理员仍指定免费版 Muse，且金融检查遇到 404 后改用官方 DeepSeek 通过，同一轮对话会跳过相同的失效模型。若只有对话返回 404，且还没有输出或调用工具，助手会用已配置的官方 DeepSeek 继续一次。两次调用共用原来的超时和用量上限，分别记录成功或失败。
 
