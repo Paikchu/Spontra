@@ -230,7 +230,7 @@ struct HomeStageView<Header: View>: View {
                             Text("Spontra 专属金融 Agent")
                                 .font(DesignTokens.Typography.cardTitle)
                                 .foregroundStyle(DesignTokens.Colors.textPrimary)
-                            Text("受邀账号登录后可保存对话、查看持仓风险和接收提醒")
+                            Text("登录后解锁持久对话、离线简报与只读持仓风控")
                                 .font(DesignTokens.Typography.bodyCompact)
                                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                         }
@@ -262,9 +262,9 @@ struct HomeStageView<Header: View>: View {
                     VStack(spacing: 8) {
                         Button {
                             DesignTokens.lightImpact()
-                            store.companyLookupSheet = .profile
+                            store.companyLookupSheet = .login
                         } label: {
-                            Text("登录受邀账号")
+                            Text("登录账号")
                                 .font(DesignTokens.Typography.ctaLabel)
                                 .foregroundStyle(.white)
                                 .frame(maxWidth: .infinity)

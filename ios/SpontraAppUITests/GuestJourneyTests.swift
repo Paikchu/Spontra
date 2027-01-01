@@ -6,7 +6,7 @@ final class GuestJourneyTests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launch()
-        let login = app.buttons["登录受邀账号"]
+        let login = app.buttons["登录账号"]
         XCTAssertTrue(app.buttons["打开侧边栏"].waitForExistence(timeout: 12))
         for _ in 0..<5 where !login.isHittable { app.swipeUp() }
         visible(login)
@@ -29,12 +29,11 @@ final class GuestJourneyTests: XCTestCase {
     func testGuestLoginAndReturn() {
         let app = launchGuest()
         capture("G01 首页")
-        app.buttons["登录受邀账号"].tap()
-        visible(app.buttons["account-email-sign-in"])
-        visible(app.staticTexts["仅限受邀邮箱。"])
+        app.buttons["登录账号"].tap()
+        visible(app.buttons["login-provider-google"])
         capture("G01 登录入口")
-        app.buttons["关闭"].tap()
-        visible(app.buttons["登录受邀账号"])
+        app.buttons["login-close"].tap()
+        visible(app.buttons["登录账号"])
     }
 
     func testGuestScheduledTasksRequiresLogin() {
@@ -43,13 +42,12 @@ final class GuestJourneyTests: XCTestCase {
         visible(header)
         XCTAssertEqual(header.label, "Spontra 金融智能体")
         header.tap()
-        visible(app.buttons["account-email-sign-in"])
-        visible(app.staticTexts["仅限受邀邮箱。"])
+        visible(app.buttons["login-provider-google"])
         XCTAssertFalse(app.navigationBars["定时任务"].exists)
         capture("访客打开定时任务入口")
-        app.buttons["关闭"].tap()
+        app.buttons["login-close"].tap()
         visible(header)
-        visible(app.buttons["登录受邀账号"])
+        visible(app.buttons["登录账号"])
     }
 
     func testPublicSearchAndClear() {
@@ -68,7 +66,7 @@ final class GuestJourneyTests: XCTestCase {
         XCTAssertEqual(field.value as? String, "输入 Ticker 或公司名")
         capture("G02 清空")
         app.buttons["company-search-close"].tap()
-        visible(app.buttons["登录受邀账号"])
+        visible(app.buttons["登录账号"])
     }
 
     func testSidebarStockTabsAndAdd() {
@@ -117,13 +115,13 @@ final class GuestJourneyTests: XCTestCase {
         visible(app.staticTexts["登录后同步只读风控快照"])
         capture("G03 访客持仓")
         app.buttons["前往登录"].tap()
-        visible(app.buttons["account-email-sign-in"])
-        app.buttons["关闭"].tap()
+        visible(app.buttons["login-provider-google"])
+        app.buttons["login-close"].tap()
         visible(app.buttons["前往登录"])
         app.buttons["打开侧边栏"].tap()
         visible(chat)
         chat.tap()
-        visible(app.buttons["登录受邀账号"])
+        visible(app.buttons["登录账号"])
     }
 
     func testCancelCacheCleanup() {
@@ -153,7 +151,7 @@ final class GuestJourneyTests: XCTestCase {
 
     func testAppearancePersistsAfterRelaunch() {
         let app = launchGuest()
-        app.buttons["登录受邀账号"].tap()
+        app.buttons["account-profile"].tap()
         let picker = app.buttons["外观模式"]
         visible(picker)
         picker.tap()
@@ -161,7 +159,7 @@ final class GuestJourneyTests: XCTestCase {
         visible(picker.staticTexts["深色"])
         app.terminate()
         app.launch()
-        app.buttons["登录受邀账号"].tap()
+        app.buttons["account-profile"].tap()
         visible(picker)
         visible(picker.staticTexts["深色"])
         capture("G05 重启后深色模式")

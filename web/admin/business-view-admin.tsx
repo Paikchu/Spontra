@@ -12,6 +12,16 @@ import { AdminDisclosure, CompanyEmptyPicker } from "./admin-disclosure";
 import { AdminInbox, useInbox } from "./admin-messages";
 import { addressTicker } from "./address-ticker";
 import { useCompanySearch } from "./admin-utils";
+import {
+  authErrorMessage,
+  clearAuthErrorFromUrl,
+  currentReturnTo,
+  fetchAuthSession,
+  logoutSession,
+  readAuthErrorFromUrl,
+  type AuthSession,
+} from "./auth-client";
+import { AuthLoginGate } from "./auth-login-gate";
 import { readPreference, savePreference, THEME_KEY } from "./preferences";
 
 const ResearchRunsAdmin = lazy(() => import("./research-runs").then((m) => ({ default: m.ResearchRunsAdmin })));
@@ -206,6 +216,97 @@ function QuickSwitcherDialog({
 }
 
 export function BusinessViewAdmin() {
+  const [session, setSession] = useState<AuthSession | null>(null);
+  const [checking, setChecking] = useState(true);
+  const [authError, setAuthError] = useState(() => authErrorMessage(readAuthErrorFromUrl()));
+
+  const checkSession = useCallback(async (signal?: AbortSignal) => {
+    setChecking(true);
+    try {
+      const next = await fetchAuthSession(signal);
+      if (!signal?.aborted) setSession(next);
+    } catch (err) {
+      if (!signal?.aborted) {
+        setSession(null);
+        setAuthError(err instanceof Error ? err.message : "无法检查登录状态。");
+      }
+    } finally {
+      if (!signal?.aborted) setChecking(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    clearAuthErrorFromUrl();
+    const controller = new AbortController();
+    fetchAuthSession(controller.signal)
+      .then((next) => {
+        if (!controller.signal.aborted) setSession(next);
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) {
+          setSession(null);
+          setAuthError(err instanceof Error ? err.message : "无法检查登录状态。");
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setChecking(false);
+      });
+    return () => controller.abort();
+  }, []);
+
+  const handleSignOut = useCallback(async () => {
+    await logoutSession();
+    setAuthError("");
+    await checkSession();
+  }, [checkSession]);
+
+  const handleSessionExpired = useCallback(() => {
+    setAuthError(authErrorMessage("session_expired"));
+    void checkSession();
+  }, [checkSession]);
+
+  if (checking) {
+    return (
+      <main className="flex min-h-dvh items-center justify-center bg-background px-4">
+        <AdminPageLoading />
+      </main>
+    );
+  }
+
+  if (!session?.authenticated || !session.user?.isAdmin) {
+    return (
+      <AuthLoginGate
+        title="Spontra 管理后台"
+        returnTo={currentReturnTo("/admin")}
+        session={session}
+        errorMessage={authError}
+        onSignOut={handleSignOut}
+        onRetry={() => {
+          setAuthError("");
+          void checkSession();
+        }}
+      />
+    );
+  }
+
+  return (
+    <AuthenticatedAdminWorkspace
+      userEmail={session.user.email}
+      onSignOut={() => void handleSignOut()}
+      onSessionExpired={handleSessionExpired}
+    />
+  );
+}
+
+function AuthenticatedAdminWorkspace({
+  userEmail,
+  onSignOut,
+  onSessionExpired,
+}: {
+  userEmail: string;
+  onSignOut: () => void;
+  onSessionExpired: () => void;
+}) {
   const [address, setAddress] = useState(fromLocation);
   const [error, setError] = useState("");
   const [light, setLight] = useState(() => !document.documentElement.classList.contains("dark"));
@@ -279,7 +380,10 @@ export function BusinessViewAdmin() {
     savePreference(THEME_KEY, next ? "light" : "dark");
   }
 
-  const onUnauthorized = useCallback(() => setError("管理接口拒绝访问"), []);
+  const onUnauthorized = useCallback(() => {
+    setError("登录会话已过期或未授权，请重新登录。");
+    onSessionExpired();
+  }, [onSessionExpired]);
   const onAuthenticated = useCallback(() => setError(""), []);
   const bumpStage = useCallback(() => setStageRefresh((n) => n + 1), []);
   const auth = { onUnauthorized, onAuthenticated };
@@ -370,6 +474,8 @@ export function BusinessViewAdmin() {
         unread={inbox?.unread ?? 0}
         light={light}
         toggleTheme={toggleTheme}
+        userEmail={userEmail}
+        onSignOut={onSignOut}
       />
       <SidebarInset className="min-w-0 bg-background" aria-label={page.title}>
         <div className="ra-shell-body min-w-0 px-4 pb-8 md:px-7 xl:px-9">

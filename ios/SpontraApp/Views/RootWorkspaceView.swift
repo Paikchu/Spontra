@@ -141,6 +141,11 @@ struct RootWorkspaceView: View {
         }
         .task {
             await store.bootstrap()
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-openAccountLogin") {
+                store.companyLookupSheet = .login
+            }
+            #endif
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
             if phase == .active {
@@ -159,11 +164,16 @@ struct RootWorkspaceView: View {
             store.handleWatchlistUpdated(watchlist)
         }
         .sheet(item: $bindableStore.companyLookupSheet) { mode in
-            if mode == .profile {
+            switch mode {
+            case .login:
+                LoginView()
+                    .environment(store)
+                    .presentationDragIndicator(.hidden)
+            case .profile:
                 AccountProfileSheet()
                     .environment(store)
                     .presentationDragIndicator(.visible)
-            } else {
+            case .manage, .search:
                 TickerWatchlistManagerSheet(mode: mode)
                     .environment(store)
                     .presentationDetents(mode == .search ? [.large] : [.medium, .large])
@@ -384,7 +394,7 @@ struct RootWorkspaceView: View {
                     if store.account.isSignedIn {
                         store.homeSheet = .scheduledTasks
                     } else {
-                        store.companyLookupSheet = .profile
+                        store.companyLookupSheet = .login
                     }
                 } label: {
                     homeActivityHeader

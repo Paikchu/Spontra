@@ -196,7 +196,7 @@ struct WorkspaceSidebar: View {
                 StageLoadingRow("加载\(list.rawValue)…", verticalPadding: 4)
             } else if !signedIn && !(list == .holdings && store.isPortfolioPreviewActive) {
                 Button {
-                    store.companyLookupSheet = .profile
+                    store.companyLookupSheet = .login
                 } label: {
                     Label("登录后查看\(list.rawValue)", systemImage: "person.crop.circle")
                 }
