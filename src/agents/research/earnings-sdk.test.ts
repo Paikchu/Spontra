@@ -25,8 +25,9 @@ import { materialSnapshotKey, materialStateKey } from "../../foundation/filing-m
 import type { AnalysisEnv } from "../../operations.ts";
 import { createResearchCompactionExtension } from "./extensions/compaction.ts";
 import { createResearchGuardrailsExtension } from "./extensions/guardrails.ts";
-import { getSkillAdapter, REPORT_PATH } from "./runtime/skill-adapters.ts";
+import { getSkillAdapter, REPORT_PATH, resolveBeforeRequestSteer } from "./runtime/skill-adapters.ts";
 import {
+  claimPriorFilingReadStep,
   createSkillJournal,
   ensureResearchTables,
   findResearchWebPageByUrl,
@@ -612,5 +613,80 @@ describe("earnings pure SDK execution", () => {
     } finally {
       await harness.close(BACKGROUND_CONTEXT);
     }
+  });
+
+  it("gives earnings 45 turns headroom, steers wrap-up at turn 40, and deduplicates prior-filing read steps per file", (t) => {
+    const adapter = getSkillAdapter("earnings");
+    assert.equal(adapter.maxTurns, 45);
+
+    const doDb = new DatabaseSync(":memory:");
+    t.after(() => doDb.close());
+    const { sql } = makeNodeSqlite(doDb);
+    ensureResearchTables(sql);
+
+    const skillConfig = {
+      skillId: "earnings" as const,
+      version: 1,
+      isActive: true,
+      displayName: "财报分析",
+      providerId: null,
+      modelId: "test-earnings",
+      reasoningEffort: "high" as const,
+      webSearchEnabled: true,
+      maxWallMs: 25 * 60_000,
+      maxTokens: 10_000_000,
+      maxSearches: 12,
+      maxFollowupRounds: 2,
+      defaultObjective: "分析财报",
+      instructionsMd: "输出中文报告",
+      updatedBy: "test",
+      createdAt: "2026-12-01T00:00:00Z",
+      isDefault: true,
+    };
+    const stateRow = {
+      k: 1,
+      run_id: "run_dedup_1",
+      spec_json: "{}",
+      skill_json: JSON.stringify(skillConfig),
+      status: "running" as const,
+      plan_json: null,
+      plan_revision: 0,
+      followup_round: 0,
+      progress_summary: null,
+      sources_json: "[]",
+      web_state_json: "{}",
+      reading_json: null,
+      guardrail_json: null,
+      data_as_of: "2026-12-09",
+      session_id: null,
+      conversation_id: null,
+      operation_id: null,
+      model_calls: 0,
+      tokens_used: 0,
+      searches_used: 0,
+      execution_started_at: Date.now(),
+      stopped: 0,
+      updated_at: Date.now(),
+    };
+
+    assert.equal(
+      resolveBeforeRequestSteer({ row: stateRow, skill: skillConfig, sql, turn: 39, elapsedMs: 60_000, hasDraft: false }).steer,
+      undefined,
+    );
+    assert.match(
+      resolveBeforeRequestSteer({ row: stateRow, skill: skillConfig, sql, turn: 40, elapsedMs: 60_000, hasDraft: false }).steer ?? "",
+      /收尾阶段/,
+    );
+
+    const journal = createSkillJournal(sql);
+    const q2Path = `${WORKSPACE_IN}/prior-filings/2026-08-26_10-Q_0001045810-26-000075.txt`;
+    const q1Path = `${WORKSPACE_IN}/prior-filings/2026-05-20_10-Q_0001045810-26-000052.txt`;
+    assert.equal(claimPriorFilingReadStep(journal, "run_dedup_1", `${WORKSPACE_IN}/prior-filings/`), null);
+    assert.equal(claimPriorFilingReadStep(journal, "run_dedup_1", `${WORKSPACE_IN}/filing/fulltext.txt`), null);
+    assert.equal(claimPriorFilingReadStep(journal, "run_dedup_1", q2Path), "2026-08-26_10-Q_0001045810-26-000075.txt");
+    assert.equal(claimPriorFilingReadStep(journal, "run_dedup_1", q2Path), null);
+    assert.equal(claimPriorFilingReadStep(journal, "run_dedup_1", q2Path), null);
+    assert.equal(claimPriorFilingReadStep(journal, "run_dedup_1", q1Path), "2026-05-20_10-Q_0001045810-26-000052.txt");
+    assert.equal(claimPriorFilingReadStep(journal, "run_dedup_2", q2Path), "2026-08-26_10-Q_0001045810-26-000075.txt");
   });
 });

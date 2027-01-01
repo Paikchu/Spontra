@@ -8,6 +8,8 @@ const MIN_CONTENT_CHARS = 300;
 const DANGEROUS_HTML_RE = /<\s*(?:script|iframe|object|embed|style|svg|form)\b/i;
 const DANGEROUS_EVENT_RE = /\bon[a-z]{2,20}\s*=\s*["']/i;
 const DANGEROUS_URI_RE = /\]\(\s*(?:javascript|vbscript|data|file):/i;
+const SUMMARY_META_PREFIX_RE =
+  /^(?:数据来源|资料来源|信息来源|来源说明|参考来源|数据口径|口径说明|统计口径|计算与方法说明|方法说明|编制说明|数据截至|报告期|披露日期|申报编号|免责声明|Data Sources?|Sources?|Note|Disclaimer)\s*[：:]/i;
 
 export function readerSourceIssue(markdown: string): string | null {
   const prose = markdown.replace(/https?:\/\/[^\s)）]+/g, "");
@@ -55,15 +57,20 @@ export function extractMarkdownMeta(markdown: string, skillId?: ResearchSkillId)
   let inFence = false;
   let seenH1 = false;
   let summaryComplete = false;
+  let inSkippedMetaQuote = false;
   let sectionIndex = 0;
 
   for (const rawLine of lines) {
     const trimmed = rawLine.trim();
     if (/^```|^~~~/.test(trimmed)) {
       inFence = !inFence;
+      inSkippedMetaQuote = false;
       continue;
     }
     if (inFence) continue;
+
+    const isBlockquote = /^>/.test(trimmed);
+    if (!isBlockquote) inSkippedMetaQuote = false;
 
     const titleHeading = /^#\s+(.+)$/.exec(trimmed);
     if (titleHeading && !seenH1) {
@@ -90,6 +97,8 @@ export function extractMarkdownMeta(markdown: string, skillId?: ResearchSkillId)
       continue;
     }
 
+    if (inSkippedMetaQuote) continue;
+
     if (
       !summaryComplete && summaryParts.join("").length < 240
       && trimmed.length > 0
@@ -98,6 +107,10 @@ export function extractMarkdownMeta(markdown: string, skillId?: ResearchSkillId)
       && !/^#/.test(trimmed)
     ) {
       const plain = stripInlineMarkdown(trimmed);
+      if (!summaryParts.length && SUMMARY_META_PREFIX_RE.test(plain)) {
+        if (isBlockquote) inSkippedMetaQuote = true;
+        continue;
+      }
       if (plain && plain.length >= 6) {
         summaryParts.push(plain);
       }

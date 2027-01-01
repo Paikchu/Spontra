@@ -75,7 +75,7 @@ export const SKILL_ADAPTERS: Record<ResearchSkillId, SkillAdapter> = {
     nativeCompaction: true,
     lightweightGuardrails: true,
     enableSubagents: false,
-    maxTurns: 35,
+    maxTurns: 45,
     buildInstructions: (skill) => `${EARNINGS_SDK_INSTRUCTIONS_HEADER}\n\n---\n\n${skill.instructionsMd}`,
   }),
   expectations: DEFAULT_ADAPTER("expectations", { usesJournal: true }),

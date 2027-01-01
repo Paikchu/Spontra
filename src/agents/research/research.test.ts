@@ -295,6 +295,36 @@ describe("research markdown validation & metadata extraction", () => {
     assert.match(sec.content, /生成式 AI/);
   });
 
+  it("skips leading data-source metadata blockquotes when extracting report summary", () => {
+    const md = [
+      "# NVIDIA 2027财年第三季度财报分析：业绩创新高但毛利率指引承压",
+      "",
+      "> 数据来源：NVIDIA 于 2026-12-09 提交的 Form 10-Q 与业绩电话会记录。",
+      "> 除注明外，金额单位为百万美元，比率为本报告自行计算。",
+      "",
+      "---",
+      "",
+      "## 一、核心结论",
+      "",
+      "1. **增长仍在加速**：三季度营收 1,158.44 亿美元，同比 +103.2%，毛利率 74.8%。",
+    ].join("\n");
+    const meta = extractMarkdownMeta(md, "earnings");
+    assert.doesNotMatch(meta.summary, /数据来源|金额单位/);
+    assert.match(meta.summary, /增长仍在加速：三季度营收 1,158\.44 亿美元/);
+
+    const withBoldMeta = [
+      "# ACME 2026Q1 财报分析",
+      "",
+      "**报告期**：截至 2026-03-31",
+      "**数据口径**：GAAP 合并报表口径",
+      "",
+      "> 核心结论：营收同比增长 24%，经营利润率扩张 180 bps。",
+    ].join("\n");
+    const meta2 = extractMarkdownMeta(withBoldMeta, "earnings");
+    assert.doesNotMatch(meta2.summary, /报告期|数据口径/);
+    assert.match(meta2.summary, /核心结论：营收同比增长 24%/);
+  });
+
   it("asks for public sources instead of internal file or tool references", () => {
     for (const name of ["/workspace/in/filing/fulltext.txt", "financials-history.csv", "codemode:utils", "market.json", "transcript.md"])
       assert.match(readerSourceIssue("数据来源 " + name)!, /公开链接/);
