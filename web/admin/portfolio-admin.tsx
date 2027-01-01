@@ -220,7 +220,7 @@ export function PortfolioAdmin({ onUnauthorized, onAuthenticated, onOpenCompany 
       ...(dashboard?.marketContext?.macroStressTests ?? []),
     ];
     return combined.map((item) => ({
-      label: item.label.replace("与波动率飙升", "· 升波").replace(/（.*?）/g, ""),
+      label: item.label.replace(/（.*?）/g, ""),
       drawdown: Math.abs(item.estimatedDrawdownPct),
       rawDrawdown: item.estimatedDrawdownPct,
       estimatedPnl: item.estimatedPnl,
@@ -339,10 +339,10 @@ export function PortfolioAdmin({ onUnauthorized, onAuthenticated, onOpenCompany 
         const leadAlert = alertSignals[0] ?? null;
         if (!isCurveAlert && !leadAlert) return null;
         const badgeText = mc.yieldCurveInverted
-          ? "美债倒挂预警"
+          ? "美债曲线倒挂"
           : mc.yieldCurveStatus === "bull_steepening_uninvert"
-            ? "曲线解倒挂预警"
-            : "宏观风险预警";
+            ? "美债曲线解除倒挂"
+            : "宏观阈值提醒";
         const headline = isCurveAlert ? mc.yieldCurveHeadlineZh : leadAlert?.titleZh;
         const readingsInTitle = new Set(headline?.split(" · "));
         const summary = isCurveAlert ? null : leadAlert?.summaryZh?.split(" · ")
@@ -719,7 +719,7 @@ npx wrangler secret put SNAPTRADE_CONSUMER_KEY`}
                 )}
                 {dashboard.diagnosis.macroRegimeAlignmentNotes && (
                   <div className="rounded-md border border-border p-3">
-                    <div className="text-xs font-semibold text-muted-foreground">宏观体制与收益率曲线匹配</div>
+                    <div className="text-xs font-semibold text-muted-foreground">宏观与收益率曲线分析</div>
                     <p className="mt-1 text-xs leading-relaxed">{dashboard.diagnosis.macroRegimeAlignmentNotes}</p>
                   </div>
                 )}

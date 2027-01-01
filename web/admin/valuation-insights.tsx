@@ -86,7 +86,7 @@ function Hurdle({ c, currency }: { c: Compare; currency: string }) {
     <div className="value-hurdle">
       <h3>{c.metric}</h3>
       {c.required === null ? (
-        <p>现有假设无法反推出唯一门槛。</p>
+        <p>暂无股价隐含门槛</p>
       ) : (
         <>
           <BarRow
@@ -529,8 +529,8 @@ export function ValuationInsights({ report, view: v }: { report: ResearchPublica
                 <span>{driver.reviewAt}</span>
               </div>
               <p>{driver.reason}</p>
-              <p style={{ color: "var(--gain)" }}>上调　{driver.upside}</p>
-              <p style={{ color: "var(--danger)" }}>下调　{driver.downside}</p>
+              <p style={{ color: "var(--gain)" }}>上调条件　{driver.upside}</p>
+              <p style={{ color: "var(--danger)" }}>下调条件　{driver.downside}</p>
             </details>
           ))}
         </div>
