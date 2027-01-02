@@ -27,16 +27,45 @@ const ancestor = (n: Element, tag: string): Element | null => { for (let p = n.p
 
 export function tableGrid(table: Element): TableGrid {
   const rows = descendants(table).filter(n => n.local === 'tr' && ancestor(n, 'table') === table);
+  // Row spans end at their own row group (including the implicit group of
+  // unwrapped rows). A zero span extends to the end of that group.
+  const rowGroup = (row: Element): Element => {
+    for (let p = row.parent; p && p !== table; p = p.parent) {
+      if (['thead', 'tbody', 'tfoot'].includes(p.local)) return p;
+    }
+    return table;
+  };
+  const groups = rows.map(rowGroup);
+  const groupEnds: number[] = [];
+  for (let r = rows.length - 1; r >= 0; r--) {
+    groupEnds[r] = groups[r] === groups[r + 1] ? groupEnds[r + 1]! : r + 1;
+  }
   const occupied = new Map<number, number>(), issues: string[] = [];
   let columns = 0;
   const result = rows.map((row, r) => {
+    if (r === 0 || groups[r] !== groups[r - 1]) occupied.clear();
     let column = 0;
     return {
       cells: descendants(row).filter(n => ['td', 'th'].includes(n.local) && ancestor(n, 'tr') === row && ancestor(n, 'table') === table).map(cell => {
         while ((occupied.get(column) ?? 0) > r) column++;
-        const span = (name: string) => { const raw = cell.attributes[name]; if (!raw) return 1; const v = Number(raw); if (!Number.isSafeInteger(v) || v < 1 || v > 1000) { issues.push(`INVALID_${name.toUpperCase()}:${cell.start}`); return 1; } return v; };
-        const colSpan = span('colspan'), rowSpan = span('rowspan'), at = column;
-        for (let c = at; c < at + colSpan; c++) occupied.set(c, r + rowSpan);
+        const span = (name: 'rowspan' | 'colspan') => {
+          const raw = cell.attributes[name];
+          if (raw === undefined) return 1;
+          const v = Number(raw);
+          if (!/^\s*\d+\s*$/.test(raw) || !Number.isSafeInteger(v) || v < (name === 'rowspan' ? 0 : 1) || v > 1000) {
+            issues.push(`INVALID_${name.toUpperCase()}:${cell.start}`);
+            return 1;
+          }
+          return v;
+        };
+        const colSpan = span('colspan'), requestedSpan = span('rowspan'), at = column;
+        const remaining = groupEnds[r]! - r;
+        if (requestedSpan > remaining) issues.push(`ROWSPAN_CROSSES_GROUP:${cell.start}`);
+        const rowSpan = requestedSpan === 0 ? remaining : Math.min(requestedSpan, remaining);
+        for (let c = at; c < at + colSpan; c++) {
+          if ((occupied.get(c) ?? 0) > r) issues.push(`OVERLAPPING_CELL:${cell.start}:${c}`);
+          occupied.set(c, Math.max(occupied.get(c) ?? 0, r + rowSpan));
+        }
         column += colSpan; columns = Math.max(columns, column);
         return { column: at, colSpan, rowSpan, header: cell.local === 'th', text: nodeText(cell, { blocks: true, documentTextMode: true }).replace(/\s+/g, ' ').trim(), node: cell };
       }),

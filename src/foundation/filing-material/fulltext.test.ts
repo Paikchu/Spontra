@@ -297,3 +297,17 @@ test("independent table coverage requires an exact start and a complete range, e
     `INDEPENDENT_HTML_TABLE:${second!.locator.start}`,
   ]);
 });
+
+test("group-local rowspans preserve period columns, negative amounts and independent rows", async () => {
+  const html = '<h2>Balance sheet</h2><p>(USD in millions)</p><table><thead><tr><th>Category</th><th>Item</th><th>September 30, 2026</th></tr></thead><tbody><tr><td rowspan="0">Debt</td><td>Current</td><td>120</td></tr><tr><td>Prior</td><td>(90)</td></tr></tbody><tbody><tr><td>Cash</td><td>Other</td><td>40</td></tr></tbody></table>';
+  const { snapshot } = await fixture(html);
+  const table = snapshot.tables[0]!;
+  assert.deepEqual(table.table.columns, ["Item","September 30, 2026"]);
+  assert.deepEqual(table.table.rows.map(r => [r.label, ...r.cells.map(c => c.text)]), [
+    ["Debt","Current","120"],["Debt","Prior","(90)"],["Cash","Other","40"]
+  ]);
+  assert.deepEqual(snapshot.facts.map(f => [f.periodEnd, f.value]), [
+    ["2026-09-30",120e6],["2026-09-30",-90e6],["2026-09-30",40e6]
+  ]);
+  assert.match(filingFullText(snapshot).content, /\[B\] Prior   \[C\] \(90\)/);
+});
