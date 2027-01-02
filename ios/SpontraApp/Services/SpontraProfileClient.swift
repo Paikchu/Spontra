@@ -217,6 +217,19 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         _ = try? await response(to: request, timeout: 10)
     }
 
+    func deleteAccount(session: ProfileSession) async throws {
+        let endpoint = URL(string: Self.profilePath, relativeTo: Self.origin)!.absoluteURL
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "DELETE"
+        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
+        let (data, status) = try await response(to: request, timeout: 20)
+        if status == 401 { throw ProfileLoginError.expired }
+        if status == 403 { throw ProfileLoginError.forbidden }
+        guard status == 200 || status == 204 else {
+            throw Self.messageError(status: status, data: data)
+        }
+    }
+
     func profile(session: ProfileSession, method: String = "GET", ticker: String? = nil, displayName: String? = nil) async throws -> SpontraProfile {
         var endpoint = URL(string: Self.profilePath, relativeTo: Self.origin)!.absoluteURL
         if let ticker {

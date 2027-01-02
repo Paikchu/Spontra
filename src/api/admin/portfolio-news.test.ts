@@ -18,7 +18,8 @@ const nonAdminUser = "user@example.test";
 
 async function bearerFor(email?: string, secret = sessionSecret) {
   if (!email) return "";
-  const { token } = await signAccessToken(secret, { sub: `sub:${email.toLowerCase()}`, email, sid: "ses_test" });
+  const normalized = email.toLowerCase();
+  const { token } = await signAccessToken(secret, { sub: `sub:${normalized}`, email: normalized, sid: `ses_${normalized}` });
   return token;
 }
 
@@ -27,6 +28,18 @@ function fixture(t: TestContext) {
   t.after(() => db.close());
   db.exec(readFileSync(new URL("../../../migrations/0068_app_profiles.sql", import.meta.url), "utf8"));
   db.exec(readFileSync(new URL("../../../migrations/0106_google_auth.sql", import.meta.url), "utf8"));
+  const nowIso = new Date().toISOString();
+  const expiresAt = new Date(Date.now() + 3600_000).toISOString();
+  for (const email of [owner, nonAdminUser, "outsider@example.test", "other@example.test"]) {
+    const normalized = email.toLowerCase();
+    const sub = `sub:${normalized}`;
+    const sid = `ses_${normalized}`;
+    db.prepare("INSERT INTO app_profiles (id, email, display_name, created_at) VALUES (?, ?, '', ?)").run(sub, normalized, nowIso);
+    db.prepare(
+      `INSERT INTO auth_sessions (session_id, user_id, email, client_type, refresh_token_hash, created_at, last_used_at, expires_at)
+       VALUES (?, ?, ?, 'ios', ?, ?, ?, ?)`,
+    ).run(sid, sub, normalized, `hash_${sid}`, nowIso, nowIso, expiresAt);
+  }
   for (const name of ["0079_portfolio_cache", "0089_research_agent_v2", "0091_portfolio_news", "0099_news_research"]) {
     db.exec(readFileSync(new URL(`../../../migrations/${name}.sql`, import.meta.url), "utf8").split("-- Drop retired legacy")[0]);
   }

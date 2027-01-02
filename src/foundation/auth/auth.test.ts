@@ -512,3 +512,52 @@ test("Web same-origin and cross-origin flows enforce bind cookies and expose acc
   );
   assert.equal(badLogout.status, 403);
 });
+
+test("readSessionIdentity and /api/auth/session reject bearer JWTs whose auth_sessions row is missing, revoked, or expired", async (t) => {
+  const { sql, db } = createAuthDb(t);
+  const env: AuthEnv = {
+    DB: db,
+    GOOGLE_CLIENT_ID,
+    GOOGLE_CLIENT_SECRET,
+    AUTH_SESSION_SECRET: TEST_SECRET,
+    AUTH_ALLOWED_EMAILS: OWNER_EMAIL,
+  };
+  const nowMs = Date.parse("2026-12-30T12:00:00.000Z");
+  const nowIso = new Date(nowMs).toISOString();
+  const futureIso = new Date(nowMs + 3600_000).toISOString();
+  sql.prepare("INSERT INTO app_profiles (id, email, display_name, created_at) VALUES ('user-1', ?, 'Owner', ?)").run(OWNER_EMAIL, nowIso);
+  sql.prepare(
+    `INSERT INTO auth_sessions (session_id, user_id, email, client_type, refresh_token_hash, created_at, last_used_at, expires_at)
+     VALUES ('ses_active', 'user-1', ?, 'ios', 'hash_active', ?, ?, ?)`,
+  ).run(OWNER_EMAIL, nowIso, nowIso, futureIso);
+
+  const { token } = await signAccessToken(TEST_SECRET, { sub: "user-1", email: OWNER_EMAIL, sid: "ses_active" }, nowMs);
+  const makeReq = (path: string) =>
+    new Request(`https://${PROFILE_HOST}${path}`, { headers: { authorization: `Bearer ${token}` } });
+
+  // Active session passes
+  assert.equal((await authenticateRequest(makeReq("/api/profile/v1"), env, { scope: "user", nowMs })).status, "ok");
+  const okSession = await handleAuthRequest(makeReq("/api/auth/session"), env, undefined, { now: () => nowMs });
+  assert.equal(okSession.status, 200);
+  assert.equal(((await okSession.json()) as { authenticated: boolean }).authenticated, true);
+
+  // Revoked session is rejected immediately with 401
+  sql.prepare("UPDATE auth_sessions SET revoked_at = ? WHERE session_id = 'ses_active'").run(nowIso);
+  assert.equal((await authenticateRequest(makeReq("/api/profile/v1"), env, { scope: "user", nowMs })).status, "unauthorized");
+  const revokedSession = await handleAuthRequest(makeReq("/api/auth/session"), env, undefined, { now: () => nowMs });
+  assert.equal(revokedSession.status, 401);
+  assert.equal(((await revokedSession.json()) as { authenticated: boolean }).authenticated, false);
+
+  // Expired session is rejected
+  sql.prepare("UPDATE auth_sessions SET revoked_at = NULL, expires_at = ? WHERE session_id = 'ses_active'").run(
+    new Date(nowMs - 1000).toISOString(),
+  );
+  assert.equal((await authenticateRequest(makeReq("/api/profile/v1"), env, { scope: "user", nowMs })).status, "unauthorized");
+
+  // Deleted session (e.g. via account deletion) is rejected
+  sql.prepare("DELETE FROM app_profiles WHERE id = 'user-1'").run();
+  assert.equal((await authenticateRequest(makeReq("/api/profile/v1"), env, { scope: "user", nowMs })).status, "unauthorized");
+  const deletedSession = await handleAuthRequest(makeReq("/api/auth/session"), env, undefined, { now: () => nowMs });
+  assert.equal(deletedSession.status, 401);
+});
+

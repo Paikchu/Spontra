@@ -48,6 +48,7 @@ export type UserAgentRpcStub = {
     event: UserProactiveEventInput,
   ): Promise<BriefingDelivery>;
   syncProfileSchedule(caller: UserAgentCallerContext): Promise<{ scheduledFor: string | null }>;
+  purgeAccountData(): Promise<{ purged: boolean }>;
 };
 
 export async function userAgentInstanceName(userSub: string): Promise<string> {

@@ -28,6 +28,8 @@ struct AccountProfileSheet: View {
     @State private var displayName = ""
     @State private var editingInvestmentStyle = false
     @State private var showsSignOutConfirm = false
+    @State private var showsDeleteStep1 = false
+    @State private var showsDeleteStep2 = false
     @State private var showsClearCacheConfirm = false
     @State private var isClearingCache = false
     @State private var editingName = false
@@ -68,6 +70,14 @@ struct AccountProfileSheet: View {
                         }
                         .disabled(store.account.isMutating)
                         .listRowBackground(DesignTokens.Colors.card)
+
+                        Button("删除账号", role: .destructive) {
+                            DesignTokens.notifyWarning()
+                            showsDeleteStep1 = true
+                        }
+                        .disabled(store.account.isMutating)
+                        .accessibilityIdentifier("account-delete-button")
+                        .listRowBackground(DesignTokens.Colors.card)
                     }
                 }
             }
@@ -93,6 +103,27 @@ struct AccountProfileSheet: View {
                 Text("退出后将清除本机缓存的个人对话和持仓快照，云端数据会保留。")
             }
             .confirmationDialog(
+                "永久删除当前账号？",
+                isPresented: $showsDeleteStep1,
+                titleVisibility: .visible
+            ) {
+                Button("继续删除账号", role: .destructive) {
+                    showsDeleteStep2 = true
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("删除后将立即永久清除云端账号资料、Google 登录绑定、自选股、投资偏好、推送设备、个人对话与简报，以及本机私有缓存，且无法恢复。")
+            }
+            .alert("最后确认：永久删除账号", isPresented: $showsDeleteStep2) {
+                Button("取消", role: .cancel) {}
+                Button("确认永久删除", role: .destructive) {
+                    deleteAccount()
+                }
+                .disabled(store.account.isMutating)
+            } message: {
+                Text("此操作立即生效且无法撤销。所有云端数据与本机登录凭据、私有缓存将被永久删除。")
+            }
+            .confirmationDialog(
                 "清理本地研究与行情缓存？",
                 isPresented: $showsClearCacheConfirm,
                 titleVisibility: .visible
@@ -113,6 +144,8 @@ struct AccountProfileSheet: View {
             .onChange(of: store.account.sessionGeneration) { _, _ in
                 editingInvestmentStyle = false
                 editingName = false
+                showsDeleteStep1 = false
+                showsDeleteStep2 = false
             }
             .alert("修改显示名称", isPresented: $editingName) {
                 TextField("显示名称", text: $displayName)
@@ -259,6 +292,17 @@ struct AccountProfileSheet: View {
             if store.account.error == nil {
                 DesignTokens.notifySuccess()
                 store.showToast("已更新显示名称")
+            }
+        }
+    }
+
+    private func deleteAccount() {
+        Task {
+            let deleted = await store.account.deleteAccount()
+            if deleted {
+                DesignTokens.notifySuccess()
+                store.showToast("账号已永久删除")
+                dismiss()
             }
         }
     }
