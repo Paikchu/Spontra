@@ -14,8 +14,13 @@ import { findAutomaticNewsRun, getNewsRunResult, reusableNewsRun } from "./store
 
 export type ResearchAgentRpcStub = {
   startRun(spec: ResearchRunLaunchSpec): Promise<{ ok: boolean; status: string }>;
-  updatePlan(patch: unknown): Promise<{ ok: boolean; plan?: ResearchPlan; error?: string }>;
-  confirmAndStart(): Promise<{ ok: boolean; status?: string; error?: string }>;
+  updatePlan(
+    patch: unknown,
+    expectedPlanRevision?: number,
+  ): Promise<{ ok: boolean; plan?: ResearchPlan; planRevision?: number; conflict?: boolean; error?: string }>;
+  confirmAndStart(
+    expectedPlanRevision?: number,
+  ): Promise<{ ok: boolean; status?: string; conflict?: boolean; error?: string }>;
   steer(instruction: string): Promise<{ ok: boolean; error?: string }>;
   cancel(): Promise<{ ok: boolean }>;
   reportState(): Promise<{ status: string | null; updatedAt: string | null }>;
@@ -96,7 +101,7 @@ export async function launchResearchRun(
       const existing = await reusableNewsRun(env.DB, subjectKey);
       if (existing) return { run: existing, reused: true };
     }
-  } else if (active && (!input.parentRunId || input.skillId === "valuation")) {
+  } else if (active) {
     return { run: active, reused: true };
   }
 
@@ -113,6 +118,14 @@ export async function launchResearchRun(
       periodEnd: input.periodEnd ?? "最新报告期",
     });
 
+  const basePubRow = news
+    ? null
+    : await env.DB
+        .prepare("SELECT publication_id FROM research_current_publications WHERE subject_key = ? LIMIT 1")
+        .bind(subjectKey)
+        .first<{ publication_id: string }>()
+        .catch(() => null);
+
   const runId = `res_${input.skillId}_${ticker}_${crypto.randomUUID().slice(0, 12)}`;
   const spec: ResearchRunLaunchSpec = {
     runId,
@@ -127,13 +140,14 @@ export async function launchResearchRun(
     objective,
     referenceInputs: news ? [{ kind: "text", label: "news", content: JSON.stringify(news) }] : input.referenceInputs ?? [],
     parentRunId: automaticArticle ? null : input.parentRunId ?? null,
+    ...(!news ? { basePublicationId: basePubRow?.publication_id ?? null } : {}),
   };
 
   let run: ResearchRunRecord;
   try {
     run = await createResearchRunRow(env.DB, spec, skillConfig.maxFollowupRounds);
   } catch (error) {
-    if ((news || input.skillId === "valuation") && String(error).includes("UNIQUE constraint failed")) {
+    if (String(error).includes("UNIQUE constraint failed")) {
       const raced = automaticArticle
         ? await findAutomaticNewsRun(env.DB, automaticArticle)
         : await findActiveRunBySubject(env.DB, subjectKey);
@@ -152,7 +166,7 @@ export async function launchResearchRun(
     if (!started.ok) throw new Error(news ? "新闻调研未能启动" : "研究任务未能启动");
   } catch (error) {
     const current = await getResearchRun(env.DB, runId);
-    if (current?.status === "planning" && !current.plan) {
+    if (current?.status === "planning") {
       await syncResearchRunProjection(env.DB, runId, {
         status: "failed",
         errorMessage: String(error).slice(0, 500),

@@ -76,11 +76,29 @@ const BATCH = 6;
 const BATCH_LIMIT = 19;
 export const MAX_REVIEW_ROUNDS = 5;
 
+export async function computeDocHashes(docs: readonly SourceDocument[]): Promise<Map<string, string>> {
+  const pairs = await Promise.all(
+    docs.map(async (d) => [d.id, d.sha256 && d.sha256.length === 64 ? d.sha256 : await sha256(d.text)] as const),
+  );
+  return new Map(pairs);
+}
+
 // Pin the actual lines, original sources, and submitted passages. A revision can reuse only
 // positive judgements where both the claim and its evidence window are byte-for-byte unchanged.
-export async function reviewHash(body: string, docs: SourceDocument[], entries: EvidenceEntry[]) {
-  const digest = await Promise.all(docs.map(async (d) => [d.id, d.url, d.title, d.date, await sha256(d.text)]));
-  return sha256(JSON.stringify([await draftHash(body), digest, entries]));
+export async function reviewHash(
+  body: string,
+  docs: SourceDocument[],
+  entries: EvidenceEntry[],
+  steeringDigest = "",
+  docHashes?: ReadonlyMap<string, string>,
+) {
+  const hashes = docHashes ?? (await computeDocHashes(docs));
+  const digest = await Promise.all(
+    docs.map(async (d) => [d.id, d.url, d.title, d.date, hashes.get(d.id) ?? (await sha256(d.text))]),
+  );
+  return steeringDigest
+    ? sha256(JSON.stringify([await draftHash(body), digest, entries, steeringDigest]))
+    : sha256(JSON.stringify([await draftHash(body), digest, entries]));
 }
 
 // An inline citation can support a specification and still fail to support the
@@ -123,9 +141,45 @@ export function withInferenceChecks(input: Input): Input {
   return { ...input, checks: [...input.checks, ...extra] };
 }
 
-export async function reviewBatches(input: Input, prior?: StoredReview, docs: SourceDocument[] = []) {
-  const originals = new Map(docs.map(d => [d.id, d.text]));
-  const hashes = new Map(await Promise.all(docs.map(async d => [d.id, await sha256(d.text)] as const)));
+export function buildBusinessReviewBatch(
+  input: Input,
+  originals: ReadonlyMap<string, string>,
+  group: Check[],
+  inference: boolean,
+): BusinessReviewBatch {
+  const lines = new Set(group.map((c) => c.line));
+  const refs = new Set(group.flatMap((c) => c.sourceIds));
+  const payload: Input = {
+    lines: input.lines.filter((_, j) => lines.has(j + 1)),
+    checks: group.map((c, j) => ({ ...c, id: j + 1 })),
+    sources: inference ? input.sources : input.sources.filter((s) => refs.has(s.id)),
+    missing: [],
+  };
+  // Once the batch is known, spend its spare space on the actual cited
+  // documents. Keep all excerpt windows if the original will not fit.
+  const cited = new Set(input.checks.filter((c) => lines.has(c.line)).flatMap((c) => c.sourceIds));
+  const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
+  let available = 104_000 - bytes(payload);
+  payload.sources = payload.sources.map((source) => {
+    const text = originals.get(source.id);
+    if (!cited.has(source.id) || !text || text === source.excerpt || text.length > available) return source;
+    const full = { ...source, excerpt: text, passages: [] };
+    const cost = bytes(full) - bytes(source);
+    if (cost > available) return source;
+    available -= cost;
+    return full;
+  });
+  return { payload, group, inference };
+}
+
+export async function reviewBatches(
+  input: Input,
+  prior?: StoredReview,
+  docs: SourceDocument[] = [],
+  docHashes?: ReadonlyMap<string, string>,
+) {
+  const originals = new Map(docs.map((d) => [d.id, d.text]));
+  const hashes = docHashes ?? (await computeDocHashes(docs));
   const accepted = new Map<string, Decision>();
   if (prior?.status === "reviewed")
     for (const d of prior.decisions ?? []) {
@@ -144,7 +198,7 @@ export async function reviewBatches(input: Input, prior?: StoredReview, docs: So
           c.scope,
           c.sourceIds.length ? input.sources.filter((s) => c.sourceIds.includes(s.id)) : input.sources,
           c.sourceIds,
-          (c.sourceIds.length ? c.sourceIds : input.sources.map(s => s.id)).map(id => hashes.get(id)),
+          (c.sourceIds.length ? c.sourceIds : input.sources.map((s) => s.id)).map((id) => hashes.get(id)),
         ]),
       ),
     ),
@@ -159,35 +213,13 @@ export async function reviewBatches(input: Input, prior?: StoredReview, docs: So
     todo.push(input.checks[0]!);
     reusable.shift();
   }
-  const batches = [];
+  const batches: BusinessReviewBatch[] = [];
   for (const inference of [false, true]) {
     const pending = todo.filter((c) => (c.sourceIds.length === 0) === inference);
     const size = inference ? 4 : BATCH;
     for (let i = 0; i < pending.length; i += size) {
       const group = pending.slice(i, i + size);
-      const lines = new Set(group.map((c) => c.line));
-      const refs = new Set(group.flatMap((c) => c.sourceIds));
-      const payload: Input = {
-        lines: input.lines.filter((_, j) => lines.has(j + 1)),
-        checks: group.map((c, j) => ({ ...c, id: j + 1 })),
-        sources: inference ? input.sources : input.sources.filter((s) => refs.has(s.id)),
-        missing: [],
-      };
-      // Once the batch is known, spend its spare space on the actual cited
-      // documents. Keep all excerpt windows if the original will not fit.
-      const cited = new Set(input.checks.filter(c => lines.has(c.line)).flatMap(c => c.sourceIds));
-      const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
-      let available = 104_000 - bytes(payload);
-      payload.sources = payload.sources.map(source => {
-        const text = originals.get(source.id);
-        if (!cited.has(source.id) || !text || text === source.excerpt || text.length > available) return source;
-        const full = { ...source, excerpt: text, passages: [] };
-        const cost = bytes(full) - bytes(source);
-        if (cost > available) return source;
-        available -= cost;
-        return full;
-      });
-      batches.push({ payload, group, inference });
+      batches.push(buildBusinessReviewBatch(input, originals, group, inference));
     }
   }
   return { batches, signatures, reusable };
@@ -195,7 +227,7 @@ export async function reviewBatches(input: Input, prior?: StoredReview, docs: So
 
 export type BusinessReviewDecision = Decision;
 export type BusinessReviewObjection = Objection;
-export type BusinessReviewBatch = Awaited<ReturnType<typeof reviewBatches>>["batches"][number];
+export type BusinessReviewBatch = { payload: Input; group: Check[]; inference: boolean };
 
 export async function verifyBusinessReviewBatch(
   opts: {
@@ -256,6 +288,7 @@ export async function verifyBusinessReviewBatch(
         kind: "research-business-review",
         reasoning: "low",
         maxTokens: cap,
+        cacheRetention: "short",
         onMetrics: (metrics) => {
           const u = aiUsageFromMetrics(metrics, { at: "", durationMs: 0, provider: skill.providerId ?? "" });
           tokens += u.inputTokens - u.cachedTokens + u.outputTokens;
@@ -326,6 +359,7 @@ export async function prepareBusinessReviewPlan(opts: {
   docs: SourceDocument[];
   entries: EvidenceEntry[];
   prior?: StoredReview;
+  docHashes?: ReadonlyMap<string, string>;
 }): Promise<PreparedBusinessReviewPlan> {
   if (opts.remainingMs < 90_000 || !opts.body.trim()) {
     return { ok: false, failure: "budget", expectedChecks: 0 };
@@ -334,7 +368,7 @@ export async function prepareBusinessReviewPlan(opts: {
   if (input.missing.length || !input.checks.some((c) => c.line > 0 && c.sourceIds.length > 0)) {
     return { ok: false, failure: "unavailable", expectedChecks: input.checks.length };
   }
-  const { batches, signatures, reusable } = await reviewBatches(input, opts.prior, opts.docs);
+  const { batches, signatures, reusable } = await reviewBatches(input, opts.prior, opts.docs, opts.docHashes);
   if (batches.length > BATCH_LIMIT) {
     return { ok: false, failure: "budget", expectedChecks: input.checks.length };
   }
@@ -390,13 +424,14 @@ export async function pendingReviewIssue(
   review: StoredReview | undefined,
   body: string,
   materials: { docs: SourceDocument[]; entries: EvidenceEntry[] },
+  steeringDigest = "",
 ): Promise<string | null> {
   if (!review) return "未完成独立证据审查。";
   if (review.status === "started") return "反方审查中断。";
   if (review.status === "budget") return "预算不足，未完成独立证据审查。";
   if (review.status !== "reviewed" || !review.decisions?.some((d) => d.line > 0 && d.sourceIds.length > 0))
     return "独立审查没有返回完整的逐项判定。";
-  if (review.draftHash !== (await reviewHash(body, materials.docs, materials.entries)))
+  if (review.draftHash !== (await reviewHash(body, materials.docs, materials.entries, steeringDigest)))
     return "最终正文与已审版本不一致，需要重新核实。";
   if (review.challenges.length || review.decisions.some((d) => d.line > 0 && (d.verdict === "U" || d.verdict === "X")))
     return "独立审查仍有未解决的证据异议。";

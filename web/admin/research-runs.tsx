@@ -231,11 +231,23 @@ export function ResearchRunsAdmin({
     setSubmitting(true);
     setError("");
     try {
-      await adminApi(`research/runs/${encodeURIComponent(detail.runId)}/plan`, {
-        method: "PATCH",
-        body: JSON.stringify({ summary: detail.plan?.summary ?? "", items: planDraft }),
+      const updated = await adminApi<{ planRevision?: number }>(
+        `research/runs/${encodeURIComponent(detail.runId)}/plan`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({
+            summary: detail.plan?.summary ?? "",
+            items: planDraft,
+            expectedPlanRevision: detail.planRevision,
+          }),
+        },
+      );
+      await adminApi(`research/runs/${encodeURIComponent(detail.runId)}/start`, {
+        method: "POST",
+        body: JSON.stringify({
+          ...(typeof updated.planRevision === "number" ? { expectedPlanRevision: updated.planRevision } : {}),
+        }),
       });
-      await adminApi(`research/runs/${encodeURIComponent(detail.runId)}/start`, { method: "POST", body: "{}" });
       setNotice("已确认研究计划并开始执行研究（开始计时）。");
       await loadDetail(detail.runId, true);
       await loadRuns();

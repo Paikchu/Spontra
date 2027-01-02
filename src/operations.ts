@@ -3,8 +3,8 @@ import type { ChatCompletionChunk, ChatCompletionMessageParam } from "openai/res
 import type { Stream } from "openai/core/streaming";
 import { type ReasoningEffort } from "./ai/config.ts";
 import { activeProvider, buildChatCompletionRequest, clampEffortToSupported, resolveModelTarget } from "./ai/providers/index.ts";
-import { aiUsageFromMetrics, recordAiUsage } from "./ai/runs/usage.ts";
-import { readModelContent, parseModelJson, SecModelOutputError } from "./ai/model-stream.ts";
+import { classifyModelCallError, recordModelCallMetrics, redactErrorText } from "./ai/model-call-common.ts";
+import { readModelContent, parseModelJson } from "./ai/model-stream.ts";
 import { SecModelHttpError } from "./ai/model-recovery.ts";
 export { SecModelHttpError } from "./ai/model-recovery.ts";
 import type { SecCronEnv } from "./core.ts";
@@ -76,7 +76,6 @@ export type AnalysisEnv = SecCronEnv & AnalysisReadEnv & MacroPushEnv & {
   RESEARCH_AGENTS?: import("./agents/research/binding.ts").ResearchAgentNamespace;
   PI_ACTIVE_MODEL?: string;
   LOADER?: import("@cloudflare/computer").WorkspaceRuntimeLoader;
-  OTLP?: import("agents/observability/pi").OTLPSink;
   CF_VERSION_METADATA?: { id: string; tag: string; timestamp: string };
 };
 
@@ -92,6 +91,7 @@ export type ModelCallTuning = {
   providerId?: string;
   maxTokens?: number;
   reasoning?: ReasoningEffort | "off";
+  cacheRetention?: "none" | "short" | "long";
   onMetrics?: (metrics: Readonly<Record<string, unknown>>) => void;
   ticker?: string;
   runId?: string;
@@ -111,19 +111,21 @@ async function requestWorkerSecModelContent(
   options?: ModelCallTuning,
 ): Promise<string> {
   const started = Date.now();
-  const controller = new AbortController();
-  let timeoutKind = "execution-budget";
-  const budgetTimer = setTimeout(() => { timeoutKind = "execution-budget"; controller.abort(); }, executionBudgetMs);
-  const firstTimer = setTimeout(() => { timeoutKind = "first-response"; controller.abort(); }, SEC_MODEL_FIRST_RESPONSE_MS);
   const model = modelOverride || activeProvider(env).defaultAnalysisModel;
   const target = resolveModelTarget(env, model, { providerId: options?.providerId });
   const apiKey = target.apiKey;
   if (!apiKey) throw new Error(`SEC pipeline provider ${target.providerId} API key is not configured`);
   const userPrompt = JSON.stringify(payload);
   const metrics: Record<string, unknown> = { stage, model, provider: target.providerId, inputCharacters: userPrompt.length };
+  const controller = new AbortController();
+  let timeoutKind = "execution-budget";
   let liveAt = Date.now();
   const client = modelClient(apiKey, target.baseUrl, executionBudgetMs, fetcher, metrics, () => { liveAt = Date.now(); }, target.headers);
+  let budgetTimer: ReturnType<typeof setTimeout> | undefined;
+  let firstTimer: ReturnType<typeof setTimeout> | undefined;
   try {
+    budgetTimer = setTimeout(() => { timeoutKind = "execution-budget"; controller.abort(); }, executionBudgetMs);
+    firstTimer = setTimeout(() => { timeoutKind = "first-response"; controller.abort(); }, SEC_MODEL_FIRST_RESPONSE_MS);
   const messages: ChatCompletionMessageParam[] = [
     { role: "system", content: `${system}\nReturn one valid JSON object only.` },
     { role: "user", content: userPrompt },
@@ -161,13 +163,13 @@ async function requestWorkerSecModelContent(
     signal: controller.signal, liveAt: () => liveAt, cancel: () => stream.controller.abort(),
   });
   } catch (error) {
-    metrics.error = controller.signal.aborted ? `model-timeout:${timeoutKind}` : error instanceof SecModelHttpError ? `http:${error.status}` : error instanceof SecModelOutputError ? error.code : error instanceof Error ? error.name : "unknown";
+    metrics.error = classifyModelCallError(error, controller.signal.aborted, timeoutKind);
     if (controller.signal.aborted) throw new Error(`model-timeout:${timeoutKind} stage=${stage} elapsedMs=${Date.now() - started}`);
     throw error;
   } finally {
     clearTimeout(firstTimer);
     clearTimeout(budgetTimer);
-    await recordModelCall(env, metrics, started, options ?? {});
+    await recordModelCallMetrics(env, metrics, started, options);
   }
 }
 
@@ -189,15 +191,5 @@ function modelClient(apiKey: string, baseURL: string, timeout: number, fetcher: 
 function httpFailure(error: InstanceType<typeof OpenAI.APIError>, model: string, stage: string, apiKey: string): SecModelHttpError {
   const code = error.code ?? error.type;
   const providerCode = typeof code === "string" && /^[a-zA-Z0-9_.-]{1,100}$/.test(code) ? code : undefined;
-  return new SecModelHttpError(error.status!, `Model ${model} ${stage} HTTP ${error.status}: ${error.message.replaceAll(apiKey, "[redacted]").slice(0, 1000)}`, providerCode);
-}
-
-async function recordModelCall(env: AnalysisEnv, metrics: Record<string, unknown>, started: number, tuning: ModelCallTuning): Promise<void> {
-  const elapsedMs = Date.now() - started;
-  console.log(JSON.stringify({ event: "sec-model-request", ...metrics, elapsedMs }));
-  try { tuning.onMetrics?.({ ...metrics, elapsedMs }); } catch { /* Keep the ledger independent of the local request meter. */ }
-  await recordAiUsage(env, aiUsageFromMetrics(metrics, {
-    at: new Date(started).toISOString(), durationMs: Date.now() - started, provider: typeof metrics.provider === "string" ? metrics.provider : "deepseek",
-    ticker: tuning.ticker, kind: tuning.kind, runId: tuning.runId, userHash: tuning.userHash, conversationId: tuning.conversationId,
-  }));
+  return new SecModelHttpError(error.status!, `Model ${model} ${stage} HTTP ${error.status}: ${redactErrorText(error.message, apiKey)}`, providerCode);
 }

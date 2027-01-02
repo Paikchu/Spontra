@@ -179,6 +179,12 @@ export async function handleResearchAdminRequest(request: Request, env: Analysis
       const action = actionMatch[2]!;
       const run = await getResearchRun(db, runId);
       if (!run || !canAccess(run)) return json({ error: "研究任务不存在。" }, 404);
+      if (
+        action === "retry"
+        && (run.status === "planning" || run.status === "awaiting_plan_approval" || run.status === "running" || run.status === "writing")
+      ) {
+        return json({ error: "当前研究任务仍在进行中，请先等待完成或取消后再重试。" }, 409);
+      }
       if (run.skillId === "news") {
         if (action === "start") return json({ error: "新闻调研无需确认计划。" }, 409);
         if (action === "steer") return json({ error: "新闻调研不支持运行中补充指令。" }, 409);
@@ -194,16 +200,25 @@ export async function handleResearchAdminRequest(request: Request, env: Analysis
         const stub = await getResearchAgentStub(env, runId);
         if (!stub) return json({ error: "研究引擎未配置。" }, 503);
         const body = await readJsonBody(request);
-        const res = await stub.updatePlan(body);
-        if (!res.ok) return json({ error: res.error || "更新研究计划失败。" }, 409);
-        return json({ ok: true, plan: res.plan });
+        const expectedPlanRevision =
+          typeof body.expectedPlanRevision === "number" && Number.isInteger(body.expectedPlanRevision)
+            ? body.expectedPlanRevision
+            : undefined;
+        const res = await stub.updatePlan(body, expectedPlanRevision);
+        if (!res.ok) return json({ error: res.error || "更新研究计划失败。", conflict: Boolean(res.conflict) }, 409);
+        return json({ ok: true, plan: res.plan, planRevision: res.planRevision });
       }
 
       if (action === "start") {
         const stub = await getResearchAgentStub(env, runId);
         if (!stub) return json({ error: "研究引擎未配置。" }, 503);
-        const res = await stub.confirmAndStart();
-        if (!res.ok) return json({ error: res.error || "启动研究失败。" }, 409);
+        const body = await readJsonBody(request);
+        const expectedPlanRevision =
+          typeof body.expectedPlanRevision === "number" && Number.isInteger(body.expectedPlanRevision)
+            ? body.expectedPlanRevision
+            : undefined;
+        const res = await stub.confirmAndStart(expectedPlanRevision);
+        if (!res.ok) return json({ error: res.error || "启动研究失败。", conflict: Boolean(res.conflict) }, 409);
         return json({ ok: true, run: await getResearchRun(db, runId) }, 202);
       }
 

@@ -97,21 +97,25 @@ function rowToStoredProvider(row: ProviderRowNext, index: number): StoredProvide
   });
 }
 
-export async function listStoredProviders(db: D1Database): Promise<StoredProvider[]> {
-  const rows = await db
-    .prepare(
-      `SELECT provider_id, display_name, base_url, api_key, default_analysis_model, default_reasoning_model,
+export const LIST_STORED_PROVIDERS_SQL = `SELECT provider_id, display_name, base_url, api_key, default_analysis_model, default_reasoning_model,
               supported_efforts, default_effort, effort_source, provider_routing, is_active, enabled, sort_order, updated_at
        FROM ai_providers
-       ORDER BY sort_order ASC, updated_at ASC, provider_id ASC`,
-    )
+       ORDER BY sort_order ASC, updated_at ASC, provider_id ASC`;
+
+export function parseStoredProviderRows(rows: readonly Record<string, unknown>[] | null | undefined): StoredProvider[] {
+  return (rows ?? []).flatMap((row, idx) => {
+    const parsed = rowToStoredProvider(row as ProviderRowNext, idx);
+    return parsed ? [parsed] : [];
+  });
+}
+
+export async function listStoredProviders(db: D1Database): Promise<StoredProvider[]> {
+  const rows = await db
+    .prepare(LIST_STORED_PROVIDERS_SQL)
     .all<ProviderRowNext>()
     .catch(() => null);
 
-  return (rows?.results ?? []).flatMap((row, idx) => {
-    const parsed = rowToStoredProvider(row, idx);
-    return parsed ? [parsed] : [];
-  });
+  return parseStoredProviderRows(rows?.results);
 }
 
 export function readStoredProviders(env: { AI_PROVIDERS?: string }): StoredProvider[] {

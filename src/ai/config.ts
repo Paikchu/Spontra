@@ -9,11 +9,14 @@ import {
   isValidModelId,
   isValidProviderId,
   knownModelChoices,
+  LIST_STORED_PROVIDERS_SQL,
   listStoredProviders,
+  parseStoredProviderRows,
   resolveModelTarget,
   resolveProviders,
   type ProviderEnv,
   type ResolvedProviderConfig,
+  type StoredProvider,
 } from "./providers/index.ts";
 export type ReasoningEffort = AiEffort;
 
@@ -167,12 +170,39 @@ export function reasoningFor(env: SettingsEnv, tool: AiTool): ReasoningEffort {
 
 type Row = { tool: string; provider_id?: string | null; model: string | null; effort: string | null };
 
-export async function aiToolEnvironment<T extends SettingsEnv & { DB?: D1Database }>(env: T): Promise<T> {
-  if (!env.DB) return env;
-  const [providers, rows] = await Promise.all([
-    listStoredProviders(env.DB),
-    env.DB.prepare("SELECT tool, provider_id, model, effort FROM ai_tool_settings").bind().all<Row>().catch(() => null),
-  ]);
+export type AiToolSnapshot<T extends SettingsEnv> = {
+  env: T;
+  providers: StoredProvider[];
+};
+
+export async function loadAiToolSnapshot<T extends SettingsEnv & { DB?: D1Database }>(env: T): Promise<AiToolSnapshot<T>> {
+  if (!env.DB) return { env, providers: [] };
+  let providers: StoredProvider[];
+  let rows: { results?: Row[] } | null = null;
+  if (typeof env.DB.batch === "function") {
+    try {
+      const [provRes, settingsRes] = await env.DB.batch([
+        env.DB.prepare(LIST_STORED_PROVIDERS_SQL),
+        env.DB.prepare("SELECT tool, provider_id, model, effort FROM ai_tool_settings"),
+      ]);
+      providers = parseStoredProviderRows((provRes as D1Result<Record<string, unknown>>)?.results);
+      rows = (settingsRes as D1Result<Row>) ?? null;
+    } catch {
+      const [fallbackProviders, fallbackRows] = await Promise.all([
+        listStoredProviders(env.DB),
+        env.DB.prepare("SELECT tool, provider_id, model, effort FROM ai_tool_settings").bind().all<Row>().catch(() => null),
+      ]);
+      providers = fallbackProviders;
+      rows = fallbackRows;
+    }
+  } else {
+    const [fallbackProviders, fallbackRows] = await Promise.all([
+      listStoredProviders(env.DB),
+      env.DB.prepare("SELECT tool, provider_id, model, effort FROM ai_tool_settings").bind().all<Row>().catch(() => null),
+    ]);
+    providers = fallbackProviders;
+    rows = fallbackRows;
+  }
   const withProviders = {
     ...env,
     AI_PROVIDERS: JSON.stringify(providers),
@@ -220,5 +250,12 @@ export async function aiToolEnvironment<T extends SettingsEnv & { DB?: D1Databas
     };
     if (setting.providerId || setting.model || setting.effort) settings[row.tool] = setting;
   }
-  return { ...withProviders, AI_TOOL_SETTINGS: JSON.stringify(settings) };
+  return {
+    env: { ...withProviders, AI_TOOL_SETTINGS: JSON.stringify(settings) },
+    providers,
+  };
+}
+
+export async function aiToolEnvironment<T extends SettingsEnv & { DB?: D1Database }>(env: T): Promise<T> {
+  return (await loadAiToolSnapshot(env)).env;
 }

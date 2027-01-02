@@ -108,6 +108,7 @@ export async function publishMarkdownReport(
     valuation?: ReviewedModel;
     materialsR2Prefix?: string | null;
     publishedAt?: string;
+    expectedCurrentPublicationId?: string | null;
     runSettlement?: {
       executionMs: number;
       progressSummary?: string;
@@ -153,6 +154,26 @@ export async function publishMarkdownReport(
     .prepare("SELECT COALESCE(MAX(version_number), 0) AS max_ver FROM research_publications WHERE subject_key = ?")
     .bind(input.subjectKey)
     .first<{ max_ver: number }>();
+
+  const existingCurrent = await db
+    .prepare(
+      `SELECT c.publication_id, p.data_as_of
+       FROM research_current_publications c
+       LEFT JOIN research_publications p ON p.publication_id = c.publication_id
+       WHERE c.subject_key = ? LIMIT 1`,
+    )
+    .bind(input.subjectKey)
+    .first<{ publication_id: string; data_as_of: string | null }>()
+    .catch(() => null);
+  if (
+    input.expectedCurrentPublicationId !== undefined
+    && (existingCurrent?.publication_id ?? null) !== (input.expectedCurrentPublicationId ?? null)
+  ) {
+    return { ok: false, reason: "研究期间已有更新版本发布，保留新版，请按新基线重跑。" };
+  }
+  if (existingCurrent?.data_as_of && input.dataAsOf && existingCurrent.data_as_of > input.dataAsOf) {
+    return { ok: false, reason: "当前已发布版本的资料时点更新，拒绝使用旧时点报告覆盖新版。" };
+  }
   const versionNumber = Number(verRow?.max_ver ?? 0) + 1;
   const publicationId = `pub_${input.skillId}_${input.ticker}_${versionNumber}_${crypto.randomUUID().slice(0, 8)}`;
   const bodyR2Key = `research-v2/publications/${input.subjectKey.replace(/[^a-zA-Z0-9._:-]/g, "_")}/${publicationId}.md`;
@@ -193,6 +214,7 @@ export async function publishMarkdownReport(
   }
 
   const settleRun = input.runSettlement;
+  const hasBaselineCas = input.expectedCurrentPublicationId !== undefined;
   const outboxGuard = settleRun
     ? { sql: "EXISTS (SELECT 1 FROM research_publications WHERE publication_id = ?)", binds: [publicationId] }
     : undefined;
@@ -211,7 +233,16 @@ export async function publishMarkdownReport(
             FROM research_runs
             WHERE run_id = ? AND skill_id = ? AND subject_key = ? AND ticker = ?
               AND status IN ('planning', 'running', 'writing')
-              AND NOT EXISTS (SELECT 1 FROM research_publications WHERE run_id = ?)`,
+              AND NOT EXISTS (SELECT 1 FROM research_publications WHERE run_id = ?)
+              AND COALESCE(
+                (SELECT p.data_as_of FROM research_current_publications c
+                 JOIN research_publications p ON p.publication_id = c.publication_id
+                 WHERE c.subject_key = ?),
+                ''
+              ) <= ?`
+              + (hasBaselineCas
+                ? ` AND COALESCE((SELECT publication_id FROM research_current_publications WHERE subject_key = ?), '') = COALESCE(?, '')`
+                : ""),
           )
           .bind(
             publicationId,
@@ -234,6 +265,9 @@ export async function publishMarkdownReport(
             input.subjectKey,
             input.ticker,
             input.runId,
+            input.subjectKey,
+            input.dataAsOf,
+            ...(hasBaselineCas ? [input.subjectKey, input.expectedCurrentPublicationId ?? null] : []),
           )
       : db
           .prepare(

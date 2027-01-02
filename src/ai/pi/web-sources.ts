@@ -208,7 +208,11 @@ export function createDeepSeekWebSearchSource(options: DeepSeekWebSearchSourceOp
               const searchReq = { query: request.query, maxResults: limit, excludeDomains, ...(endDate ? { endDate } : {}) };
               if (options.env.DB) {
                 const service = researchSearch(options.env, { runId: options.runId, kind: options.kind ?? "web-sdk" });
-                const result = await service.search(searchReq, { scope: cacheScope, maxAgeMs: cacheMaxAgeMs });
+                const result = await service.search(searchReq, {
+                  scope: cacheScope,
+                  maxAgeMs: cacheMaxAgeMs,
+                  ...(options.asOf ? { asOf: options.asOf } : {}),
+                });
                 return result.data;
               }
               const apiKey = resolveDeepSeekSearchKey(options.env);
@@ -274,6 +278,7 @@ export type DeepSeekWebFetchSourceOptions = {
   ticker: string;
   kind?: string;
   asOf?: string;
+  strictSameDayWithoutTime?: boolean;
   maxReads: number;
   maxAttempts?: number;
   getCounters: () => SdkWebCounters;
@@ -283,6 +288,25 @@ export type DeepSeekWebFetchSourceOptions = {
   directSource?: WebFetchSource | null;
   fallbackFetch?: (url: string, signal?: AbortSignal) => Promise<{ url: string; finalUrl?: string; text: string; title?: string }>;
 };
+
+function extractPublishedAtFromPage(page: WebFetchPage, preserveTime: boolean): string | null {
+  const headerVal = page.headers?.["x-published-at"] ?? page.headers?.["article-published-time"];
+  const fromHeader = normalizePublishedAt(headerVal, preserveTime);
+  if (fromHeader) return fromHeader;
+  const head = page.content.slice(0, 8_000);
+  const patterns = [
+    /<meta[^>]+(?:property|name)=["'](?:article:published_time|og:published_time|pubdate|publish[-_]?date|parsely-pub-date|DC\.date\.issued)["'][^>]+content=["']([^"']{8,40})["']/i,
+    /<meta[^>]+content=["']([^"']{8,40})["'][^>]+(?:property|name)=["'](?:article:published_time|og:published_time|pubdate|publish[-_]?date|parsely-pub-date|DC\.date\.issued)["']/i,
+    /"datePublished"\s*:\s*"([^"]{8,40})"/i,
+    /^(?:published(?:_at|\s+at)?|date)\s*:\s*["']?(\d{4}-\d{2}-\d{2}(?:[T\s]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?)["']?$/im,
+  ];
+  for (const re of patterns) {
+    const match = re.exec(head)?.[1];
+    const parsed = normalizePublishedAt(match, preserveTime);
+    if (parsed) return parsed;
+  }
+  return null;
+}
 
 function toFallbackPage(
   requestedUrl: string,
@@ -335,6 +359,7 @@ async function archiveWebEvidence(env: AnalysisEnv, digest: string, text: string
 
 export function createDeepSeekWebFetchSource(options: DeepSeekWebFetchSourceOptions): WebFetchSource {
   const maxAttempts = options.maxAttempts ?? (options.maxReads > 0 ? options.maxReads + Math.min(options.maxReads, 8) : 0);
+  const preserveTime = Boolean(options.asOf && (options.asOf.includes("T") || HAS_TIME_RE.test(options.asOf)));
   const directSource: WebFetchSource | null =
     options.directSource !== undefined
       ? options.directSource
@@ -389,6 +414,18 @@ export function createDeepSeekWebFetchSource(options: DeepSeekWebFetchSourceOpti
 
       const cached = options.getCachedPage?.(cleanUrl);
       if (cached) {
+        const cachedFinalKey = normalizeUrlKey(cached.finalUrl || cached.url);
+        if (
+          counters.rejectedUrls.includes(cachedFinalKey)
+          || isPublishedAfterAsOf(cached.publishedAt, options.asOf, options.strictSameDayWithoutTime)
+        ) {
+          throw new WebFetchError("该网页发布时间晚于本次研究数据截止时点，不可抓取或引用。", {
+            status: 403,
+            code: "web_fetch_disallowed_url",
+            retryable: false,
+            url: cleanUrl,
+          });
+        }
         return cachedToWebFetchPage(cached, cleanUrl);
       }
 
@@ -429,6 +466,14 @@ export function createDeepSeekWebFetchSource(options: DeepSeekWebFetchSourceOpti
           page = await directSource.fetch({ url: cleanUrl, format: request.format ?? "auto" }, callOptions);
           if (isEdgarUrl(page.finalUrl) || isExcludedHost(page.finalUrl)) {
             throw new WebFetchError("网页重定向到了受限域名，已拦截。", {
+              status: 403,
+              code: "web_fetch_disallowed_redirect",
+              retryable: false,
+              url: page.finalUrl,
+            });
+          }
+          if (attemptCounters.rejectedUrls.includes(normalizeUrlKey(page.finalUrl || cleanUrl))) {
+            throw new WebFetchError("网页重定向到了晚于研究截止时点的页面，已拦截。", {
               status: 403,
               code: "web_fetch_disallowed_redirect",
               retryable: false,
@@ -486,6 +531,14 @@ export function createDeepSeekWebFetchSource(options: DeepSeekWebFetchSourceOpti
               url: checkTarget,
             });
           }
+          if (attemptCounters.rejectedUrls.includes(normalizeUrlKey(checkTarget))) {
+            throw new WebFetchError("网页重定向到了晚于研究截止时点的页面，已拦截。", {
+              status: 403,
+              code: "web_fetch_disallowed_redirect",
+              retryable: false,
+              url: checkTarget,
+            });
+          }
           verifiedFinalUrl = fallbackData.finalUrl ? normalizeUrlKey(fallbackData.finalUrl) : "";
           page = toFallbackPage(cleanUrl, fallbackData);
         } catch (error) {
@@ -501,11 +554,25 @@ export function createDeepSeekWebFetchSource(options: DeepSeekWebFetchSourceOpti
       }
 
       const trimmedText = page.content.trim();
-      const [contentDigest, urlDigest] = await Promise.all([sha256(trimmedText), sha256(cleanUrl)]);
-      const r2Key = await archiveWebEvidence(options.env, contentDigest, trimmedText);
       const hitMeta = attemptCounters.hitMeta?.[urlKey];
       const displayUrl = verifiedFinalUrl || cleanUrl;
-      const publishedAt = hitMeta?.publishedAt && sameHost(cleanUrl, displayUrl) ? hitMeta.publishedAt : null;
+      const inheritedPublishedAt = hitMeta?.publishedAt && sameHost(cleanUrl, displayUrl) ? hitMeta.publishedAt : null;
+      const extractedPublishedAt = extractPublishedAtFromPage(page, preserveTime);
+      const publishedAt = inheritedPublishedAt ?? extractedPublishedAt;
+      if (isPublishedAfterAsOf(publishedAt, options.asOf, options.strictSameDayWithoutTime)) {
+        const rejected = new Set(attemptCounters.rejectedUrls);
+        rejected.add(urlKey);
+        if (verifiedFinalUrl) rejected.add(verifiedFinalUrl);
+        await options.saveCounters({ ...attemptCounters, rejectedUrls: [...rejected].slice(-200) });
+        throw new WebFetchError("该网页发布时间晚于本次研究数据截止时点，不可抓取或引用。", {
+          status: 403,
+          code: "web_fetch_disallowed_url",
+          retryable: false,
+          url: displayUrl,
+        });
+      }
+      const [contentDigest, urlDigest] = await Promise.all([sha256(trimmedText), sha256(cleanUrl)]);
+      const r2Key = await archiveWebEvidence(options.env, contentDigest, trimmedText);
       const title = (page.title?.trim() || hitMeta?.title?.trim() || new URL(displayUrl).hostname).slice(0, 200);
       const stored: StoredSdkWebPage = {
         id: `w${urlDigest.slice(0, 16)}`,
