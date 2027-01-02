@@ -8,9 +8,10 @@ import {
   type AiToolModelRow,
   type ProviderVerifyResult,
 } from "./types/ai-models-admin.ts";
-import { AI_TOOL_NAMES, AI_TOOLS, defaultModelFor, defaultProviderFor, defaultReasoningFor, toolRequiresVision, type AiTool } from "../../ai/config.ts";
+import { AI_TOOL_NAMES, AI_TOOLS, defaultModelFor, defaultProviderFor, defaultReasoningFor, isUserAgentTool, toolRequiresVision, type AiTool } from "../../ai/config.ts";
 import {
   DEEPSEEK_VISION_MODEL,
+  OPENAI_USER_MODEL,
   activateStoredProvider,
   catalogReasoningProfile,
   catalogSupportsVision,
@@ -180,6 +181,19 @@ export async function aiModelSettings(db: D1Database, env: AnalysisEnv): Promise
   const tools: AiToolModelRow[] = AI_TOOL_NAMES.map((tool) => {
     const row = stored.get(tool);
     const requiresVision = toolRequiresVision(tool);
+    const toolDefaultProvider = defaultProviderFor(envWithProviders, tool);
+    const defaultModel = defaultModelFor(envWithProviders, tool);
+    let allowedModelOptions = requiresVision ? visionModelOptions : undefined;
+    if (isUserAgentTool(tool) && defaultModel === OPENAI_USER_MODEL && defaultModel !== toolDefaultProvider.modelName) {
+      const provider = modelOptions.find(opt => opt.providerId === toolDefaultProvider.id)!;
+      allowedModelOptions = [...modelOptions, {
+        ...provider,
+        key: `${provider.providerId}::${defaultModel}`,
+        modelName: defaultModel,
+        ...catalogReasoningProfile(defaultModel, provider.protocol),
+        supportsVision: catalogSupportsVision(defaultModel, provider.protocol),
+      }];
+    }
     const chosenProvider = row?.provider_id ? providerById.get(row.provider_id) : undefined;
     const legacyMatchedProvider = !chosenProvider && row?.model
       ? (resolvedList.find((p) => p.modelName === row.model && p.isActive && (!requiresVision || catalogSupportsVision(p.modelName, p.protocol))) ??
@@ -189,11 +203,10 @@ export async function aiModelSettings(db: D1Database, env: AnalysisEnv): Promise
           : undefined))
       : undefined;
     const candidateProvider = chosenProvider ?? legacyMatchedProvider;
-    const candidateModel = candidateProvider
-      ? (requiresVision && row?.model && catalogSupportsVision(row.model, candidateProvider.protocol)
-          ? row.model
-          : candidateProvider.modelName)
-      : null;
+    const candidateModel = row?.model && candidateProvider && (
+      (requiresVision && catalogSupportsVision(row.model, candidateProvider.protocol)) ||
+      (isUserAgentTool(tool) && row.model === defaultModel && candidateProvider.id === toolDefaultProvider.id)
+    ) ? row.model : candidateProvider?.modelName ?? null;
     const providerSupportsTool = Boolean(
       candidateProvider &&
       candidateModel &&
@@ -204,8 +217,6 @@ export async function aiModelSettings(db: D1Database, env: AnalysisEnv): Promise
     const effectiveProviderId = matchedProvider ? matchedProvider.id : null;
     const effectiveModel = matchedProvider ? candidateModel : null;
 
-    const toolDefaultProvider = defaultProviderFor(envWithProviders, tool);
-    const defaultModel = defaultModelFor(envWithProviders, tool);
     const targetProvider = matchedProvider ?? toolDefaultProvider;
     const resolvedActiveModel = effectiveModel ?? defaultModel;
     const candidateCaps = resolvedActiveModel !== targetProvider.modelName
@@ -213,7 +224,7 @@ export async function aiModelSettings(db: D1Database, env: AnalysisEnv): Promise
       : null;
     const supportedEfforts: AiEffort[] = candidateCaps?.supportedEfforts ?? targetProvider.supportedEfforts;
 
-    const defaultEffort = defaultReasoningFor(envWithProviders, tool);
+    const defaultEffort = defaultReasoningFor(envWithProviders, tool, resolvedActiveModel);
     const effectiveDefaultEffort = supportedEfforts.length
       ? (clampEffortToSupported(defaultEffort, supportedEfforts) ?? candidateCaps?.defaultEffort ?? targetProvider.defaultEffort ?? supportedEfforts[0] ?? null)
       : null;
@@ -234,7 +245,7 @@ export async function aiModelSettings(db: D1Database, env: AnalysisEnv): Promise
       effort: storedEffort,
       supportedEfforts,
       requiresVision,
-      ...(requiresVision ? { allowedModelOptions: visionModelOptions } : {}),
+      ...(allowedModelOptions ? { allowedModelOptions } : {}),
       updatedAt: row?.updated_at ?? null,
     };
   });
@@ -285,6 +296,12 @@ export async function handleAiModelsAdminRequest(request: Request, env: Analysis
   const toolDefault = defaultProviderFor(envWithProviders, tool as AiTool);
   const defaultModel = defaultModelFor(envWithProviders, tool as AiTool);
   const requiresVision = toolRequiresVision(tool as AiTool);
+  // The same OpenAI provider can serve Luna and a separate review model.
+  // Store a selection of the UserAgent default just like the Admin selector does.
+  if (isUserAgentTool(tool as AiTool) && defaultModel === OPENAI_USER_MODEL &&
+      body.model === defaultModel && (body.providerId == null || body.providerId === toolDefault.id)) {
+    body = { ...body, providerId: null, model: null };
+  }
 
   let selectedProviderId: string | null = null;
   let selectedModel: string | null = null;

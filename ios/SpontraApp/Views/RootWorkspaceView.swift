@@ -36,22 +36,11 @@ struct RootWorkspaceView: View {
                                 .frame(width: 1)
                                 .allowsHitTesting(false)
                         }
-                        .transition(
-                            DesignTokens.Motion.resolvedTransition(
-                                .move(edge: .leading).combined(with: .opacity),
-                                reduceMotion: reduceMotion
-                            )
-                        )
+                        .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
                 }
 
                 mainContentLayer(docked: usesSplitLayout, companySubView: $bindableStore.companySubView)
-                    .overlay {
-                        Color.black
-                            .opacity((colorScheme == .dark ? 0.36 : 0.16) * progress)
-                            .ignoresSafeArea()
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                    }
+                    .blur(radius: reduceMotion ? 0 : (colorScheme == .dark ? 18 : 14) * progress)
                     .saturation(1 - (reduceMotion ? 0.25 : 0.55) * progress)
                     .allowsHitTesting(!isDrawerOpen)
                     .accessibilityHidden(isDrawerOpen)
@@ -73,6 +62,7 @@ struct RootWorkspaceView: View {
                         .frame(width: drawerWidth)
                         .ignoresSafeArea(edges: [.top, .bottom])
                         .offset(x: reduceMotion ? 0 : -drawerWidth * (1 - progress))
+                        .blur(radius: reduceMotion ? 0 : DesignTokens.Motion.menuEntryBlurRadius * (1 - progress))
                         .opacity(progress)
                         .allowsHitTesting(isDrawerOpen)
                         .accessibilityHidden(!isDrawerOpen)
@@ -106,21 +96,11 @@ struct RootWorkspaceView: View {
             VStack(spacing: 8) {
                 if !store.network.isConnected {
                     OfflineStatusBanner()
-                        .transition(
-                            DesignTokens.Motion.resolvedTransition(
-                                .move(edge: .top).combined(with: .opacity),
-                                reduceMotion: reduceMotion
-                            )
-                        )
+                        .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                 }
                 if let toast = store.activeToast {
                     FeedbackToastBanner(toast: toast)
-                        .transition(
-                            DesignTokens.Motion.resolvedTransition(
-                                .move(edge: .top).combined(with: .opacity),
-                                reduceMotion: reduceMotion
-                            )
-                        )
+                        .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                 }
             }
             .padding(.top, 58)
@@ -161,6 +141,11 @@ struct RootWorkspaceView: View {
         }
         .task {
             await store.bootstrap()
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-openAccountLogin") {
+                store.companyLookupSheet = .login
+            }
+            #endif
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
             if phase == .active {
@@ -179,11 +164,16 @@ struct RootWorkspaceView: View {
             store.handleWatchlistUpdated(watchlist)
         }
         .sheet(item: $bindableStore.companyLookupSheet) { mode in
-            if mode == .profile {
+            switch mode {
+            case .login:
+                LoginView()
+                    .environment(store)
+                    .presentationDragIndicator(.hidden)
+            case .profile:
                 AccountProfileSheet()
                     .environment(store)
                     .presentationDragIndicator(.visible)
-            } else {
+            case .manage, .search:
                 TickerWatchlistManagerSheet(mode: mode)
                     .environment(store)
                     .presentationDetents(mode == .search ? [.large] : [.medium, .large])
@@ -253,7 +243,7 @@ struct RootWorkspaceView: View {
             let direction: CGFloat = store.isMenuOpen ? -1 : 1
             let deceleration = UIScrollView.DecelerationRate.normal.rawValue
             let projected = translation + pan.velocity(in: pan.view).x * deceleration / (1 - deceleration) / 1_000
-            DesignTokens.Motion.withResolvedAnimation(DesignTokens.Motion.transitionSpring, reduceMotion: reduceMotion) {
+            withAnimation(drawerAnimation) {
                 if pan.state == .ended,
                    translation * direction > width * 0.22 || projected * direction > width * 0.40 {
                     store.isMenuOpen.toggle()
@@ -404,7 +394,7 @@ struct RootWorkspaceView: View {
                     if store.account.isSignedIn {
                         store.homeSheet = .scheduledTasks
                     } else {
-                        store.companyLookupSheet = .profile
+                        store.companyLookupSheet = .login
                     }
                 } label: {
                     homeActivityHeader
@@ -575,7 +565,7 @@ struct RootWorkspaceView: View {
 
     private func toggleSidebar(docked: Bool) {
         if docked {
-            withAnimation(drawerAnimation) {
+            withAnimation(DesignTokens.Motion.spatial(DesignTokens.Motion.transitionSpring, reduceMotion: reduceMotion)) {
                 isDockedSidebarOpen.toggle()
             }
         } else {

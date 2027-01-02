@@ -1,6 +1,5 @@
 import { RESEARCH_SKILL_IDS, type ResearchSkillId } from "../contract.ts";
-import { resolveTools, type SkillTools, type ToolSettings } from "../tools/policy.ts";
-import type { ResearchSkillDefinition } from "../tools/host.ts";
+import type { ResearchSkillDefinition } from "./types.ts";
 import { businessSkill } from "./business/index.ts";
 import { earningsSkill } from "./earnings/index.ts";
 import { valuationSkill } from "./valuation/index.ts";
@@ -21,10 +20,6 @@ export function getResearchSkill(skillId: ResearchSkillId): ResearchSkillDefinit
 
 export function listResearchSkillIds(): ResearchSkillId[] {
   return [...RESEARCH_SKILL_IDS];
-}
-
-export function skillTools(settings: ToolSettings): SkillTools {
-  return resolveTools(getResearchSkill(settings.skillId).tools, settings);
 }
 
 export function renderObjectiveTemplate(

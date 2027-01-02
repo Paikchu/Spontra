@@ -1,7 +1,11 @@
-import { PLAN_TOOLS, WEB_TOOLS } from "../../tools/policy.ts";
 import type { ResearchSourceRead } from "../../contract.ts";
-import type { ResearchSkillDefinition } from "../../tools/host.ts";
-import { companySecModule } from "../company-sec.ts";
+import {
+  buildPriorFilingManifest,
+  createPriorFilingLoader,
+  priorFilingPrimarySourceId,
+  priorFilingWorkspacePath,
+} from "../prior-filings.ts";
+import type { ResearchSkillDefinition } from "../types.ts";
 import { captureSnapshot, type FrozenSnapshot } from "./snapshot.ts";
 
 function priceContext(snapshot: FrozenSnapshot): string {
@@ -17,12 +21,6 @@ function priceContext(snapshot: FrozenSnapshot): string {
 
 export const expectationsSkill: ResearchSkillDefinition = {
   id: "expectations",
-  tools: {
-    research: PLAN_TOOLS,
-    web: WEB_TOOLS,
-    sec: ["readFiling"],
-    business: [],
-  },
   displayName: "市场预期",
   subjectKey: ({ ticker }) => `expectations:${ticker.trim().toUpperCase()}`,
   async prepareWorkspace(env, input) {
@@ -51,6 +49,23 @@ export const expectationsSkill: ResearchSkillDefinition = {
     const price = priceContext(snapshot);
     const capital = snapshot.capital;
     const history = prior ? `上期研究线索（${prior.publishedAt}）\n${prior.watch}` : "";
+    const priorFilings = buildPriorFilingManifest(
+      filings.map((f) => ({
+        accessionNumber: f.accessionNumber,
+        form: f.form,
+        filingDate: f.filingDate,
+        documentUrl: f.documentUrl ?? null,
+      })),
+      20,
+    );
+    const { loadPriorFiling, loadPriorFilingDocuments } = createPriorFilingLoader(env, ticker, priorFilings, input.journal);
+    const filingsIndex = filings.map((f) => {
+      const prior = priorFilings.find((p) => p.accessionNumber === f.accessionNumber);
+      return {
+        ...f,
+        ...(prior ? { sourceId: priorFilingPrimarySourceId(prior.accessionNumber), workspacePath: priorFilingWorkspacePath(prior) } : {}),
+      };
+    });
     return {
       dataAsOf: asOf,
       researchCutoff: asOf,
@@ -67,10 +82,12 @@ export const expectationsSkill: ResearchSkillDefinition = {
         { path: "/workspace/in/research-context.md", content: [price, context, history].filter(Boolean).join("\n\n") },
         { path: "/workspace/in/financials.csv", content: financials },
         ...(capital ? [{ path: "/workspace/in/capital.md", content: capital }] : []),
-        { path: "/workspace/in/filings-index.json", content: JSON.stringify(filings, null, 2) },
+        { path: "/workspace/in/filings-index.json", content: JSON.stringify(filingsIndex, null, 2) },
         { path: "/workspace/in/references.json", content: JSON.stringify(input.referenceInputs) },
       ],
-      secHostModule: companySecModule(env, ticker, asOf),
+      priorFilings,
+      loadPriorFiling,
+      loadPriorFilingDocuments,
     };
   },
 };

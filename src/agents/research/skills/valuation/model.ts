@@ -168,7 +168,9 @@ const normalize = (input: string) => input.replace(/\s+/g, " ").trim();
 export function bindEvidence(documents: SourceDocument[], asOf: string) {
   const used = new Map<string, SourceDocument>();
   const cite = (c: z.infer<typeof citation>, value?: number) => {
-    const candidates = documents.filter((d) => d.id === c.sourceId);
+    const candidates = documents.filter(
+      (d) => d.id === c.sourceId || (Boolean(d.url) && d.url === c.sourceId) || (Boolean(d.finalUrl) && d.finalUrl === c.sourceId),
+    );
     const doc = candidates[0];
     requireValid(
       doc && candidates.length === 1 && normalize(doc.text).includes(normalize(c.quote)),

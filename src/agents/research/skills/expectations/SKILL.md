@@ -4,7 +4,7 @@
 
 ## 研究顺序
 
-查询申报时在 exec 中使用 `import { readFiling } from "codemode:sec";`，从 filings-index.json 选择申报编号并调用 `await readFiling(accessionNumber, query)`。
+查询原始申报时，先查看 `/workspace/in/filings-index.json`（含 `workspacePath` 与公开链接），再直接用 `grep` / `read` 查阅 `/workspace/in/prior-filings/` 中对应的只读原文；若本次启用了联网工具，用 `web_search` 与 `web_fetch` 检索并核实外部公开资料。
 
 1. 读取 market.json（价格、币种、日期、来源）以及 research-context.md、financials.csv、可用的 capital.md、原始申报与其他资料。quote.simulated 为 false 时使用对应交易日的真实历史收盘价，核对 closes 末行与 quote。只有 quote.simulated 为 true 才是模拟报价，该情形没有历史走势。缺报价时先补查，查不到就说明缺口。
 2. 选一个能从价格反求、又会在未来披露的经营量。盈利稳定可以反推下一年每股盈利；亏损且重资本的公司可从企业价值反推明年全年营收，结合现金压力讨论。也可选择其他更适合的经营模型。只列当前倍数、公司概况或目标价没有回答问题。

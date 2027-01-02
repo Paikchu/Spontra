@@ -1,4 +1,4 @@
-import { accessConfig, verifyAccessClaims } from "../../foundation/auth/cloudflare-access.ts";
+import { authenticateRequest } from "../../foundation/auth/index.ts";
 import { isResearchSkillId } from "../../agents/research/contract.ts";
 import { markInternalAdminRequest } from "./auth.ts";
 import { json } from "./http.ts";
@@ -11,7 +11,11 @@ const MAX_RESEARCH_BODY = 262_144;
 const FEATURE = `(?:${FEATURES.join("|")})`;
 const companyWrite = new RegExp(`^companies\\/[A-Z][A-Z0-9.-]{0,11}(?:\\/presentation|\\/features\\/${FEATURE})?$`);
 const featureWrite = new RegExp(`^features\\/${FEATURE}$`);
-const accessDenied = { unauthorized: { error: "需要登录", status: 401 }, unavailable: { error: "登录服务不可用", status: 503 } } as const;
+const authDenied = {
+  unauthorized: { error: "需要登录", status: 401 },
+  forbidden: { error: "此账号无权访问管理后台。", status: 403 },
+  unconfigured: { error: "登录服务未配置。", status: 503 },
+} as const;
 
 function applyAdminSecurityHeaders(response: Response, extra?: Record<string, string>): Response {
   const secured = new Response(response.body, response);
@@ -43,23 +47,16 @@ export async function handleAdminGatewayRequest(
   request: Request,
   env: AnalysisEnv,
   dispatchBackend: (request: Request, env: AnalysisEnv) => Promise<Response>,
-  fetcher: typeof fetch = (input, init) => fetch(input, init),
 ): Promise<Response> {
   const url = new URL(request.url);
-  if (url.hostname === PROFILE_HOST) {
-    // A profile assertion grants no other Admin access. The portfolio owner check still applies.
-    if (!isAccountNewsPath(url.pathname)) return applyAdminSecurityHeaders(json({ error: "Not found" }, 404));
-    if (!env.PROFILE_ACCESS_AUD?.trim() || !env.ACCESS_TEAM_DOMAIN?.trim()) {
-      return applyAdminSecurityHeaders(json({ error: "账户登录服务未配置。" }, 503));
-    }
-    env = { ...env, ACCESS_AUD: env.PROFILE_ACCESS_AUD };
+  const isProfileHost = url.hostname === PROFILE_HOST;
+  if (isProfileHost && !isAccountNewsPath(url.pathname)) {
+    return applyAdminSecurityHeaders(json({ error: "Not found" }, 404));
   }
-  const access = accessConfig(env);
-  const verified = access ? await verifyAccessClaims(request, access, fetcher) : null;
-  const verdict = verified?.status ?? "ok";
+  const auth = await authenticateRequest(request, env, { scope: isProfileHost ? "user" : "admin" });
   let response: Response;
-  if (verdict !== "ok") {
-    const { error, status } = accessDenied[verdict];
+  if (auth.status !== "ok") {
+    const { error, status } = authDenied[auth.status];
     response = Response.json({ error }, { status });
   } else if (!["GET", "POST", "PUT", "PATCH"].includes(request.method)) {
     response = new Response("Method not allowed", { status: 405, headers: { allow: "GET, POST, PUT, PATCH" } });
@@ -67,10 +64,9 @@ export async function handleAdminGatewayRequest(
     let path: string[];
     try { path = url.pathname.slice("/api/admin/".length).split("/").map(decodeURIComponent); }
     catch { path = []; }
-    const email = verified?.status === "ok" ? verified.claims.email : null;
-    response = await dispatchAdminApi(request, path, env, dispatchBackend, typeof email === "string" ? email : "");
+    response = await dispatchAdminApi(request, path, env, dispatchBackend, auth.user.email);
   }
-  return applyAdminSecurityHeaders(response, !access ? { "x-admin-auth": "unconfigured" } : undefined);
+  return applyAdminSecurityHeaders(response);
 }
 
 async function dispatchAdminApi(
@@ -90,7 +86,7 @@ async function dispatchAdminApi(
     const read = request.method === "GET" && /^(?:skills|runs|runs\/[A-Za-z0-9._:-]{1,128}|publications|publications\/[A-Za-z0-9._:-]{1,128})$/.test(route);
     const put = request.method === "PUT" && path.length === 3 && path[1] === "skills" && isResearchSkillId(path[2]);
     const patch = request.method === "PATCH" && /^runs\/[A-Za-z0-9._:-]{1,128}\/plan$/.test(route);
-    const post = request.method === "POST" && (route === "runs" || /^runs\/[A-Za-z0-9._:-]{1,128}\/(?:start|cancel|retry)$/.test(route));
+    const post = request.method === "POST" && (route === "runs" || /^runs\/[A-Za-z0-9._:-]{1,128}\/(?:start|cancel|retry|steer)$/.test(route));
     if (!read && !put && !patch && !post) return json({ error: "Not found" }, 404);
   }
   if (path[0] === "portfolio") {
@@ -100,7 +96,6 @@ async function dispatchAdminApi(
       || (request.method === "PUT" && route === "news");
     if (!read && !write) return json({ error: "Not found" }, 404);
     if (route === "news" || route === "news/run") {
-      if (!accessConfig(env)) return json({ error: "请使用持仓账户登录查看新闻。" }, 503);
       if (!owner) return json({ error: "请先配置持仓所有者邮箱。" }, 503);
       if (!portfolioOwner) return json({ error: "仅持仓所有者可管理持仓新闻。" }, 403);
     }

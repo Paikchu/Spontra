@@ -20,6 +20,8 @@ struct WorkspaceSidebar: View {
     var topSafeAreaInset: CGFloat = 0
     var bottomSafeAreaInset: CGFloat = 0
 
+    private static let scrollCoordinateSpace = "workspaceSidebarScroll"
+
     private var outerHorizontalInset: CGFloat { isDocked ? 6 : 10 }
     private let rowInset: CGFloat = 10
     private var contentLeadingInset: CGFloat { outerHorizontalInset + rowInset }
@@ -35,6 +37,7 @@ struct WorkspaceSidebar: View {
     }
 
     private let topFadeHeight: CGFloat = 8
+    private let topBlurStartY: CGFloat = 10
 
     private var bottomFadeHeight: CGFloat {
         bottomSafeAreaInset + 12
@@ -142,6 +145,7 @@ struct WorkspaceSidebar: View {
             if let removalTicker, !tickers.contains(removalTicker) { self.removalTicker = nil }
         }
         .modifier(SidebarScrollEdgeEffectHiddenModifier())
+        .coordinateSpace(name: Self.scrollCoordinateSpace)
         .onScrollGeometryChange(for: CGFloat.self) { geo in
             max(0, -(geo.contentOffset.y + geo.contentInsets.top))
         } action: { _, newValue in
@@ -150,7 +154,12 @@ struct WorkspaceSidebar: View {
     }
 
     private func sidebarRowScrollEffect(stretchSlot: CGFloat) -> SidebarRowScrollEffect {
-        SidebarRowScrollEffect(stretchOffset: stretchSlot * pullDownExtraGap)
+        SidebarRowScrollEffect(
+            stretchOffset: stretchSlot * pullDownExtraGap,
+            blurStartY: topBlurStartY,
+            scrollSpace: Self.scrollCoordinateSpace,
+            enableTopBlur: !isDocked && !reduceMotion
+        )
     }
 
     @ViewBuilder
@@ -187,7 +196,7 @@ struct WorkspaceSidebar: View {
                 StageLoadingRow("加载\(list.rawValue)…", verticalPadding: 4)
             } else if !signedIn && !(list == .holdings && store.isPortfolioPreviewActive) {
                 Button {
-                    store.companyLookupSheet = .profile
+                    store.companyLookupSheet = .login
                 } label: {
                     Label("登录后查看\(list.rawValue)", systemImage: "person.crop.circle")
                 }
@@ -334,12 +343,7 @@ struct WorkspaceSidebar: View {
                     .padding(.trailing, outerHorizontalInset + 4)
                     .accessibilityLabel("将 \(normalizedTicker) 移出自选")
                     .accessibilityIdentifier("sidebar-remove-\(normalizedTicker)")
-                    .transition(
-                        DesignTokens.Motion.resolvedTransition(
-                            .opacity.combined(with: .scale(scale: 0.9)),
-                            reduceMotion: reduceMotion
-                        )
-                    )
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.9)))
                 }
             }
             .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: removalTicker == normalizedTicker)
@@ -580,10 +584,27 @@ private struct SidebarScrollEdgeEffectHiddenModifier: ViewModifier {
 
 private struct SidebarRowScrollEffect: ViewModifier {
     let stretchOffset: CGFloat
+    let blurStartY: CGFloat
+    let scrollSpace: String
+    let enableTopBlur: Bool
 
     func body(content: Content) -> some View {
+        let localBlurStartY = blurStartY
+        let localScrollSpace = scrollSpace
+        let localEnableTopBlur = enableTopBlur
+
         content
             .offset(y: stretchOffset)
+            .visualEffect { effect, proxy in
+                guard localEnableTopBlur, localBlurStartY > 0 else {
+                    return effect.blur(radius: 0)
+                }
+                let frame = proxy.frame(in: .named(localScrollSpace))
+                let anchorY = frame.minY + min(frame.height * 0.35, 18)
+                let progress = min(max((localBlurStartY - anchorY) / localBlurStartY, 0), 1)
+                let blurRadius = pow(progress, 1.25) * 6.5
+                return effect.blur(radius: blurRadius)
+            }
     }
 }
 
@@ -817,7 +838,7 @@ struct PositionWeightIndicator: View {
             }
             .frame(width: ringSize, height: ringSize)
         }
-        .animation(DesignTokens.Motion.resolved(.smooth(duration: 0.35), reduceMotion: reduceMotion), value: weightPct)
+        .animation(DesignTokens.Motion.spatial(.smooth(duration: 0.35), reduceMotion: reduceMotion), value: weightPct)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Self.accessibilityDescription(weightPct))
     }

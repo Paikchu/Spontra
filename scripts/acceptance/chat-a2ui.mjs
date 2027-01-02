@@ -293,7 +293,7 @@ export async function serveSimulator(mf, token) {
       const response = await mf.dispatchFetch("https://account.invalid" + pathname + search, {
         method: req.method,
         headers: {
-          "cf-access-jwt-assertion": token("simulator"),
+          authorization: "Bearer " + token("simulator"),
           "content-type": "application/json",
           "x-spontra-agent-capabilities": req.headers["x-spontra-agent-capabilities"] ?? "",
         },

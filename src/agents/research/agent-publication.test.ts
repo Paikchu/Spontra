@@ -24,15 +24,23 @@ function fixture(t: TestContext) {
   const sql = new DatabaseSync(":memory:");
   t.after(() => sql.close());
   sql.exec(readFileSync("migrations/0089_research_agent_v2.sql", "utf8").split("-- Drop retired")[0]!);
+  sql.exec(readFileSync("migrations/0107_research_lifecycle_guards.sql", "utf8"));
   sql.exec(`
     CREATE TABLE pipeline_outbox(id TEXT, type TEXT, ticker TEXT, cik TEXT, task TEXT, detail TEXT, cause_id TEXT, created_at TEXT);
     CREATE TABLE research_state(k INTEGER, run_id TEXT, status TEXT, spec_json TEXT, stopped INTEGER, data_as_of TEXT,
-      session_id TEXT, operation_id TEXT, progress_summary TEXT, updated_at INTEGER, skill_json TEXT);
+      session_id TEXT, operation_id TEXT, progress_summary TEXT, updated_at INTEGER, skill_json TEXT,
+      last_model_error TEXT, yield_repairs INTEGER DEFAULT 0, execution_started_at INTEGER,
+      web_state_json TEXT DEFAULT '{}');
+    CREATE TABLE research_journal(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE research_web_pages(id TEXT PRIMARY KEY, url TEXT NOT NULL, final_url TEXT NOT NULL, title TEXT NOT NULL,
+      published_at TEXT, sha256 TEXT NOT NULL, r2_key TEXT, text TEXT NOT NULL, created_at INTEGER NOT NULL);
     INSERT INTO research_runs(run_id, skill_id, skill_version, trigger_mode, subject_key, ticker, objective, status, created_at, updated_at)
     VALUES ('run','expectations',1,'auto','expectations:TEST','TEST','study','running','2026-12-01','2026-12-01');
   `);
   const spec = { runId: "run", skillId: "expectations", subjectKey: "expectations:TEST", ticker: "TEST", accessionNumber: null };
-  sql.prepare("INSERT INTO research_state VALUES(1,'run','running',?,0,'2026-12-01','session','op','',0,?)").run(JSON.stringify(spec), JSON.stringify({ skillId: "expectations" }));
+  sql.prepare(
+    "INSERT INTO research_state(k,run_id,status,spec_json,stopped,data_as_of,session_id,operation_id,progress_summary,updated_at,skill_json) VALUES(1,'run','running',?,0,'2026-12-01','session','op','',0,?)",
+  ).run(JSON.stringify(spec), JSON.stringify({ skillId: "expectations" }));
   const fault = { r2: false, before: false, after: false, projection: false, interrupted: false, cancel: false, offline: false, invalid: false };
   const db = {
     prepare(query: string) {
@@ -42,7 +50,7 @@ function fixture(t: TestContext) {
           return sql.prepare(query).get(...values) ?? null;
         },
         run: async () => {
-          if (fault.projection && query.includes("UPDATE research_runs") && values.includes("completed")) throw new Error("projection unavailable");
+          if (fault.projection && query.includes("UPDATE research_runs") && (values.includes("completed") || query.includes("status = 'completed'"))) throw new Error("projection unavailable");
           return sql.prepare(query).run(...values);
         },
       }) };
@@ -50,8 +58,13 @@ function fixture(t: TestContext) {
     async batch(statements: Array<{ run(): Promise<unknown> }>) {
       if (fault.before) throw new Error("before commit");
       sql.exec("BEGIN");
-      for (const s of statements) await s.run();
-      sql.exec("COMMIT");
+      try {
+        for (const s of statements) await s.run();
+        sql.exec("COMMIT");
+      } catch (err) {
+        try { sql.exec("ROLLBACK"); } catch { /* ignore */ }
+        throw err;
+      }
       if (fault.after) throw new Error("lost acknowledgement");
     },
   };
@@ -68,7 +81,15 @@ function fixture(t: TestContext) {
       },
       get: async (key: string) => ({ text: async () => files.get(key) }),
     } },
-    db: () => ({ exec: (q: string, ...args: SQLInputValue[]) => sql.prepare(q).run(...args) }),
+    db: () => ({ exec: (q: string, ...args: SQLInputValue[]) => {
+      const trimmed = q.trim().toUpperCase();
+      if (trimmed.startsWith("SELECT") || trimmed.startsWith("PRAGMA") || /\bRETURNING\b/i.test(q)) {
+        const rows = sql.prepare(q).all(...args);
+        return { toArray: () => rows };
+      }
+      sql.prepare(q).run(...args);
+      return { toArray: () => [] };
+    } }),
     readState: () => sql.prepare("SELECT * FROM research_state WHERE k = 1").get(),
     schedule: async (_seconds: number, _method: string, payload: string) => {
       const id = String(++counter);
@@ -86,7 +107,7 @@ function fixture(t: TestContext) {
   }) as InstanceType<typeof ResearchAgent>;
   const state = () => sql.prepare("SELECT status, publication_id, error_message FROM research_runs WHERE run_id='run'").get()!;
   const count = (table: string) => sql.prepare("SELECT count(*) AS n FROM " + table).get()!.n;
-  return { agent, sql, files, fault, state, count, wakes };
+  return { agent, sql, files, fault, state, count, wakes, db };
 }
 
 test("ambiguous commit and cold writing state reconcile the run without another publication", async t => {
@@ -121,21 +142,29 @@ test("an interrupted write without a receipt, a failed upload or transaction and
 
 test("projection repair after D1 recovery cannot repeat the publication batch", async t => {
   const f = fixture(t);
+  // First verify an atomic batch failure rolls back cleanly without orphan publications.
   f.fault.projection = true;
   await f.agent.recoverSession();
-  assert.equal(f.state().status, "writing");
-  assert.equal(f.wakes.size, 1);
+  assert.equal(f.state().status, "failed");
+  assert.equal(f.count("research_publications"), 0);
+  assert.equal(f.count("pipeline_outbox"), 0);
+
+  // Now simulate a committed publication whose D1 projection needs repair while D1 briefly goes offline.
   f.fault.projection = false;
+  f.sql.exec("UPDATE research_state SET status='running'; UPDATE research_runs SET status='running', error_message=NULL");
+  await f.agent.recoverSession();
+  assert.equal(f.state().status, "completed");
+  assert.equal(f.count("research_publications"), 1);
+  assert.equal(f.count("pipeline_outbox"), 1);
+
+  f.sql.exec("UPDATE research_state SET status='writing'; UPDATE research_runs SET status='writing', publication_id=NULL");
   f.fault.offline = true;
-  const repair = async () => {
-    const [id, runId] = [...f.wakes.entries()][0]!;
-    f.wakes.delete(id);
-    await f.agent.recoverSession(runId);
-  };
-  await repair();
+  await f.agent.recoverSession("run");
   assert.equal(f.wakes.size, 1);
   f.fault.offline = false;
-  await repair();
+  const [id, runId] = [...f.wakes.entries()][0]!;
+  f.wakes.delete(id);
+  await f.agent.recoverSession(runId);
   assert.equal(f.state().status, "completed");
   assert.equal(f.count("research_publications"), 1);
   assert.equal(f.count("pipeline_outbox"), 1);
@@ -164,16 +193,18 @@ test("recovery ignores an older publication of the same subject", async t => {
   assert.equal(f.count("pipeline_outbox"), 1);
 });
 
-test("earnings research retains its direct Markdown publication path without a recovery watchdog", async t => {
+test("earnings publishes atomically with watchdog protection and earnings card outbox on clean completion", async t => {
   const f = fixture(t);
+  f.sql.prepare("UPDATE research_runs SET skill_id='earnings', subject_key='earnings:TEST:original', accession_number='original'").run();
   f.sql.prepare("UPDATE research_state SET spec_json=?, skill_json=?").run(JSON.stringify({
     runId: "run", skillId: "earnings", subjectKey: "earnings:TEST:original", ticker: "TEST", accessionNumber: "original",
   }), JSON.stringify({ skillId: "earnings" }));
-  Object.assign(f.agent, { cachedPrepared: {}, schedule: async () => { throw new Error("unexpected wake"); } });
+  Object.assign(f.agent, { cachedPrepared: {} });
   await f.agent.recoverSession();
   assert.equal(f.state().status, "completed");
   assert.equal(f.count("research_publications"), 1);
   assert.equal(f.files.size, 1);
+  assert.equal(f.wakes.size, 0);
   const request = f.sql.prepare("SELECT detail FROM pipeline_outbox WHERE type='earnings.card.requested'").get();
   const edition = f.sql.prepare("SELECT publication_id, content_sha256 FROM research_publications").get()!;
   assert.deepEqual(JSON.parse(String(request?.detail)), {
@@ -182,8 +213,110 @@ test("earnings research retains its direct Markdown publication path without a r
   assert.equal(f.count("pipeline_outbox"), 2);
 });
 
+test("earnings Fail-Closed: turn_limit, model_error, aborted, terminate, and interrupt never publish drafts", async t => {
+  const validDraft = "# TEST 2026Q1 财报分析：核心业务稳健增长\n\n## 核心结论\n\n" + "营收与经营现金流稳步提升，毛利率同比改善。".repeat(30) + "\n\n## 风险与关注点\n\n关注渠道库存变化。";
+  for (const scenario of ["turn_limit", "model_error", "aborted", "persisted_error", "interrupt", "missing_report_file", "leaked_internal_path"] as const) {
+    const f = fixture(t);
+    f.sql.prepare("UPDATE research_runs SET skill_id='earnings', subject_key='earnings:TEST:0001', accession_number='0001'").run();
+    f.sql.prepare("UPDATE research_state SET spec_json=?, skill_json=?").run(
+      JSON.stringify({ runId: "run", skillId: "earnings", subjectKey: "earnings:TEST:0001", ticker: "TEST", accessionNumber: "0001" }),
+      JSON.stringify({ skillId: "earnings" }),
+    );
+    Object.assign(f.agent, {
+      cachedPrepared: {},
+      workspace: {
+        fs: {
+          readFile: async () => {
+            if (scenario === "missing_report_file") throw new Error("ENOENT");
+            if (scenario === "leaked_internal_path") return `${validDraft}\n\n来源：/workspace/in/filing/fulltext.txt`;
+            return validDraft;
+          },
+        },
+      },
+      harness: {
+        pending: async () => [],
+        sessions: {
+          get: () => ({
+            abort: async () => {},
+            wait: async () =>
+              scenario === "turn_limit" || scenario === "model_error" || scenario === "aborted"
+                ? { status: "unanswered", reason: scenario }
+                : { status: "done" },
+          }),
+        },
+      },
+    });
+    if (scenario === "persisted_error") {
+      f.sql.prepare("UPDATE research_state SET last_model_error = 'provider_500' WHERE k = 1").run();
+    }
+    if (scenario === "interrupt") {
+      const row = f.sql.prepare("SELECT * FROM research_state WHERE k = 1").get();
+      await (f.agent as unknown as { interruptExecution(r: unknown, reason: string): Promise<void> })
+        .interruptExecution(row, "超出最大时间预算");
+    } else {
+      await f.agent.recoverSession();
+    }
+    assert.equal(f.state().status, "failed", scenario);
+    assert.equal(f.count("research_publications"), 0, scenario);
+    assert.equal(f.count("pipeline_outbox"), 0, scenario);
+    assert.equal(f.wakes.size, 0, scenario);
+  }
+});
+
+test("earnings Fail-Closed rejects publication when model ran without reading any /workspace/in input", async t => {
+  const f = fixture(t);
+  f.sql.exec("ALTER TABLE research_state ADD COLUMN model_calls INTEGER DEFAULT 3");
+  f.sql.prepare("UPDATE research_runs SET skill_id='earnings', subject_key='earnings:TEST:0002', accession_number='0002'").run();
+  f.sql.prepare("UPDATE research_state SET spec_json=?, skill_json=?, model_calls=3").run(
+    JSON.stringify({ runId: "run", skillId: "earnings", subjectKey: "earnings:TEST:0002", ticker: "TEST", accessionNumber: "0002" }),
+    JSON.stringify({ skillId: "earnings" }),
+  );
+  await f.agent.recoverSession();
+  assert.equal(f.state().status, "failed");
+  assert.match(String(f.state().error_message), /未读取/);
+  assert.equal(f.count("research_publications"), 0);
+  assert.equal(f.count("pipeline_outbox"), 0);
+});
+
+test("cold cancel mutex returns false and reconciles DO when D1 publication already committed after lost ack", async t => {
+  const f = fixture(t);
+  f.fault.after = true;
+  await f.agent.recoverSession();
+  // D1 already committed publication + completed run, simulate cold DO still seeing writing before recovery.
+  f.sql.exec("UPDATE research_state SET status='writing', stopped=0 WHERE k=1");
+  const cancelled = await f.agent.cancel();
+  assert.equal(cancelled.ok, false);
+  assert.equal(f.state().status, "completed");
+  assert.equal(f.sql.prepare("SELECT status, stopped FROM research_state WHERE k=1").get()?.status, "completed");
+  assert.equal(f.count("research_publications"), 1);
+});
+
+test("concurrent appendResearchStep calls assign unique monotonic seq and keep truncated detail valid JSON", async t => {
+  const { appendResearchStep } = await import("./store/runs.ts");
+  const f = fixture(t);
+  const seqs = await Promise.all(
+    Array.from({ length: 5 }, (_, i) =>
+      appendResearchStep(f.db as unknown as D1Database, {
+        runId: "run",
+        phase: "research",
+        stepType: "tool_activity",
+        summary: `step-${i}`,
+        detail: i === 4 ? { huge: "中".repeat(9_000) } : { idx: i },
+      }),
+    ),
+  );
+  assert.deepEqual([...seqs].sort((a, b) => a - b), [1, 2, 3, 4, 5]);
+  const rows = f.sql.prepare("SELECT seq, detail_json FROM research_steps WHERE run_id='run' ORDER BY seq ASC").all() as Array<{ seq: number; detail_json: string | null }>;
+  assert.equal(rows.length, 5);
+  for (const row of rows) {
+    assert.doesNotThrow(() => JSON.parse(String(row.detail_json)));
+    assert.ok(String(row.detail_json).length <= 8000);
+  }
+});
+
 test("business recovery cannot publish a cited but unreviewed draft under an edited prompt", async t => {
   const f = fixture(t);
+  f.sql.prepare("UPDATE research_runs SET skill_id='business', subject_key='business:TEST'").run();
   f.sql.prepare("UPDATE research_state SET spec_json=?, skill_json=?").run(JSON.stringify({
     runId: "run", skillId: "business", subjectKey: "business:TEST", ticker: "TEST", accessionNumber: null,
   }), JSON.stringify({ skillId: "business", instructionsMd: "自定义报告" }));
@@ -218,8 +351,8 @@ function runtimeFixture(t: TestContext) {
     transaction: async (fn: (tx: unknown) => Promise<void>) => fn(storage),
   };
   type Handlers = {
-    beforeRequest(req: object, api: { conversationId: number }): Promise<unknown>;
-    beforeCompact(req: object, api: { conversationId: number }): Promise<{ summary: string }>;
+    beforeRequest(req: { messages: unknown[] }, api: { conversationId: number }): Promise<{ messages?: Array<{ content: Array<{ text: string }> }> } | undefined>;
+    beforeCompact(req: { reason: string; messages: unknown[] }, api: { conversationId: number }): Promise<unknown>;
   };
   const handlers = {} as Handlers;
   Object.assign(agent, {
@@ -227,7 +360,7 @@ function runtimeFixture(t: TestContext) {
     ctx: { storage },
     cachedPrepared: {},
     emitLiveState: () => {},
-    workspace: { fs: { find: async () => [] } },
+    workspace: { fs: { find: async () => [], readFile: async () => "" } },
     harness: { sessions: { get: () => ({ steer: async () => {} }) } },
     db: () => ({ exec: (q: string, ...args: SQLInputValue[]) => {
       const rows = sql.prepare(q).all(...args);
@@ -241,30 +374,37 @@ function runtimeFixture(t: TestContext) {
   return { agent, sql, handlers, storage };
 }
 
-test("concurrent child requests share web tools and count calls without advancing root progress", async t => {
-  const { agent, sql, handlers, storage } = runtimeFixture(t);
-  const request = (conversationId: number) => handlers.beforeRequest({}, { conversationId });
+test("concurrent child requests share prepared context and count calls without advancing root progress", async t => {
+  const { agent, sql, handlers } = runtimeFixture(t);
+  let rehydrateCalls = 0;
+  agent["cachedPrepared"] = null;
+  agent["restoreExecution"] = async () => {
+    rehydrateCalls += 1;
+    await new Promise((r) => setTimeout(r, 5));
+    agent["cachedPrepared"] = { workspaceFiles: [], contextSummary: "", dataAsOf: "2026-12-01", initialSources: [] };
+  };
+  const request = (conversationId: number) => handlers.beforeRequest({ messages: [] }, { conversationId });
   await Promise.all([request(2), request(3)]);
-  const web = agent["cachedHostModules"]?.web;
-  assert.ok(web);
   await request(2);
-  assert.equal(agent["cachedHostModules"]?.web, web);
-  assert.equal(storage.list.mock.callCount(), 1);
+  assert.equal(rehydrateCalls, 1);
   const row = sql.prepare("SELECT model_calls, guardrail_json FROM research_state").get()!;
   assert.equal(row.model_calls, 3);
   assert.equal(row.guardrail_json, null);
 });
 
-test("accepted steering survives repeated compaction without relying on assistant text", async t => {
+test("accepted steering survives repeated Pi native compaction via beforeRequest reminder", async t => {
   const { agent, handlers } = runtimeFixture(t);
   const latest = "金额使用美元。" + "补充".repeat(990);
   for (const instruction of ["旧".repeat(2000), "排除已出售部门", latest]) {
     assert.equal((await agent.steer(instruction)).ok, true);
   }
   for (let i = 0; i < 2; i++) {
-    const { summary } = await handlers.beforeCompact({ reason: "auto", messages: [] }, { conversationId: 1 });
-    assert.ok(summary.includes("排除已出售部门\n" + latest));
-    assert.ok(!summary.includes("旧"));
-    assert.ok(summary.length <= 4000);
+    // Native Pi compaction is preserved (beforeCompact returns undefined instead of replacing LLM summary).
+    assert.equal(await handlers.beforeCompact({ reason: "auto", messages: [] }, { conversationId: 1 }), undefined);
+    const out = await handlers.beforeRequest({ messages: [] }, { conversationId: 1 });
+    const reminder = out?.messages?.at(-1)?.content?.[0]?.text ?? "";
+    assert.ok(reminder.includes("排除已出售部门\n" + latest));
+    assert.ok(!reminder.includes("旧"));
+    assert.ok(reminder.length <= 2400);
   }
 });

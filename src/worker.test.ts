@@ -35,6 +35,35 @@ test("account host rejects missing profile configuration before public or admin 
   }
 });
 
+test("auth session and admin gateway enforce self-hosted auth configuration", async () => {
+  const sessionUnconfigured = await worker.fetch(new Request(`https://${PROFILE_HOST}/api/auth/session`), env);
+  assert.equal(sessionUnconfigured.status, 200);
+  assert.deepEqual(await sessionUnconfigured.json(), {
+    configured: false,
+    googleConfigured: false,
+    providers: [{ id: "google", enabled: false }],
+    authenticated: false,
+    user: null,
+  });
+
+  const adminUnconfigured = await worker.fetch(new Request("https://example.test/api/admin/macro/status"), env);
+  assert.equal(adminUnconfigured.status, 503);
+
+  const adminUnauthenticated = await worker.fetch(
+    new Request("https://example.test/api/admin/macro/status"),
+    { ...env, AUTH_SESSION_SECRET: "test-secret" },
+  );
+  assert.equal(adminUnauthenticated.status, 401);
+});
+
+test("localhost routes profile API for local dev while non-account hosts still return 404", async () => {
+  const localProfile = await worker.fetch(new Request("http://127.0.0.1:8787/api/profile/v1"), env);
+  assert.equal(localProfile.status, 503);
+
+  const remoteProfile = await worker.fetch(new Request("https://example.test/api/profile/v1"), env);
+  assert.equal(remoteProfile.status, 404);
+});
+
 test("the legacy research endpoint stays paused and v2 requires a read allowance", async () => {
   const legacy = await worker.fetch(new Request("https://example.test/api/business/v1/research"), env);
   assert.deepEqual(await legacy.json(), { status: "unavailable", reason: "paused" });

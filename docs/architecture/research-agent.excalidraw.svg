@@ -73,7 +73,7 @@
 <text x="0" y="21.3400" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="22px" fill="#1e40af" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">工作区、子研究与 SDK 运行时</text>
 </g>
 <g transform="translate(517 376) rotate(0 123.5 14)">
-<text x="0" y="21.3400" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="22px" fill="#1e40af" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">exec 可导入的五个模块</text>
+<text x="0" y="21.3400" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="22px" fill="#1e40af" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">纯 SDK 工具与计算沙箱</text>
 </g>
 <g transform="translate(1063 376) rotate(0 101 14)">
 <text x="0" y="21.3400" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="22px" fill="#1e40af" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">可访问的资源与权限</text>
@@ -103,7 +103,7 @@
 <text x="0" y="15.5200" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="16px" fill="#ffffff" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">LOADER 隔离执行 ESM</text>
 </g>
 <g transform="translate(60 692) rotate(0 156 9)">
-<text x="0" y="13.5800" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="14px" fill="#93c5fd" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">codemode 读写 · codemode-readonly 只读</text>
+<text x="0" y="13.5800" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="14px" fill="#93c5fd" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">codemode-utils 读写 · readonly 只读</text>
 </g>
 <g transform="translate(38 760)">
 <rect x="0" y="0" width="386" height="132" rx="15" ry="15" fill="#ddd6fe" stroke="#6d28d9" stroke-width="1.6"/>
@@ -112,7 +112,7 @@
 <text x="0" y="18.4300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="700">delegate_research_subtask</text>
 </g>
 <g transform="translate(58 810) rotate(0 119 10)">
-<text x="0" y="15.5200" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="16px" fill="#374151" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">仅业务 / 财报 / 市场预期开放</text>
+<text x="0" y="15.5200" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="16px" fill="#374151" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">仅业务 / 市场预期开放</text>
 </g>
 <g transform="translate(58 836) rotate(0 108 9.5)">
 <text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">隔离子会话只读查证（≤8 轮）</text>
@@ -127,115 +127,80 @@
 <text x="0" y="15.5200" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="16px" fill="#374151" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">DeepSeek / OpenRouter / OpenAI</text>
 </g>
 <g transform="translate(38 982) rotate(0 173 9)">
-<text x="0" y="13.5800" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="14px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">CompactionTask：保留目标、steer 与 sourceId</text>
+<text x="0" y="13.5800" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="14px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">CompactionTask：Pi 原生 LLM 压缩 + steer 持久注入</text>
 </g>
 <g transform="translate(38 1008) rotate(0 138.5 9)">
-<text x="0" y="13.5800" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="14px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">ToolTask 护栏：空转提醒与连续失败熔断</text>
+<text x="0" y="13.5800" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="14px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">ToolTask 护栏：重复调用去重（估值保留连续失败熔断）</text>
 </g>
 <g transform="translate(38 1034) rotate(0 181.5 8.5)">
 <text x="0" y="12.6100" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="13px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">PIT 记忆：/workspace/in/memory.json 按 asOf 截断</text>
 </g>
 <g transform="translate(38 1060) rotate(0 164.5 9)">
-<text x="0" y="13.5800" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="14px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">请求前预留预算 · setState 推送 · 禁直接外连</text>
+<text x="0" y="13.5800" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="14px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">maxTurns + 墙钟闹钟 · setState 推送 · 禁直接外连</text>
 </g>
 <path d="M424 666 L470 666" stroke="#1e3a5f" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
 <circle cx="470" cy="666" r="4.5" fill="#1e3a5f" stroke="#1e3a5f" stroke-width="1.5"/>
-<path d="M470 454 L470 1014" stroke="#1e3a5f" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M470 454 L470 904" stroke="#1e3a5f" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
 <g><path d="M470 454 L506 454" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M494.1 459.3 L506.0 454.0 L494.1 448.7" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
-<g transform="translate(517 438) rotate(0 98 12)">
-<text x="0" y="18.4300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">codemode:research</text>
-</g>
-<g transform="translate(517 472) rotate(0 201 21.5)">
-<text x="0" y="16.4900" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="17px" fill="#374151" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">getPlan  updatePlan  startFollowupRound</text>
-<text x="0" y="37.7400" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="17px" fill="#374151" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">recordSource  reportProgress</text>
-</g>
-<g><path d="M990 454 L1048 454" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M1036.1 459.3 L1048.0 454.0 L1036.1 448.7" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
-<g transform="translate(1063 438) rotate(0 78 12)">
-<text x="0" y="18.4300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">计划、来源与进度</text>
-</g>
-<g transform="translate(1063 472) rotate(0 191.5 9.5)">
-<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">plan.json · research_runs · research_steps</text>
-</g>
-<g transform="translate(1063 498) rotate(0 135.5 9.5)">
-<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">news 不开放；只读子会话仅 getPlan</text>
-</g>
-<g><path d="M470 564 L506 564" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M494.1 569.3 L506.0 564.0 L494.1 558.7" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
-<g transform="translate(517 548) rotate(0 80.5 12)">
+<g transform="translate(517 438) rotate(0 80.5 12)">
 <text x="0" y="18.4300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">codemode:utils</text>
 </g>
-<g transform="translate(517 582) rotate(0 211 21.5)">
+<g transform="translate(517 472) rotate(0 211 21.5)">
 <text x="0" y="16.4900" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="17px" fill="#374151" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">parseCsvRows  parseCsv  round  safeDiv</text>
 <text x="0" y="37.7400" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="17px" fill="#374151" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">pctChange  bpsDiff  cagr  reverseMultiple</text>
 </g>
-<g><path d="M990 564 L1048 564" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M1036.1 569.3 L1048.0 564.0 L1036.1 558.7" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
-<g transform="translate(1063 548) rotate(0 87.5 12)">
+<g><path d="M990 454 L1048 454" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M1036.1 459.3 L1048.0 454.0 L1036.1 448.7" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g transform="translate(1063 438) rotate(0 87.5 12)">
 <text x="0" y="18.4300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">工作区内的财务计算</text>
 </g>
-<g transform="translate(1063 582) rotate(0 155 9.5)">
+<g transform="translate(1063 472) rotate(0 155 9.5)">
 <text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">CSV 原币金额 · 复算增速、基点与隐含倍数</text>
 </g>
-<g><path d="M470 674 L506 674" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M494.1 679.3 L506.0 674.0 L494.1 668.7" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
-<g transform="translate(517 658) rotate(0 147 12)">
-<text x="0" y="18.4300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">codemode:web  ·  按配置启用</text>
+<g><path d="M470 594 L506 594" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M494.1 599.3 L506.0 594.0 L494.1 588.7" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g transform="translate(517 578) rotate(0 160 12)">
+<text x="0" y="18.4300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">SDK 原生联网工具  ·  全技能按配置启用</text>
 </g>
-<g transform="translate(517 692) rotate(0 62 11)">
-<text x="0" y="16.4900" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="17px" fill="#374151" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">search  read</text>
+<g transform="translate(517 612) rotate(0 144 21.5)">
+<text x="0" y="16.4900" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="17px" fill="#374151" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">web_search</text>
+<text x="0" y="37.7400" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="17px" fill="#374151" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">web_fetch</text>
 </g>
-<g><path d="M990 674 L1048 674" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M1036.1 679.3 L1048.0 674.0 L1036.1 668.7" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
-<g transform="translate(1063 658) rotate(0 120 12)">
-<text x="0" y="18.4300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">DeepSeek 搜索与公开网页</text>
+<g><path d="M990 594 L1048 594" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M1036.1 599.3 L1048.0 594.0 L1036.1 588.7" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g transform="translate(1063 578) rotate(0 120 12)">
+<text x="0" y="18.4300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">DeepSeek 搜索与原生直读抓取</text>
 </g>
-<g transform="translate(1063 692) rotate(0 197.5 9.5)">
-<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">直读 + AI 转 HTML + unpdf 解析 PDF；D1/R2 缓存</text>
+<g transform="translate(1063 612) rotate(0 197.5 9.5)">
+<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">直读 + Workers AI 转 Markdown / DeepSeek Fetch 降级</text>
 </g>
-<g transform="translate(1063 718) rotate(0 121 9.5)">
-<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">估值默认关闭；新闻上限 3 次搜索</text>
+<g transform="translate(1063 638) rotate(0 160 9.5)">
+<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">O(1) 存 research_web_pages + R2 归档；估值默认关闭</text>
 </g>
-<g><path d="M470 784 L506 784" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M494.1 789.3 L506.0 784.0 L494.1 778.7" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
-<g transform="translate(517 768) rotate(0 227.5 12)">
-<text x="0" y="18.4300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">codemode:sec  ·  业务 / 估值 / 预期 / 新闻</text>
+<g><path d="M470 744 L506 744" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M494.1 749.3 L506.0 744.0 L494.1 738.7" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g transform="translate(517 728) rotate(0 160 12)">
+<text x="0" y="18.4300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">只读输入挂载  ·  /workspace/in</text>
 </g>
-<g transform="translate(517 802) rotate(0 51.5 11)">
-<text x="0" y="16.4900" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="17px" fill="#374151" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">readFiling</text>
+<g transform="translate(517 762) rotate(0 180 11)">
+<text x="0" y="16.4900" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="17px" fill="#374151" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">PassthroughMount · research_input_files</text>
 </g>
-<g><path d="M990 784 L1048 784" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M1036.1 789.3 L1048.0 784.0 L1036.1 778.7" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
-<g transform="translate(1063 768) rotate(0 87.5 12)">
-<text x="0" y="18.4300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">按申报编号查找材料</text>
+<g><path d="M990 744 L1048 744" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M1036.1 749.3 L1048.0 744.0 L1036.1 738.7" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g transform="translate(1063 728) rotate(0 110 12)">
+<text x="0" y="18.4300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">冻结输入与按需加载往期 SEC</text>
 </g>
-<g transform="translate(1063 802) rotate(0 139 9.5)">
-<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">D1 申报索引、财务数据与 R2 材料快照</text>
+<g transform="translate(1063 762) rotate(0 185 9.5)">
+<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">/workspace/in/prior-filings/ 首次读取冻结 MaterialRef</text>
 </g>
-<g><path d="M470 894 L506 894" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M494.1 899.3 L506.0 894.0 L494.1 888.7" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
-<g transform="translate(517 878) rotate(0 118 12)">
-<text x="0" y="18.4300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">codemode:sec  ·  财报</text>
+<g><path d="M470 904 L506 904" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M494.1 909.3 L506.0 904.0 L494.1 898.7" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g transform="translate(517 888) rotate(0 160 12)">
+<text x="0" y="18.4300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">宿主自动投影与 Fail-Closed 结算</text>
 </g>
-<g transform="translate(517 912) rotate(0 144 21.5)">
-<text x="0" y="16.4900" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="17px" fill="#374151" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">readOriginal  readTranscript</text>
-<text x="0" y="37.7400" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="17px" fill="#374151" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">readPriorFiling</text>
+<g transform="translate(517 922) rotate(0 180 11)">
+<text x="0" y="16.4900" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="17px" fill="#374151" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">ToolTask.afterTool · 独立审查 · 原子发布</text>
 </g>
-<g><path d="M990 894 L1048 894" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M1036.1 899.3 L1048.0 894.0 L1036.1 888.7" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
-<g transform="translate(1063 878) rotate(0 105 12)">
-<text x="0" y="18.4300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">财报 · 核对本期与往期</text>
+<g><path d="M990 904 L1048 904" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M1036.1 909.3 L1048.0 904.0 L1036.1 898.7" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g transform="translate(1063 888) rotate(0 115 12)">
+<text x="0" y="18.4300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">步骤追踪、引文核验与发布闸门</text>
 </g>
-<g transform="translate(1063 912) rotate(0 156 9.5)">
-<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">R2 原件与分页材料 · D1 电话会与历史财务</text>
-</g>
-<g transform="translate(1063 938) rotate(0 137 9.5)">
-<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">电话会含 Alpha Vantage 与网页来源</text>
-</g>
-<g><path d="M470 1014 L506 1014" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M494.1 1019.3 L506.0 1014.0 L494.1 1008.7" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
-<g transform="translate(517 998) rotate(0 175.5 12)">
-<text x="0" y="18.4300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#6d28d9" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">codemode:business  ·  仅公司业务</text>
-</g>
-<g transform="translate(517 1032) rotate(0 77.5 11)">
-<text x="0" y="16.4900" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="17px" fill="#374151" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">collectEvidence</text>
-</g>
-<g><path d="M990 1014 L1048 1014" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M1036.1 1019.3 L1048.0 1014.0 L1036.1 1008.7" stroke="#1e3a5f" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
-<g transform="translate(1063 998) rotate(0 97 12)">
-<text x="0" y="18.4300" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="19px" fill="#1e3a5f" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic" font-weight="600">定位原句并保留上下文</text>
-</g>
-<g transform="translate(1063 1032) rotate(0 176 9.5)">
-<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">已读网页、申报、电话会与补充材料（子会话禁写）</text>
+<g transform="translate(1063 922) rotate(0 185 9.5)">
+<text x="0" y="14.5500" font-family="&quot;SFMono-Regular&quot;,Consolas,&quot;Liberation Mono&quot;,Menlo,&quot;PingFang SC&quot;,&quot;Microsoft YaHei&quot;,&quot;Noto Sans CJK SC&quot;,monospace" font-size="15px" fill="#64748b" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">自动投影 research_steps 与已读来源，异常绝不发草稿</text>
 </g>
 <path d="M38 1110 L1478 1110" stroke="#1e3a5f" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
 <g transform="translate(38 1144) rotate(0 45 14)">

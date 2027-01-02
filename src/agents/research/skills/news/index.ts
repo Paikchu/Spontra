@@ -5,9 +5,13 @@ import { D1SecRepository } from "../../../../foundation/sec-filings/index.ts";
 import type { AnalysisEnv } from "../../../../operations.ts";
 import type { ResearchReferenceInput } from "../../contract.ts";
 import { articleNewsSubject, newsArticleFingerprint, type NewsFinding, type NewsLead } from "../../news-contract.ts";
-import type { ResearchSkillDefinition } from "../../tools/host.ts";
-import { WEB_TOOLS } from "../../tools/policy.ts";
-import { companySecModule } from "../company-sec.ts";
+import {
+  buildPriorFilingManifest,
+  createPriorFilingLoader,
+  priorFilingPrimarySourceId,
+  priorFilingWorkspacePath,
+} from "../prior-filings.ts";
+import type { ResearchSkillDefinition } from "../types.ts";
 import { newsFilings } from "./filings.ts";
 
 export const NEWS_TURNS = 4;
@@ -60,7 +64,7 @@ export type NewsContext = {
   lead: NewsLead;
   asOf: string;
   issuers: Domain[];
-  index: Array<{ accession: string; form: string; date: string }>;
+  index: Array<{ accession: string; form: string; date: string; documentUrl?: string }>;
   passages: Array<{ id: string; title: string; url: string; publishedAt: string; text: string }>;
   prior: Array<Pick<NewsFinding, "title" | "summary" | "publishedAt" | "story">>;
   previous?: Baseline;
@@ -130,7 +134,12 @@ async function capture(env: AnalysisEnv, lead: NewsLead, asOf: string, automatic
           f.ticker === ticker &&
           (f.acceptedAt ? Date.parse(f.acceptedAt) <= Date.parse(asOf) : f.filingDate <= asOf.slice(0, 10)),
       )
-      .map((f) => ({ accession: f.accessionNumber, form: f.form, date: f.acceptedAt ?? f.filingDate })),
+      .map((f) => ({
+        accession: f.accessionNumber,
+        form: f.form,
+        date: f.acceptedAt ?? f.filingDate,
+        ...(f.documentUrl ? { documentUrl: f.documentUrl } : {}),
+      })),
     passages: excerpts.slice(0, 2).map((p, i) => ({ ...p, id: "filing-" + (i + 1), text: p.text.slice(0, 1600) })),
     prior: prior.results.map((row) => {
       const { title, summary, publishedAt, story } = JSON.parse(row.result_json) as NewsFinding;
@@ -142,7 +151,6 @@ async function capture(env: AnalysisEnv, lead: NewsLead, asOf: string, automatic
 export const newsSkill: ResearchSkillDefinition = {
   id: "news",
   displayName: "新闻调研",
-  tools: { research: [], web: WEB_TOOLS, sec: ["readFiling"], business: [] },
   subjectKey({ sourceFingerprint }) {
     if (!sourceFingerprint) throw new Error("新闻任务需要事件标识。");
     return articleNewsSubject(sourceFingerprint);
@@ -161,13 +169,36 @@ export const newsSkill: ResearchSkillDefinition = {
         || context.lead.previous?.runId !== lead.previous?.runId || Boolean(context.previous) !== Boolean(lead.previous)) {
       throw new Error("新闻快照与事件不符。");
     }
+    const priorFilings = buildPriorFilingManifest(
+      context.index.map((entry) => ({
+        accessionNumber: entry.accession,
+        form: entry.form,
+        filingDate: entry.date.slice(0, 10),
+        acceptedAt: entry.date.includes("T") ? entry.date : null,
+        documentUrl: entry.documentUrl ?? null,
+      })),
+      16,
+    );
+    const { loadPriorFiling, loadPriorFilingDocuments } = createPriorFilingLoader(
+      env,
+      input.ticker.trim().toUpperCase(),
+      priorFilings,
+      input.journal,
+    );
+    const secIndex = context.index.map((entry) => {
+      const prior = priorFilings.find((p) => p.accessionNumber === entry.accession);
+      return {
+        ...entry,
+        ...(prior ? { sourceId: priorFilingPrimarySourceId(prior.accessionNumber), workspacePath: priorFilingWorkspacePath(prior) } : {}),
+      };
+    });
     const content = JSON.stringify({
       asOf: context.asOf,
       article: { ticker: lead.ticker, url: lead.url, publishedAt: lead.publishedAt,
         title: stripInstructions(lead.title), summary: stripInstructions(lead.summary) },
       previous: context.previous,
       officialSites: context.issuers,
-      secIndex: context.index,
+      secIndex,
       secPassages: context.passages,
       recent: context.prior,
     });
@@ -182,7 +213,9 @@ export const newsSkill: ResearchSkillDefinition = {
         sourceType: "sec_filing",
         readAt: context.asOf,
       })),
-      secHostModule: companySecModule(env, input.ticker, context.asOf),
+      priorFilings,
+      loadPriorFiling,
+      loadPriorFilingDocuments,
     };
   },
 };

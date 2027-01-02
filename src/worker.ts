@@ -31,6 +31,10 @@ function matchesRoute(path: string, root: string) {
   return path === root || path.startsWith(root + "/");
 }
 
+function isLocalDevHost(hostname: string) {
+  return hostname === "127.0.0.1" || hostname === "localhost";
+}
+
 function attachMutationBookmark(response: Response, request: Request, db?: D1Database): Response {
   if (isReadRequest(request)) return response;
   const bookmark = d1SessionBookmark(db);
@@ -137,6 +141,10 @@ const worker = {
     const path = url.pathname;
     const siteCtx = ctx ? { waitUntil: (promise: Promise<unknown>) => { ctx.waitUntil(promise); } } : undefined;
     if (url.hostname === PROFILE_HOST) {
+      if (matchesRoute(path, "/api/auth")) {
+        const { handleAuthRequest } = await import("./foundation/auth/index.ts");
+        return handleAuthRequest(request, env, siteCtx);
+      }
       if (path === "/portfolio-news" && isReadRequest(request) && env.ASSETS) {
         return env.ASSETS.fetch(request);
       }
@@ -162,6 +170,21 @@ const worker = {
     if (path.startsWith("/api/admin/")) {
       const { handleAdminGatewayRequest } = await import("./api/admin/gateway.ts");
       return handleAdminGatewayRequest(request, env, (req, gatewayEnv) => dispatchBackendAdmin(req, gatewayEnv, siteCtx));
+    }
+
+    if (matchesRoute(path, "/api/auth")) {
+      const { handleAuthRequest } = await import("./foundation/auth/index.ts");
+      return handleAuthRequest(request, env, siteCtx);
+    }
+
+    if (isLocalDevHost(url.hostname)) {
+      if (path === "/portfolio-news" && isReadRequest(request) && env.ASSETS) {
+        return env.ASSETS.fetch(request);
+      }
+      if (matchesRoute(path, "/api/profile/v1")) {
+        const { handleProfileRequest } = await import("./interface/index.ts");
+        return handleProfileRequest(request, env, siteCtx);
+      }
     }
 
     if (matchesRoute(path, "/api")) {

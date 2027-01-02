@@ -193,7 +193,7 @@ private struct GuardrailProposalCardView: View {
 
                     Button {
                         DesignTokens.selectionTick()
-                        DesignTokens.Motion.withResolvedAnimation(.easeOut(duration: 0.2), reduceMotion: reduceMotion) {
+                        withAnimation(DesignTokens.Motion.spatial(.easeOut(duration: 0.2), reduceMotion: reduceMotion)) {
                             store.guardrailCardDecisions[card.cardId] = "dismissed"
                         }
                     } label: {

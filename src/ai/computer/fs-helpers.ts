@@ -11,14 +11,21 @@ function parentDir(path: string): string {
   return idx <= 0 ? "/" : path.slice(0, idx);
 }
 
+async function ensureDir(fs: ComputerFsLike, dir: string): Promise<void> {
+  if (!dir || dir === "/") return;
+  const st = (await fs.stat(dir).catch(() => null)) as { isDirectory?: boolean } | null;
+  if (st?.isDirectory) return;
+  await fs.mkdir(dir, { recursive: true });
+}
+
 export async function resetWorkspacePaths(
   fs: ComputerFsLike,
   dirs: readonly string[],
 ): Promise<void> {
-  await fs.mkdir(WORKSPACE_ROOT, { recursive: true });
+  await ensureDir(fs, WORKSPACE_ROOT);
   for (const dir of dirs) {
     await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
-    await fs.mkdir(dir, { recursive: true });
+    await ensureDir(fs, dir);
   }
 }
 
@@ -27,7 +34,7 @@ export async function mountWorkspaceFiles(
   files: readonly WorkspaceFile[],
 ): Promise<void> {
   for (const file of files) {
-    await fs.mkdir(parentDir(file.path), { recursive: true });
+    await ensureDir(fs, parentDir(file.path));
     await fs.writeFile(file.path, file.content);
   }
 }
@@ -37,7 +44,7 @@ export async function writeWorkspaceFile(
   path: string,
   content: string | Uint8Array,
 ): Promise<void> {
-  await fs.mkdir(parentDir(path), { recursive: true });
+  await ensureDir(fs, parentDir(path));
   await fs.writeFile(path, content);
 }
 
@@ -145,7 +152,10 @@ export function createInMemoryWorkspace(options?: {
   };
 
   const runtime: ComputerWorkspaceLike["runtime"] = {
-    backends: () => [{ id: "codemode" }],
+    backends: () => [
+      { id: "codemode-utils", type: "codemode" },
+      { id: "codemode-utils-readonly", type: "codemode" },
+    ],
     async exec(source, execOpts) {
       return {
         async result() {

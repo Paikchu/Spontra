@@ -276,9 +276,10 @@ struct CompanyStreamStageView: View {
             return
         }
         #endif
+        let animation = DesignTokens.Motion.spatial(DesignTokens.Motion.transitionSpring, reduceMotion: reduceMotion)
         if isLong {
             let shouldExpand = sheetDetent == .medium
-            DesignTokens.Motion.withResolvedAnimation(DesignTokens.Motion.transitionSpring, reduceMotion: reduceMotion) {
+            withAnimation(animation) {
                 isLongReportSheet = true
                 if shouldExpand {
                     sheetDetent = Self.longReportDetent
@@ -286,7 +287,7 @@ struct CompanyStreamStageView: View {
             }
         } else if isLongReportSheet {
             let shouldShrink = sheetDetent == Self.longReportDetent
-            DesignTokens.Motion.withResolvedAnimation(DesignTokens.Motion.transitionSpring, reduceMotion: reduceMotion) {
+            withAnimation(animation) {
                 isLongReportSheet = false
                 if shouldShrink {
                     sheetDetent = .medium

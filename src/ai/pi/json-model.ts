@@ -1,4 +1,4 @@
-import type { AssistantMessage, Model } from "@earendil-works/pi-ai";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { activeProvider, clampEffortToSupported, resolveModelTarget } from "../providers/index.ts";
 import { aiUsageFromMetrics, recordAiUsage } from "../runs/usage.ts";
 import { parseModelJson, SecModelOutputError } from "../model-stream.ts";
@@ -30,7 +30,7 @@ function resolvePiModel(
   env: AnalysisEnv,
   modelId: string,
   target: ReturnType<typeof resolveModelTarget>,
-): { registry: ReturnType<typeof piModels>; model: Model<"openai-completions"> } {
+) {
   const registry = piModels(env, [modelId]);
   const direct = registry.getModel(target.piProviderId, modelId);
   const base = direct ?? registry.getModel(PI_PROVIDER, modelId);
@@ -41,7 +41,7 @@ function resolvePiModel(
     ...base,
     baseUrl: target.baseUrl,
     ...(target.headers ? { headers: { ...(base.headers ?? {}), ...target.headers } } : {}),
-  } as Model<"openai-completions">;
+  };
   return { registry, model };
 }
 
@@ -179,7 +179,8 @@ async function requestPiJsonContent(
           if (!body || typeof body !== "object") return undefined;
           const next = { ...(body as Record<string, unknown>) };
           if (target.supportsJsonObjectResponseFormat) {
-            next.response_format = { type: "json_object" };
+            if (model.api === "openai-responses") next.text = { format: { type: "json_object" } };
+            else next.response_format = { type: "json_object" };
           }
           if (target.thinkingProtocol === "deepseek" && thinkingLevel === "off") {
             next.thinking = { type: "disabled" };

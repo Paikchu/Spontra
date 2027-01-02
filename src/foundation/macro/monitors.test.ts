@@ -26,10 +26,12 @@ import { parseTreasuryCurveCsv } from "./providers/treasury-curve.ts";
 import { parseTreasury10yAuctionRows } from "./providers/treasury-fiscal.ts";
 import type { ProviderPoint } from "./providers/types.ts";
 import { hydrateMacroValuationPack } from "./snapshot.ts";
+import { summaryFacts } from "./observations.ts";
 import {
   defaultMacroHarnessConfig,
   downsampleSeriesPoints,
   filterChangedMacroPoints,
+  listMacroSeriesRows,
   readLatestMacroSnapshotRecord,
   readMacroHarnessConfig,
   readMacroSeriesPointsBatch,
@@ -1282,4 +1284,81 @@ describe("VIX observations and historic macro records", () => {
     }
     assert.equal(summary.signals![0]?.titleZh, "预写");
   });
+
+  it("keeps macro series catalog titles neutral and refreshes legacy titles on read", async () => {
+    const banned = /降息定价|套息|垃圾债|回笼总额|离岸流动性|Carry Barometer|Liquidity Drain|Tail Risk Index|Offshore Liquidity|Growth Ratio|\(CTA\)|尾部偏度/;
+    for (const def of MACRO_SERIES_CATALOG) {
+      assert.doesNotMatch(def.titleZh, banned, `Series ${def.seriesId} titleZh`);
+      assert.doesNotMatch(def.titleEn, banned, `Series ${def.seriesId} titleEn`);
+    }
+
+    const legacyDb = {
+      prepare: () => ({
+        all: async () => ({
+          results: [
+            {
+              series_id: "macro_liq_tga_rrp_drain",
+              pillar: "liquidity",
+              tier: "derived",
+              title_en: "TGA + ON RRP Liquidity Drain",
+              title_zh: "财政部 TGA + ON RRP 流动性回笼总额",
+              unit: "USD Bn",
+              frequency: "daily",
+              source_name: "Derived (Treasury / NY Fed)",
+              source_series_code: "DERIVED_TGA_RRP_DRAIN",
+              source_url: "https://fiscaldata.treasury.gov/datasets/daily-treasury-statement/operating-cash-balance",
+              is_derived: 1,
+              enabled: 1,
+              latest_date: "2026-12-30",
+              latest_value: 500,
+              prev_value: 495,
+              delta_abs: 5,
+              delta_pct: 1.01,
+              z_score_3y: 0.2,
+              pct_rank_3y: 55,
+              status: "ok",
+              last_error: null,
+              updated_at: "2026-12-30T00:00:00Z",
+            },
+          ],
+        }),
+      }),
+    } as unknown as D1Database;
+
+    const [row] = await listMacroSeriesRows(legacyDb);
+    assert.equal(row?.titleZh, "财政部 TGA + ON RRP 余额合计");
+    assert.equal(row?.titleEn, "TGA + ON RRP Combined Balance");
+
+    const refreshed = summaryFacts({
+      snapshotId: "snap_legacy_titles",
+      ledgerHash: "h1",
+      materialAnchorHash: "m1",
+      asOf: "2026-12-30",
+      regime: "neutral_transition",
+      regimeConfidence: 0.5,
+      pillarScores: {} as MacroSnapshotSummary["pillarScores"],
+      yieldCurveAnalysis: null,
+      signals: [],
+      anomalies: [],
+      highlights: [
+        {
+          seriesId: "macro_us_curve_2y_3m",
+          titleEn: "2Y-3M Front-End Policy Slope",
+          titleZh: "2Y-3M 短端政策降息定价利差",
+          latestValue: 12,
+          unit: "bps",
+          latestDate: "2026-12-30",
+          deltaAbs: 1,
+          zScore3y: 0.1,
+          pillar: "rates",
+        },
+      ],
+      stageReportId: null,
+      stageVersion: null,
+      createdAt: "2026-12-30T00:00:00Z",
+    });
+    assert.equal(refreshed.highlights[0]?.titleZh, "2Y-3M 美债期限利差");
+    assert.equal(refreshed.highlights[0]?.titleEn, "2Y-3M Treasury Curve Slope");
+  });
 });
+

@@ -6,6 +6,18 @@ import UIKit
 
 @MainActor
 struct AgentAppPolishTests {
+    @Test func reduceMotionDisablesSpatialAnimationAndKeepsBriefFades() {
+        let spring = DesignTokens.Motion.transitionSpring
+        let weightChange = Animation.smooth(duration: 0.35)
+        for animation in [spring, weightChange, .easeOut(duration: 0.2)] {
+            #expect(DesignTokens.Motion.spatial(animation, reduceMotion: true) == nil)
+            #expect(DesignTokens.Motion.spatial(animation, reduceMotion: false) == animation)
+        }
+        let fade = Animation.easeOut(duration: 0.18)
+        #expect(DesignTokens.Motion.resolved(fade, reduceMotion: true) == .easeOut(duration: 0.14))
+        #expect(DesignTokens.Motion.resolved(fade, reduceMotion: false) == fade)
+    }
+
     @Test func revokedPortfolioRemovesPrivateStateButPreservesIndependentDraft() {
         let store = SpontraStore()
         store.portfolioDashboard = PortfolioPreviewFixtures.populated
@@ -114,7 +126,7 @@ struct AgentAppPolishTests {
         #expect(draft.pendingSuggestion == nil)
     }
 
-    @Test func askAgentRoutesSignedOutUsersToProfileAndClearsModals() {
+    @Test func askAgentRoutesSignedOutUsersToLoginAndClearsModals() {
         let store = SpontraStore()
         store.activeDestination = .portfolio
         store.isMenuOpen = true
@@ -131,7 +143,7 @@ struct AgentAppPolishTests {
         #expect(store.homeSheet == nil)
         #expect(store.activeResearchPublicationId == nil)
         if !store.account.isSignedIn {
-            #expect(store.companyLookupSheet == .profile)
+            #expect(store.companyLookupSheet == .login)
         } else {
             #expect(store.homeChatDraft.text == "解读当前美债利差")
             #expect(store.homeChatDraft.attachments.count == 1)
@@ -344,27 +356,5 @@ struct AgentAppPolishTests {
         let lightMeterFill = UIColor(DesignTokens.Colors.sidebarMeterFill).resolvedColor(with: lightTraits)
         let darkMeterFill = UIColor(DesignTokens.Colors.sidebarMeterFill).resolvedColor(with: darkTraits)
         #expect(lightMeterFill != darkMeterFill)
-    }
-
-    @Test func reduceMotionHelpersRespectAccessibilityPreference() {
-        let reduced = DesignTokens.Motion.resolved(DesignTokens.Motion.transitionSpring, reduceMotion: true)
-        let full = DesignTokens.Motion.resolved(DesignTokens.Motion.transitionSpring, reduceMotion: false)
-        #expect(reduced == .easeOut(duration: 0.14))
-        #expect(full == DesignTokens.Motion.transitionSpring)
-
-        var count = 0
-        let result = DesignTokens.Motion.withResolvedAnimation(DesignTokens.Motion.transitionSpring, reduceMotion: true) {
-            count += 1
-            return count
-        }
-        #expect(result == 1 && count == 1)
-
-        _ = DesignTokens.Motion.resolvedTransition(.move(edge: .leading).combined(with: .opacity), reduceMotion: true)
-        _ = DesignTokens.Motion.resolvedTransition(.move(edge: .leading).combined(with: .opacity), reduceMotion: false)
-
-        let reducedBounce = DesignTokens.Motion.resolvedSymbolBounce(value: 1, reduceMotion: true)
-        let activeBounce = DesignTokens.Motion.resolvedSymbolBounce(value: 1, reduceMotion: false)
-        #expect(reducedBounce.reduceMotion && reducedBounce.value == 1)
-        #expect(!activeBounce.reduceMotion && activeBounce.value == 1)
     }
 }

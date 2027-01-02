@@ -143,18 +143,44 @@ const runtime = new Miniflare(
       const malformed = messages.includes("Malformed fixture");
       const alwaysMalformed = messages.includes("Always malformed fixture");
       const brokenJson = alwaysMalformed || (malformed && !messages.includes("上次结论 JSON 不完整或格式有误"));
-      const needsTool = looping || (budgetCase && !finalOnly) || (investigate && !input.messages.some((m) => m.role === "tool"));
-      const command = looping
+      const toolResults = input.messages.filter((m) => m.role === "tool");
+      const hasSearchResult = toolResults.some((m) => String(m.content).includes(issuer));
+      const hasFetchResult = toolResults.some((m) => String(m.content).includes(excerpt));
+      const needsTool = looping || (budgetCase && !finalOnly) || (investigate && !hasFetchResult);
+      const action = looping
         ? finalOnly
-          ? 'import { search } from "codemode:web"; export default async function () { return await search("this must not execute in final mode"); }'
-          : "export default async function () { return 1; }"
-        : 'import { search, read } from "codemode:web"; export default async function () { const { hits } = await search("DEMO supply agreement"); return await read(hits[0].id); }';
-      const action = {
-        index: 0,
-        id: "call_" + requests.length,
-        type: "function",
-        function: { name: "exec", arguments: JSON.stringify({ backend: "codemode", command }) },
-      };
+          ? {
+              index: 0,
+              id: "call_" + requests.length,
+              type: "function",
+              function: { name: "web_search", arguments: JSON.stringify({ query: "this must not execute in final mode" }) },
+            }
+          : {
+              index: 0,
+              id: "call_" + requests.length,
+              type: "function",
+              function: { name: "read", arguments: JSON.stringify({ path: "/workspace/in/news.json", offset: 1, limit: 5 }) },
+            }
+        : !hasSearchResult
+          ? {
+              index: 0,
+              id: "call_" + requests.length,
+              type: "function",
+              function: { name: "web_search", arguments: JSON.stringify({ query: "DEMO supply agreement" }) },
+            }
+          : !hasFetchResult
+            ? {
+                index: 0,
+                id: "call_" + requests.length,
+                type: "function",
+                function: { name: "web_fetch", arguments: JSON.stringify({ url: issuer }) },
+              }
+            : {
+                index: 0,
+                id: "call_" + requests.length,
+                type: "function",
+                function: { name: "read", arguments: JSON.stringify({ path: "/workspace/in/news.json", offset: 1, limit: 5 }) },
+              };
       const content = JSON.stringify(
         compare ? {
           results: JSON.parse(input.messages[1].content).pairs.map(({ id }) => ({
@@ -335,7 +361,7 @@ try {
   const checked = await wait(jobs.results[0].run_id);
   assert.equal(checked.status, "completed", JSON.stringify(checked));
   assert.deepEqual(webRequests, ["search", "read"]);
-  assert.equal(checked.model_calls, 2);
+  assert.equal(checked.model_calls, 3);
   assert.equal(checked.searches_used, 1);
   const finding = JSON.parse(
     (await db.prepare("SELECT result_json FROM research_news_results WHERE run_id=?").bind(checked.run_id).first()).result_json,
@@ -347,13 +373,13 @@ try {
   assert.equal(finding.research.sources[0].kind, "company");
   assert.equal(finding.research.sources[0].quote, excerpt);
   const researchInputs = requests.slice(1).map(input => JSON.stringify(input.messages));
-  assert.equal(researchInputs.length, 2);
+  assert.equal(researchInputs.length, 3);
   assert.ok(researchInputs.every(text => text.includes("New supply agreement") && !text.includes("XBUY")));
   assert.ok(researchInputs.some(text => text.includes(excerpt)));
   const duplicate = await launch({ ...news, url: url + "-new", ticker: "XBUY" });
   assert.equal(duplicate.run.runId, checked.run_id);
   assert.equal(duplicate.reused, true);
-  assert.equal(requests.length, 3);
+  assert.equal(requests.length, 4);
   const envelope = await db
     .prepare("SELECT detail FROM pipeline_outbox WHERE type='news.researched' AND json_extract(detail,'$.runId')=?")
     .bind(checked.run_id)
