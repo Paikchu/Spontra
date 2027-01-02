@@ -4,6 +4,8 @@ import { WebFetchError, type WebFetchSource } from "agents/webfetch";
 import { WebSearchError } from "agents/websearch";
 import { SEC_DOMAIN } from "../../foundation/sec-archive/sec-sources.ts";
 import type { AnalysisEnv } from "../../operations.ts";
+import { readPageDirect } from "../web-search/page.ts";
+import { publicUrl } from "../web-search/validation.ts";
 import {
   createDeepSeekWebFetchSource,
   createDeepSeekWebSearchSource,
@@ -497,5 +499,103 @@ describe("createUserChatSdkWebTools", () => {
     );
     assert.equal(secRedirect.isError, true);
     assert.equal(fallbackAttempts, 2);
+  });
+});
+
+describe("trailing-dot hostname normalization", () => {
+  it("rejects trailing-dot internal/reserved hostnames in publicUrl and readPageDirect redirects", async () => {
+    for (const blocked of [
+      "https://localhost./probe",
+      "https://service.internal./probe",
+      "https://intranet./",
+      "https://./",
+      "https://127.0.0.1./probe",
+    ]) {
+      assert.throws(() => publicUrl(blocked));
+    }
+
+    assert.equal(publicUrl("https://ir.example.org./releases/latest"), "https://ir.example.org./releases/latest");
+
+    for (const location of ["https://localhost./probe", "https://service.internal./probe"]) {
+      let targetReached = false;
+      await assert.rejects(
+        readPageDirect("https://ir.example.org/start", "basic", {
+          fetcher: async (u) => {
+            if (String(u).endsWith("/start")) {
+              return new Response(null, { status: 302, headers: { location } });
+            }
+            targetReached = true;
+            return new Response("marker".repeat(100), { status: 200, headers: { "content-type": "text/plain" } });
+          },
+        }),
+        /redirect-not-public/,
+      );
+      assert.equal(targetReached, false);
+    }
+  });
+
+  it("blocks trailing-dot excluded hosts in web search, direct fetch, and redirects", async () => {
+    let counters = emptySdkWebCounters();
+    const search = createDeepSeekWebSearchSource({
+      env: {} as AnalysisEnv,
+      runId: "run_trailing_dot",
+      ticker: "DEMO",
+      maxSearches: 2,
+      getCounters: () => counters,
+      saveCounters: (next) => {
+        counters = next;
+      },
+      searchFn: async () => ({
+        kind: "search",
+        results: [
+          { title: "Excluded X", url: "https://x.com./post", snippet: "post", publishedAt: "2026-06-01", score: null },
+          { title: "Excluded SEC", url: `https://www.${SEC_DOMAIN}./Archives/edgar/1.htm`, snippet: "filing", publishedAt: "2026-06-01", score: null },
+          { title: "Public IR", url: "https://ir.example.org./releases/latest", snippet: "release", publishedAt: "2026-06-01", score: null },
+        ],
+      }),
+    });
+
+    const res = await search.search({ query: "DEMO trailing dot" });
+    assert.deepEqual(res.items.map((item) => item.url), ["https://ir.example.org./releases/latest"]);
+
+    const redirectToExcluded: WebFetchSource = {
+      async fetch(req) {
+        return {
+          url: req.url,
+          finalUrl: "https://x.com./post",
+          status: 200,
+          contentType: "text/plain",
+          via: "raw",
+          content: "marker ".repeat(40),
+          totalChars: 280,
+          headers: {},
+          bytes: 280,
+          redirects: [req.url],
+        };
+      },
+    };
+    const fetch = createDeepSeekWebFetchSource({
+      env: {} as AnalysisEnv,
+      runId: "run_trailing_dot",
+      ticker: "DEMO",
+      maxReads: 3,
+      getCounters: () => counters,
+      saveCounters: (next) => {
+        counters = next;
+      },
+      onPageStored: (_page, next) => {
+        counters = next;
+      },
+      directSource: redirectToExcluded,
+    });
+
+    await assert.rejects(
+      () => fetch.fetch({ url: "https://x.com./post" }),
+      (err: unknown) => err instanceof WebFetchError && err.code === "web_fetch_disallowed_url",
+    );
+    await assert.rejects(
+      () => fetch.fetch({ url: "https://ir.example.org/start" }),
+      (err: unknown) => err instanceof WebFetchError && err.code === "web_fetch_disallowed_redirect",
+    );
   });
 });
