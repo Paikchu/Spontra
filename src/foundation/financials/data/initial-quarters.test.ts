@@ -91,3 +91,14 @@ test("a comparative half-year yields its own Q1 only when its Q2 also reconciles
   ]);
   assert.deepEqual(quarters(false).map(q => q.periodEnd), ["2026-03-31"]);
 });
+
+test("statement periods and signed amounts follow physical header rowspans", () => {
+  for (const span of ["0", "2"]) {
+    const html = title + '<table><thead><tr><th rowspan="' + span + '">Item</th><th colspan="2">Three Months Ended September 30,</th></tr><tr><th>2026</th><th>2025</th></tr></thead><tbody><tr><td>Revenue</td><td>120</td><td>90</td></tr><tr><td>Net income</td><td>(12)</td><td>9</td></tr></tbody></table>';
+    const facts = readStatementTableFacts(html, comparison.source).filter(f => ["table:Revenues", "table:NetIncomeLoss"].includes(f.tag));
+    assert.deepEqual(facts.map(f => [f.tag, f.end, f.value]), [
+      ["table:Revenues", "2026-09-30", 120e6], ["table:Revenues", "2025-09-30", 90e6],
+      ["table:NetIncomeLoss", "2026-09-30", -12e6], ["table:NetIncomeLoss", "2025-09-30", 9e6],
+    ]);
+  }
+});

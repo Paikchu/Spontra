@@ -1,5 +1,7 @@
 import type { DocumentSource, Fact } from './parser.ts';
 import { quarterCode, releasePeriodEnd } from '../runtime/earnings-release.ts';
+import { parseMarkup } from '../runtime/disclosure-extraction.ts';
+import { tableGrid } from '../runtime/table-grid.ts';
 
 const clean = (value:string) => value.replace(/<[^>]*>/g,' ').replace(/&#(?:x([\da-f]+)|(\d+));/gi,(_,hex,dec)=>String.fromCodePoint(parseInt(hex??dec,hex?16:10))).replace(/&nbsp;/gi,' ').replace(/&amp;/gi,'&').replace(/[\u200b-\u200d\ufeff]/g,'').replace(/\s+/g,' ').trim();
 const months:Record<string,number>={january:1,february:2,march:3,april:4,may:5,june:6,july:7,august:8,september:9,october:10,november:11,december:12};
@@ -38,14 +40,16 @@ function statementUnit(preceding:string,table:string):{scale:number;currency:str
 }
 type Cell={text:string;column:number;span:number};
 function rows(table:string):Cell[][] {
-  // Empty XHTML cells still occupy columns, including any colspan.
-  table = table.replace(/<(td|th)\b([^>]*?)\/>/gi, '<$1$2></$1>');
-  return [...table.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)].map(row=>{
-    let column=0;
-    return [...row[1].matchAll(/<t[dh]\b([^>]*)>([\s\S]*?)<\/t[dh]>/gi)].map(cell=>{
-      const span=Number(cell[1].match(/colspan=["'](\d+)["']/i)?.[1]??1),value={text:clean(cell[2]),column,span};column+=span;return value;
-    });
-  });
+  const node = parseMarkup(table).nodes.find(n => n.local === 'table');
+  if (!node) return [];
+  const grid = tableGrid(node);
+  // Do not assign periods to ambiguous or malformed geometry.
+  if (grid.issues.length) return [];
+  return grid.rows.map(row => row.cells.map(cell => ({
+    text: clean(table.slice(cell.node.openingEnd, cell.node.end)),
+    column: cell.column,
+    span: cell.colSpan,
+  })));
 }
 const amountRow=(row:Cell[])=>row.some(c=>!/^(?:19|20)\d{2}$/.test(c.text)&&/^\(?[+-]?\d[\d,]*(?:\.\d+)?\)?$/.test(c.text.replace(/[$\s]/g,'')));
 const isoDay=(t:number)=>new Date(t).toISOString().slice(0,10);

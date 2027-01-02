@@ -39,7 +39,7 @@ async function parseAdminResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const fallback =
       response.status === 401 || response.status === 403
-        ? "管理会话已过期或未授权，请刷新重新通过 Cloudflare Access 验证。"
+        ? "登录会话已过期或未授权，请重新使用 Google 账号登录。"
         : response.status === 429
           ? "管理接口请求过于频繁（触发限流），请稍候几秒再试。"
           : response.status >= 500

@@ -291,7 +291,13 @@ describe("durable review tasks", () => {
         prepare(query: string) {
           return {
             bind: () => ({
-              first: async () => ({ next_seq: 1 }),
+              first: async () => {
+                if (/INSERT\s+(?:OR\s+REPLACE\s+)?INTO\s+research_steps/i.test(query)) {
+                  stepInserts += 1;
+                  return { seq: stepInserts };
+                }
+                return { next_seq: 1 };
+              },
               run: async () => {
                 if (/INSERT\s+(?:OR\s+REPLACE\s+)?INTO\s+research_steps/i.test(query)) stepInserts += 1;
                 return { meta: { changes: 1 } };

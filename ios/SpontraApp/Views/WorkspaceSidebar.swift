@@ -196,7 +196,7 @@ struct WorkspaceSidebar: View {
                 StageLoadingRow("加载\(list.rawValue)…", verticalPadding: 4)
             } else if !signedIn && !(list == .holdings && store.isPortfolioPreviewActive) {
                 Button {
-                    store.companyLookupSheet = .profile
+                    store.companyLookupSheet = .login
                 } label: {
                     Label("登录后查看\(list.rawValue)", systemImage: "person.crop.circle")
                 }
@@ -343,7 +343,7 @@ struct WorkspaceSidebar: View {
                     .padding(.trailing, outerHorizontalInset + 4)
                     .accessibilityLabel("将 \(normalizedTicker) 移出自选")
                     .accessibilityIdentifier("sidebar-remove-\(normalizedTicker)")
-                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.9)))
                 }
             }
             .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: removalTicker == normalizedTicker)
@@ -786,6 +786,7 @@ private struct SidebarPositionMeter: View {
 }
 
 struct PositionWeightIndicator: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let weightPct: Double
     var isCompact = false
 
@@ -837,7 +838,7 @@ struct PositionWeightIndicator: View {
             }
             .frame(width: ringSize, height: ringSize)
         }
-        .animation(.smooth(duration: 0.35), value: weightPct)
+        .animation(DesignTokens.Motion.spatial(.smooth(duration: 0.35), reduceMotion: reduceMotion), value: weightPct)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Self.accessibilityDescription(weightPct))
     }

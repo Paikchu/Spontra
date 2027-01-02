@@ -959,14 +959,14 @@ export type AttributedStressScenarioId = keyof typeof ATTRIBUTED_SCENARIOS;
 const STRESS_SCENARIOS = {
   ...ATTRIBUTED_SCENARIOS,
   growth_tech_25: {
-    label: "高弹性成长回撤 −25%",
+    label: "高 Beta 股 −25%",
     pnl(pos) {
       const growthTilt = (pos.beta ?? 1) >= 1.15 ? 1.2 : 0.75;
       return directionalShockPnl(pos, -0.25 * growthTilt, 0.6, 0.45);
     },
   },
   systemic_crash_30: {
-    label: "系统性流动性冲击 −30%",
+    label: "大盘 −30%",
     pnl(pos) {
       const beta = Math.max(0.8, pos.beta ?? 1);
       return directionalShockPnl(pos, -0.3 * beta, 0.65, 0.55);

@@ -1,17 +1,22 @@
 import { SEC_DOMAIN } from "../../foundation/sec-archive/sec-sources.ts";
 import { WebSearchError, type ContentRequest, type SearchRequest } from "./types.ts";
 const invalid = () => { throw new WebSearchError("invalid_request"); };
+export function normalizeHost(hostname: string): string {
+  return hostname.toLowerCase().replace(/\.+$/, "");
+}
+
 export function isEdgarUrl(url: string): boolean {
-  try { const host = new URL(url).hostname.toLowerCase().replace(/\.+$/, ""); return host === SEC_DOMAIN || host.endsWith(`.${SEC_DOMAIN}`); } catch { return false; }
+  try { const host = normalizeHost(new URL(url).hostname); return host === SEC_DOMAIN || host.endsWith(`.${SEC_DOMAIN}`); } catch { return false; }
 }
 
 export function publicUrl(value: string): string {
   let url: URL;
   try { url = new URL(value); } catch { return invalid(); }
+  const host = normalizeHost(url.hostname);
   if (url.protocol !== "https:" || url.username || url.password || url.port ||
-      !url.hostname.includes(".") || /[:\[\]]/.test(url.hostname) ||
-      /^\d+\.\d+\.\d+\.\d+$/.test(url.hostname) ||
-      /(?:^|\.)(?:localhost|local|internal|test|invalid)$/.test(url.hostname)) return invalid();
+      !host || !host.includes(".") || /[:[\]]/.test(host) ||
+      /^\d+\.\d+\.\d+\.\d+$/.test(host) ||
+      /(?:^|\.)(?:localhost|local|internal|test|invalid)$/.test(host)) return invalid();
   url.hash = "";
   return url.href;
 }

@@ -33,6 +33,8 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: com.spontra.ios.account
             CFBundleURLSchemes: [com.spontra.ios]
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.spontra.ios

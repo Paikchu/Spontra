@@ -101,6 +101,13 @@ final class HomeChatScroll {
         alignEnd(proxy, animation: animation)
     }
 
+    // WebKit may finish after initial alignment. Only follow the final card
+    // when the reader is still at the end, never while reading older messages.
+    func lastChartDidLayout(_ proxy: ScrollViewProxy) {
+        guard following, !isDragging, !readingNewMessage else { return }
+        alignEnd(proxy, animation: nil)
+    }
+
     private func alignEnd(_ proxy: ScrollViewProxy, animation: Animation?) {
         movement?.cancel()
         check?.cancel()

@@ -65,9 +65,15 @@ struct ChatVisualStandby: UIViewRepresentable {
 }
 
 struct ComposedCardView: View {
+    struct LayoutReady: PreferenceKey {
+        static let defaultValue = false
+
+        static func reduce(value: inout Bool, nextValue: () -> Bool) {
+            value = value || nextValue()
+        }
+    }
+
     let surface: ComposedSurface
-    var showsLoadingTitle = true
-    var onFailure: (() -> Void)? = nil
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -77,211 +83,109 @@ struct ComposedCardView: View {
     @State private var visible = false
 
     var body: some View {
-        Group {
+        let shouldRender = visible && !slot.failed
+        VStack(spacing: 0) {
             if slot.failed {
-                ComposedCardFallbackView(surface: surface) {
-                    Task { await slot.retry(using: pages) }
-                }
+                fallback
             } else {
-                ZStack(alignment: .topLeading) {
-                    if !slot.ready {
-                        if let snapshot = slot.snapshot {
-                            Image(uiImage: snapshot)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                                .accessibilityHidden(true)
-                        } else {
-                            ComposedCardSkeleton(
-                                title: surface.title,
-                                showsTitle: showsLoadingTitle
-                            )
-                            .accessibilityHidden(true)
-                        }
-                    }
-                    GeometryReader { frame in
-                        if let page = slot.page {
-                            CatalogWebView(page: page, request: .init(
-                                id: surface.id, payload: surface.json, width: frame.size.width.rounded(),
-                                dark: scheme == .dark, contrast: contrast == .increased, size: typeSize
-                            ))
-                            .id(ObjectIdentifier(page))
-                            .frame(height: slot.height ?? surface.estimatedHeight, alignment: .top)
-                            .opacity(slot.ready ? 1 : 0.01)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-                .frame(height: slot.height ?? surface.estimatedHeight, alignment: .top)
-                .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous))
-                .cardSurface(lineWidth: 0.75)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: slot.height)
-                .accessibilityRepresentation {
-                    VStack(alignment: .leading) {
-                        ForEach(surface.plots.indices, id: \.self) { plotIndex in
-                            let plot = surface.plots[plotIndex]
-                            Text(plot.title)
-                                .accessibilityAddTraits(.isHeader)
-                            ForEach(plot.rows.indices, id: \.self) { rowIndex in
-                                Text(plot.rows[rowIndex].text)
-                            }
-                        }
-                    }
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier("a2ui.readonly")
-                }
-                .onScrollVisibilityChange(threshold: 0.01) { visible = $0 }
-                .task(id: visible) {
-                    if visible { await slot.show(using: pages) } else { slot.hide() }
-                }
-                .onDisappear {
-                    visible = false
-                    slot.hide()
-                }
+                chart
             }
         }
-        .onChange(of: slot.failed) { _, failed in
-            if failed { onFailure?() }
+        .cardSurface(lineWidth: 0.75)
+        .preference(key: LayoutReady.self, value: slot.ready || slot.failed)
+        .onScrollVisibilityChange(threshold: 0.01) { visible = $0 }
+        .task(id: shouldRender) {
+            if shouldRender { await slot.show(using: pages) } else { slot.hide() }
+        }
+        .onDisappear {
+            visible = false
+            slot.hide()
         }
     }
-}
 
-private struct ComposedCardSkeleton: View {
-    let title: String
-    let showsTitle: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var pulsing = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                if showsTitle {
-                    Text(title)
-                        .font(DesignTokens.Typography.cardTitle)
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        .lineLimit(1)
-                } else {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(DesignTokens.Colors.elevated)
-                        .frame(width: 140, height: 15)
-                }
-                Spacer()
-                ProgressView().controlSize(.small)
-            }
-
-            RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius, style: .continuous)
-                .fill(DesignTokens.Colors.elevated.opacity(0.65))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .opacity(reduceMotion ? 0.72 : (pulsing ? 0.45 : 0.92))
-
-            HStack(spacing: 10) {
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(DesignTokens.Colors.elevated.opacity(0.75))
-                    .frame(width: 84, height: 10)
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(DesignTokens.Colors.elevated.opacity(0.55))
-                    .frame(width: 64, height: 10)
-                Spacer()
-            }
-            .opacity(reduceMotion ? 0.72 : (pulsing ? 0.45 : 0.92))
-        }
-        .padding(DesignTokens.Layout.cardSpacing)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .onAppear {
-            guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 1.05).repeatForever(autoreverses: true)) {
-                pulsing = true
-            }
-        }
-    }
-}
-
-private struct ComposedCardFallbackView: View {
-    let surface: ComposedSurface
-    let onRetry: () -> Void
-
-    private var totalRowCount: Int {
-        surface.plots.reduce(0) { $0 + $1.rows.count }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
+    private var chart: some View {
+        ZStack(alignment: .topLeading) {
+            if !slot.ready {
+                HStack(spacing: 8) {
                     Text(surface.title)
                         .font(DesignTokens.Typography.cardTitle)
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        .accessibilityAddTraits(.isHeader)
-                    Text("图表暂不可用")
-                        .font(DesignTokens.Typography.meta)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .lineLimit(1)
+                    Spacer()
+                    ProgressView().controlSize(.small)
                 }
-                Spacer(minLength: 8)
-                Button(action: onRetry) {
+                .padding(DesignTokens.Layout.cardSpacing)
+                .accessibilityHidden(true)
+            }
+            GeometryReader { frame in
+                if let page = slot.page {
+                    CatalogWebView(page: page, request: .init(
+                        id: surface.id, payload: surface.json, width: frame.size.width.rounded(),
+                        dark: scheme == .dark, contrast: contrast == .increased, size: typeSize
+                    ))
+                    .id(ObjectIdentifier(page))
+                    .frame(height: slot.height ?? surface.estimatedHeight, alignment: .top)
+                    .opacity(slot.ready ? 1 : 0.01)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(height: slot.height, alignment: .top)
+        .clipped()
+        .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous))
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: slot.height)
+        .accessibilityRepresentation {
+            readings
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier(slot.ready ? "a2ui.readonly" : "a2ui.loading")
+        }
+    }
+
+    private var fallback: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("图表暂不可用")
+                    .font(DesignTokens.Typography.bodyCompact)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .accessibilityIdentifier("a2ui.fallback")
+                Spacer()
+                Button(action: slot.retry) {
                     Label("重试", systemImage: "arrow.clockwise")
                         .font(DesignTokens.Typography.ctaLabel)
                         .foregroundStyle(DesignTokens.Colors.techBlue)
-                        .padding(.horizontal, 12)
                         .frame(minWidth: 44, minHeight: 44)
-                        .background(
-                            DesignTokens.Colors.elevated,
-                            in: RoundedRectangle(cornerRadius: DesignTokens.Layout.subCardRadius, style: .continuous)
-                        )
-                        .contentShape(Rectangle())
                 }
                 .buttonStyle(LiquidGlassPressStyle())
+                .accessibilityIdentifier("a2ui.retry")
             }
-
-            if totalRowCount > 6 {
-                ScrollView {
-                    plotsContent
-                }
-                .frame(maxHeight: 260)
+            if surface.plots.reduce(0, { $0 + $1.rows.count }) > 6 {
+                ScrollView { readings }.frame(height: 260)
             } else {
-                plotsContent
+                readings
             }
         }
         .padding(DesignTokens.Layout.cardSpacing)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .cardSurface(lineWidth: 0.75)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("a2ui.readonly")
     }
 
-    private var plotsContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ForEach(surface.plots.indices, id: \.self) { plotIndex in
-                let plot = surface.plots[plotIndex]
-                VStack(alignment: .leading, spacing: 6) {
-                    if surface.plots.count > 1 || plot.title != surface.title {
-                        Text(plot.title)
-                            .font(DesignTokens.Typography.subSectionTitle)
-                            .foregroundStyle(DesignTokens.Colors.textPrimary)
-                            .accessibilityAddTraits(.isHeader)
-                    }
-                    ForEach(plot.rows.indices, id: \.self) { rowIndex in
-                        let row = plot.rows[rowIndex]
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(row.label)
-                                .font(DesignTokens.Typography.bodyCompact)
-                                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                            Spacer(minLength: 8)
-                            Text(row.readings)
-                                .font(DesignTokens.Typography.bodyCompactNumeric)
-                                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                                .multilineTextAlignment(.trailing)
-                        }
-                        .accessibilityElement(children: .combine)
-                        if rowIndex < plot.rows.count - 1 {
-                            Divider().overlay(DesignTokens.Colors.hairline)
-                        }
-                    }
+    private var readings: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(surface.plots.indices, id: \.self) { index in
+                let plot = surface.plots[index]
+                Text(verbatim: plot.title)
+                    .font(DesignTokens.Typography.cardTitle)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(plot.rows.indices, id: \.self) { row in
+                    Text(verbatim: plot.rows[row])
+                        .font(DesignTokens.Typography.bodyCompactNumeric)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("a2ui.plot.\(index).row.\(row)")
                 }
             }
         }
+        .foregroundStyle(DesignTokens.Colors.textPrimary)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -291,45 +195,46 @@ private struct ComposedCardFallbackView: View {
 final class ChartSlot {
     private(set) var page: ChartPage?
     private(set) var height: CGFloat?
-    private(set) var snapshot: UIImage?
     private(set) var failed = false
     private(set) var ready = false
     @ObservationIgnored private var release: Task<Void, Never>?
+    #if DEBUG && SPONTRA_LOCAL_REPLAY && targetEnvironment(simulator)
+    @ObservationIgnored private var failFirstRender = ProcessInfo.processInfo.arguments.contains("-failFirstChartRender")
+    #endif
 
     func show(using pages: ChatVisualPages?) async {
         release?.cancel()
         release = nil
         guard page == nil, !failed else { return }
         let html = await ChatVisualResource.load.value
-        guard !Task.isCancelled, page == nil else { return }
+        guard !Task.isCancelled, page == nil, !failed else { return }
         guard let html else { failed = true; return }
         let renderer = pages?.take(html: html) ?? ChartPage(html: html)
-        renderer.measure = { [weak self] h in
-            guard let self else { return }
+        renderer.measure = { [weak self, weak renderer] measuredHeight in
+            guard let self, let renderer, self.page === renderer else { return }
+            #if DEBUG && SPONTRA_LOCAL_REPLAY && targetEnvironment(simulator)
+            let h = failFirstRender ? nil : measuredHeight
+            failFirstRender = false
+            #else
+            let h = measuredHeight
+            #endif
             guard let h else {
-                page?.invalidate()
+                renderer.invalidate()
                 page = nil
-                snapshot = nil
+                height = nil
                 ready = false
                 failed = true
                 return
             }
             height = h
             ready = true
-            snapshot = nil
         }
         page = renderer
     }
 
-    func retry(using pages: ChatVisualPages?) async {
-        release?.cancel()
-        release = nil
-        page?.invalidate()
-        page = nil
-        snapshot = nil
-        ready = false
+    // Re-enable the visibility-bound task so scrolling away still cancels a retry.
+    func retry() {
         failed = false
-        await show(using: pages)
     }
 
     func hide() {
@@ -337,14 +242,6 @@ final class ChartSlot {
         release = Task { @MainActor [weak self] in
             do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
             guard let self, !Task.isCancelled else { return }
-            if ready, let web = page?.web, web.bounds.width > 0, web.bounds.height > 0 {
-                let config = WKSnapshotConfiguration()
-                config.afterScreenUpdates = false
-                if let image = try? await web.takeSnapshot(with: config), !Task.isCancelled {
-                    snapshot = image
-                }
-            }
-            guard !Task.isCancelled else { return }
             page?.invalidate()
             page = nil
             ready = false

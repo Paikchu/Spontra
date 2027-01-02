@@ -14,7 +14,23 @@ struct HomeAgentCardView: View {
             }
         case .reportLink(let report) where report.composition != nil:
             if let preview = ComposedSurface(id: "viz_" + report.cardId, message: report.composition) {
-                ReportCompositionCardView(report: report, preview: preview)
+                VStack(alignment: .leading, spacing: 6) {
+                    AdaptiveRow(spacing: 8, verticalSpacing: 4, horizontalAlignment: .center) {
+                        Text(report.title).font(DesignTokens.Typography.sectionTitle)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button { store.openBriefingTarget(report.target) } label: {
+                            HStack(spacing: 3) {
+                                Text("完整报告").font(DesignTokens.Typography.ctaLabel)
+                                Image(systemName: "chevron.right").font(DesignTokens.Typography.badge)
+                            }.frame(minHeight: 44)
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundStyle(DesignTokens.Colors.techBlue)
+                        .buttonStyle(LiquidGlassPressStyle())
+                        .accessibilityIdentifier("research.overview")
+                    }
+                    ComposedCardView(surface: preview)
+                }
             } else { original }
         case .insight:
             surface
@@ -71,44 +87,6 @@ struct HomeAgentCardView: View {
     }
 }
 
-private struct ReportCompositionCardView: View {
-    @Environment(SpontraStore.self) private var store
-    let report: ReportLinkCardDTO
-    let preview: ComposedSurface
-    @State private var renderFailed = false
-
-    var body: some View {
-        if renderFailed {
-            ReportLinkCardView(card: report)
-        } else {
-            VStack(alignment: .leading, spacing: 6) {
-                AdaptiveRow(spacing: 8, verticalSpacing: 4, horizontalAlignment: .center) {
-                    Text(report.title)
-                        .font(DesignTokens.Typography.sectionTitle)
-                        .accessibilityAddTraits(.isHeader)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Button { store.openBriefingTarget(report.target) } label: {
-                        HStack(spacing: 3) {
-                            Text("完整报告").font(DesignTokens.Typography.ctaLabel)
-                            Image(systemName: "chevron.right").font(DesignTokens.Typography.badge)
-                        }.frame(minHeight: 44)
-                    }
-                    .fixedSize(horizontal: true, vertical: false)
-                    .foregroundStyle(DesignTokens.Colors.techBlue)
-                    .buttonStyle(LiquidGlassPressStyle())
-                    .accessibilityIdentifier("research.overview")
-                }
-                ComposedCardView(surface: preview, showsLoadingTitle: false) {
-                    renderFailed = true
-                }
-            }
-            .onChange(of: preview.id) { _, _ in
-                renderFailed = false
-            }
-        }
-    }
-}
-
 private struct ChatSurfaceHost<Fallback: View>: View {
     @StateObject var session: ChatSurfaceSession
     @ViewBuilder let fallback: () -> Fallback
@@ -148,6 +126,7 @@ private struct RebalanceSummaryCard: View {
 
 private struct GuardrailProposalCardView: View {
     @Environment(SpontraStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let card: GuardrailProposalCardDTO
 
     @State private var isSaving = false
@@ -214,7 +193,7 @@ private struct GuardrailProposalCardView: View {
 
                     Button {
                         DesignTokens.selectionTick()
-                        withAnimation(.easeOut(duration: 0.2)) {
+                        withAnimation(DesignTokens.Motion.spatial(.easeOut(duration: 0.2), reduceMotion: reduceMotion)) {
                             store.guardrailCardDecisions[card.cardId] = "dismissed"
                         }
                     } label: {

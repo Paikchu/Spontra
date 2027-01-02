@@ -914,3 +914,18 @@ test("classifies trust-named and directory-flagged ETFs and ETF options without 
   assert.equal(byId.get("PDI")?.assetType, "etf");
   assert.equal(byId.get("SGOV")?.assetType, "etf");
 });
+
+test("stress scenario labels state shock assumptions without interpretive wording", () => {
+  const snapshot = normalizeMixedPortfolio().snapshot!;
+  const labels = [
+    ...computeStressTests(snapshot),
+    ...computePortfolioMacroStressTests(snapshot),
+  ].map((item) => item.label);
+  assert.ok(labels.length >= 6);
+  for (const label of labels) {
+    assert.doesNotMatch(label, /高弹性成长回撤|系统性流动性冲击|温和回调|波动率飙升|衰退传导|风险溢价跳升/);
+  }
+  assert.ok(labels.includes("高 Beta 股 −25%"));
+  assert.ok(labels.includes("大盘 −30%"));
+});
+

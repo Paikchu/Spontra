@@ -2,7 +2,7 @@ import { SEC_DOMAIN } from "../../foundation/sec-archive/sec-sources.ts";
 import { z } from "zod";
 import { aiUsageFromMetrics, recordAiUsage } from "../runs/usage.ts";
 import { WebSearchError, type ContentData, type ContentRequest, type SearchData, type SearchProvider, type SearchRequest } from "./types.ts";
-import { isEdgarUrl, normalizeContent, normalizeSearch, publicUrl } from "./validation.ts";
+import { isEdgarUrl, normalizeContent, normalizeHost, normalizeSearch, publicUrl } from "./validation.ts";
 
 const searchResponse = z.object({ results: z.array(z.object({ title: z.string(), url: z.string(), snippet: z.string(), date: z.string().nullable(), rerank_score: z.number() })) });
 const pageResponse = z.object({ content: z.string().min(1) });
@@ -48,7 +48,7 @@ export class DeepSeekWebProvider implements SearchProvider {
     for (const h of data.results) {
       let url: string;
       try { url = publicUrl(h.url); } catch { continue; }
-      const host = new URL(url).hostname;
+      const host = normalizeHost(new URL(url).hostname);
       const matches = (domain: string) => host === domain || host.endsWith(`.${domain}`);
       if (isEdgarUrl(url) || r.includeDomains?.length && !r.includeDomains.some(matches) || r.excludeDomains?.some(matches)) continue;
       const publishedAt = h.date && Number.isFinite(Date.parse(h.date)) ? new Date(h.date).toISOString() : null;

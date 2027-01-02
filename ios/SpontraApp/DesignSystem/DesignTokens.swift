@@ -256,6 +256,10 @@ enum DesignTokens {
         static func resolved(_ animation: Animation, reduceMotion: Bool) -> Animation {
             reduceMotion ? .easeOut(duration: 0.14) : animation
         }
+
+        static func spatial(_ animation: Animation, reduceMotion: Bool) -> Animation? {
+            reduceMotion ? nil : animation
+        }
     }
 
     @MainActor private static let lightImpactGenerator: UIImpactFeedbackGenerator = {

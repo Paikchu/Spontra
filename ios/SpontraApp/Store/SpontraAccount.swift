@@ -5,8 +5,11 @@ import Observation
 @Observable
 @MainActor
 final class SpontraAccount: PushAccount {
+    static let availableAuthProviders: [SpontraAuthProvider] = SpontraAuthProvider.allCases
+
     private(set) var profile: SpontraProfile?
     private(set) var isMutating = false
+    private(set) var activeSignInProvider: SpontraAuthProvider?
     private var isReloading = false
     var error: String?
 
@@ -68,9 +71,11 @@ final class SpontraAccount: PushAccount {
         self.profile = savedSession != nil ? ProfileKeychain.readProfile() : nil
     }
 
-    func signIn() async {
+    func signIn(with provider: SpontraAuthProvider = .google) async {
         await performMutation { _ in
-            let authenticated = try await client.signIn()
+            activeSignInProvider = provider
+            defer { activeSignInProvider = nil }
+            let authenticated = try await client.signIn(with: provider)
             if isSignedIn { disableMacroPush() }
             try persistSession(authenticated)
             profile = nil
@@ -87,6 +92,7 @@ final class SpontraAccount: PushAccount {
 
     func signOut() {
         guard !isMutating else { return }
+        let previousSession = session
         disableMacroPush()
         do {
             try ProfileKeychain.clear()
@@ -102,6 +108,11 @@ final class SpontraAccount: PushAccount {
             session = nil
             profile = nil
             error = nil
+            if let previousSession {
+                Task { [client] in
+                    await client.signOut(session: previousSession)
+                }
+            }
         } catch {
             self.error = error.localizedDescription
         }

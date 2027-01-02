@@ -55,14 +55,15 @@ struct ComposedSurfaceTests {
         }
         #expect(cardId == id)
         #expect(surface.plotCount == 2)
-        #expect(surface.plots.count == 2)
-        #expect(surface.plots[0].title == "毛利率")
-        #expect(surface.plots[0].rows.count == 4)
-        #expect(surface.plots[0].rows[0].label == "2025 Q1")
-        #expect(surface.plots[0].rows[0].readings == "甲 11%，乙 17%")
-        #expect(surface.plots[0].rows[1].label == "2025 Q2")
-        #expect(surface.plots[0].rows[1].readings.contains("缺失"))
-        #expect(surface.plots[0].rows[3].readings.contains("26%"))
+        let plot = try #require(surface.plots.first)
+        #expect(plot.title == "毛利率")
+        #expect(plot.rows == [
+            "2025 Q1，甲 11%，乙 17%",
+            "2025 Q2，甲 19%，乙 缺失",
+            "2025 Q3，甲 23%，乙 22%",
+            "2025 Q4，甲 26%，乙 25%",
+        ])
+        #expect(surface.plots.last == plot)
         #expect(surface.accessibilityText.contains("缺失"))
         #expect(surface.accessibilityText.contains("26%"))
     }
@@ -83,6 +84,8 @@ struct ComposedSurfaceTests {
         }
         #expect(appended.json != first.json)
         #expect(appended.extends(first))
+        #expect(first.plots.count == 1)
+        #expect(appended.plots.first == first.plots.first)
     }
 
     @MainActor @Test func preparedWebPageIsClaimedOnceAndSurvivesBriefLayoutChanges() async throws {
@@ -94,6 +97,7 @@ struct ComposedSurfaceTests {
         #expect(host.subviews.count == 1)
         let standby = try #require(host.subviews.first as? WKWebView)
         #expect(!standby.isUserInteractionEnabled)
+        #expect(standby.accessibilityElementsHidden)
         #expect(!standby.configuration.websiteDataStore.isPersistent)
         let first = ChartSlot()
         await first.show(using: pages)
@@ -107,11 +111,20 @@ struct ComposedSurfaceTests {
         let second = ChartSlot()
         await second.show(using: pages)
         #expect(second.page != nil && second.page !== first.page)
+        second.page?.measure?(284)
         second.hide()
         for _ in 0..<30 where second.page != nil {
             try await Task.sleep(for: .milliseconds(50))
         }
         #expect(second.page == nil)
+        #expect(!second.ready)
+        #expect(second.height == 284)
+        await second.show(using: pages)
+        #expect(second.height == 284)
+        second.page?.measure?(290)
+        #expect(second.height == 290)
+        #expect(second.ready)
+        second.page?.invalidate()
         #expect(first.page === assigned)
         await pages.prepare()
         pages.discard()
@@ -120,57 +133,46 @@ struct ComposedSurfaceTests {
         assigned.invalidate()
     }
 
-    @MainActor @Test func chartSlotRecoversFromFailureOnRetry() async throws {
-        let pages = ChatVisualPages()
+    @MainActor @Test func failedChartRequiresRetryAndIgnoresStaleMeasurements() async throws {
         let slot = ChartSlot()
-        await slot.show(using: pages)
-        let initial = try #require(slot.page)
-        initial.measure?(nil)
-        #expect(slot.failed)
-        #expect(slot.page == nil)
-        #expect(!slot.ready)
-
-        // Regular show should not clear a failed state.
-        await slot.show(using: pages)
-        #expect(slot.failed)
-        #expect(slot.page == nil)
-
-        await slot.retry(using: pages)
-        #expect(!slot.failed)
-        let recovered = try #require(slot.page)
-        #expect(recovered !== initial)
-        recovered.measure?(248)
-        #expect(slot.height == 248)
-        #expect(slot.ready)
-        #expect(!slot.failed)
-        recovered.invalidate()
-    }
-
-    @MainActor @Test func chartSlotPreservesHeightAcrossHideAndShow() async throws {
-        let pages = ChatVisualPages()
-        let slot = ChartSlot()
-        await slot.show(using: pages)
+        await slot.show(using: nil)
         let first = try #require(slot.page)
-        first.measure?(284)
-        #expect(slot.height == 284)
-        #expect(slot.ready)
-
-        slot.hide()
-        for _ in 0..<30 where slot.page != nil {
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        #expect(slot.page == nil)
+        let previousMeasurement = try #require(first.measure)
+        previousMeasurement(nil)
+        #expect(slot.failed)
         #expect(!slot.ready)
-        #expect(slot.height == 284)
+        #expect(slot.page == nil)
+        #expect(first.measure == nil)
+        await slot.show(using: nil)
+        #expect(slot.page == nil)
+        #expect(slot.failed)
 
-        await slot.show(using: pages)
-        let second = try #require(slot.page)
-        #expect(second !== first)
-        #expect(slot.height == 284)
-        second.measure?(290)
-        #expect(slot.height == 290)
+        slot.retry()
+        await slot.show(using: nil)
+        let recovered = try #require(slot.page)
+        #expect(recovered !== first)
+        recovered.measure?(248)
+        previousMeasurement(nil)
+        previousMeasurement(800)
+        #expect(slot.page === recovered)
+        #expect(!slot.failed)
         #expect(slot.ready)
-        second.invalidate()
+        #expect(slot.height == 248)
+
+        // A later render of an already visible chart can fail too.
+        recovered.measure?(nil)
+        #expect(slot.failed)
+        #expect(!slot.ready)
+        #expect(slot.height == nil)
+        #expect(slot.page == nil)
+        slot.retry()
+        await slot.show(using: nil)
+        let last = try #require(slot.page)
+        last.measure?(260)
+        #expect(slot.ready)
+        #expect(slot.height == 260)
+        #expect(!slot.failed)
+        last.invalidate()
     }
 
     @Test func typedStreamsAppendOnlyAnAuthorizedCompleteWidget() throws {

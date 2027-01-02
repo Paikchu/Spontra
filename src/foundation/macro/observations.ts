@@ -1,3 +1,4 @@
+import { macroSeriesById } from "./catalog.ts";
 import type {
   MacroAnomalySignal,
   MacroSignal,
@@ -200,6 +201,10 @@ export function summaryFacts(summary: MacroSnapshotSummary): MacroSnapshotSummar
     signals: savedSignals(summary, curve),
     pillarScores: pillarFacts(summary.pillarScores, summary.highlights ?? [], curve),
     anomalies: (summary.anomalies ?? []).map(anomalyFacts),
+    highlights: (summary.highlights ?? []).map((h) => {
+      const def = macroSeriesById(h.seriesId);
+      return def ? { ...h, titleEn: def.titleEn, titleZh: def.titleZh } : h;
+    }),
   };
 }
 

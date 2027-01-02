@@ -25,9 +25,7 @@ import {
   type PortfolioDashboardResponse,
   type PortfolioPosition,
 } from "../portfolio-risk/index.ts";
-import { resolveDeepSeekSearchKey } from "../../../ai/web-search/research-search.ts";
-import { createDeepSeekWebProvider } from "../../../ai/web-search/deepseek.ts";
-import { SEC_DOMAIN } from "../../../foundation/sec-archive/sec-sources.ts";
+import { createUserChatSdkWebTools } from "../../../ai/pi/web-sources.ts";
 import {
   HOLDING_HORIZONS,
   INVESTMENT_PRIMARY_STYLES,
@@ -97,6 +95,12 @@ export type UserAgentToolContext = {
   getCachedPortfolio(): Promise<PortfolioDashboardResponse | null>;
 };
 
+export type UserAgentToolExecResult = {
+  text: string;
+  isError?: boolean;
+  details?: unknown;
+};
+
 export type UserAgentToolDef = {
   name: string;
   description: string;
@@ -104,6 +108,11 @@ export type UserAgentToolDef = {
   replay: "safe" | "unsafe";
   executionMode: "parallel" | "sequential";
   execute(args: unknown, signal?: AbortSignal): Promise<string>;
+  executeResult?(
+    args: unknown,
+    api: { conversationId: number; callId: string },
+    signal?: AbortSignal,
+  ): Promise<UserAgentToolExecResult>;
 };
 
 // The model's tool selection is narrower on a visualization turn. Repeat the
@@ -124,11 +133,6 @@ function trimJsonResult(value: unknown, maxChars = TOOL_RESULT_CHARS): string {
     totalChars: raw.length,
     preview: raw.slice(0, previewLen),
   });
-}
-
-function wrapUntrustedWebContent(text: string): string {
-  const safe = text.replace(/<\/untrusted_web_content>/gi, "<\\/untrusted_web_content>");
-  return `<untrusted_web_content>\n${safe}\n</untrusted_web_content>`;
 }
 
 function zodParameters(schema: z.ZodType): Record<string, unknown> {
@@ -263,15 +267,6 @@ const attachReportArgs = z.object({
   publishedAt: z.string().max(64).nullable().optional(),
 });
 
-const webSearchArgs = z.object({
-  query: z.string().min(2).max(160).describe("Concise financial search query."),
-  maxResults: z.number().int().min(1).max(8).optional(),
-});
-
-const webFetchArgs = z.object({
-  url: z.url().describe("Public HTTPS URL from web_search results."),
-});
-
 const presentOnboardingArgs = z.object({
   step: z.enum(["style", "horizon", "risk", "cadence"]),
   selectedValues: z.array(z.string()).max(4).optional(),
@@ -360,6 +355,46 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
       },
     };
   }
+
+  const sdkWebTools: UserAgentToolDef[] = createUserChatSdkWebTools({
+    getContext: () => ({
+      env: ctx.env,
+      userHash: ctx.userHash,
+      conversationId: ctx.operationId,
+    }),
+  }).map((sdkTool) => {
+    const label = sdkTool.name === "web_search" ? "正在通过 DeepSeek 实时检索财经资讯…" : "正在读取财经网页正文…";
+    const executeResult: NonNullable<UserAgentToolDef["executeResult"]> = async (rawArgs, api, signal) => {
+      ctx.onToolProgress(sdkTool.name, label, "running");
+      try {
+        const res = await sdkTool.execute(rawArgs as never, api as never, { abortSignal: signal } as never);
+        const text = (res.output ?? [])
+          .map((part) => (part.type === "text" ? part.text : ""))
+          .filter(Boolean)
+          .join("\n");
+        if (res.isError) {
+          ctx.onToolProgress(sdkTool.name, label, "error", text.slice(0, 160));
+          return { text, isError: true, ...(res.details !== undefined ? { details: res.details } : {}) };
+        }
+        ctx.onToolProgress(sdkTool.name, label, "done");
+        return { text, ...(res.details !== undefined ? { details: res.details } : {}) };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        ctx.onToolProgress(sdkTool.name, label, "error", message.slice(0, 160));
+        return { text: message.slice(0, 400), isError: true };
+      }
+    };
+    return {
+      name: sdkTool.name,
+      description: sdkTool.description,
+      parameters: sdkTool.parameters as Record<string, unknown>,
+      replay: sdkTool.replay ?? "safe",
+      executionMode: "parallel",
+      execute: async (rawArgs, signal) =>
+        (await executeResult(rawArgs, { conversationId: 1, callId: crypto.randomUUID() }, signal)).text,
+      executeResult,
+    };
+  });
 
   return [
     tool({
@@ -452,24 +487,7 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
       replay: "unsafe",
       executionMode: "sequential",
     }),
-    tool({
-      name: "web_search",
-      label: "正在通过 DeepSeek 实时检索财经资讯…",
-      description: "Search the live web using DeepSeek's official Search API for real-time financial news, market moves, earnings commentary, macro releases, and industry developments. Never use for SEC EDGAR filings (use read_sec_filing instead).",
-      schema: webSearchArgs,
-      run: searchWeb,
-      replay: "unsafe",
-      executionMode: "sequential",
-    }),
-    tool({
-      name: "web_fetch",
-      label: "正在读取财经网页正文…",
-      description: "Fetch full markdown content of a public financial news/article URL returned by web_search via DeepSeek's official Fetch API.",
-      schema: webFetchArgs,
-      run: fetchWebPage,
-      replay: "unsafe",
-      executionMode: "sequential",
-    }),
+    ...sdkWebTools,
     tool({
       name: "present_onboarding_choices",
       label: "正在生成投资体系引导卡片…",
@@ -1070,47 +1088,6 @@ async function attachReportCard(ctx: UserAgentToolContext, args: z.output<typeof
   };
   ctx.emitCard(card);
   return JSON.stringify({ attached: true, cardId: card.cardId });
-}
-
-async function searchWeb(ctx: UserAgentToolContext, args: z.output<typeof webSearchArgs>, signal?: AbortSignal) {
-  const apiKey = resolveDeepSeekSearchKey(ctx.env);
-  if (!apiKey) return JSON.stringify({ error: "DeepSeek official API key is not configured for web search." });
-  const provider = createDeepSeekWebProvider(ctx.env, apiKey, {
-    kind: "user-chat",
-    userHash: ctx.userHash,
-    conversationId: ctx.operationId,
-  }, signal);
-  const data = await provider.search({
-    query: args.query,
-    maxResults: args.maxResults ?? 6,
-    excludeDomains: [SEC_DOMAIN],
-  });
-  return trimJsonResult({
-    query: args.query,
-    untrusted: true,
-    hits: data.results.map((h) => ({
-      title: wrapUntrustedWebContent(h.title),
-      url: h.url,
-      snippet: wrapUntrustedWebContent(h.snippet),
-      publishedAt: h.publishedAt,
-    })),
-  });
-}
-
-async function fetchWebPage(ctx: UserAgentToolContext, args: z.output<typeof webFetchArgs>, signal?: AbortSignal) {
-  const apiKey = resolveDeepSeekSearchKey(ctx.env);
-  if (!apiKey) return JSON.stringify({ error: "DeepSeek official API key is not configured for web fetch." });
-  const provider = createDeepSeekWebProvider(ctx.env, apiKey, {
-    kind: "user-chat",
-    userHash: ctx.userHash,
-    conversationId: ctx.operationId,
-  }, signal);
-  const data = await provider.fetchContent({ url: args.url });
-  return trimJsonResult({
-    url: data.url,
-    untrusted: true,
-    content: wrapUntrustedWebContent(data.text.slice(0, 12_000)),
-  });
 }
 
 async function presentOnboardingChoices(_ctx: UserAgentToolContext, args: z.output<typeof presentOnboardingArgs>) {

@@ -6,6 +6,18 @@ import UIKit
 
 @MainActor
 struct AgentAppPolishTests {
+    @Test func reduceMotionDisablesSpatialAnimationAndKeepsBriefFades() {
+        let spring = DesignTokens.Motion.transitionSpring
+        let weightChange = Animation.smooth(duration: 0.35)
+        for animation in [spring, weightChange, .easeOut(duration: 0.2)] {
+            #expect(DesignTokens.Motion.spatial(animation, reduceMotion: true) == nil)
+            #expect(DesignTokens.Motion.spatial(animation, reduceMotion: false) == animation)
+        }
+        let fade = Animation.easeOut(duration: 0.18)
+        #expect(DesignTokens.Motion.resolved(fade, reduceMotion: true) == .easeOut(duration: 0.14))
+        #expect(DesignTokens.Motion.resolved(fade, reduceMotion: false) == fade)
+    }
+
     @Test func revokedPortfolioRemovesPrivateStateButPreservesIndependentDraft() {
         let store = SpontraStore()
         store.portfolioDashboard = PortfolioPreviewFixtures.populated
@@ -114,7 +126,7 @@ struct AgentAppPolishTests {
         #expect(draft.pendingSuggestion == nil)
     }
 
-    @Test func askAgentRoutesSignedOutUsersToProfileAndClearsModals() {
+    @Test func askAgentRoutesSignedOutUsersToLoginAndClearsModals() {
         let store = SpontraStore()
         store.activeDestination = .portfolio
         store.isMenuOpen = true
@@ -131,7 +143,7 @@ struct AgentAppPolishTests {
         #expect(store.homeSheet == nil)
         #expect(store.activeResearchPublicationId == nil)
         if !store.account.isSignedIn {
-            #expect(store.companyLookupSheet == .profile)
+            #expect(store.companyLookupSheet == .login)
         } else {
             #expect(store.homeChatDraft.text == "解读当前美债利差")
             #expect(store.homeChatDraft.attachments.count == 1)

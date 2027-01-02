@@ -531,7 +531,32 @@ describe("user/chat provider routing and financial guard", () => {
   const stored = testProviders();
   const envWithMuse = { AI_PROVIDERS: JSON.stringify(stored) };
 
-  it("defaults only chat and its guard to the configured official DeepSeek endpoint", () => {
+  it("uses Luna for all UserAgent roles while preserving the global model and explicit overrides", () => {
+    for (const tool of ["user-chat", "user-chat-guard", "user-briefing"] as const) {
+      assert.equal(defaultProviderFor(envWithMuse, tool).id, "p1");
+      assert.equal(modelFor(envWithMuse, tool), "gpt-6-luna");
+      assert.equal(reasoningFor(envWithMuse, tool), tool === "user-chat-guard" ? "off" : "low");
+      const legacy = { ...envWithMuse, AI_TOOL_SETTINGS: JSON.stringify({ [tool]: { model: stored[3]!.modelName } }) };
+      assert.equal(effectiveProviderFor(legacy, tool), "openrouter-muse");
+    }
+    assert.equal(modelFor(envWithMuse, "portfolio-risk"), "gpt-6.1-terra");
+  });
+
+  it("requires a keyed, enabled official OpenAI endpoint for Luna", () => {
+    for (const override of [
+      { apiKey: " " }, { enabled: false }, { baseUrl: "https://api.openai.com.example.org/v1" },
+      { baseUrl: "http://api.openai.com/v1" }, { baseUrl: "https://api.openai.com/custom" },
+    ]) {
+      const env = { AI_PROVIDERS: JSON.stringify(stored.map(p => p.providerId === "p1" ? { ...p, ...override } : p)) };
+      assert.equal(defaultProviderFor(env, "user-chat").id, "p2");
+      assert.equal(defaultProviderFor(env, "user-chat-guard").id, "p2");
+      assert.equal(defaultProviderFor(env, "user-briefing").id, "openrouter-muse");
+    }
+  });
+
+  it("without OpenAI, defaults only chat and its guard to the configured official DeepSeek endpoint", () => {
+    const withoutKey = stored.map(p => p.providerId === "p1" ? { ...p, apiKey: "" } : p);
+    const envWithMuse = { AI_PROVIDERS: JSON.stringify(withoutKey) };
     assert.equal(defaultProviderFor(envWithMuse, "user-chat").id, "p2");
     assert.equal(defaultProviderFor(envWithMuse, "user-chat-guard").id, "p2");
     assert.equal(defaultProviderFor(envWithMuse, "user-briefing").id, "openrouter-muse");
@@ -539,7 +564,7 @@ describe("user/chat provider routing and financial guard", () => {
     assert.equal(reasoningFor(envWithMuse, "user-chat"), "high");
     assert.equal(reasoningFor(envWithMuse, "user-chat-guard"), "low");
 
-    const envWithoutMuse = { AI_PROVIDERS: JSON.stringify(stored.slice(0, 3)) };
+    const envWithoutMuse = { AI_PROVIDERS: JSON.stringify(withoutKey.slice(0, 3)) };
     assert.equal(defaultProviderFor(envWithoutMuse, "user-chat").id, "p2");
     assert.equal(defaultProviderFor(envWithoutMuse, "user-briefing").id, "p2");
     assert.equal(defaultProviderFor(envWithoutMuse, "user-chat-guard").id, "p2");
@@ -550,10 +575,24 @@ describe("user/chat provider routing and financial guard", () => {
       { apiKey: " " }, { enabled: false }, { baseUrl: "https://api.deepseek.com.example.org" },
       { baseUrl: "http://api.deepseek.com" }, { baseUrl: "https://api.deepseek.com/custom" },
     ]) {
-      const env = { AI_PROVIDERS: JSON.stringify(stored.map(p => p.providerId === "p2" ? { ...p, ...override } : p)) };
+      const env = { AI_PROVIDERS: JSON.stringify(stored.slice(1).map(p => p.providerId === "p2" ? { ...p, ...override } : p)) };
       assert.equal(defaultProviderFor(env, "user-chat").id, "openrouter-muse");
       assert.equal(defaultProviderFor(env, "user-chat-guard").id, "openrouter-muse");
     }
+  });
+
+  it("does not substitute virtual Muse for an OpenAI guard when both keys are configured", async () => {
+    const verdict = await evaluateFinancialDomainGuard({
+      env: { OPENAI_API_KEY: "sk-unit-openai", OPENROUTER_API_KEY: "test-router" } as AnalysisEnv,
+      text: "现金流是什么？",
+      fetcher: async (url, init) => {
+        assert.equal(String(url), "https://api.openai.com/v1/chat/completions");
+        assert.equal(JSON.parse(String(init?.body)).reasoning_effort, "none");
+        return sseJsonResponse({ allowed: true, category: "equity" }, "gpt-6-luna");
+      },
+    });
+    assert.equal(verdict.allowed, true);
+    assert.equal(verdict.providerId, "openai");
   });
 
   it("respects explicit provider, model and effort choices for chat and its guard", async () => {
