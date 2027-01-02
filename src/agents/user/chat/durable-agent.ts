@@ -2473,6 +2473,14 @@ ${macroContextBlock}${proactiveBlock}
     return { scheduledFor };
   }
 
+  async purgeAccountData(): Promise<{ purged: boolean }> {
+    await this.abortTurn().catch(() => undefined);
+    await this.ctx.storage.deleteAlarm().catch(() => undefined);
+    this.tablesReady = false;
+    await this.destroy();
+    return { purged: true };
+  }
+
   private async ensureDigestSchedule(
     profile: UserInvestmentProfile,
     policy: DerivedReportingPolicy,

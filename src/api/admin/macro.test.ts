@@ -27,6 +27,19 @@ describe("admin/macro API", () => {
           async run() {
             return { success: true };
           },
+          async first<T>() {
+            if (sql.includes("FROM auth_sessions") && binds[0] === "ses_1") {
+              return {
+                session_id: "ses_1",
+                user_id: "admin-1",
+                email: "admin@example.test",
+                client_type: "ios",
+                expires_at: new Date(Date.now() + 3600_000).toISOString(),
+                revoked_at: null,
+              } as unknown as T;
+            }
+            return null;
+          },
           async all<T>() {
             if (sql.includes("FROM macro_points") && binds.length >= 2) {
               return {

@@ -22,7 +22,13 @@ import {
 } from "../../agents/user/portfolio-risk/index.ts";
 import { getInquiryAgent } from "../../agents/research/reader.ts";
 import { sha256 } from "../../lib/sha256.ts";
-import { authenticateRequest } from "../../foundation/auth/index.ts";
+import {
+  SESSION_COOKIE_NAME,
+  authenticateRequest,
+  isSecureRequest,
+  serializeClearCookie,
+} from "../../foundation/auth/index.ts";
+import { deleteUserAccount } from "../services/user/account-deletion.ts";
 import { readUserProfile, updateUserDisplayName, updateUserWatchlist } from "../services/user/profile.ts";
 import type { InterfaceReadEnv, SiteContext } from "../types.ts";
 import { matchesEtag } from "./http.ts";
@@ -84,7 +90,7 @@ export async function handleProfileRequest(
     if (method !== "PUT") return json({ error: "Method not allowed" }, 405);
   } else if (agentGuardrailItem) {
     if (method !== "DELETE") return json({ error: "Method not allowed" }, 405);
-  } else if ((item || isMacroPush) ? method !== "PUT" && method !== "DELETE" : method !== "GET" && method !== "PATCH") {
+  } else if ((item || isMacroPush) ? method !== "PUT" && method !== "DELETE" : method !== "GET" && method !== "PATCH" && method !== "DELETE") {
     return json({ error: "Method not allowed" }, 405);
   }
 
@@ -233,6 +239,19 @@ export async function handleProfileRequest(
     if (result === "invalid_ticker") return json({ error: "Invalid ticker" }, 400);
     if (result === "etf_not_supported") return json({ error: "自选仅支持个股，不支持添加 ETF。" }, 400);
     return json(result);
+  }
+
+  if (method === "DELETE") {
+    try {
+      const result = await deleteUserAccount(env, db, identity);
+      const responseHeaders = new Headers(headers);
+      if (auth.user.via === "cookie") {
+        responseHeaders.append("set-cookie", serializeClearCookie(SESSION_COOKIE_NAME, "/", isSecureRequest(url)));
+      }
+      return Response.json(result, { status: 200, headers: responseHeaders });
+    } catch {
+      return json({ error: "账号删除暂时不可用，请稍后重试。" }, 503);
+    }
   }
 
   if (method === "PATCH") {

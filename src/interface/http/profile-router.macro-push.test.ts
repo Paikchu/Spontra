@@ -9,16 +9,18 @@ import { handleProfileRequest } from "./profile-router.ts";
 test("macro push registration requires profile identity and ignores body-supplied account IDs", async (t) => {
   const sql = new DatabaseSync(":memory:");
   t.after(() => sql.close());
+  sql.exec(readFileSync(new URL("../../../migrations/0068_app_profiles.sql", import.meta.url), "utf8"));
+  sql.exec(readFileSync(new URL("../../../migrations/0106_google_auth.sql", import.meta.url), "utf8"));
   sql.exec(readFileSync(new URL("../../../migrations/0094_macro_push_devices.sql", import.meta.url), "utf8"));
   sql.exec(readFileSync(new URL("../../../migrations/0097_portfolio_news_push.sql", import.meta.url), "utf8"));
   sql.exec("ALTER TABLE macro_push_devices ADD COLUMN companion_enabled INTEGER NOT NULL DEFAULT 0 CHECK (companion_enabled IN (0, 1))");
   sql.exec(readFileSync(new URL("../../../migrations/0081_user_agent_subscribers.sql", import.meta.url), "utf8"));
-  sql.exec("CREATE TABLE app_profiles(id TEXT, display_name TEXT); CREATE TABLE app_profile_watchlist(profile_id TEXT, ticker TEXT, added_at TEXT)");
   const db = {
     prepare(query: string) {
       const stmt = sql.prepare(query);
       return {
         bind: (...params: SQLInputValue[]) => ({
+          first: async () => stmt.get(...params) ?? null,
           run: async () => ({ meta: stmt.run(...params) }),
           all: async () => ({ results: stmt.all(...params) }),
         }),
@@ -28,6 +30,15 @@ test("macro push registration requires profile identity and ignores body-supplie
   } as unknown as D1Database;
   const secret = "test-session-secret-0123456789";
   const payload = { sub: "verified-owner", email: "owner@test.invalid", sid: "ses_test" };
+  const expiresAt = new Date(Date.now() + 3600_000).toISOString();
+  const nowIso = new Date().toISOString();
+  for (const user of [payload, { sub: "intruder", email: "intruder@test.invalid", sid: "ses_intruder" }]) {
+    sql.prepare("INSERT INTO app_profiles (id, email, display_name, created_at) VALUES (?, ?, '', ?)").run(user.sub, user.email, nowIso);
+    sql.prepare(
+      `INSERT INTO auth_sessions (session_id, user_id, email, client_type, refresh_token_hash, created_at, last_used_at, expires_at)
+       VALUES (?, ?, ?, 'ios', ?, ?, ?, ?)`,
+    ).run(user.sid, user.sub, user.email, `hash_${user.sid}`, nowIso, nowIso, expiresAt);
+  }
   const env = { DB: db, AUTH_SESSION_SECRET: secret, AUTH_ALLOWED_EMAILS: payload.email };
   const { token: credential } = await signAccessToken(secret, payload);
   const body = {

@@ -168,13 +168,17 @@ async function handleSession(request: Request, env: AuthEnv, nowMs: number): Pro
   const providers = configuredAuthProviders(env);
   const identity = await readSessionIdentity(request, env, nowMs);
   if (identity.status !== "ok") {
-    return jsonResponse({
-      configured,
-      googleConfigured,
-      providers,
-      authenticated: false,
-      user: null,
-    });
+    const status = request.headers.get("authorization") !== null && identity.status === "unauthorized" ? 401 : 200;
+    return jsonResponse(
+      {
+        configured,
+        googleConfigured,
+        providers,
+        authenticated: false,
+        user: null,
+      },
+      status,
+    );
   }
   let displayName = "";
   if (env.DB) {

@@ -11,7 +11,16 @@ function fixture(t: TestContext) {
   const db = new DatabaseSync(":memory:");
   t.after(() => db.close());
   const migration = readFileSync(new URL("../../../migrations/0089_research_agent_v2.sql", import.meta.url), "utf8");
+  db.exec(readFileSync(new URL("../../../migrations/0068_app_profiles.sql", import.meta.url), "utf8"));
+  db.exec(readFileSync(new URL("../../../migrations/0106_google_auth.sql", import.meta.url), "utf8"));
   db.exec(migration.split("-- Drop retired legacy")[0]);
+  const nowIso = new Date().toISOString();
+  const expiresAt = new Date(Date.now() + 3600_000).toISOString();
+  db.prepare("INSERT INTO app_profiles (id, email, display_name, created_at) VALUES ('admin-1', 'admin@example.test', '', ?)").run(nowIso);
+  db.prepare(
+    `INSERT INTO auth_sessions (session_id, user_id, email, client_type, refresh_token_hash, created_at, last_used_at, expires_at)
+     VALUES ('ses_1', 'admin-1', 'admin@example.test', 'ios', 'hash_ses_1', ?, ?, ?)`,
+  ).run(nowIso, nowIso, expiresAt);
   const prepare = (sql: string, args: SQLInputValue[] = []) => ({
     bind: (...values: SQLInputValue[]) => prepare(sql, values),
     first: async () => db.prepare(sql).get(...args) ?? null,

@@ -299,12 +299,29 @@ export async function readSessionIdentity(
     if (!match?.[1]) return { status: "unauthorized" };
     const claims = await verifyAccessToken(match[1], secret, nowMs);
     if (!claims) return { status: "unauthorized" };
+    if (!env.DB) return { status: "unconfigured" };
+    const row = await env.DB
+      .prepare(
+        `SELECT session_id, user_id, email, client_type, expires_at, revoked_at
+         FROM auth_sessions WHERE session_id = ?`,
+      )
+      .bind(claims.sid)
+      .first<SessionRow>();
+    if (
+      !row ||
+      row.client_type !== "ios" ||
+      row.user_id !== claims.sub ||
+      row.revoked_at !== null ||
+      Date.parse(row.expires_at) <= nowMs
+    ) {
+      return { status: "unauthorized" };
+    }
     return {
       status: "ok",
       user: {
-        id: claims.sub,
-        email: claims.email,
-        sessionId: claims.sid,
+        id: row.user_id,
+        email: normalizeEmail(row.email),
+        sessionId: row.session_id,
         via: "bearer",
       },
     };

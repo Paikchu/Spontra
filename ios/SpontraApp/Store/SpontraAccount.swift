@@ -118,6 +118,32 @@ final class SpontraAccount: PushAccount {
         }
     }
 
+    @discardableResult
+    func deleteAccount() async -> Bool {
+        let expectedSession = sessionGeneration
+        if let reload = inFlightReload {
+            await reload.value
+        }
+        guard sessionGeneration == expectedSession, isSignedIn else { return false }
+        return await performMutation { generation in
+            try await withAuthorizedSession { session in
+                try await client.deleteAccount(session: session)
+            }
+            try checkSession(generation)
+            macroPush.disable { _ in }
+            try ProfileKeychain.clear()
+            sessionGeneration += 1
+            inFlightRefresh = nil
+            inFlightReload = nil
+            isReloading = false
+            profileRefreshFailed = false
+            await LocalDiskCache.privateAccount.clearAll()
+            session = nil
+            profile = nil
+            error = nil
+        }
+    }
+
     func reload(userInitiated: Bool = false) async {
         // 写入会带回完整的账号快照，避免同时发出的读取请求随后覆盖新值。
         guard isSignedIn, !isMutating else { return }
