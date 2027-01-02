@@ -34,14 +34,19 @@ export class WebSearchService {
       data: stored.data as T, provider, fetchedAt: new Date(stored.fetchedAt).toISOString(),
       expiresAt: new Date(stored.expiresAt).toISOString(), cacheKey: key, cache,
     });
+    const cutoffMs = policy.asOf
+      ? Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(policy.asOf.trim()) ? `${policy.asOf.trim()}T23:59:59.999Z` : policy.asOf.trim())
+      : NaN;
     const usable = (stored: StoredResult | null): stored is StoredResult => maxAge > 0 && !!stored &&
       stored.data.kind === kind && stored.expiresAt > this.now() && stored.fetchedAt <= this.now() &&
-      this.now() - stored.fetchedAt <= maxAge;
+      this.now() - stored.fetchedAt <= maxAge &&
+      (!Number.isFinite(cutoffMs) || stored.fetchedAt <= cutoffMs);
     const prior = await this.store.read(key);
     if (!policy.refresh && usable(prior)) return wrap(prior, "hit");
     const owner = crypto.randomUUID();
     if (!await this.store.claim(key, owner, this.now(), this.now() + 2 * MINUTE))
       throw new WebSearchError("busy", true);
+    let published = false;
     try {
       const current = await this.store.read(key);
       if (usable(current) && (!policy.refresh || current.fetchedAt > (prior?.fetchedAt ?? -1)))
@@ -51,9 +56,10 @@ export class WebSearchService {
       const ttl = data.kind === "search" && !data.results.length ? Math.min(maxAge, 5 * MINUTE) : maxAge;
       const stored = { data, fetchedAt, expiresAt: fetchedAt + ttl };
       if (!await this.store.publish(key, owner, this.now, stored)) throw new WebSearchError("lease_lost", true);
+      published = true;
       return wrap(stored, "miss");
     } finally {
-      await this.store.release(key, owner);
+      if (!published) await this.store.release(key, owner);
     }
   }
 }

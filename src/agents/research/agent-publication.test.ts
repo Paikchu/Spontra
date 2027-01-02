@@ -347,12 +347,21 @@ function runtimeFixture(t: TestContext) {
   const storage = {
     get: async (key: string) => values.get(key),
     put: async (key: string, value: unknown) => values.set(key, value),
+    delete: async (keys: string | string[]) => {
+      if (Array.isArray(keys)) {
+        let count = 0;
+        for (const k of keys) if (values.delete(k)) count += 1;
+        return count;
+      }
+      return values.delete(keys);
+    },
     list: t.mock.fn(async () => new Map()),
     transaction: async (fn: (tx: unknown) => Promise<void>) => fn(storage),
   };
   type Handlers = {
     beforeRequest(req: { messages: unknown[] }, api: { conversationId: number }): Promise<{ messages?: Array<{ content: Array<{ text: string }> }> } | undefined>;
     beforeCompact(req: { reason: string; messages: unknown[] }, api: { conversationId: number }): Promise<unknown>;
+    afterTool(call: { name: string; arguments?: unknown; parent?: unknown }, result: { isError?: boolean; output?: unknown[] }, api: { conversationId: number }): Promise<unknown>;
   };
   const handlers = {} as Handlers;
   Object.assign(agent, {
@@ -363,15 +372,20 @@ function runtimeFixture(t: TestContext) {
     workspace: { fs: { find: async () => [], readFile: async () => "" } },
     harness: { sessions: { get: () => ({ steer: async () => {} }) } },
     db: () => ({ exec: (q: string, ...args: SQLInputValue[]) => {
-      const rows = sql.prepare(q).all(...args);
-      return { toArray: () => rows };
+      const trimmed = q.trim().toUpperCase();
+      if (trimmed.startsWith("SELECT") || trimmed.startsWith("PRAGMA") || /\bRETURNING\b/i.test(q)) {
+        const rows = sql.prepare(q).all(...args);
+        return { toArray: () => rows };
+      }
+      sql.prepare(q).run(...args);
+      return { toArray: () => [] };
     } }),
     registry: { install(extension: { hooks?: { handlers: Partial<Handlers> }[] }) {
       for (const hook of extension?.hooks ?? []) Object.assign(handlers, hook.handlers);
     } },
   });
   agent["installExtensions"]();
-  return { agent, sql, handlers, storage };
+  return { agent, sql, handlers, storage, values };
 }
 
 test("concurrent child requests share prepared context and count calls without advancing root progress", async t => {
@@ -407,4 +421,170 @@ test("accepted steering survives repeated Pi native compaction via beforeRequest
     assert.ok(!reminder.includes("旧"));
     assert.ok(reminder.length <= 2400);
   }
+});
+
+test("steer invalidates stored reviews and steeringDigest invalidates pre-steer business review hash", async t => {
+  const { pendingReviewIssue, reviewHash } = await import("./skills/business/review.ts");
+  const { sha256 } = await import("../../lib/sha256.ts");
+  const { agent, values } = runtimeFixture(t);
+  const docs = [{ id: "ref-1", title: "10-K", text: "Segment A grew 12%." }];
+  const draft = "# 商业模式\n\n业务分部增长 [ref-1]\n\n" + "原文数据支持。".repeat(40);
+  const oldHash = await reviewHash(draft, docs, []);
+  const passedReview = {
+    status: "reviewed" as const,
+    challenges: [],
+    decisions: [{ id: 1, line: 2, sourceIds: ["ref-1"], verdict: "S" as const }],
+    called: true,
+    requests: 1,
+    tokens: 100,
+    draftHash: oldHash,
+    round: 1,
+  };
+  values.set("business-review", passedReview);
+  values.set("valuation-review", { status: "reviewed" });
+
+  // Before steering, old review satisfies pendingReviewIssue with empty steeringDigest.
+  assert.equal(await pendingReviewIssue(passedReview, draft, { docs, entries: [] }, ""), null);
+
+  // Calling steer() deletes both stored review keys.
+  assert.equal((await agent.steer("请补充毛利率拆分")).ok, true);
+  assert.equal(values.has("business-review"), false);
+  assert.equal(values.has("valuation-review"), false);
+
+  // Even if an old review record survived, passing the new steeringDigest rejects it.
+  const steeringDigest = await sha256(JSON.stringify(["请补充毛利率拆分"]));
+  const issue = await pendingReviewIssue(passedReview, draft, { docs, entries: [] }, steeringDigest);
+  assert.ok(issue && issue.includes("不一致"));
+});
+
+test("earnings input grounding ignores directory listings (ls/find) and requires actual content reads", async t => {
+  const { sql, handlers } = runtimeFixture(t);
+  sql.exec(`
+    UPDATE research_state
+    SET spec_json = json_set(spec_json, '$.skillId', 'earnings', '$.subjectKey', 'earnings:TEST:0009'),
+        skill_json = json_set(skill_json, '$.skillId', 'earnings')
+  `);
+  const readFlag = () => sql.prepare("SELECT value FROM research_journal WHERE key = 'earnings-inputs-read'").get();
+  await handlers.afterTool({ name: "ls", arguments: { path: "/workspace/in" } }, { isError: false, output: [] }, { conversationId: 1 });
+  await handlers.afterTool({ name: "find", arguments: { path: "/workspace/in", pattern: "*" } }, { isError: false, output: [] }, { conversationId: 1 });
+  await handlers.afterTool({ name: "exec", arguments: { command: "echo hi" } }, { isError: false, output: [] }, { conversationId: 1 });
+  assert.equal(readFlag(), undefined);
+
+  await handlers.afterTool({ name: "read", arguments: { path: "/workspace/in/filing/fulltext.txt" } }, { isError: false, output: [] }, { conversationId: 1 });
+  assert.equal(readFlag()?.value, "1");
+});
+
+test("0110 partial unique index enforces single active run and publishMarkdownReport rejects baseline drift and older data_as_of", async t => {
+  const { publishMarkdownReport } = await import("./store/publications.ts");
+  const f = fixture(t);
+  f.sql.exec(readFileSync("migrations/0110_research_concurrency_and_memory.sql", "utf8"));
+  // Same subject_key with active status ('running') is rejected by 0110 partial unique index.
+  assert.throws(() => {
+    f.sql.exec(`
+      INSERT INTO research_runs(run_id, skill_id, skill_version, trigger_mode, subject_key, ticker, objective, status, created_at, updated_at)
+      VALUES ('run-dup','expectations',1,'auto','expectations:TEST','TEST','study','planning','2026-12-01','2026-12-01')
+    `);
+  }, /UNIQUE constraint failed/);
+
+  const validMd = "# Market expectations\n\n" + "Current operating metrics and pricing overview. ".repeat(20);
+  const env = { DB: f.db as unknown as D1Database, SEC_FILINGS: f.agent["env"].SEC_FILINGS };
+  const first = await publishMarkdownReport(env, {
+    subjectKey: "expectations:TEST",
+    skillId: "expectations",
+    ticker: "TEST",
+    accessionNumber: null,
+    runId: "run-v1",
+    rawMarkdown: validMd,
+    dataAsOf: "2026-12-10",
+    expectedCurrentPublicationId: null,
+  });
+  assert.equal(first.ok, true);
+  if (!first.ok) return;
+
+  // Baseline drift: a slower run launched when current was null cannot overwrite v1.
+  const drifted = await publishMarkdownReport(env, {
+    subjectKey: "expectations:TEST",
+    skillId: "expectations",
+    ticker: "TEST",
+    accessionNumber: null,
+    runId: "run-slow",
+    rawMarkdown: validMd + "\n\nDelayed edition.",
+    dataAsOf: "2026-12-11",
+    expectedCurrentPublicationId: null,
+  });
+  assert.equal(drifted.ok, false);
+  assert.match(drifted.reason, /更新版本/);
+
+  // Older data_as_of cannot overwrite a newer data_as_of even when baseline matches.
+  const staleAsOf = await publishMarkdownReport(env, {
+    subjectKey: "expectations:TEST",
+    skillId: "expectations",
+    ticker: "TEST",
+    accessionNumber: null,
+    runId: "run-old-asof",
+    rawMarkdown: validMd + "\n\nOlder cutoff.",
+    dataAsOf: "2026-12-05",
+    expectedCurrentPublicationId: first.publication.publicationId,
+  });
+  assert.equal(staleAsOf.ok, false);
+  assert.match(staleAsOf.reason, /资料时点更新/);
+
+  const current = f.sql.prepare("SELECT publication_id FROM research_current_publications WHERE subject_key='expectations:TEST'").get();
+  assert.equal(current?.publication_id, first.publication.publicationId);
+});
+
+test("plan optimistic locking, beginExecution rollback, and never-submitted empty run recovery", async t => {
+  const f = fixture(t);
+  f.sql.exec(`
+    ALTER TABLE research_state ADD COLUMN plan_json TEXT DEFAULT '{"summary":"研究主线","items":[{"id":"p1","goal":"核对核心收入口径","status":"pending","findings":[],"openQuestions":[],"sources":[]}]}';
+    ALTER TABLE research_state ADD COLUMN plan_revision INTEGER DEFAULT 1;
+    ALTER TABLE research_state ADD COLUMN model_calls INTEGER DEFAULT 0;
+    UPDATE research_state SET status = 'awaiting_plan_approval', session_id = NULL, operation_id = NULL WHERE k = 1;
+    UPDATE research_runs SET status = 'awaiting_plan_approval' WHERE run_id = 'run';
+  `);
+  Object.assign(f.agent, { emitLiveState: () => {} });
+
+  // Stale revision is rejected with conflict: true.
+  const stalePatch = await f.agent.updatePlan({ summary: "更新后的计划", items: [{ id: "p1", goal: "核对收入与毛利率口径", status: "pending" }] }, 99);
+  assert.equal(stalePatch.ok, false);
+  assert.equal(stalePatch.conflict, true);
+
+  // Matching revision bumps plan_revision to 2.
+  const okPatch = await f.agent.updatePlan({ summary: "更新后的计划", items: [{ id: "p1", goal: "核对收入与毛利率口径", status: "pending" }] }, 1);
+  assert.equal(okPatch.ok, true);
+  assert.equal(okPatch.planRevision, 2);
+
+  // confirmAndStart with stale revision conflicts; valid revision transitions to planning and prevents duplicate start.
+  const staleStart = await f.agent.confirmAndStart(1);
+  assert.equal(staleStart.ok, false);
+  assert.equal(staleStart.conflict, true);
+
+  const okStart = await f.agent.confirmAndStart(2);
+  assert.equal(okStart.ok, true);
+  assert.equal(okStart.status, "planning");
+  const dupStart = await f.agent.confirmAndStart(2);
+  assert.equal(dupStart.ok, false);
+
+  // beginExecution failure rolls back DO & D1 to failed cleanly.
+  Object.assign(f.agent, {
+    rehydrateExecution: async () => { throw new Error("provider-mount-failed"); },
+  });
+  await assert.rejects(() => f.agent.beginExecution(), /provider-mount-failed/);
+  assert.equal(f.state().status, "failed");
+  assert.match(String(f.state().error_message), /provider-mount-failed/);
+  // Subsequent retry on failed run is a safe no-op.
+  await f.agent.beginExecution();
+
+  // recoverSession settles a never-submitted empty run (model_calls = 0, session.wait = null) as failed.
+  f.sql.exec("UPDATE research_state SET status = 'running', session_id = 's1', operation_id = 'op1', model_calls = 0 WHERE k = 1");
+  f.sql.exec("UPDATE research_runs SET status = 'running', error_message = NULL WHERE run_id = 'run'");
+  Object.assign(f.agent, {
+    harness: {
+      pending: async () => [],
+      sessions: { get: () => ({ abort: async () => {}, wait: async () => { throw new Error("timeout"); } }) },
+    },
+  });
+  await f.agent.recoverSession();
+  assert.equal(f.state().status, "failed");
+  assert.match(String(f.state().error_message), /未完成或已超时/);
 });

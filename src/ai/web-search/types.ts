@@ -43,6 +43,8 @@ export interface CachePolicy {
   scope: string;
   maxAgeMs?: number;
   refresh?: boolean;
+  /** Optional point-in-time cutoff; cached results fetched after this instant are ignored. */
+  asOf?: string;
 }
 export class WebSearchError extends Error {
   readonly code: "invalid_request" | "provider_error" | "busy" | "lease_lost" | "archive_only";

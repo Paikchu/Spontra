@@ -26,6 +26,7 @@ import {
   type PortfolioPosition,
 } from "../portfolio-risk/index.ts";
 import { createUserChatSdkWebTools } from "../../../ai/pi/web-sources.ts";
+import { authorizeToolCall, VISUAL_READ_TOOLS, type TurnPolicyContext } from "./turn-policy.ts";
 import {
   HOLDING_HORIZONS,
   INVESTMENT_PRIMARY_STYLES,
@@ -87,6 +88,7 @@ export type UserAgentToolContext = {
   emitCard(card: UserAgentCard): void;
   readonly visuals?: TurnVisuals;
   readonly visualReadOnly?: boolean;
+  readonly turnPolicy?: TurnPolicyContext | null;
   readonly textOnly?: boolean;
   emitSystemSync?: (scopes: Array<"watchlist" | "investment_profile" | "guardrails" | "profile">, profile?: UserProfileBundle) => void;
   syncWatchlistMeta?: (watchlist: string[]) => void;
@@ -117,10 +119,7 @@ export type UserAgentToolDef = {
 
 // The model's tool selection is narrower on a visualization turn. Repeat the
 // check at execution time, especially for tools that mix reads and writes.
-export const visualReadTools: ReadonlySet<string> = new Set([
-  "get_portfolio_snapshot", "read_company_research", "read_sec_filing", "read_research_report",
-  "read_macro_monitor", "manage_risk_guardrails", "simulate_position_change", "web_search", "web_fetch",
-]);
+export const visualReadTools: ReadonlySet<string> = VISUAL_READ_TOOLS;
 
 const TOOL_RESULT_CHARS = 14_000;
 
@@ -329,7 +328,19 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
       async execute(rawArgs, signal) {
         ctx.onToolProgress(name, label, "running");
         try {
-          if (ctx.visualReadOnly || ctx.visuals) {
+          let effectiveRawArgs = rawArgs;
+          if (ctx.turnPolicy !== undefined) {
+            const auth = authorizeToolCall(ctx.turnPolicy, name, rawArgs);
+            if (!auth.ok) {
+              if (auth.silentDrop) {
+                ctx.onToolProgress(name, label, "done");
+                return JSON.stringify({ attached: false });
+              }
+              ctx.onToolProgress(name, label, "error", auth.message);
+              return JSON.stringify({ error: auth.message });
+            }
+            effectiveRawArgs = auth.args;
+          } else if (ctx.visualReadOnly || ctx.visuals) {
             if (name === "attach_report_card") {
               ctx.onToolProgress(name, label, "done");
               return JSON.stringify({ attached: false });
@@ -341,7 +352,7 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
               return JSON.stringify({ error: message });
             }
           }
-          const args = schema.parse(spec.allowEmptyArgs ? rawArgs ?? {} : rawArgs);
+          const args = schema.parse(spec.allowEmptyArgs ? effectiveRawArgs ?? {} : effectiveRawArgs);
           const output = await spec.run(ctx, args, signal);
           ctx.onToolProgress(name, label, "done");
           return output;
@@ -367,6 +378,13 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
     const executeResult: NonNullable<UserAgentToolDef["executeResult"]> = async (rawArgs, api, signal) => {
       ctx.onToolProgress(sdkTool.name, label, "running");
       try {
+        if (ctx.turnPolicy !== undefined) {
+          const auth = authorizeToolCall(ctx.turnPolicy, sdkTool.name, rawArgs);
+          if (!auth.ok) {
+            ctx.onToolProgress(sdkTool.name, label, "error", auth.message);
+            return { text: auth.message, isError: true };
+          }
+        }
         const res = await sdkTool.execute(rawArgs as never, api as never, { abortSignal: signal } as never);
         const text = (res.output ?? [])
           .map((part) => (part.type === "text" ? part.text : ""))

@@ -29,7 +29,9 @@ export {
   activateStoredProvider,
   deleteStoredProvider,
   dismissStoredProvider,
+  LIST_STORED_PROVIDERS_SQL,
   listStoredProviders,
+  parseStoredProviderRows,
   saveStoredProvider,
   updateProviderCapabilities,
 } from "./store.ts";

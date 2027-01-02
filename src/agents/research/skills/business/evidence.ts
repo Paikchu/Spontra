@@ -9,6 +9,7 @@ export type SourceDocument = {
   url?: string;
   finalUrl?: string;
   date?: string | null;
+  sha256?: string;
 };
 
 type WebPageLike = {
@@ -75,6 +76,7 @@ export function evidenceDocuments(
       url: p.finalUrl || p.url,
       ...(p.finalUrl && p.finalUrl !== p.url ? { finalUrl: p.url } : {}),
       date: p.publishedAt ?? null,
+      ...(p.sha256 ? { sha256: p.sha256 } : {}),
     })),
     ...local,
     ...supplied,

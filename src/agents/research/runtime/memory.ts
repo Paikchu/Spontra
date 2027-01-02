@@ -125,42 +125,161 @@ async function readRawMemory(db: D1Database, ticker: string): Promise<CompanyRes
   }
 }
 
+type MemoryEntryPayload = {
+  title: string;
+  businessLines?: BusinessLine[];
+  sources: MemorySourceEntry[];
+  questions: MemoryQuestionEntry[];
+  watchSignals: MemoryWatchEntry[];
+};
+
+type MemoryEntryRow = {
+  run_id: string;
+  publication_id: string;
+  skill_id: ResearchSkillId;
+  data_as_of: string;
+  known_at: string;
+  payload_json: string;
+};
+
+async function readAppendOnlyEntries(
+  db: D1Database,
+  ticker: string,
+): Promise<Array<MemoryEntryRow & { payload: MemoryEntryPayload }>> {
+  try {
+    const stmt = db.prepare(
+      `SELECT run_id, publication_id, skill_id, data_as_of, known_at, payload_json
+       FROM research_memory_entries
+       WHERE ticker = ?
+       ORDER BY data_as_of ASC, known_at ASC`,
+    );
+    const bound = stmt.bind(ticker.trim().toUpperCase()) as {
+      all?: <T>() => Promise<{ results?: T[] }>;
+    };
+    if (typeof bound.all !== "function") return [];
+    const res = await bound.all<MemoryEntryRow>();
+    const out: Array<MemoryEntryRow & { payload: MemoryEntryPayload }> = [];
+    for (const row of res.results ?? []) {
+      try {
+        const parsed = JSON.parse(row.payload_json) as Partial<MemoryEntryPayload>;
+        out.push({
+          ...row,
+          payload: {
+            title: typeof parsed.title === "string" ? parsed.title : "",
+            ...(Array.isArray(parsed.businessLines) ? { businessLines: parsed.businessLines } : {}),
+            sources: Array.isArray(parsed.sources) ? parsed.sources : [],
+            questions: Array.isArray(parsed.questions) ? parsed.questions : [],
+            watchSignals: Array.isArray(parsed.watchSignals) ? parsed.watchSignals : [],
+          },
+        });
+      } catch {
+        // Ignore malformed entry rows rather than failing memory reads.
+      }
+    }
+    return out;
+  } catch (error) {
+    if (!/no such table/i.test(String(error))) {
+      console.warn(
+        JSON.stringify({
+          event: "research-memory-read-failed",
+          ticker: ticker.trim().toUpperCase(),
+          error: String(error).slice(0, 200),
+        }),
+      );
+    }
+    return [];
+  }
+}
+
 export async function readCompanyResearchMemory(
   db: D1Database | undefined,
   ticker: string,
   asOf: string,
 ): Promise<CompanyResearchMemory | null> {
   if (!db) return null;
-  const raw = await readRawMemory(db, ticker);
-  if (!raw) return null;
+  const normalizedTicker = ticker.trim().toUpperCase();
+  const [entries, raw] = await Promise.all([
+    readAppendOnlyEntries(db, normalizedTicker),
+    readRawMemory(db, normalizedTicker),
+  ]);
+  if (!entries.length && !raw) return null;
+
+  const entryRuns: MemoryRunEntry[] = entries.map((entry) => ({
+    runId: entry.run_id,
+    publicationId: entry.publication_id,
+    skillId: entry.skill_id,
+    title: entry.payload.title,
+    dataAsOf: entry.data_as_of,
+    publishedAt: entry.known_at,
+  }));
+  const entrySources: MemorySourceEntry[] = entries.flatMap((entry) =>
+    entry.payload.sources.map((src) => ({ ...src, dataAsOf: src.dataAsOf || entry.data_as_of, knownAt: src.knownAt || entry.known_at })),
+  );
+  const entryQuestions: MemoryQuestionEntry[] = entries.flatMap((entry) =>
+    entry.payload.questions.map((item) => ({ ...item, dataAsOf: item.dataAsOf || entry.data_as_of, knownAt: item.knownAt || entry.known_at })),
+  );
+  const entryWatchSignals: MemoryWatchEntry[] = entries.flatMap((entry) =>
+    entry.payload.watchSignals.map((sig) => ({ ...sig, dataAsOf: sig.dataAsOf || entry.data_as_of, knownAt: sig.knownAt || entry.known_at })),
+  );
+
+  const allRuns = [...(raw?.recentRuns ?? []), ...entryRuns];
+  const allSources = [...(raw?.verifiedSources ?? []), ...entrySources];
+  const allQuestions = [...(raw?.openQuestions ?? []), ...entryQuestions];
+  const allWatchSignals = [...(raw?.watchSignals ?? []), ...entryWatchSignals];
 
   const recentRuns = dedupeLatestVisible(
-    raw.recentRuns.filter((run) => visible({ ...run, knownAt: run.publishedAt }, asOf)),
+    allRuns.filter((run) => visible({ ...run, knownAt: run.publishedAt }, asOf)),
     (run) => run.runId,
     MAX_RECENT_RUNS,
   );
   const verifiedSources = dedupeLatestVisible(
-    raw.verifiedSources.filter((src) => visible(src, asOf)),
+    allSources.filter((src) => visible(src, asOf)),
     (src) => src.url || src.title,
     MAX_VERIFIED_SOURCES,
   );
   const openQuestions = dedupeLatestVisible(
-    raw.openQuestions.filter((item) => visible(item, asOf)),
+    allQuestions.filter((item) => visible(item, asOf)),
     (item) => item.question,
     MAX_OPEN_QUESTIONS,
   );
   const watchSignals = dedupeLatestVisible(
-    raw.watchSignals.filter((sig) => visible(sig, asOf)),
+    allWatchSignals.filter((sig) => visible(sig, asOf)),
     (sig) => `${sig.variable}:${sig.hypothesis}`,
     MAX_WATCH_SIGNALS,
   );
-  // Suppress businessLines whenever their snapshot date is newer than asOf (with legacy fallback).
-  const hasVisibleBusinessRun = raw.recentRuns.some(
-    (run) => run.skillId === "business" && visible({ ...run, knownAt: run.publishedAt }, asOf),
-  );
-  const businessLines = isOnOrBefore(raw.businessLinesKnownAt ?? "", asOf)
-    && (raw.businessLinesAsOf ? isOnOrBefore(raw.businessLinesAsOf, asOf) : hasVisibleBusinessRun)
-    ? raw.businessLines : [];
+
+  // Prefer the latest point-in-time visible businessLines from append-only entries so historical cutoffs
+  // never lose earlier classifications after newer business runs land; fall back to legacy sec_cache.
+  const visibleBusinessEntries = entries
+    .filter(
+      (entry) =>
+        entry.skill_id === "business"
+        && Boolean(entry.payload.businessLines?.length)
+        && visible({ dataAsOf: entry.data_as_of, knownAt: entry.known_at }, asOf),
+    )
+    .sort((a, b) => timestamp(a.data_as_of) - timestamp(b.data_as_of) || timestamp(a.known_at) - timestamp(b.known_at));
+  const latestBusinessEntry = visibleBusinessEntries.at(-1);
+
+  let businessLines: BusinessLine[] = [];
+  let businessLinesAsOf: string | undefined;
+  let businessLinesKnownAt: string | undefined;
+  if (latestBusinessEntry?.payload.businessLines?.length) {
+    businessLines = latestBusinessEntry.payload.businessLines;
+    businessLinesAsOf = latestBusinessEntry.data_as_of;
+    businessLinesKnownAt = latestBusinessEntry.known_at;
+  } else if (raw) {
+    const hasVisibleBusinessRun = raw.recentRuns.some(
+      (run) => run.skillId === "business" && visible({ ...run, knownAt: run.publishedAt }, asOf),
+    );
+    if (
+      isOnOrBefore(raw.businessLinesKnownAt ?? "", asOf)
+      && (raw.businessLinesAsOf ? isOnOrBefore(raw.businessLinesAsOf, asOf) : hasVisibleBusinessRun)
+    ) {
+      businessLines = raw.businessLines;
+      businessLinesAsOf = raw.businessLinesAsOf;
+      businessLinesKnownAt = raw.businessLinesKnownAt;
+    }
+  }
 
   if (!recentRuns.length && !verifiedSources.length && !openQuestions.length && !watchSignals.length && !businessLines.length) {
     return null;
@@ -168,15 +287,15 @@ export async function readCompanyResearchMemory(
 
   return {
     version: 1,
-    ticker: raw.ticker,
+    ticker: raw?.ticker ?? normalizedTicker,
     updatedAt: [
       ...recentRuns.map(run => run.publishedAt),
       ...[...verifiedSources, ...openQuestions, ...watchSignals].map(entry => entry.knownAt ?? ""),
-      ...(businessLines.length ? [raw.businessLinesKnownAt ?? ""] : []),
+      ...(businessLines.length ? [businessLinesKnownAt ?? ""] : []),
     ].filter(Boolean).sort((a, b) => timestamp(a) - timestamp(b)).at(-1) ?? "",
     businessLines,
-    ...(businessLines.length && raw.businessLinesAsOf ? { businessLinesAsOf: raw.businessLinesAsOf } : {}),
-    ...(businessLines.length ? { businessLinesKnownAt: raw.businessLinesKnownAt } : {}),
+    ...(businessLines.length && businessLinesAsOf ? { businessLinesAsOf } : {}),
+    ...(businessLines.length && businessLinesKnownAt ? { businessLinesKnownAt } : {}),
     verifiedSources,
     openQuestions,
     watchSignals,
@@ -244,7 +363,6 @@ export async function recordCompanyResearchMemory(
   try {
     const ticker = input.ticker.trim().toUpperCase();
     const now = new Date().toISOString();
-    const current = (await readRawMemory(db, ticker)) ?? emptyMemory(ticker, now);
     const knownAt = input.publishedAt ?? now;
 
     const newSources: MemorySourceEntry[] = (input.sourcesRead ?? [])
@@ -277,6 +395,42 @@ export async function recordCompanyResearchMemory(
       knownAt,
     }));
 
+    const entryPayload: MemoryEntryPayload = {
+      title: input.title.slice(0, 140),
+      ...(input.skillId === "business" && input.plan?.businessLines?.length
+        ? { businessLines: input.plan.businessLines }
+        : {}),
+      sources: newSources.slice(0, MAX_VERIFIED_SOURCES * 2),
+      questions: newQuestions.slice(0, MAX_OPEN_QUESTIONS * 2),
+      watchSignals: newWatchSignals.slice(0, MAX_WATCH_SIGNALS * 2),
+    };
+
+    try {
+      await db
+        .prepare(
+          `INSERT OR IGNORE INTO research_memory_entries
+           (ticker, run_id, publication_id, skill_id, data_as_of, known_at, payload_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(
+          ticker,
+          input.runId,
+          input.publicationId,
+          input.skillId,
+          input.dataAsOf,
+          knownAt,
+          JSON.stringify(entryPayload),
+        )
+        .run();
+      return;
+    } catch (error) {
+      if (!/no such table/i.test(String(error))) {
+        throw error;
+      }
+    }
+
+    // Fallback for legacy / minimal test databases without migration 0110.
+    const current = (await readRawMemory(db, ticker)) ?? emptyMemory(ticker, now);
     const updateBusinessLines =
       input.skillId === "business"
       && Boolean(input.plan?.businessLines?.length)
@@ -332,7 +486,14 @@ export async function recordCompanyResearchMemory(
       )
       .bind(memoryKey(ticker), JSON.stringify(next), now)
       .run();
-  } catch {
-    /* Cross-run memory persistence is strictly best-effort. */
+  } catch (error) {
+    console.warn(
+      JSON.stringify({
+        event: "research-memory-write-failed",
+        ticker: input.ticker.trim().toUpperCase(),
+        runId: input.runId,
+        error: String(error).slice(0, 200),
+      }),
+    );
   }
 }

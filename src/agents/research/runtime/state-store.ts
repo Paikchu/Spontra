@@ -55,6 +55,7 @@ export type RunControlRow = Pick<
   | "execution_started_at"
   | "last_model_error"
   | "yield_repairs"
+  | "guardrail_json"
   | "updated_at"
 >;
 
@@ -187,14 +188,18 @@ export function readResearchState(sql: SqlStorage): StateRow | undefined {
 }
 
 export function readRunControl(sql: SqlStorage): RunControlRow | undefined {
-  return sql
-    .exec<RunControlRow>(
-      `SELECT run_id, status, stopped, session_id, conversation_id, operation_id,
-              model_calls, tokens_used, searches_used, execution_started_at,
-              last_model_error, yield_repairs, updated_at
-       FROM research_state WHERE k = 1`,
-    )
-    .toArray()[0];
+  try {
+    return sql
+      .exec<RunControlRow>(
+        `SELECT run_id, status, stopped, session_id, conversation_id, operation_id,
+                model_calls, tokens_used, searches_used, execution_started_at,
+                last_model_error, yield_repairs, guardrail_json, updated_at
+         FROM research_state WHERE k = 1`,
+      )
+      .toArray()[0];
+  } catch {
+    return readResearchState(sql);
+  }
 }
 
 export function upsertResearchWebPage(sql: SqlStorage, page: StoredSdkWebPage): void {

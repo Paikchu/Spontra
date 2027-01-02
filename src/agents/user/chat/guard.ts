@@ -236,6 +236,7 @@ function withVirtualOpenRouterMuseProvider(env: AnalysisEnv): {
 
 export async function evaluateFinancialDomainGuard(input: {
   env: AnalysisEnv;
+  preloadedAiEnv?: AnalysisEnv;
   text: string;
   attachments?: readonly UserChatAttachment[];
   quotedMessage?: Pick<UserThreadReply, "role" | "text"> & { tickers?: readonly string[] };
@@ -275,7 +276,7 @@ export async function evaluateFinancialDomainGuard(input: {
     };
   }
 
-  const aiEnv = await aiToolEnvironment(input.env);
+  const aiEnv = input.preloadedAiEnv ?? await aiToolEnvironment(input.env);
   const explicitSetting = aiToolSetting(aiEnv, "user-chat-guard");
   const resolved = resolveProviders(aiEnv).providers;
 

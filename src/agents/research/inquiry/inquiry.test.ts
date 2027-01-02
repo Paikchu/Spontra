@@ -7,7 +7,8 @@ import type { AnalysisEnv } from "../../../operations.ts";
 import { assembleInquiry, writeInquiry, reviewIssues, reviewQuestions } from "./analyze.ts";
 import type { InquiryRequest } from "./contract.ts";
 import { calculateImpact, previewImpact } from "./impact.ts";
-import { privateInquiry } from "./state.ts";
+import { privateInquiry, isTransientInquiryError, peekInquiryTable } from "./state.ts";
+import { SecModelHttpError } from "../../../ai/model-recovery.ts";
 
 const request: InquiryRequest = {
   owner: "a".repeat(24), id: "pr_" + "f".repeat(32), topic: "行业需求是否放缓？", scope: "industry", asOf: "2026-12-01T00:00:00Z",
@@ -243,4 +244,107 @@ test("a correction arriving during writing forces a revision before review", asy
   }, () => stages.length > 1);
   assert.deepEqual(stages, ["draft", "revise", "review"]);
   assert.equal(result.summary, "已按新要求区分销量与单价。");
+});
+
+test("writeInquiry resumes from saved pendingDraft checkpoint after review failure without re-drafting", async () => {
+  const stages: string[] = [];
+  let saved: import("./investigate.ts").InquiryWriteCheckpoint | undefined;
+  await assert.rejects(
+    writeInquiry(
+      request,
+      evidence,
+      async stage => {
+        stages.push(stage);
+        if (stage === "review") throw new Error("stream-stall");
+        return draft;
+      },
+      () => true,
+      { onCheckpoint: cp => { saved = structuredClone(cp); } },
+    ),
+    /stream-stall/,
+  );
+  assert.deepEqual(stages, ["draft", "review"]);
+  assert.ok(saved?.pendingDraft);
+
+  // Cold restart resumes directly at review without calling draft again.
+  stages.length = 0;
+  const resumed = await writeInquiry(
+    request,
+    evidence,
+    async stage => {
+      stages.push(stage);
+      return stage === "review" ? { approved: true, issues: [], checks } : draft;
+    },
+    () => true,
+    { checkpoint: saved, onCheckpoint: cp => { saved = structuredClone(cp); } },
+  );
+  assert.deepEqual(stages, ["review"]);
+  assert.equal(resumed.summary, draft.summary);
+});
+
+test("writeInquiry seals before final attempt and never discards a valid draft when steering budget is exhausted", async () => {
+  const stages: string[] = [];
+  const sealedAt: number[] = [];
+  const result = await writeInquiry(
+    request,
+    evidence,
+    async stage => {
+      stages.push(stage);
+      return stage === "review" ? { approved: true, issues: [], checks } : draft;
+    },
+    () => false, // simulate late steering
+    {
+      sealBeforeAttempt: attempt => { if (attempt >= 2) sealedAt.push(attempt); },
+      canReviseForSteering: () => false, // no budget left for another revise+review pair
+    },
+  );
+  assert.deepEqual(stages, ["draft", "review"]);
+  assert.equal(result.summary, draft.summary);
+  assert.deepEqual(sealedAt, []);
+});
+
+test("privateInquiry classifies transient vs permanent errors and recovers interrupted fibers cleanly", async t => {
+  assert.equal(isTransientInquiryError(new SecModelHttpError(429, "rate limit")), true);
+  assert.equal(isTransientInquiryError(new SecModelHttpError(503, "unavailable")), true);
+  assert.equal(isTransientInquiryError(new TypeError("fetch failed")), true);
+  assert.equal(isTransientInquiryError(new Error("stream-stall")), true);
+  assert.equal(isTransientInquiryError(new SecModelHttpError(400, "bad request")), false);
+  assert.equal(isTransientInquiryError(new Error("INQUIRY_NO_EVIDENCE")), false);
+  assert.equal(isTransientInquiryError(new Error("INQUIRY_UNSUPPORTED")), false);
+  assert.equal(isTransientInquiryError(new Error("API key is not configured")), false);
+
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const sql = { exec(query: string, ...params: SQLInputValue[]) {
+    const trimmed = query.trim().toUpperCase();
+    if (trimmed.startsWith("SELECT")) {
+      const rows = db.prepare(query).all(...params);
+      return { toArray: () => rows };
+    }
+    db.prepare(query).run(...params);
+    return { toArray: () => [] };
+  } } as unknown as SqlStorage;
+
+  assert.equal(peekInquiryTable(sql), false);
+  const nowReq = { ...request, asOf: new Date().toISOString() };
+  const store = privateInquiry(sql);
+  assert.equal(peekInquiryTable(sql), true);
+  store.start(nowReq);
+
+  const scheduled: number[] = [];
+  await store.recoverInterrupted(nowReq.owner, {
+    createdAt: Date.now() - 5_000,
+    scheduleRetry: async delay => { scheduled.push(delay); },
+  });
+  assert.deepEqual(scheduled, [2]);
+  assert.equal(store.status(nowReq.owner)?.status, "pending");
+
+  // Once attempts reach limit (3), recovery settles as failed instead of looping forever.
+  db.exec("UPDATE inquiry SET attempts = 3 WHERE k = 1");
+  await store.recoverInterrupted(nowReq.owner, {
+    createdAt: Date.now() - 5_000,
+    scheduleRetry: async delay => { scheduled.push(delay); },
+  });
+  assert.deepEqual(scheduled, [2]);
+  assert.equal(store.status(nowReq.owner)?.status, "failed");
 });

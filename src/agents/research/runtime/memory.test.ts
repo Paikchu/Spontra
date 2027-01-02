@@ -299,4 +299,94 @@ describe("company cross-run research memory", () => {
       dataAsOf: "2026-12-01",
     });
   });
+
+  it("uses append-only research_memory_entries without clobbering concurrent runs and reconstructs historical businessLines", async () => {
+    const { readFileSync } = await import("node:fs");
+    const sql = new DatabaseSync(":memory:");
+    try {
+      sql.exec("CREATE TABLE sec_cache (cache_key TEXT PRIMARY KEY, payload TEXT NOT NULL, fetched_at TEXT NOT NULL)");
+      sql.exec(readFileSync("migrations/0089_research_agent_v2.sql", "utf8").split("-- Drop retired")[0]!);
+      sql.exec(readFileSync("migrations/0110_research_concurrency_and_memory.sql", "utf8"));
+      const db = {
+        prepare(query: string) {
+          return {
+            bind: (...args: SQLInputValue[]) => ({
+              first: async () => sql.prepare(query).get(...args) ?? null,
+              all: async () => ({ results: sql.prepare(query).all(...args) }),
+              run: async () => sql.prepare(query).run(...args),
+            }),
+          };
+        },
+      } as unknown as D1Database;
+
+      // Seed a legacy sec_cache entry plus two concurrent append-only runs.
+      const legacy = {
+        version: 1,
+        ticker: "DEMO",
+        updatedAt: "2026-05-01T10:00:00Z",
+        businessLines: [],
+        verifiedSources: [{ title: "Legacy May Doc", sourceType: "web", dataAsOf: "2026-05-01", knownAt: "2026-05-01T10:00:00Z" }],
+        openQuestions: [],
+        watchSignals: [],
+        recentRuns: [],
+      };
+      sql.prepare("INSERT INTO sec_cache VALUES (?, ?, ?)").run("research:memory:v1:DEMO", JSON.stringify(legacy), legacy.updatedAt);
+
+      await Promise.all([
+        recordCompanyResearchMemory(db, {
+          ticker: "DEMO",
+          skillId: "business",
+          runId: "r-jun",
+          publicationId: "p-jun",
+          title: "六月业务报告",
+          dataAsOf: "2026-06-01",
+          publishedAt: "2026-06-01T12:00:00Z",
+          plan: {
+            summary: "jun",
+            businessLines: [{ line: "JuneLine", industry: "software", models: ["subscription"] }],
+            items: [{ id: "q1", goal: "g", status: "done", findings: [], openQuestions: ["六月待查问题"], sources: [] }],
+          },
+          sourcesRead: [{ title: "June Pricing", sourceType: "web", url: "https://example.org/jun", readAt: "2026-06-01T00:00:00Z" }],
+        }),
+        recordCompanyResearchMemory(db, {
+          ticker: "DEMO",
+          skillId: "business",
+          runId: "r-nov",
+          publicationId: "p-nov",
+          title: "十一月业务报告",
+          dataAsOf: "2026-11-01",
+          publishedAt: "2026-11-01T12:00:00Z",
+          plan: {
+            summary: "nov",
+            businessLines: [
+              { line: "JuneLine", industry: "software", models: ["subscription"] },
+              { line: "NovHardware", industry: "semiconductor", models: ["hardware"] },
+            ],
+            items: [{ id: "q1", goal: "g", status: "done", findings: [], openQuestions: ["十一月待查问题"], sources: [] }],
+          },
+        }),
+      ]);
+
+      // Both append-only rows exist independently.
+      const count = sql.prepare("SELECT COUNT(*) AS n FROM research_memory_entries WHERE ticker = 'DEMO'").get()?.n;
+      assert.equal(count, 2);
+
+      // Historical cutoff at August reconstructs June's businessLines + merges legacy sec_cache source, hiding November.
+      const aug = await readCompanyResearchMemory(db, "DEMO", "2026-08-01");
+      assert.ok(aug);
+      assert.deepEqual(aug.businessLines.map((b) => b.line), ["JuneLine"]);
+      assert.equal(aug.businessLinesAsOf, "2026-06-01");
+      assert.deepEqual(aug.recentRuns.map((r) => r.runId), ["r-jun"]);
+      assert.ok(aug.verifiedSources.some((s) => s.title === "Legacy May Doc"));
+      assert.ok(aug.verifiedSources.some((s) => s.title === "June Pricing"));
+
+      // December cutoff sees November's updated businessLines and both runs.
+      const dec = await readCompanyResearchMemory(db, "DEMO", "2026-12-01");
+      assert.ok(dec);
+      assert.deepEqual(dec.businessLines.map((b) => b.line), ["JuneLine", "NovHardware"]);
+      assert.deepEqual(dec.recentRuns.map((r) => r.runId), ["r-jun", "r-nov"]);
+    } finally {
+      sql.close();
+    }
+  });
 });

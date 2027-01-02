@@ -27,3 +27,21 @@ test("a model request serializes its evidence once for both the wire payload and
   assert.equal(inputCharacters, expected.length);
   assert.equal(serializations, 1);
 });
+
+test("callWorkerSecModel rejects missing API key before creating timers", async () => {
+  const originalSetTimeout = globalThis.setTimeout;
+  let scheduled = 0;
+  globalThis.setTimeout = ((...args: Parameters<typeof setTimeout>) => {
+    scheduled += 1;
+    return originalSetTimeout(...args);
+  }) as typeof setTimeout;
+  try {
+    await assert.rejects(
+      () => callWorkerSecModel({} as AnalysisEnv, fetch, "no-key", "Analyze", { ok: true }, "deepseek-chat", 5_000),
+      /API key|密钥/i,
+    );
+    assert.equal(scheduled, 0);
+  } finally {
+    globalThis.setTimeout = originalSetTimeout;
+  }
+});

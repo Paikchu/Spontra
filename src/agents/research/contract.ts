@@ -202,6 +202,7 @@ export type ResearchRunLaunchSpec = {
   objective: string;
   referenceInputs: ResearchReferenceInput[];
   parentRunId: string | null;
+  basePublicationId?: string | null;
 };
 
 export const AI_RESEARCH_DISCLAIMER = "本报告由 AI 自动生成，未经独立人工核查，仅供参考，不构成投资建议。";

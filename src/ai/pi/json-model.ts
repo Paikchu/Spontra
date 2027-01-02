@@ -1,6 +1,6 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { activeProvider, clampEffortToSupported, resolveModelTarget } from "../providers/index.ts";
-import { aiUsageFromMetrics, recordAiUsage } from "../runs/usage.ts";
+import { classifyModelCallError, extractProviderCode, recordModelCallMetrics, redactErrorText } from "../model-call-common.ts";
 import { parseModelJson, SecModelOutputError } from "../model-stream.ts";
 import { SecModelHttpError } from "../model-recovery.ts";
 import {
@@ -14,17 +14,6 @@ import type { AnalysisEnv, ModelCallTuning } from "../../operations.ts";
 import { PI_PROVIDER, piModels, piThinkingLevel } from "./model.ts";
 
 const encoder = new TextEncoder();
-
-function extractProviderCode(message: string): string | undefined {
-  const jsonCode = /"code"\s*:\s*"([a-zA-Z0-9_.-]{1,100})"/.exec(message)?.[1];
-  if (jsonCode) return jsonCode;
-  const jsonType = /"type"\s*:\s*"([a-zA-Z0-9_.-]{1,100})"/.exec(message)?.[1];
-  return jsonType;
-}
-
-function redactErrorText(raw: string, apiKey: string): string {
-  return (apiKey ? raw.replaceAll(apiKey, "[redacted]") : raw).slice(0, 1000);
-}
 
 function resolvePiModel(
   env: AnalysisEnv,
@@ -79,18 +68,19 @@ async function requestPiJsonContent(
   options?: ModelCallTuning,
 ): Promise<string> {
   const started = Date.now();
+  const modelId = modelOverride || activeProvider(env).defaultAnalysisModel;
+  const target = resolveModelTarget(env, modelId, { providerId: options?.providerId });
+  const apiKey = target.apiKey;
+  if (!apiKey) {
+    throw new Error(`SEC pipeline provider ${target.providerId} API key is not configured`);
+  }
+  const userPrompt = JSON.stringify(payload);
   const controller = new AbortController();
   const timeout: { kind: "execution-budget" | "first-response" | "stream-stall" | "content-limit" } = {
     kind: "execution-budget",
   };
-  const budgetTimer = setTimeout(() => {
-    timeout.kind = "execution-budget";
-    controller.abort();
-  }, executionBudgetMs);
-  const firstTimer = setTimeout(() => {
-    timeout.kind = "first-response";
-    controller.abort();
-  }, SEC_MODEL_FIRST_RESPONSE_MS);
+  let budgetTimer: ReturnType<typeof setTimeout> | undefined;
+  let firstTimer: ReturnType<typeof setTimeout> | undefined;
   let stallTimer: ReturnType<typeof setTimeout> | undefined;
   const resetStallTimer = () => {
     clearTimeout(stallTimer);
@@ -99,17 +89,6 @@ async function requestPiJsonContent(
       controller.abort();
     }, SEC_MODEL_STALL_MS);
   };
-
-  const modelId = modelOverride || activeProvider(env).defaultAnalysisModel;
-  const target = resolveModelTarget(env, modelId, { providerId: options?.providerId });
-  const apiKey = target.apiKey;
-  if (!apiKey) {
-    clearTimeout(firstTimer);
-    clearTimeout(budgetTimer);
-    throw new Error(`SEC pipeline provider ${target.providerId} API key is not configured`);
-  }
-
-  const userPrompt = JSON.stringify(payload);
   const maxTokens = options?.maxTokens ?? SEC_MODEL_OUTPUT_TOKENS;
   const effort = !target.supportedEfforts.length
     ? null
@@ -159,6 +138,14 @@ async function requestPiJsonContent(
   let reasoningChars = 0;
 
   try {
+    budgetTimer = setTimeout(() => {
+      timeout.kind = "execution-budget";
+      controller.abort();
+    }, executionBudgetMs);
+    firstTimer = setTimeout(() => {
+      timeout.kind = "first-response";
+      controller.abort();
+    }, SEC_MODEL_FIRST_RESPONSE_MS);
     const { registry, model } = resolvePiModel(env, modelId, target);
     const events = registry.streamSimple(
       model,
@@ -174,7 +161,7 @@ async function requestPiJsonContent(
         signal: controller.signal,
         fetch: observedFetch,
         maxRetries: 0,
-        cacheRetention: "none",
+        cacheRetention: options?.cacheRetention ?? "none",
         onPayload(body) {
           if (!body || typeof body !== "object") return undefined;
           const next = { ...(body as Record<string, unknown>) };
@@ -285,15 +272,7 @@ async function requestPiJsonContent(
       metrics.error = "content_limit";
       throw new SecModelOutputError("content_limit", `Model ${stage} exceeds retained content budget`);
     }
-    metrics.error = controller.signal.aborted
-      ? `model-timeout:${timeout.kind}`
-      : error instanceof SecModelHttpError
-        ? `http:${error.status}`
-        : error instanceof SecModelOutputError
-          ? error.code
-          : error instanceof Error
-            ? error.name
-            : "unknown";
+    metrics.error = classifyModelCallError(error, controller.signal.aborted, timeout.kind);
     if (controller.signal.aborted) {
       throw new Error(`model-timeout:${timeout.kind} stage=${stage} elapsedMs=${Date.now() - started}`);
     }
@@ -303,25 +282,6 @@ async function requestPiJsonContent(
     clearTimeout(stallTimer);
     clearTimeout(firstTimer);
     clearTimeout(budgetTimer);
-    const elapsedMs = Date.now() - started;
-    console.log(JSON.stringify({ event: "sec-model-request", ...metrics, elapsedMs }));
-    try {
-      options?.onMetrics?.({ ...metrics, elapsedMs });
-    } catch {
-      /* Keep the ledger independent of the local request meter. */
-    }
-    await recordAiUsage(
-      env,
-      aiUsageFromMetrics(metrics, {
-        at: new Date(started).toISOString(),
-        durationMs: elapsedMs,
-        provider: typeof metrics.provider === "string" ? metrics.provider : "deepseek",
-        ticker: options?.ticker,
-        kind: options?.kind,
-        runId: options?.runId,
-        userHash: options?.userHash,
-        conversationId: options?.conversationId,
-      }),
-    );
+    await recordModelCallMetrics(env, metrics, started, options);
   }
 }

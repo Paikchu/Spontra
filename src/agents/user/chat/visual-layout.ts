@@ -214,20 +214,33 @@ function aligned(left: VisualData, right: VisualData, question: string): VisualD
 // One bounded request per live turn. A later tool result invalidates an
 // in-flight selection instead of accidentally reusing the same source ID.
 export class TurnVisuals {
-  readonly id = "viz_" + crypto.randomUUID();
+  readonly id: string;
   private readonly inputs: VisualSource[] = [];
   private planned?: Promise<VisualSnapshot | undefined>;
   private conflict = false;
   private readonly controller = new AbortController();
   private readonly question: string;
   private readonly ask: (input: ReturnType<typeof layoutInput>, signal: AbortSignal) => Promise<unknown>;
+  private readonly onChange?: (sources: readonly VisualSource[]) => void;
 
   constructor(
     question: string,
     ask: (input: ReturnType<typeof layoutInput>, signal: AbortSignal) => Promise<unknown>,
+    options?: { id?: string; initialSources?: readonly VisualSource[]; onChange?: (sources: readonly VisualSource[]) => void },
   ) {
+    this.id = options?.id ?? ("viz_" + crypto.randomUUID());
     this.question = question;
     this.ask = ask;
+    this.onChange = options?.onChange;
+    if (options?.initialSources?.length) {
+      for (const source of options.initialSources) {
+        if (validData(source.data)) this.inputs.push(source);
+      }
+    }
+  }
+
+  snapshotSources(): VisualSource[] {
+    return this.conflict ? [] : [...this.inputs];
   }
 
   get available() {
@@ -277,11 +290,17 @@ export class TurnVisuals {
       const prior = this.inputs[existing]!;
       // Independently downsampled series do not share a calendar grid.
       const merged = !source.window && !prior.window && aligned(prior.data, source.data, this.question);
-      if (merged) this.inputs[existing] = { ...source, data: merged };
-      else this.conflict = true;
+      if (merged) {
+        this.inputs[existing] = { ...source, data: merged };
+        this.onChange?.(this.inputs);
+      } else {
+        this.conflict = true;
+        this.onChange?.([]);
+      }
       return;
     }
     this.inputs.push(source);
+    this.onChange?.(this.inputs);
   }
 
   plan(): Promise<VisualSnapshot | undefined> {
