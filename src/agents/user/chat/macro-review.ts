@@ -61,11 +61,14 @@ export function stalledReviews(db: SqlStorage, now = Date.now()): ReviewCursor[]
 
 export async function reviewNextBatch(
   db: SqlStorage, cursor: ReviewCursor, review: MacroReview, env: AnalysisEnv, userHash: string,
-  runBatch = reviewCompanyBatch, stillAuthorized?: () => boolean,
+  runBatch = reviewCompanyBatch, stillAuthorized?: () => boolean | Promise<boolean>,
+  options: { enforceAiConsent?: boolean } = {},
 ): Promise<ReviewCursor | null> {
   const holdings = review.holdings.slice(cursor.offset, cursor.offset + COMPANY_BATCH_SIZE);
   const companies = await runBatch(env, {
-    asOf: review.asOf, holdings, cards: review.draft.cards, userHash, stillAuthorized, runId: `macro-${cursor.id}-${cursor.offset}`,
+    asOf: review.asOf, holdings, cards: review.draft.cards, userHash,
+    ...(options.enforceAiConsent ? { userId: review.userId } : {}),
+    stillAuthorized, runId: `macro-${cursor.id}-${cursor.offset}`,
   }, (ticker) => readInvestmentThesis(db, ticker, review.asOf)).catch(() =>
     holdings.map((h) => missingCompany(h, "财报读取或分析中断。")));
   review.companies.push(...companies);

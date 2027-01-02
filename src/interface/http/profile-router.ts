@@ -12,7 +12,13 @@ import {
   type UserRiskGuardrailInput,
 } from "../../agents/user/chat/index.ts";
 import {
+  AI_CONSENT_REQUIRED_CODE,
+  AI_CONSENT_REQUIRED_MESSAGE_ZH,
+  CURRENT_AI_CONSENT_DISCLOSURE_VERSION,
+  hasActiveAiConsent,
+  updateUserAiConsent,
   upsertUserInvestmentProfile,
+  userAiConsentPatchSchema,
   userInvestmentProfilePatchSchema,
 } from "../../foundation/user-profile/index.ts";
 import {
@@ -20,6 +26,7 @@ import {
   diagnoseLivePortfolio,
   readPortfolioDashboard,
 } from "../../agents/user/portfolio-risk/index.ts";
+import { AiConsentRequiredError } from "../../agents/user/portfolio-risk/diagnose.ts";
 import { getInquiryAgent } from "../../agents/research/reader.ts";
 import { sha256 } from "../../lib/sha256.ts";
 import { authenticateRequest } from "../../foundation/auth/index.ts";
@@ -30,6 +37,15 @@ import { matchesEtag } from "./http.ts";
 const root = "/api/profile/v1";
 const headers = { "cache-control": "private, no-store", "x-content-type-options": "nosniff" };
 const json = (value: unknown, status = 200) => Response.json(value, { status, headers });
+const aiConsentRequiredResponse = () =>
+  json(
+    {
+      error: AI_CONSENT_REQUIRED_MESSAGE_ZH,
+      code: AI_CONSENT_REQUIRED_CODE,
+      requiredDisclosureVersion: CURRENT_AI_CONSENT_DISCLOSURE_VERSION,
+    },
+    403,
+  );
 
 const VALID_GUARDRAIL_KINDS = new Set<string>(USER_RISK_GUARDRAIL_KINDS);
 
@@ -45,6 +61,7 @@ export async function handleProfileRequest(
 
   const item = /^\/api\/profile\/v1\/watchlist\/([A-Z0-9.-]{1,12})$/.exec(pathname);
   const isInvestmentProfile = pathname === `${root}/investment-profile`;
+  const isAiConsent = pathname === `${root}/ai-consent`;
   const isPortfolioGet = pathname === `${root}/portfolio`;
   const isPortfolioDiagnose = pathname === `${root}/portfolio/diagnose`;
   const inquiry = /^\/api\/profile\/v1\/agent\/research\/(pr_[a-f0-9]{32})$/.exec(pathname);
@@ -69,7 +86,7 @@ export async function handleProfileRequest(
     Boolean(agentGuardrailItem) ||
     isAgentSimulate;
 
-  if (pathname !== root && !item && !isInvestmentProfile && !isPortfolioGet && !isPortfolioDiagnose && !isAgentRoute && !isMacroPush) {
+  if (pathname !== root && !item && !isInvestmentProfile && !isAiConsent && !isPortfolioGet && !isPortfolioDiagnose && !isAgentRoute && !isMacroPush) {
     return json({ error: "Not found" }, 404);
   }
 
@@ -78,7 +95,7 @@ export async function handleProfileRequest(
     if (method !== "GET") return json({ error: "Method not allowed" }, 405);
   } else if (isPortfolioDiagnose || isAgentMessages || isAgentAbort || isAgentBriefingsReadAll || isAgentSimulate) {
     if (method !== "POST") return json({ error: "Method not allowed" }, 405);
-  } else if (agentBriefingItem || isInvestmentProfile) {
+  } else if (agentBriefingItem || isInvestmentProfile || isAiConsent) {
     if (method !== "PATCH") return json({ error: "Method not allowed" }, 405);
   } else if (isAgentGuardrails) {
     if (method !== "PUT") return json({ error: "Method not allowed" }, 405);
@@ -142,6 +159,29 @@ export async function handleProfileRequest(
     } catch {
       return json({ error: "推送设备服务暂不可用。" }, 503);
     }
+  }
+
+  if (isAiConsent) {
+    if (Number(request.headers.get("content-length") ?? 0) > 2048) return json({ error: "请求体过大。" }, 413);
+    const raw = await request.text();
+    if (raw.length > 2048) return json({ error: "请求体过大。" }, 413);
+    let body: unknown;
+    try { body = JSON.parse(raw); } catch { return json({ error: "请求格式无效。" }, 400); }
+    const parsed = userAiConsentPatchSchema.safeParse(body);
+    if (!parsed.success) return json({ error: "AI 数据共享授权参数无效。" }, 400);
+    const updated = await updateUserAiConsent(db, identity, parsed.data).catch(() => null);
+    if (updated === "stale_disclosure_version") {
+      return json(
+        {
+          error: "第三方 AI 数据共享说明版本已更新，请重新确认后再启用。",
+          code: "stale_disclosure_version",
+          requiredDisclosureVersion: CURRENT_AI_CONSENT_DISCLOSURE_VERSION,
+        },
+        400,
+      );
+    }
+    if (!updated) return json({ error: "AI 数据共享设置暂时无法保存，请稍后重试。" }, 503);
+    return json(updated);
   }
 
   if (isInvestmentProfile) {
@@ -220,8 +260,14 @@ export async function handleProfileRequest(
         }
         return Response.json(dashboard, { status: 200, headers: portfolioHeaders });
       }
-      return json(await diagnoseLivePortfolio(env, { forceRefresh }));
+      if (isPortfolioDiagnose && !(await hasActiveAiConsent(db, identity.id))) {
+        return aiConsentRequiredResponse();
+      }
+      return json(await diagnoseLivePortfolio(env, { forceRefresh, userId: identity.id }));
     } catch (error) {
+      if (error instanceof AiConsentRequiredError) {
+        return aiConsentRequiredResponse();
+      }
       const message = error instanceof Error ? error.message : String(error);
       const isClientErr = /请先配置|没有可供/.test(message);
       return json({ error: message }, isClientErr ? 400 : 502);
@@ -324,6 +370,9 @@ async function handleAgentRoute(input: {
     }
 
     if (input.isAgentMessages) {
+      if (!(await hasActiveAiConsent(input.db, input.identity.id))) {
+        return aiConsentRequiredResponse();
+      }
       if (input.env.PUBLIC_READ_LIMIT) {
         if (!(await input.env.PUBLIC_READ_LIMIT.limit({ key: `profile:agent-messages:${input.identity.id}` })).success) {
           return json({ error: "请求过于频繁，请稍后重试。" }, 429);

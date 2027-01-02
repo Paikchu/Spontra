@@ -6,6 +6,7 @@ struct InvestmentProfileEditorSheet: View {
     @State private var text: String
     @State private var isSaving = false
     @State private var saveError: String?
+    @State private var showsAiConsentSheet = false
     @FocusState private var focused: Bool
 
     private let original: String
@@ -51,7 +52,7 @@ struct InvestmentProfileEditorSheet: View {
                     Text("请将内容缩短到 2,000 个字符以内。")
                         .foregroundStyle(DesignTokens.Colors.financialDown)
                 } else {
-                    Text("Spontra 会在分析时参考这段话。如需自动预警，请在对话里告诉 Spontra。")
+                    Text("仅当你开启「设置 → AI 数据共享」后，保存的投资风格说明才会在分析时共享给 DeepSeek、OpenRouter 和 OpenAI 等第三方 AI 服务。如需自动预警，请在对话里告诉 Spontra。")
                         .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
@@ -85,10 +86,33 @@ struct InvestmentProfileEditorSheet: View {
             } message: {
                 Text(saveError ?? "")
             }
+            .sheet(isPresented: $showsAiConsentSheet) {
+                AiDataConsentSheet(
+                    onAllow: {
+                        showsAiConsentSheet = false
+                        performSave()
+                    },
+                    onDecline: {
+                        showsAiConsentSheet = false
+                    }
+                )
+                .environment(store)
+                .presentationDragIndicator(.visible)
+            }
         }
     }
 
     private func save() {
+        guard !isSaving, !tooLong, trimmed != original else { return }
+        if !trimmed.isEmpty, !store.account.hasActiveAiConsent {
+            focused = false
+            showsAiConsentSheet = true
+            return
+        }
+        performSave()
+    }
+
+    private func performSave() {
         guard !isSaving, !tooLong, trimmed != original else { return }
         let patch = InvestmentProfilePatchDTO(styleText: trimmed)
         isSaving = true

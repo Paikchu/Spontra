@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { PortfolioMarketContext, PortfolioRiskSnapshot } from "./contract.ts";
 import {
+  AiConsentRequiredError,
   PORTFOLIO_DIAGNOSIS_SYSTEM_PROMPT,
   buildPortfolioDiagnosisPayload,
+  generatePortfolioAiDiagnosis,
 } from "./diagnose.ts";
 
 test("portfolio diagnosis prompt uses measured macro readings rather than pre-classified regimes", () => {
@@ -121,4 +123,57 @@ test("buildPortfolioDiagnosisPayload omits macroRegime and liquidityRegime while
     activeMacroSignals: marketContext.activeMacroSignals,
     macroStressTests: marketContext.macroStressTests,
   });
+});
+
+test("generatePortfolioAiDiagnosis fails closed when userId lacks active AI consent", async () => {
+  let fetchCalled = false;
+  await assert.rejects(
+    () =>
+      generatePortfolioAiDiagnosis({
+        env: {} as Parameters<typeof generatePortfolioAiDiagnosis>[0]["env"],
+        userId: "usr_no_consent",
+        snapshot: {
+          schemaVersion: "user-portfolio-risk.v1",
+          snapshotId: "snap-2",
+          userId: "usr_no_consent",
+          asOf: "2027-01-02T00:00:00Z",
+          baseCurrency: "USD",
+          status: "ready",
+          positions: [],
+          exposure: {
+            netEquity: 1000,
+            grossExposure: 1000,
+            netExposure: 1000,
+            longExposure: 1000,
+            shortExposure: 0,
+            cashTotal: 0,
+            cashWeightPct: 0,
+            optionPremiumValue: 0,
+            optionNotional: 0,
+            top1WeightPct: 0,
+            top5WeightPct: 0,
+            hhi: 0,
+            sectorWeights: {},
+            assetClassWeights: {},
+            currencyWeights: {},
+            factorExposures: {},
+            underlyingExposures: [],
+          },
+          margin: null,
+          stressTests: [],
+          fxFallbackCurrencies: [],
+        },
+        marketContext: {
+          macroAsOf: "2027-01-02",
+          macroRegime: null,
+          liquidityRegime: null,
+        },
+        fetcher: async () => {
+          fetchCalled = true;
+          throw new Error("should not call fetch");
+        },
+      }),
+    AiConsentRequiredError,
+  );
+  assert.equal(fetchCalled, false);
 });

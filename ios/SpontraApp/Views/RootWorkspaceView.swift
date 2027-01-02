@@ -104,6 +104,7 @@ struct RootWorkspaceView: View {
                 dragTranslation = 0
                 store.isMenuOpen = false
                 store.companyLookupSheet = nil
+                store.cancelAiConsentPrompt()
                 store.activeResearchPublicationId = nil
                 store.activeDestination = .home
                 if new.signedIn { DesignTokens.notifySuccess() }
@@ -149,6 +150,17 @@ struct RootWorkspaceView: View {
             PrivateResearchView(route: route)
                 .environment(store)
                 .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: Binding(
+            get: { store.showsAiConsentSheet },
+            set: { if !$0 { store.cancelAiConsentPrompt() } }
+        )) {
+            AiDataConsentSheet(
+                onAllow: { store.completeAiConsentGrant() },
+                onDecline: { store.cancelAiConsentPrompt() }
+            )
+            .environment(store)
+            .presentationDragIndicator(.visible)
         }
         .alert("历史报告已清理", isPresented: Binding(
             get: { store.archivedReportAlertMessage != nil },

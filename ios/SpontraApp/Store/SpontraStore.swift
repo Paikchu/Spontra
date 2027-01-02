@@ -119,7 +119,41 @@ final class SpontraStore {
     var companySubView: CompanySubView = .stream
     var isMenuOpen: Bool = false
     var companyLookupSheet: CompanyLookupSheet?
+    var showsAiConsentSheet: Bool = false
+    @ObservationIgnored private var onAiConsentGranted: (() -> Void)?
+    @ObservationIgnored private var onAiConsentDeclined: (() -> Void)?
     var colorSchemePreference: ColorSchemePreference = .system
+
+    @discardableResult
+    func requestAiConsentIfNeeded(
+        onGranted: @escaping () -> Void,
+        onDeclined: (() -> Void)? = nil
+    ) -> Bool {
+        if account.hasActiveAiConsent {
+            onGranted()
+            return true
+        }
+        onAiConsentGranted = onGranted
+        onAiConsentDeclined = onDeclined
+        showsAiConsentSheet = true
+        return false
+    }
+
+    func completeAiConsentGrant() {
+        let action = onAiConsentGranted
+        onAiConsentGranted = nil
+        onAiConsentDeclined = nil
+        showsAiConsentSheet = false
+        action?()
+    }
+
+    func cancelAiConsentPrompt() {
+        let declined = onAiConsentDeclined
+        onAiConsentGranted = nil
+        onAiConsentDeclined = nil
+        showsAiConsentSheet = false
+        declined?()
+    }
     var sidebarCompanyOrder: [String] = []
     var sidebarListSelection: SidebarCompanyList?
 

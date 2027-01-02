@@ -1,7 +1,9 @@
 import type { UserIdentity } from "../../../agents/user/types.ts";
 import { normalizeTicker } from "../../../foundation/financials/runtime/policy.ts";
 import {
+  defaultUserAiConsent,
   mutateUserWatchlist,
+  readUserAiConsent,
   readUserProfileBundle,
   resolveWatchlistTicker,
   updateUserProfileDisplayName,
@@ -13,7 +15,7 @@ export type UserProfileSnapshot = {
   email: string;
   displayName: string;
   watchlist: string[];
-} & Partial<Pick<UserProfileBundle, "watchlistItems" | "investmentProfile" | "reportingPolicy">>;
+} & Partial<Pick<UserProfileBundle, "watchlistItems" | "investmentProfile" | "reportingPolicy" | "aiConsent">>;
 
 export async function filterIndividualStockTickers(db: D1Database, tickers: readonly string[]): Promise<string[]> {
   if (!tickers.length) return [];
@@ -44,10 +46,12 @@ export async function readUserProfile(db: D1Database, identity: UserIdentity): P
     ]);
     const record = profile?.results[0];
     const rawWatchlist = watchlist?.results.flatMap(row => row.ticker ? [row.ticker] : []) ?? [];
+    const aiConsent = await readUserAiConsent(db, identity.id).catch(() => defaultUserAiConsent());
     return {
       email: identity.email,
       displayName: typeof record?.displayName === "string" ? record.displayName : "",
       watchlist: await filterIndividualStockTickers(db, rawWatchlist),
+      aiConsent,
     };
   }
 }

@@ -641,7 +641,7 @@ export async function readPortfolioDashboard(
 
 export async function diagnoseLivePortfolio(
   env: PortfolioRuntimeEnv,
-  options: { forceRefresh?: boolean; sdk?: SnapTradePersonalSdk; fetcher?: typeof fetch } = {},
+  options: { forceRefresh?: boolean; userId?: string; sdk?: SnapTradePersonalSdk; fetcher?: typeof fetch } = {},
 ): Promise<{
   diagnosis: PortfolioAiDiagnosis;
   diagnosisHistory: PortfolioDiagnosisSummary[];
@@ -650,6 +650,13 @@ export async function diagnoseLivePortfolio(
 }> {
   if (!env.DB) {
     throw new Error("数据库不可用，无法保存 AI 诊断结果。");
+  }
+  const { AiConsentRequiredError, generatePortfolioAiDiagnosis } = await import("./diagnose.ts");
+  if (options.userId !== undefined) {
+    const { hasActiveAiConsent } = await import("../../../foundation/user-profile/index.ts");
+    if (!(await hasActiveAiConsent(env.DB, options.userId))) {
+      throw new AiConsentRequiredError();
+    }
   }
   const { dashboard } = await readPortfolioDashboard(env, {
     forceRefresh: options.forceRefresh,
@@ -664,11 +671,11 @@ export async function diagnoseLivePortfolio(
     throw new Error("当前没有可供 AI 诊断的持仓头寸。");
   }
 
-  const { generatePortfolioAiDiagnosis } = await import("./diagnose.ts");
   const diagnosis = await generatePortfolioAiDiagnosis({
     env: env as unknown as AnalysisEnv,
     snapshot: dashboard.snapshot,
     marketContext: dashboard.marketContext,
+    userId: options.userId,
     fetcher: options.fetcher,
   });
 

@@ -238,3 +238,22 @@ test("filing review uses the portfolio-risk route even when a different chat bri
   assert.deepEqual(calls, ["deepseek/deepseek-flash/user-briefing"]);
   assert.equal(rows[0]!.status, "analyzed");
 });
+
+test("reviewCompanyBatch fails closed and skips LLM calls when userId lacks active AI consent", async () => {
+  let modelCalls = 0;
+  const rows = await reviewCompanyBatch(
+    env,
+    { ...request, userId: "usr_without_consent" },
+    () => null,
+    {
+      evidence,
+      model: async () => {
+        modelCalls += 1;
+        return { companies: [answer("ALFA")] };
+      },
+    },
+  );
+  assert.equal(modelCalls, 0);
+  assert.equal(rows[0]!.status, "unavailable");
+  assert.match(rows[0]!.earnings, /未开启第三方 AI 数据共享/);
+});

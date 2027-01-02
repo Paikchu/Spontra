@@ -473,6 +473,18 @@ extension SpontraStore {
             agentError = error
             return false
         }
+        if !account.hasActiveAiConsent {
+            _ = requestAiConsentIfNeeded { [weak self] in
+                guard let self else { return }
+                let sentFromDraft = self.homeChatDraft.submit {
+                    self.sendAgentMessage(text: $0, attachments: $1, replyTo: $2)
+                }
+                if !sentFromDraft {
+                    _ = self.sendAgentMessage(text: trimmed, attachments: attachments, replyTo: replyTo)
+                }
+            }
+            return false
+        }
 
         if let agentOutboxGeneration, agentOutboxGeneration != account.sessionGeneration { return false }
         agentOutboxGeneration = account.sessionGeneration
@@ -488,6 +500,12 @@ extension SpontraStore {
 
     func retryAgentMessage(_ id: String) {
         guard account.isSignedIn, agentOutboxGeneration == account.sessionGeneration else { return }
+        guard account.hasActiveAiConsent else {
+            _ = requestAiConsentIfNeeded { [weak self] in
+                self?.retryAgentMessage(id)
+            }
+            return
+        }
         agentSendQueue.retry(id)
         persistAgentOutbox()
         startNextAgentMessage()
@@ -557,6 +575,9 @@ extension SpontraStore {
                 self.finishAgentMessage(attempt, generation: generation, failure: "连接已中断，请重试")
             } catch is URLError {
                 self.finishAgentMessage(attempt, generation: generation, failure: "网络连接失败，请重试")
+            } catch ProfileLoginError.aiConsentRequired(let message) {
+                Task { await self.account.reload() }
+                self.finishAgentMessage(attempt, generation: generation, failure: message)
             } catch ProfileLoginError.invalidReply {
                 self.finishAgentMessage(attempt, generation: generation, failure: ProfileLoginError.invalidReply.localizedDescription,
                                         invalidReply: true)

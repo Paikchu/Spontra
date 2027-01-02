@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { aiToolEnvironment, effectiveProviderFor, modelFor, reasoningFor } from "../../../ai/config.ts";
 import { normalizeTicker } from "../../../foundation/financials/runtime/policy.ts";
+import { hasActiveAiConsent } from "../../../foundation/user-profile/index.ts";
 import { boundedModelIO } from "../../../ai/model-io.ts";
 import { callWorkerSecModel, type AnalysisEnv } from "../../../operations.ts";
 import type { PortfolioDashboardResponse } from "../portfolio-risk/index.ts";
@@ -134,8 +135,9 @@ export type MacroReviewRequest = {
   holdings: CompanyPosition[];
   cards: MacroSignalCard[];
   userHash: string;
+  userId?: string;
   runId: string;
-  stillAuthorized?: () => boolean;
+  stillAuthorized?: () => boolean | Promise<boolean>;
 };
 
 export async function reviewCompanyBatch(
@@ -144,6 +146,9 @@ export async function reviewCompanyBatch(
   dependencies: { evidence?: typeof readMacroCompanyEvidence; model?: typeof callWorkerSecModel; fetcher?: typeof fetch } = {},
 ): Promise<MacroCompanyImpact[]> {
   const { holdings, cards, asOf } = request;
+  if (request.userId !== undefined && !(await hasActiveAiConsent(env.DB, request.userId))) {
+    return holdings.map((h) => missingCompany(h, "未开启第三方 AI 数据共享，已跳过模型分析。"));
+  }
   const results = new Map<string, MacroCompanyImpact>();
   const verify = !dependencies.evidence && env.SEC_USER_AGENT
     ? (await import("./macro-edgar.ts")).createMacroEdgarReader(env, dependencies.fetcher)
@@ -170,8 +175,11 @@ export async function reviewCompanyBatch(
     try {
       const aiEnv = await aiToolEnvironment(env);
       // Fetching public disclosure material can take time. Recheck the owner
-      // immediately before putting any private context on the model request.
-      if (request.stillAuthorized && !request.stillAuthorized()) throw new Error("portfolio_access_changed");
+      // and AI consent immediately before putting any private context on the model request.
+      if (request.userId !== undefined && !(await hasActiveAiConsent(env.DB, request.userId))) {
+        throw new Error("ai_consent_required");
+      }
+      if (request.stillAuthorized && !(await request.stillAuthorized())) throw new Error("portfolio_access_changed");
       // This analysis handles portfolio data. Follow the portfolio diagnosis
       // configuration, independent of the conversation/briefing provider.
       const tool = "portfolio-risk";

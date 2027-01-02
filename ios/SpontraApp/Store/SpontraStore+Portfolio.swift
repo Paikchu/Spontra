@@ -328,6 +328,13 @@ extension SpontraStore {
 
     func diagnosePortfolio() async {
         guard account.isSignedIn, !isDiagnosingPortfolio else { return }
+        guard account.hasActiveAiConsent else {
+            _ = requestAiConsentIfNeeded { [weak self] in
+                guard let self else { return }
+                Task { await self.diagnosePortfolio() }
+            }
+            return
+        }
         isDiagnosingPortfolio = true
         portfolioError = nil
         defer { isDiagnosingPortfolio = false }
@@ -353,6 +360,9 @@ extension SpontraStore {
                 await loadPortfolio(force: true)
             }
             DesignTokens.lightImpact()
+        } catch ProfileLoginError.aiConsentRequired(let message) {
+            portfolioError = message
+            Task { await account.reload() }
         } catch ProfileLoginError.forbidden {
             revokePortfolioAccess()
         } catch is CancellationError {

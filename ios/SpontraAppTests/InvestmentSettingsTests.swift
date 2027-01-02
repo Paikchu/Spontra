@@ -38,4 +38,37 @@ struct InvestmentSettingsTests {
         #expect(profile("我只买指数基金", completed: false).investmentStyleText == "我只买指数基金")
         #expect(profile("").investmentStyleText.isEmpty)
     }
+
+    @Test func aiConsentDefaultsToDeniedAndParses403ConsentRequired() throws {
+        #expect(!profile().hasActiveAiConsent)
+
+        let grantedJSON = Data("""
+        {
+          "email": "demo@example.org",
+          "displayName": "Demo",
+          "watchlist": [],
+          "aiConsent": {
+            "granted": true,
+            "active": true,
+            "disclosureVersion": "2027-01-02-v1",
+            "requiredDisclosureVersion": "2027-01-02-v1",
+            "grantedAt": "2027-01-02T00:00:00Z",
+            "revokedAt": null,
+            "updatedAt": "2027-01-02T00:00:00Z"
+          }
+        }
+        """.utf8)
+        let decoded = try JSONDecoder().decode(SpontraProfile.self, from: grantedJSON)
+        #expect(decoded.hasActiveAiConsent)
+
+        let consentErrorBody = Data("""
+        {"error":"请先同意第三方 AI 数据共享说明。","code":"ai_consent_required","requiredDisclosureVersion":"2027-01-02-v1"}
+        """.utf8)
+        #expect(SpontraProfileClient.isAiConsentRequired(from: consentErrorBody))
+        if case .aiConsentRequired(let detail) = SpontraProfileClient.messageError(status: 403, data: consentErrorBody) {
+            #expect(detail == "请先同意第三方 AI 数据共享说明。")
+        } else {
+            Issue.record("Expected aiConsentRequired error for HTTP 403 with code ai_consent_required")
+        }
+    }
 }
