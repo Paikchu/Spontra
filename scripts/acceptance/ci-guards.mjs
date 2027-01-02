@@ -63,10 +63,74 @@ function buildWatchPaths() {
   ]) assert.equal(builds([...docs, path]), true, path);
 }
 
+function privacyParity() {
+  const baselineFiles = [
+    "ios/SpontraApp/PrivacyInfo.xcprivacy",
+    "web/public/spontra-ios/index.html",
+    "ios/SpontraApp/Services/SpontraAPIClient.swift",
+    "ios/SpontraApp/Services/SpontraProfileClient.swift",
+    "ios/SpontraApp/Services/TickerIconCache.swift",
+    "src/foundation/auth/session.ts",
+    "src/interface/types.ts",
+    "src/interface/services/company/logo.ts",
+  ];
+  const privacyRoot = join(root, "privacy");
+  const reset = () => {
+    for (const file of baselineFiles) {
+      const target = join(privacyRoot, file);
+      mkdirSync(dirname(target), { recursive: true });
+      copyFileSync(file, target);
+    }
+  };
+
+  reset();
+  check("check-privacy-parity.ts", privacyRoot, []);
+
+  // Synthetic regression 1: missing OtherFinancialInfo
+  const manifest = readFileSync("ios/SpontraApp/PrivacyInfo.xcprivacy", "utf8");
+  writeFileSync(
+    join(privacyRoot, "ios/SpontraApp/PrivacyInfo.xcprivacy"),
+    manifest.replace("NSPrivacyCollectedDataTypeOtherFinancialInfo", "NSPrivacyCollectedDataTypeRemoved"),
+  );
+  check("check-privacy-parity.ts", privacyRoot, [], ["NSPrivacyCollectedDataTypeOtherFinancialInfo"]);
+
+  // Synthetic regression 2: ProductInteraction Linked set back to false
+  reset();
+  writeFileSync(
+    join(privacyRoot, "ios/SpontraApp/PrivacyInfo.xcprivacy"),
+    manifest.replace(
+      "<string>NSPrivacyCollectedDataTypeProductInteraction</string>\n\t\t\t<key>NSPrivacyCollectedDataTypeLinked</key>\n\t\t\t<true/>",
+      "<string>NSPrivacyCollectedDataTypeProductInteraction</string>\n\t\t\t<key>NSPrivacyCollectedDataTypeLinked</key>\n\t\t\t<false/>",
+    ),
+  );
+  check("check-privacy-parity.ts", privacyRoot, [], ["NSPrivacyCollectedDataTypeProductInteraction"]);
+
+  // Synthetic regression 3: missing Terms of Service + contradictory search denial + single-provider logo claim
+  reset();
+  const policy = readFileSync("web/public/spontra-ios/index.html", "utf8");
+  writeFileSync(
+    join(privacyRoot, "web/public/spontra-ios/index.html"),
+    policy
+      .replace('<h2 id="terms">使用条款</h2>', '<h2 id="terms">说明</h2>')
+      .replace("https://businessview.info/api/business/v1/catalog/search", "App 不上传搜索词")
+      .replace("DeepSeek、OpenRouter 和 OpenAI", "第三方模型")
+      .replace("Parqet、Elbstream 和 Google favicons", "图片服务")
+      .replace("iOS 客户端通过", "公司标志从 Financial Modeling Prep 的图片服务加载。iOS 客户端通过"),
+  );
+  check("check-privacy-parity.ts", privacyRoot, [], [
+    "使用条款",
+    "contradictory search claim",
+    "single-provider Financial Modeling Prep logo claim",
+    "DeepSeek",
+    "Parqet",
+  ]);
+}
+
 try {
   buildWatchPaths();
   imports();
-  console.log("CI acceptance passed for build watch paths, 2-Agent boundaries, archive isolation and EDGAR gateway guards.");
+  privacyParity();
+  console.log("CI acceptance passed for build watch paths, 2-Agent boundaries, archive isolation, EDGAR gateway and privacy parity guards.");
 } finally {
   rmSync(root, { recursive: true, force: true });
 }
