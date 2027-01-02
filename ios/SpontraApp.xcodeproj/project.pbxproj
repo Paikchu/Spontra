@@ -122,7 +122,8 @@
 		3C5B8836B39DA12F232D71CF /* CompanyValuationModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanyValuationModels.swift; sourceTree = "<group>"; };
 		41D1C49A38AC5A9BF5E8ED61 /* HomeMessageComposer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeMessageComposer.swift; sourceTree = "<group>"; };
 		450BA5098B1B08D287CC1E71 /* AgentSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSync.swift; sourceTree = "<group>"; };
-		471439AEF8A6F371289AC2DC /* SpontraApp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SpontraApp.entitlements; sourceTree = "<group>"; };
+		471439AEF8A6F371289AC2DD /* SpontraAppDebug.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SpontraAppDebug.entitlements; sourceTree = "<group>"; };
+		471439AEF8A6F371289AC2DE /* SpontraAppRelease.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SpontraAppRelease.entitlements; sourceTree = "<group>"; };
 		47372C4B0726B60ABA52F8FD /* ChatSurfaceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatSurfaceTests.swift; sourceTree = "<group>"; };
 		4F24B8423BE05BC47D504C86 /* SpontraApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpontraApp.swift; sourceTree = "<group>"; };
 		50B558EEFDC1DF953EA398E9 /* PrivateResearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivateResearchView.swift; sourceTree = "<group>"; };
@@ -179,6 +180,7 @@
 		E70EA217D8A5A23F58FDDF62 /* AuthProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthProvider.swift; sourceTree = "<group>"; };
 		EE7AB532EEB7C15CAEE8ED64 /* RootWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootWorkspaceView.swift; sourceTree = "<group>"; };
 		F21BEB92134741AC890029D2 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		F21BEB92134741AC890029D3 /* InfoDebug.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = InfoDebug.plist; sourceTree = "<group>"; };
 		F260A06A1173310E98FD0E21 /* StockListAndIconTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StockListAndIconTests.swift; sourceTree = "<group>"; };
 		F36AAC0D57D2BC103DA10BD7 /* LoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginView.swift; sourceTree = "<group>"; };
 		F45C4EBBA2D387DB3A77BE3A /* InvestmentProfileEditorSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InvestmentProfileEditorSheet.swift; sourceTree = "<group>"; };
@@ -360,8 +362,10 @@
 			children = (
 				B00EDCB3754DF9D33E2E605E /* Assets.xcassets */,
 				F21BEB92134741AC890029D2 /* Info.plist */,
+				F21BEB92134741AC890029D3 /* InfoDebug.plist */,
 				75A1B601C4B6F11DA8896522 /* PrivacyInfo.xcprivacy */,
-				471439AEF8A6F371289AC2DC /* SpontraApp.entitlements */,
+				471439AEF8A6F371289AC2DD /* SpontraAppDebug.entitlements */,
+				471439AEF8A6F371289AC2DE /* SpontraAppRelease.entitlements */,
 				70480DE84B40C1A5B0F783CD /* App */,
 				8B0835F6BBA13C221F76346C /* DesignSystem */,
 				288C277597FEA379EFA06421 /* Models */,
@@ -452,11 +456,11 @@
 				};
 			};
 			buildConfigurationList = BE1DB68B6C6EDDDF9D2C765F /* Build configuration list for PBXProject "SpontraApp" */;
-			developmentRegion = en;
+			developmentRegion = "zh-Hans";
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				Base,
-				en,
+				"zh-Hans",
 			);
 			mainGroup = 5E526E4AB1B4BABF029F056A;
 			minimizedProjectReferenceProxies = 1;
@@ -665,8 +669,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_ENTITLEMENTS = SpontraApp/SpontraApp.entitlements;
-				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_ENTITLEMENTS = SpontraApp/SpontraAppRelease.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = QNQR296DT7;
@@ -698,13 +701,12 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_ENTITLEMENTS = SpontraApp/SpontraApp.entitlements;
-				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_ENTITLEMENTS = SpontraApp/SpontraAppDebug.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = QNQR296DT7;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = SpontraApp/Info.plist;
+				INFOPLIST_FILE = SpontraApp/InfoDebug.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Spontra;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.business";

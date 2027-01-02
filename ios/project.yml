@@ -1,6 +1,7 @@
 name: SpontraApp
 options:
   bundleIdPrefix: com.spontra
+  developmentLanguage: zh-Hans
   deploymentTarget:
     iOS: "18.0"
   xcodeVersion: "16.0"
@@ -16,15 +17,15 @@ targets:
     platform: iOS
     sources:
       - path: SpontraApp
+        excludes:
+          - InfoDebug.plist
+      - path: SpontraApp/InfoDebug.plist
+        buildPhase: none
     dependencies:
       - package: A2UI
         product: A2UISwiftCore
       - package: A2UI
         product: BasicCatalog
-    entitlements:
-      path: SpontraApp/SpontraApp.entitlements
-      properties:
-        aps-environment: development
     info:
       path: SpontraApp/Info.plist
       properties:
@@ -33,8 +34,6 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: com.spontra.ios.account
             CFBundleURLSchemes: [com.spontra.ios]
-        NSAppTransportSecurity:
-          NSAllowsLocalNetworking: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.spontra.ios
@@ -44,8 +43,6 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         DEVELOPMENT_TEAM: QNQR296DT7
         CODE_SIGN_STYLE: Automatic
-        CODE_SIGN_ENTITLEMENTS: SpontraApp/SpontraApp.entitlements
-        CODE_SIGN_IDENTITY: "Apple Development"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         INFOPLIST_KEY_LSApplicationCategoryType: "public.app-category.business"
@@ -58,6 +55,13 @@ targets:
         IPHONEOS_DEPLOYMENT_TARGET: "18.0"
         SWIFT_VERSION: "6.0"
         TARGETED_DEVICE_FAMILY: "1,2"
+      configs:
+        Debug:
+          CODE_SIGN_ENTITLEMENTS: SpontraApp/SpontraAppDebug.entitlements
+          INFOPLIST_FILE: SpontraApp/InfoDebug.plist
+        Release:
+          CODE_SIGN_ENTITLEMENTS: SpontraApp/SpontraAppRelease.entitlements
+          INFOPLIST_FILE: SpontraApp/Info.plist
 
   SpontraAppTests:
     type: bundle.unit-test
