@@ -196,7 +196,7 @@ struct CompanyStreamStageView: View {
                 .frame(height: 44)
                 .ignoresSafeArea(edges: .bottom)
                 .opacity(selectedItem != nil ? 1 : 0)
-                .animation(.easeOut(duration: 0.18), value: selectedItem != nil)
+                .animation(DesignTokens.Motion.resolved(.easeOut(duration: 0.18), reduceMotion: reduceMotion), value: selectedItem != nil)
                 .allowsHitTesting(false)
         }
         .sheet(item: $selectedItem, onDismiss: {
@@ -276,9 +276,10 @@ struct CompanyStreamStageView: View {
             return
         }
         #endif
+        let animation = DesignTokens.Motion.spatial(DesignTokens.Motion.transitionSpring, reduceMotion: reduceMotion)
         if isLong {
             let shouldExpand = sheetDetent == .medium
-            withAnimation(DesignTokens.Motion.transitionSpring) {
+            withAnimation(animation) {
                 isLongReportSheet = true
                 if shouldExpand {
                     sheetDetent = Self.longReportDetent
@@ -286,7 +287,7 @@ struct CompanyStreamStageView: View {
             }
         } else if isLongReportSheet {
             let shouldShrink = sheetDetent == Self.longReportDetent
-            withAnimation(DesignTokens.Motion.transitionSpring) {
+            withAnimation(animation) {
                 isLongReportSheet = false
                 if shouldShrink {
                     sheetDetent = .medium

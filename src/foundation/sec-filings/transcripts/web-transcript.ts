@@ -1,4 +1,4 @@
-import { EXCLUDED_HOSTS } from "../../../ai/web-search/read-page.ts";
+import { isExcludedHost } from "../../../ai/web-search/read-page.ts";
 import { researchSearch, researchSearchConfigured } from "../../../ai/web-search/research-search.ts";
 import type { SearchHit } from "../../../ai/web-search/types.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
@@ -62,8 +62,8 @@ function scoreHit(hit: SearchHit, req: WebTranscriptRequest): number {
 
 function isExcludedUrl(url: string): boolean {
   try {
-    const host = new URL(url).hostname.toLowerCase();
-    return EXCLUDED_HOSTS.some(excluded => host === excluded || host.endsWith(`.${excluded}`));
+    new URL(url);
+    return isExcludedHost(url);
   } catch {
     return true;
   }

@@ -19,10 +19,10 @@ import { SEC_DOMAIN } from "../../foundation/sec-archive/sec-sources.ts";
 import { sha256 } from "../../lib/sha256.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 import { createDeepSeekWebProvider } from "../web-search/deepseek.ts";
-import { EXCLUDED_HOSTS } from "../web-search/read-page.ts";
+import { EXCLUDED_HOSTS, isExcludedHost } from "../web-search/read-page.ts";
 import { researchSearch, resolveDeepSeekSearchKey } from "../web-search/research-search.ts";
 import { WebSearchError as SpontraWebSearchError, type SearchData } from "../web-search/types.ts";
-import { isEdgarUrl, publicUrl } from "../web-search/validation.ts";
+import { isEdgarUrl, normalizeHost, publicUrl } from "../web-search/validation.ts";
 
 const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const HAS_TIME_RE = /(?:T|\s)\d{1,2}:\d{2}/i;
@@ -41,18 +41,9 @@ const BLOCKED_DIRECT_HOSTS = [
 ];
 const encoder = new TextEncoder();
 
-function isExcludedHost(rawUrl: string): boolean {
-  try {
-    const host = new URL(rawUrl).hostname.toLowerCase();
-    return EXCLUDED_HOSTS.some((domain) => host === domain || host.endsWith(`.${domain}`));
-  } catch {
-    return false;
-  }
-}
-
 function sameHost(a: string, b: string): boolean {
   try {
-    return new URL(a).hostname.toLowerCase() === new URL(b).hostname.toLowerCase();
+    return normalizeHost(new URL(a).hostname) === normalizeHost(new URL(b).hostname);
   } catch {
     return false;
   }

@@ -434,5 +434,31 @@ final class LocalReplayTests: XCTestCase {
         XCTAssertFalse(app.buttons["让 Spontra 讨论这份估值"].exists)
         shot("17-valuation")
     }
+
+    func test18ChartRetry() async throws {
+        app.launchArguments.append("-failFirstChartRender")
+        try await start("history100")
+        let retry = app.buttons["a2ui.retry"].firstMatch
+        XCTAssertTrue(retry.waitForExistence(timeout: 12))
+        XCTAssertTrue(retry.isHittable)
+        XCTAssertEqual(app.staticTexts["a2ui.fallback"].firstMatch.label, "图表暂不可用")
+        let first = app.staticTexts["a2ui.plot.0.row.0"].firstMatch
+        let last = app.staticTexts["a2ui.plot.0.row.3"].firstMatch
+        XCTAssertEqual(first.label, "2025 Q1，甲 11%")
+        XCTAssertEqual(last.label, "2025 Q4，甲 26%")
+        let composer = app.textFields.firstMatch
+        XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertLessThan(last.frame.maxY, composer.frame.minY)
+        shot("18-readings")
+        retry.tap()
+        let chart = app.descendants(matching: .any)["a2ui.readonly"].firstMatch
+        XCTAssertTrue(chart.waitForExistence(timeout: 10))
+        XCTAssertFalse(retry.exists)
+        XCTAssertEqual(first.label, "2025 Q1，甲 11%")
+        XCTAssertEqual(last.label, "2025 Q4，甲 26%")
+        XCTAssertTrue(composer.exists)
+        XCTAssertLessThan(chart.frame.maxY, composer.frame.minY)
+        shot("18-recovered")
+    }
 }
 #endif
