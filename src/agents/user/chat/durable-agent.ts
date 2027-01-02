@@ -1927,14 +1927,20 @@ ${macroContextBlock}${proactiveBlock}
     if (!job) return;
     this.activeMacroReviews.add(cursor.id);
     try {
-      const { assertPortfolioOwnerAccess } = await import("../portfolio-risk/index.ts");
-      const authorized = () => {
+      const [{ assertPortfolioOwnerAccess }, { hasActiveAiConsent }] = await Promise.all([
+        import("../portfolio-risk/index.ts"),
+        import("../../../foundation/user-profile/index.ts"),
+      ]);
+      const authorized = async () => {
         const meta = this.readMeta();
-        return meta?.user_sub === job.userId && meta.has_portfolio_access === 1 &&
-          assertPortfolioOwnerAccess(this.analysisEnv, meta.email).allowed;
+        if (meta?.user_sub !== job.userId || meta.has_portfolio_access !== 1 ||
+            !assertPortfolioOwnerAccess(this.analysisEnv, meta.email).allowed) {
+          return false;
+        }
+        return hasActiveAiConsent(this.analysisEnv.DB, job.userId);
       };
       const test = job.draft.eventKey === OWNER_TEST_EVENT;
-      if ((test && await resolveMacroOwner(this.analysisEnv) !== job.userId) || !authorized()) {
+      if ((test && await resolveMacroOwner(this.analysisEnv) !== job.userId) || !(await authorized())) {
         discardReview(db, cursor);
         return;
       }
@@ -1942,9 +1948,10 @@ ${macroContextBlock}${proactiveBlock}
       if (cursor.offset < job.holdings.length && this.analysisEnv.SEC_AI_ENABLED !== "false") {
         const interrupted = test && !claimOwnerBatch(db, cursor);
         next = await reviewNextBatch(db, cursor, job, this.analysisEnv, await this.userHashFor(job.userId),
-          interrupted ? async () => { throw new Error("Owner test batch already claimed"); } : undefined, authorized);
+          interrupted ? async () => { throw new Error("Owner test batch already claimed"); } : undefined,
+          authorized, { enforceAiConsent: true });
         if (!next) return;
-        if ((test && await resolveMacroOwner(this.analysisEnv) !== job.userId) || !authorized()) {
+        if ((test && await resolveMacroOwner(this.analysisEnv) !== job.userId) || !(await authorized())) {
           discardReview(db, next);
           return;
         }
@@ -2003,6 +2010,8 @@ ${macroContextBlock}${proactiveBlock}
 
     const context = { portfolioDashboard, hasPortfolioAccess: caller.hasPortfolioAccess, watchlist: caller.watchlist };
     const holdings = companyPositions(portfolioDashboard);
+    const { hasActiveAiConsent } = await import("../../../foundation/user-profile/index.ts");
+    const aiConsentGranted = holdings.length ? await hasActiveAiConsent(this.analysisEnv.DB, caller.userId) : false;
 
     const committed = this.runInTx((): {
       result: BriefingDelivery;
@@ -2067,7 +2076,7 @@ ${macroContextBlock}${proactiveBlock}
       }
       if (draft.cards.length > 1) draft.title = `${draft.cards.length} 项宏观变化 · ${draft.title}`;
 
-      if (holdings.length) {
+      if (holdings.length && aiConsentGranted) {
         const cursor = enqueueReview(this.db(), { draft, asOf: nowIso, userId: caller.userId, holdings });
         return cursor ? { result: { accepted: true }, cursor } : { result };
       }

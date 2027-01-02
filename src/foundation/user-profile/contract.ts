@@ -176,6 +176,27 @@ export type WatchlistItemDetail = {
   addedAt: string;
 };
 
+export const CURRENT_AI_CONSENT_DISCLOSURE_VERSION = "2027-01-02-v1";
+export const AI_CONSENT_REQUIRED_CODE = "ai_consent_required";
+export const AI_CONSENT_REQUIRED_MESSAGE_ZH =
+  "请先在「设置 → AI 数据共享」中阅读并同意第三方 AI 数据共享说明后再使用此功能。";
+
+export type UserAiConsent = {
+  granted: boolean;
+  active: boolean;
+  disclosureVersion: string | null;
+  requiredDisclosureVersion: string;
+  grantedAt: string | null;
+  revokedAt: string | null;
+  updatedAt: string | null;
+};
+
+export const userAiConsentPatchSchema = z.object({
+  granted: z.boolean(),
+  disclosureVersion: z.string().trim().min(1).max(64).optional(),
+});
+export type UserAiConsentPatch = z.infer<typeof userAiConsentPatchSchema>;
+
 export type UserProfileBundle = {
   email: string;
   displayName: string;
@@ -183,6 +204,7 @@ export type UserProfileBundle = {
   watchlistItems: WatchlistItemDetail[];
   investmentProfile: UserInvestmentProfile;
   reportingPolicy: DerivedReportingPolicy;
+  aiConsent: UserAiConsent;
 };
 
 export type DeliveryTier = "p0_immediate" | "p1_buffer" | "p2_silent";

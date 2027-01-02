@@ -1,11 +1,24 @@
 import { z } from "zod";
 import { aiToolEnvironment, effectiveProviderFor, modelFor, reasoningFor } from "../../../ai/config.ts";
+import {
+  AI_CONSENT_REQUIRED_MESSAGE_ZH,
+  hasActiveAiConsent,
+} from "../../../foundation/user-profile/index.ts";
 import { callWorkerSecModel, type AnalysisEnv } from "../../../operations.ts";
 import type {
   PortfolioAiDiagnosis,
   PortfolioMarketContext,
   PortfolioRiskSnapshot,
 } from "./contract.ts";
+
+export class AiConsentRequiredError extends Error {
+  readonly code = "ai_consent_required";
+
+  constructor(message = AI_CONSENT_REQUIRED_MESSAGE_ZH) {
+    super(message);
+    this.name = "AiConsentRequiredError";
+  }
+}
 
 const diagnosisOutputSchema = z.object({
   riskRating: z.enum(["low", "moderate", "elevated", "high"]).default("moderate"),
@@ -111,8 +124,15 @@ export async function generatePortfolioAiDiagnosis(input: {
   env: AnalysisEnv;
   snapshot: PortfolioRiskSnapshot;
   marketContext: PortfolioMarketContext;
+  userId?: string;
   fetcher?: typeof fetch;
 }): Promise<PortfolioAiDiagnosis> {
+  if (input.userId !== undefined) {
+    const consented = await hasActiveAiConsent(input.env.DB, input.userId);
+    if (!consented) {
+      throw new AiConsentRequiredError();
+    }
+  }
   const aiEnv = await aiToolEnvironment(input.env);
   const model = modelFor(aiEnv, "portfolio-risk");
   const reasoning = reasoningFor(aiEnv, "portfolio-risk");

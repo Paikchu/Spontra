@@ -2,15 +2,18 @@ import { resolveSecurityCandidate } from "../../lib/catalog/issuer-directory.ts"
 import { readYahooChart, yahooChartUrl, yahooSymbol } from "../financials/market/yahoo.ts";
 import { normalizeTicker } from "../financials/runtime/policy.ts";
 import { parseJson } from "../storage/d1-support.ts";
-import type {
-  CoverageTier,
-  DecisionFramework,
-  ReportingPreferences,
-  UserInvestmentProfile,
-  UserInvestmentProfilePatch,
-  UserProfileBundle,
-  WatchlistItemDetail,
-  WatchlistSource,
+import {
+  CURRENT_AI_CONSENT_DISCLOSURE_VERSION,
+  type CoverageTier,
+  type DecisionFramework,
+  type ReportingPreferences,
+  type UserAiConsent,
+  type UserAiConsentPatch,
+  type UserInvestmentProfile,
+  type UserInvestmentProfilePatch,
+  type UserProfileBundle,
+  type WatchlistItemDetail,
+  type WatchlistSource,
 } from "./contract.ts";
 import { defaultInvestmentProfile, deriveReportingPolicy, normalizeTimezone } from "./policy.ts";
 
@@ -65,6 +68,120 @@ function rowToInvestmentProfile(row: InvestmentProfileRow | null | undefined, pr
   };
 }
 
+type AiConsentRow = {
+  profile_id: string;
+  granted: number;
+  disclosure_version: string | null;
+  granted_at: string | null;
+  revoked_at: string | null;
+  updated_at: string;
+};
+
+export function defaultUserAiConsent(): UserAiConsent {
+  return {
+    granted: false,
+    active: false,
+    disclosureVersion: null,
+    requiredDisclosureVersion: CURRENT_AI_CONSENT_DISCLOSURE_VERSION,
+    grantedAt: null,
+    revokedAt: null,
+    updatedAt: null,
+  };
+}
+
+function rowToUserAiConsent(row: AiConsentRow | null | undefined): UserAiConsent {
+  if (!row) return defaultUserAiConsent();
+  const granted = Number(row.granted) === 1;
+  const disclosureVersion = typeof row.disclosure_version === "string" && row.disclosure_version.trim()
+    ? row.disclosure_version.trim()
+    : null;
+  const active = granted && disclosureVersion === CURRENT_AI_CONSENT_DISCLOSURE_VERSION;
+  return {
+    granted,
+    active,
+    disclosureVersion,
+    requiredDisclosureVersion: CURRENT_AI_CONSENT_DISCLOSURE_VERSION,
+    grantedAt: row.granted_at ?? null,
+    revokedAt: row.revoked_at ?? null,
+    updatedAt: row.updated_at ?? null,
+  };
+}
+
+export async function readUserAiConsent(
+  db: D1Database | undefined,
+  profileId: string,
+): Promise<UserAiConsent> {
+  if (!db || !profileId) return defaultUserAiConsent();
+  try {
+    const row = await db
+      .prepare(
+        "SELECT profile_id, granted, disclosure_version, granted_at, revoked_at, updated_at FROM user_ai_consents WHERE profile_id = ?",
+      )
+      .bind(profileId)
+      .first<AiConsentRow>();
+    return rowToUserAiConsent(row);
+  } catch {
+    return defaultUserAiConsent();
+  }
+}
+
+export async function hasActiveAiConsent(
+  db: D1Database | undefined,
+  profileId: string | undefined,
+): Promise<boolean> {
+  if (!db || !profileId?.trim()) return false;
+  const consent = await readUserAiConsent(db, profileId.trim());
+  return consent.active;
+}
+
+export async function updateUserAiConsent(
+  db: D1Database,
+  identity: UserIdentityRef,
+  patch: UserAiConsentPatch,
+  nowIso = new Date().toISOString(),
+): Promise<UserProfileBundle | "stale_disclosure_version"> {
+  if (patch.granted) {
+    const version = patch.disclosureVersion?.trim() || CURRENT_AI_CONSENT_DISCLOSURE_VERSION;
+    if (version !== CURRENT_AI_CONSENT_DISCLOSURE_VERSION) {
+      return "stale_disclosure_version";
+    }
+    await db.batch([
+      ensureAppProfileStmt(db, identity, nowIso),
+      db
+        .prepare(
+          `INSERT INTO user_ai_consents (
+            profile_id, granted, disclosure_version, granted_at, revoked_at, updated_at
+          ) VALUES (?, 1, ?, ?, NULL, ?)
+          ON CONFLICT(profile_id) DO UPDATE SET
+            granted = 1,
+            disclosure_version = excluded.disclosure_version,
+            granted_at = excluded.granted_at,
+            revoked_at = NULL,
+            updated_at = excluded.updated_at`,
+        )
+        .bind(identity.id, version, nowIso, nowIso),
+    ]);
+  } else {
+    const fallbackVersion = patch.disclosureVersion?.trim() || null;
+    await db.batch([
+      ensureAppProfileStmt(db, identity, nowIso),
+      db
+        .prepare(
+          `INSERT INTO user_ai_consents (
+            profile_id, granted, disclosure_version, granted_at, revoked_at, updated_at
+          ) VALUES (?, 0, ?, NULL, ?, ?)
+          ON CONFLICT(profile_id) DO UPDATE SET
+            granted = 0,
+            disclosure_version = COALESCE(user_ai_consents.disclosure_version, excluded.disclosure_version),
+            revoked_at = excluded.revoked_at,
+            updated_at = excluded.updated_at`,
+        )
+        .bind(identity.id, fallbackVersion, nowIso, nowIso),
+    ]);
+  }
+  return readUserProfileBundle(db, identity);
+}
+
 function ensureAppProfileStmt(db: D1Database, identity: UserIdentityRef, nowIso: string) {
   return db
     .prepare(
@@ -115,6 +232,7 @@ export async function readUserProfileBundle(
 
   const investmentProfile = rowToInvestmentProfile(invRow, identity.id);
   const reportingPolicy = deriveReportingPolicy(investmentProfile);
+  const aiConsent = await readUserAiConsent(db, identity.id);
 
   return {
     email: identity.email,
@@ -123,6 +241,7 @@ export async function readUserProfileBundle(
     watchlistItems,
     investmentProfile,
     reportingPolicy,
+    aiConsent,
   };
 }
 

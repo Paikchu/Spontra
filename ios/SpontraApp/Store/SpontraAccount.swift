@@ -30,6 +30,10 @@ final class SpontraAccount: PushAccount {
     var isBusy: Bool { isMutating || (isReloading && profile == nil) }
     private(set) var profileRefreshFailed = false
     var watchlist: [String] { profile?.watchlist ?? [] }
+    var hasActiveAiConsent: Bool { profile?.hasActiveAiConsent == true }
+    var requiredAiConsentVersion: String {
+        profile?.aiConsent?.requiredDisclosureVersion ?? AiConsentDisclosure.currentVersion
+    }
 
     init() {
         #if DEBUG
@@ -187,6 +191,43 @@ final class SpontraAccount: PushAccount {
     func applySyncedProfile(_ updated: SpontraProfile) {
         guard isSignedIn, updated.email.lowercased() == profile?.email.lowercased() else { return }
         updateProfile(updated)
+    }
+
+    @discardableResult
+    func setAiConsent(granted: Bool) async -> Bool {
+        #if DEBUG
+        if Self.isAgentPreview {
+            guard var current = profile else { return false }
+            let now = FinanceFormat.isoNow()
+            let version = requiredAiConsentVersion
+            current.aiConsent = UserAiConsentDTO(
+                granted: granted,
+                active: granted,
+                disclosureVersion: version,
+                requiredDisclosureVersion: version,
+                grantedAt: granted ? now : current.aiConsent?.grantedAt,
+                revokedAt: granted ? nil : now,
+                updatedAt: now
+            )
+            profile = current
+            return true
+        }
+        #endif
+        let editingSession = sessionGeneration
+        if let reload = inFlightReload {
+            await reload.value
+        }
+        guard isSignedIn, sessionGeneration == editingSession else {
+            return false
+        }
+        let version = granted ? requiredAiConsentVersion : profile?.aiConsent?.disclosureVersion
+        return await performMutation { generation in
+            let updated = try await withAuthorizedSession { session in
+                try await client.updateAiConsent(session: session, granted: granted, disclosureVersion: version)
+            }
+            try checkSession(generation)
+            updateProfile(updated)
+        }
     }
 
     @discardableResult

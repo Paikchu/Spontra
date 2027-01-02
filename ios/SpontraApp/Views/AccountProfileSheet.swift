@@ -46,6 +46,8 @@ struct AccountProfileSheet: View {
                 if store.account.isSignedIn {
                     investmentProfileSection
                         .listRowBackground(DesignTokens.Colors.card)
+                    AiConsentSettingsSection()
+                        .listRowBackground(DesignTokens.Colors.card)
                     PushSettingsSection()
                         .listRowBackground(DesignTokens.Colors.card)
                 }
@@ -307,5 +309,237 @@ private struct PushSettingsSection: View {
                 Task { await account.macroPush.set(topic, enabled: value, account: account) }
             }
         )
+    }
+}
+
+private struct AiConsentSettingsSection: View {
+    @Environment(SpontraStore.self) private var store
+    @State private var showsDisclosureSheet = false
+    @State private var isUpdating = false
+
+    var body: some View {
+        Section {
+            Toggle("允许与第三方 AI 共享数据", isOn: consentBinding)
+                .disabled(isUpdating || store.account.profile == nil || store.account.isBusy)
+                .accessibilityIdentifier("ai-consent-toggle")
+
+            Button {
+                showsDisclosureSheet = true
+            } label: {
+                HStack {
+                    Text("查看第三方 AI 数据共享说明")
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(DesignTokens.Colors.textTertiary)
+                        .accessibilityHidden(true)
+                }
+            }
+            .accessibilityIdentifier("ai-consent-disclosure-button")
+        } header: {
+            Text("AI 数据共享")
+        } footer: {
+            Text("开启后，Spontra 会在使用对话、组合 AI 诊断和后台宏观简报时，将相关个人与财务数据发送给 DeepSeek（含 DeepSeek Search API）、OpenRouter 或 OpenAI。关闭后立即停止交互式与后台 AI 分析，公开研报、自选股与只读持仓余额仍可正常使用。")
+        }
+        .sheet(isPresented: $showsDisclosureSheet) {
+            AiDataConsentSheet(
+                onAllow: {
+                    showsDisclosureSheet = false
+                    store.showToast("已开启第三方 AI 数据共享")
+                },
+                onDecline: {
+                    showsDisclosureSheet = false
+                }
+            )
+            .environment(store)
+            .presentationDragIndicator(.visible)
+        }
+    }
+
+    private var consentBinding: Binding<Bool> {
+        Binding(
+            get: { store.account.hasActiveAiConsent },
+            set: { enabled in
+                if enabled {
+                    showsDisclosureSheet = true
+                } else {
+                    isUpdating = true
+                    Task {
+                        defer { isUpdating = false }
+                        let ok = await store.account.setAiConsent(granted: false)
+                        if ok {
+                            DesignTokens.selectionTick()
+                            store.showToast("已关闭第三方 AI 数据共享")
+                        }
+                    }
+                }
+            }
+        )
+    }
+}
+
+struct AiDataConsentSheet: View {
+    @Environment(SpontraStore.self) private var store
+    @State private var isSubmitting = false
+    @State private var submitError: String?
+
+    let onAllow: () -> Void
+    let onDecline: () -> Void
+
+    private static let providers: [(name: String, detail: String)] = [
+        ("DeepSeek", "用于个人助手对话、组合风险诊断、宏观简报分析，以及通过 DeepSeek Search API 进行网页搜索。"),
+        ("OpenRouter", "用于按模型配置路由对话、风险诊断与宏观简报分析请求。"),
+        ("OpenAI", "用于个人助手对话、消息安全校验、组合风险诊断与宏观简报分析。"),
+    ]
+
+    private static let dataCategories: [String] = [
+        "对话提问与上下文内容",
+        "账号时区",
+        "投资风格说明与个人投资逻辑",
+        "个人风控红线设置",
+        "自选股列表",
+        "SnapTrade 只读券商持仓快照（净资产、现金、保证金、压力测试与持仓明细）",
+    ]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label("需要你的明确同意", systemImage: "hand.raised.fill")
+                            .font(DesignTokens.Typography.sectionTitle)
+                            .foregroundStyle(DesignTokens.Colors.techBlue)
+                        Text("使用 Spontra 的 AI 对话、组合 AI 诊断、投资风格 AI 分析或后台宏观简报前，需要你同意向以下第三方 AI 服务共享必要的个人与财务数据。")
+                            .font(DesignTokens.Typography.bodyCompact)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    }
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("第三方 AI 服务提供方")
+                            .font(DesignTokens.Typography.sectionTitle)
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                        ForEach(Self.providers, id: \.name) { provider in
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(provider.name)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                                Text(provider.detail)
+                                    .font(DesignTokens.Typography.bodyCompact)
+                                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12)
+                            .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: 12))
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("可能共享的数据类别")
+                            .font(DesignTokens.Typography.sectionTitle)
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(Self.dataCategories, id: \.self) { item in
+                                HStack(alignment: .top, spacing: 8) {
+                                    Text("•")
+                                        .foregroundStyle(DesignTokens.Colors.techBlue)
+                                    Text(item)
+                                        .font(DesignTokens.Typography.bodyCompact)
+                                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: 12))
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("你可以随时在「设置 → AI 数据共享」中关闭授权。选择「暂不」不会向任何第三方 AI 发送数据，公开研报、估值、自选股与只读持仓余额仍可正常使用。")
+                            .font(.footnote)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+
+                        Link(destination: AiConsentDisclosure.privacyPolicyURL) {
+                            Label("阅读完整隐私政策", systemImage: "doc.text")
+                                .font(.footnote.weight(.medium))
+                        }
+                        .accessibilityIdentifier("ai-consent-privacy-link")
+                    }
+
+                    if let submitError {
+                        Text(submitError)
+                            .font(DesignTokens.Typography.bodyCompact)
+                            .foregroundStyle(DesignTokens.Colors.financialDown)
+                            .accessibilityIdentifier("ai-consent-error")
+                    }
+                }
+                .padding(20)
+            }
+            .background(DesignTokens.Colors.canvas.ignoresSafeArea())
+            .safeAreaInset(edge: .bottom) {
+                HStack(spacing: 12) {
+                    Button {
+                        onDecline()
+                    } label: {
+                        Text("暂不")
+                            .font(DesignTokens.Typography.ctaLabel)
+                            .foregroundStyle(DesignTokens.Colors.textPrimary)
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                            .background(DesignTokens.Colors.card, in: RoundedRectangle(cornerRadius: 14))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14)
+                                    .stroke(DesignTokens.Colors.hairline, lineWidth: 1)
+                            )
+                    }
+                    .disabled(isSubmitting)
+                    .accessibilityIdentifier("ai-consent-decline")
+
+                    Button {
+                        grantConsent()
+                    } label: {
+                        Group {
+                            if isSubmitting {
+                                ProgressView()
+                                    .tint(.white)
+                            } else {
+                                Text("允许")
+                                    .font(DesignTokens.Typography.ctaLabel)
+                            }
+                        }
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .background(DesignTokens.Colors.techBlue, in: RoundedRectangle(cornerRadius: 14))
+                    }
+                    .disabled(isSubmitting || store.account.isBusy)
+                    .accessibilityIdentifier("ai-consent-allow")
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                .background(DesignTokens.Colors.canvas)
+            }
+            .navigationTitle("AI 数据共享说明")
+            .navigationBarTitleDisplayMode(.inline)
+            .interactiveDismissDisabled(isSubmitting)
+            .accessibilityIdentifier("ai-consent-sheet")
+        }
+    }
+
+    private func grantConsent() {
+        guard !isSubmitting else { return }
+        if store.account.hasActiveAiConsent {
+            onAllow()
+            return
+        }
+        isSubmitting = true
+        submitError = nil
+        Task {
+            defer { isSubmitting = false }
+            if await store.account.setAiConsent(granted: true) {
+                DesignTokens.notifySuccess()
+                onAllow()
+            } else {
+                submitError = store.account.error ?? "暂时无法保存授权设置，请稍后重试。"
+            }
+        }
     }
 }

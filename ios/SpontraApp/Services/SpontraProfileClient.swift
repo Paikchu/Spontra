@@ -4,6 +4,22 @@ import Foundation
 import Security
 import UIKit
 
+enum AiConsentDisclosure {
+    static let currentVersion = "2027-01-02-v1"
+    static let defaultRequiredMessage = "请先在「设置 → AI 数据共享」中阅读并同意第三方 AI 数据共享说明后再使用此功能。"
+    static let privacyPolicyURL = URL(string: "https://businessview.info/spontra-ios/")!
+}
+
+struct UserAiConsentDTO: Codable, Equatable, Sendable {
+    let granted: Bool
+    let active: Bool
+    let disclosureVersion: String?
+    let requiredDisclosureVersion: String
+    let grantedAt: String?
+    let revokedAt: String?
+    let updatedAt: String?
+}
+
 struct SpontraProfile: Codable, Equatable, Sendable {
     let email: String
     let displayName: String
@@ -11,6 +27,11 @@ struct SpontraProfile: Codable, Equatable, Sendable {
     var watchlistItems: [WatchlistItemDetailDTO]? = nil
     var investmentProfile: UserInvestmentProfileDTO? = nil
     var reportingPolicy: DerivedReportingPolicyDTO? = nil
+    var aiConsent: UserAiConsentDTO? = nil
+
+    var hasActiveAiConsent: Bool {
+        aiConsent?.active == true
+    }
 
     var investmentStyleText: String {
         guard let profile = investmentProfile else { return "" }
@@ -42,6 +63,7 @@ enum ProfileLoginError: LocalizedError {
     case authUnavailable
     case expired
     case forbidden
+    case aiConsentRequired(String)
     case invalidReply
     case http(Int)
     case serverMessage(Int, String)
@@ -57,6 +79,7 @@ enum ProfileLoginError: LocalizedError {
         case .authUnavailable: "登录服务未配置"
         case .expired: "登录已失效"
         case .forbidden: "当前账号无权访问此持仓数据。"
+        case .aiConsentRequired(let detail): detail
         case .invalidReply: "引用的消息已失效。"
         case .http(let code): "账号服务暂时无法完成请求（\(code)）。"
         case .serverMessage(let code, let detail): "\(detail)（\(code)）"
@@ -307,6 +330,25 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         return report
     }
 
+    func updateAiConsent(
+        session: ProfileSession,
+        granted: Bool,
+        disclosureVersion: String? = nil
+    ) async throws -> SpontraProfile {
+        struct Patch: Encodable {
+            let granted: Bool
+            let disclosureVersion: String?
+        }
+        return try await authenticatedJSON(
+            session: session,
+            method: "PATCH",
+            subpath: "ai-consent",
+            body: Patch(granted: granted, disclosureVersion: disclosureVersion),
+            timeout: 15,
+            decodeContext: "AI 数据共享授权"
+        )
+    }
+
     func updateInvestmentProfile(
         session: ProfileSession,
         patch: InvestmentProfilePatchDTO
@@ -406,7 +448,19 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
                         throw ProfileLoginError.invalidResponse
                     }
                     if http.statusCode == 401 { throw ProfileLoginError.expired }
-                    if http.statusCode == 403 { throw ProfileLoginError.forbidden }
+                    if http.statusCode == 403 {
+                        var errBytes = Data()
+                        for try await byte in bytes {
+                            errBytes.append(byte)
+                            if errBytes.count >= 4096 { break }
+                        }
+                        if Self.isAiConsentRequired(from: errBytes) {
+                            throw ProfileLoginError.aiConsentRequired(
+                                Self.extractServerError(from: errBytes) ?? AiConsentDisclosure.defaultRequiredMessage
+                            )
+                        }
+                        throw ProfileLoginError.forbidden
+                    }
                     guard http.statusCode == 200 else {
                         var errBytes = Data()
                         for try await byte in bytes {
@@ -562,7 +616,14 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         }
         let (data, status) = try await response(to: request, timeout: timeout)
         if status == 401 { throw ProfileLoginError.expired }
-        if status == 403 { throw ProfileLoginError.forbidden }
+        if status == 403 {
+            if Self.isAiConsentRequired(from: data) {
+                throw ProfileLoginError.aiConsentRequired(
+                    Self.extractServerError(from: data) ?? AiConsentDisclosure.defaultRequiredMessage
+                )
+            }
+            throw ProfileLoginError.forbidden
+        }
         guard status == 200 else {
             if let detail = Self.extractServerError(from: data) {
                 throw ProfileLoginError.serverMessage(status, detail)
@@ -572,8 +633,16 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
         return try Self.decodeJSON(T.self, from: data, context: decodeContext)
     }
 
+    nonisolated static func isAiConsentRequired(from data: Data) -> Bool {
+        struct ErrorCode: Decodable { let code: String? }
+        return (try? JSONDecoder().decode(ErrorCode.self, from: data).code) == "ai_consent_required"
+    }
+
     nonisolated static func messageError(status: Int, data: Data) -> ProfileLoginError {
         struct ErrorCode: Decodable { let code: String }
+        if status == 403, isAiConsentRequired(from: data) {
+            return .aiConsentRequired(extractServerError(from: data) ?? AiConsentDisclosure.defaultRequiredMessage)
+        }
         if status == 400, (try? JSONDecoder().decode(ErrorCode.self, from: data).code) == "invalid_reply" {
             return .invalidReply
         }
