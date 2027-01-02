@@ -6,6 +6,7 @@ import {
   DEEPSEEK_BASE_URL,
   DEEPSEEK_SUGGESTED_MODELS,
   OPENAI_BASE_URL,
+  OPENAI_USER_MODEL,
   type ChatCompletionStreamBody,
   type ChatRequestInput,
   type ProviderEnv,
@@ -28,7 +29,9 @@ export {
   activateStoredProvider,
   deleteStoredProvider,
   dismissStoredProvider,
+  LIST_STORED_PROVIDERS_SQL,
   listStoredProviders,
+  parseStoredProviderRows,
   saveStoredProvider,
   updateProviderCapabilities,
 } from "./store.ts";
@@ -43,11 +46,7 @@ export function openrouterHeaders(env: ProviderEnv): Record<string, string> {
 export const PI_LEGACY_PROVIDER = "spontra";
 
 export function isOfficialOpenAiUrl(url: string): boolean {
-  try {
-    return new URL(url.trim()).hostname.toLowerCase() === "api.openai.com";
-  } catch {
-    return false;
-  }
+  return url.trim().replace(/\/+$/, "") === OPENAI_BASE_URL;
 }
 
 export function hasEnvOpenAiProvider(env: ProviderEnv): boolean {
@@ -193,6 +192,7 @@ export function knownModelChoices(
   return [
     ...new Set([
       ...providers.map((provider) => provider.modelName),
+      ...(providers.some(p => isOfficialOpenAiUrl(p.baseUrl)) ? [OPENAI_USER_MODEL] : []),
       ...DEEPSEEK_SUGGESTED_MODELS,
     ].filter(Boolean)),
   ];
@@ -236,6 +236,7 @@ export function resolveModelTarget(
   const matched =
     (active.modelName === modelId ? active : undefined) ??
     providers.find((provider) => provider.modelName === modelId) ??
+    (modelId === OPENAI_USER_MODEL ? providers.find(p => isOfficialOpenAiUrl(p.baseUrl) && p.hasKey) : undefined) ??
     ((DEEPSEEK_SUGGESTED_MODELS as readonly string[]).includes(modelId)
       ? providers.find((provider) => provider.protocol === "deepseek") ?? builtInDeepseekProvider(env, false)
       : undefined) ??
@@ -314,12 +315,15 @@ export function buildChatCompletionRequest(
     };
   }
 
-  const omitEffort = !supportsReasoning || effectiveEffort === null || effectiveEffort === "off";
+  const official = isOfficialOpenAiUrl(target.baseUrl);
+  const wireEffort = effectiveEffort === "off"
+    ? (official && target.supportedEfforts.includes("off") ? "none" : null)
+    : effectiveEffort;
   return {
     model: input.model,
     messages: input.messages,
-    ...(omitEffort ? {} : { reasoning_effort: effectiveEffort as ChatCompletionCreateParamsStreaming["reasoning_effort"] }),
-    max_tokens: input.maxTokens,
+    ...(wireEffort ? { reasoning_effort: wireEffort as ChatCompletionCreateParamsStreaming["reasoning_effort"] } : {}),
+    ...(official ? { max_completion_tokens: input.maxTokens, store: false } : { max_tokens: input.maxTokens }),
     ...(!target.supportsJsonObjectResponseFormat ? {} : { response_format: { type: "json_object" } }),
     stream: true,
     stream_options: { include_usage: true },

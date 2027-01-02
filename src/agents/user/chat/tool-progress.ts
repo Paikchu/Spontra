@@ -142,7 +142,7 @@ function analysisFor(name: string, data: Data): ProgressCaption | undefined {
       }
       break;
     case "web_search":
-      if (hasRows(data.hits)) return caption("筛选", "搜索结果");
+      if (hasRows(data.items) || hasRows(data.hits)) return caption("筛选", "搜索结果");
       break;
     case "web_fetch":
       if (hasContent(data.content) || hasContent(data.markdown)) {
@@ -151,10 +151,12 @@ function analysisFor(name: string, data: Data): ProgressCaption | undefined {
   }
 }
 
-export function toolOutcome(name: string, text: string): { failed: boolean; analysis?: ProgressCaption } {
+export function toolOutcome(name: string, text: string, structuredOutput?: unknown): { failed: boolean; analysis?: ProgressCaption } {
   let data: unknown;
   try {
-    data = JSON.parse(text);
+    // SDK output text contains search terms, page titles and untrusted material.
+    // Use the actual filtered items / page window whenever the SDK provides them.
+    data = structuredOutput ?? JSON.parse(text);
   } catch {
     // The SDK renders Markdown as a metadata line followed by a wrapped page.
     if (name === "web_fetch" && text.startsWith("web_fetch:") &&

@@ -354,12 +354,13 @@ type RawSeriesDbRow = {
 };
 
 function mapSeriesRow(r: RawSeriesDbRow): MacroSeriesRow {
+  const def = macroSeriesById(r.series_id);
   return {
     seriesId: r.series_id,
     pillar: r.pillar as MacroPillar,
     tier: r.tier as MacroSeriesTier,
-    titleEn: r.title_en,
-    titleZh: r.title_zh,
+    titleEn: def?.titleEn ?? r.title_en,
+    titleZh: def?.titleZh ?? r.title_zh,
     unit: r.unit,
     frequency: r.frequency,
     sourceName: r.source_name,

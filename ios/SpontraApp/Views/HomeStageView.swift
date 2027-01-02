@@ -289,6 +289,10 @@ struct HomeStageView<Header: View>: View {
                     ForEach(timeline.rows) { row in
                         let index = incoming.firstIndex(of: row.id)
                         chatRowView(row, highlighted: targetRow == row.id)
+                            .onPreferenceChange(ComposedCardView.LayoutReady.self) { [lastID = timeline.rows.last?.id] ready in
+                                guard ready, row.id == lastID, jump == nil else { return }
+                                scrolling.lastChartDidLayout(proxy)
+                            }
                             .modifier(ChatRowAppearModifier(
                                 shouldAnimate: scrolling.following && (index != nil || timeline.streamingRowID == row.id),
                                 delay: Double(index ?? 0) * 0.035
@@ -354,7 +358,7 @@ struct HomeStageView<Header: View>: View {
                     }
                     .buttonStyle(LiquidGlassPressStyle())
                     .padding(.bottom, 8)
-                    .transition(.scale(scale: 0.85).combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.85).combined(with: .opacity))
                     .accessibilityLabel("回到底部最新消息")
                 }
             }

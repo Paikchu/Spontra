@@ -4,19 +4,98 @@ import { test } from "node:test";
 import { SecModelHttpError } from "../../../../ai/model-recovery.ts";
 import { SecModelOutputError } from "../../../../ai/model-stream.ts";
 import { initializeRequestMeter, readMeterStatus } from "../../../../ai/pi/request-budget.ts";
+import { callPiJsonModel } from "../../../../ai/pi/json-model.ts";
+import type { AnalysisEnv } from "../../../../operations.ts";
+import type { ResearchSkillConfig } from "../../contract.ts";
+import type { EvidenceEntry, SourceDocument } from "./evidence.ts";
 import { buildDefaultSkillConfig } from "../../store/skills.ts";
 import { citationIssue, linkedSources } from "./citations.ts";
 import {
   challengeFeedback,
-  reviewBusiness,
+  finalizeBusinessReviewResult,
+  prepareBusinessReviewPlan,
   reviewBatches,
+  verifyBusinessReviewBatch,
   withInferenceChecks,
   reviewInput,
   parseReview,
   reviewHash,
   pendingReviewIssue,
   nextReviewRound,
+  type BusinessReview,
+  type StoredReview,
 } from "./review.ts";
+
+async function reviewBusiness(
+  opts: {
+    env: AnalysisEnv;
+    sql: SqlStorage;
+    runId: string;
+    ticker: string;
+    skill: ResearchSkillConfig;
+    remainingMs: number;
+    body: string;
+    docs: SourceDocument[];
+    entries: EvidenceEntry[];
+    prior?: StoredReview;
+    cancelled?: () => boolean;
+  },
+  call: typeof callPiJsonModel = callPiJsonModel,
+): Promise<BusinessReview> {
+  const plan = await prepareBusinessReviewPlan({
+    remainingMs: opts.remainingMs,
+    body: opts.body,
+    docs: opts.docs,
+    entries: opts.entries,
+    prior: opts.prior,
+  });
+  if (!plan.ok) {
+    return finalizeBusinessReviewResult({
+      expectedChecks: plan.expectedChecks,
+      failure: plan.failure,
+      decisions: [],
+      challenges: [],
+      requests: 0,
+      tokens: 0,
+    });
+  }
+  const deadline = Date.now() + opts.remainingMs;
+  const decisions = [...plan.reusable];
+  const challenges: BusinessReview["challenges"] = [];
+  let requests = 0;
+  let tokens = 0;
+  let failure: "budget" | "unavailable" | undefined;
+  for (let i = 0; i < plan.batches.length && !failure; i += 1) {
+    const out = await verifyBusinessReviewBatch(
+      {
+        env: opts.env,
+        sql: opts.sql,
+        runId: opts.runId,
+        ticker: opts.ticker,
+        skill: opts.skill,
+        deadline,
+        batchIndex: i,
+        batch: plan.batches[i]!,
+        signatures: plan.signatures,
+        cancelled: opts.cancelled,
+      },
+      call,
+    );
+    requests += out.requests;
+    tokens += out.tokens;
+    decisions.push(...out.decisions);
+    challenges.push(...out.challenges);
+    if (out.failure) failure = out.failure;
+  }
+  return finalizeBusinessReviewResult({
+    expectedChecks: plan.expectedChecks,
+    failure,
+    decisions,
+    challenges,
+    requests,
+    tokens,
+  });
+}
 
 const docs = [{ id: "d1", url: "https://demo.test/price", title: "价格说明", text: "试行月费按月收取，可能调整。" }];
 const body = "# 测试\n\n这是永久月费。[说明](https://demo.test/price)";

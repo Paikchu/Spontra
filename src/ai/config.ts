@@ -4,14 +4,19 @@ import {
   catalogSupportsVision,
   clampEffortToSupported,
   DEEPSEEK_VISION_MODEL,
+  OPENAI_USER_MODEL,
+  isOfficialOpenAiUrl,
   isValidModelId,
   isValidProviderId,
   knownModelChoices,
+  LIST_STORED_PROVIDERS_SQL,
   listStoredProviders,
+  parseStoredProviderRows,
   resolveModelTarget,
   resolveProviders,
   type ProviderEnv,
   type ResolvedProviderConfig,
+  type StoredProvider,
 } from "./providers/index.ts";
 export type ReasoningEffort = AiEffort;
 
@@ -79,10 +84,16 @@ export function isConfiguredDeepSeekChatProvider(provider: ResolvedProviderConfi
   return provider.hasKey && /^https:\/\/api\.deepseek\.com(?:\/v1)?\/?$/i.test(provider.baseUrl);
 }
 
+export function isUserAgentTool(tool: AiTool): boolean {
+  return tool === "user-chat" || tool === "user-chat-guard" || tool === "user-briefing";
+}
+
 export function defaultProviderFor(env: ModelEnv, tool: AiTool): ResolvedProviderConfig {
   if (AI_TOOLS[tool].model === "vision") return defaultVisionTarget(env).provider;
-  if (tool === "user-chat" || tool === "user-briefing" || tool === "user-chat-guard") {
+  if (isUserAgentTool(tool)) {
     const { providers } = resolveProviders(env);
+    const openai = providers.find(p => p.hasKey && isOfficialOpenAiUrl(p.baseUrl));
+    if (openai) return openai;
     if (tool !== "user-briefing") {
       const official = providers.find(isConfiguredDeepSeekChatProvider);
       if (official) return official;
@@ -108,12 +119,14 @@ export function defaultProviderFor(env: ModelEnv, tool: AiTool): ResolvedProvide
 export function defaultModelFor(env: ModelEnv, tool: AiTool): string {
   if (AI_TOOLS[tool].model === "vision") return defaultVisionTarget(env).model;
   const defProvider = defaultProviderFor(env, tool);
+  if (isUserAgentTool(tool) && defProvider.hasKey && isOfficialOpenAiUrl(defProvider.baseUrl)) return OPENAI_USER_MODEL;
   return AI_TOOLS[tool].model === "reasoning" ? defProvider.defaultReasoningModel : defProvider.defaultAnalysisModel;
 }
 
 // Older tool settings can identify an admin-selected model without a provider ID.
 function legacyChatProvider(providers: ResolvedProviderConfig[], tool: AiTool, model?: string | null) {
-  if (!model || (tool !== "user-chat" && tool !== "user-chat-guard")) return undefined;
+  if (!model || !isUserAgentTool(tool)) return undefined;
+  if (model === OPENAI_USER_MODEL) return providers.find(p => p.hasKey && isOfficialOpenAiUrl(p.baseUrl));
   return providers.find(p => p.modelName === model && p.isActive) ?? providers.find(p => p.modelName === model);
 }
 
@@ -133,8 +146,10 @@ export function modelFor(env: ModelEnv & SettingsEnv, tool: AiTool): string {
   return setting.model ?? defaultModelFor(env, tool);
 }
 
-export function defaultReasoningFor(env: SettingsEnv, tool: AiTool): ReasoningEffort {
-  const fallback = AI_TOOLS[tool].reasoning;
+export function defaultReasoningFor(env: SettingsEnv, tool: AiTool, model = defaultModelFor(env, tool)): ReasoningEffort {
+  const fallback = isUserAgentTool(tool) && model === OPENAI_USER_MODEL
+    ? (tool === "user-chat-guard" ? "off" : "low")
+    : AI_TOOLS[tool].reasoning;
   if (!env.AI_REASONING) return fallback;
   try {
     const override = (JSON.parse(env.AI_REASONING) as Record<string, unknown>)[tool];
@@ -148,19 +163,46 @@ export function reasoningFor(env: SettingsEnv, tool: AiTool): ReasoningEffort {
   const setting = aiToolSetting(env, tool);
   const model = modelFor(env, tool);
   const target = resolveModelTarget(env, model, { providerId: effectiveProviderFor(env, tool) });
-  const baseEffort = setting.effort ?? defaultReasoningFor(env, tool);
+  const baseEffort = setting.effort ?? defaultReasoningFor(env, tool, model);
   if (!target.supportedEfforts.length) return "off";
   return clampEffortToSupported(baseEffort, target.supportedEfforts) ?? target.defaultEffort ?? baseEffort;
 }
 
 type Row = { tool: string; provider_id?: string | null; model: string | null; effort: string | null };
 
-export async function aiToolEnvironment<T extends SettingsEnv & { DB?: D1Database }>(env: T): Promise<T> {
-  if (!env.DB) return env;
-  const [providers, rows] = await Promise.all([
-    listStoredProviders(env.DB),
-    env.DB.prepare("SELECT tool, provider_id, model, effort FROM ai_tool_settings").bind().all<Row>().catch(() => null),
-  ]);
+export type AiToolSnapshot<T extends SettingsEnv> = {
+  env: T;
+  providers: StoredProvider[];
+};
+
+export async function loadAiToolSnapshot<T extends SettingsEnv & { DB?: D1Database }>(env: T): Promise<AiToolSnapshot<T>> {
+  if (!env.DB) return { env, providers: [] };
+  let providers: StoredProvider[];
+  let rows: { results?: Row[] } | null = null;
+  if (typeof env.DB.batch === "function") {
+    try {
+      const [provRes, settingsRes] = await env.DB.batch([
+        env.DB.prepare(LIST_STORED_PROVIDERS_SQL),
+        env.DB.prepare("SELECT tool, provider_id, model, effort FROM ai_tool_settings"),
+      ]);
+      providers = parseStoredProviderRows((provRes as D1Result<Record<string, unknown>>)?.results);
+      rows = (settingsRes as D1Result<Row>) ?? null;
+    } catch {
+      const [fallbackProviders, fallbackRows] = await Promise.all([
+        listStoredProviders(env.DB),
+        env.DB.prepare("SELECT tool, provider_id, model, effort FROM ai_tool_settings").bind().all<Row>().catch(() => null),
+      ]);
+      providers = fallbackProviders;
+      rows = fallbackRows;
+    }
+  } else {
+    const [fallbackProviders, fallbackRows] = await Promise.all([
+      listStoredProviders(env.DB),
+      env.DB.prepare("SELECT tool, provider_id, model, effort FROM ai_tool_settings").bind().all<Row>().catch(() => null),
+    ]);
+    providers = fallbackProviders;
+    rows = fallbackRows;
+  }
   const withProviders = {
     ...env,
     AI_PROVIDERS: JSON.stringify(providers),
@@ -208,5 +250,12 @@ export async function aiToolEnvironment<T extends SettingsEnv & { DB?: D1Databas
     };
     if (setting.providerId || setting.model || setting.effort) settings[row.tool] = setting;
   }
-  return { ...withProviders, AI_TOOL_SETTINGS: JSON.stringify(settings) };
+  return {
+    env: { ...withProviders, AI_TOOL_SETTINGS: JSON.stringify(settings) },
+    providers,
+  };
+}
+
+export async function aiToolEnvironment<T extends SettingsEnv & { DB?: D1Database }>(env: T): Promise<T> {
+  return (await loadAiToolSnapshot(env)).env;
 }

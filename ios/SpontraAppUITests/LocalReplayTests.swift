@@ -473,36 +473,30 @@ final class LocalReplayTests: XCTestCase {
         shot("17-valuation")
     }
 
-    func test18SignOutReturnsToWelcome() async throws {
-        try await start()
-        XCTAssertTrue(containing("普通消息").waitForExistence(timeout: 8))
-        XCTAssertTrue(app.buttons["home.scheduledTasks"].exists)
-        XCTAssertFalse(app.buttons["login-provider-google"].exists)
-        tap("account-profile")
-        let signOut = app.buttons["退出登录"].firstMatch
-        for _ in 0..<4 where !signOut.isHittable { app.swipeUp() }
-        tap("退出登录")
-        XCTAssertTrue(containing("退出后将清除本机缓存").waitForExistence(timeout: 5))
-        // 设置行与确认按钮同名，只有弹窗中的确认操作可以点击。
-        let confirm = try XCTUnwrap(app.buttons.matching(identifier: "退出登录")
-            .allElementsBoundByIndex.first(where: \.isHittable))
-        confirm.tap()
-        XCTAssertTrue(app.buttons["login-provider-google"].waitForExistence(timeout: 8))
-        XCTAssertFalse(app.buttons["浏览公开公司研究"].exists)
-        XCTAssertFalse(app.navigationBars["设置"].exists)
-        XCTAssertFalse(app.buttons["home.scheduledTasks"].exists)
-        XCTAssertFalse(app.scrollViews["chat.timeline"].exists)
-        XCTAssertFalse(containing("普通消息").exists)
-        app.dragFromLeftEdge()
-        app.assertNoWorkspaceNavigation()
-        shot("18-signed-out")
-        app.terminate()
-        app.launchEnvironment.removeValue(forKey: "SPONTRA_DEBUG_BEARER")
-        app.launch()
-        XCTAssertTrue(app.buttons["login-provider-google"].waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["浏览公开公司研究"].exists)
-        XCTAssertFalse(app.scrollViews["chat.timeline"].exists)
-        app.assertNoWorkspaceNavigation()
+    func test18ChartRetry() async throws {
+        app.launchArguments.append("-failFirstChartRender")
+        try await start("history100")
+        let retry = app.buttons["a2ui.retry"].firstMatch
+        XCTAssertTrue(retry.waitForExistence(timeout: 12))
+        XCTAssertTrue(retry.isHittable)
+        XCTAssertEqual(app.staticTexts["a2ui.fallback"].firstMatch.label, "图表暂不可用")
+        let first = app.staticTexts["a2ui.plot.0.row.0"].firstMatch
+        let last = app.staticTexts["a2ui.plot.0.row.3"].firstMatch
+        XCTAssertEqual(first.label, "2025 Q1，甲 11%")
+        XCTAssertEqual(last.label, "2025 Q4，甲 26%")
+        let composer = app.textFields.firstMatch
+        XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        XCTAssertLessThan(last.frame.maxY, composer.frame.minY)
+        shot("18-readings")
+        retry.tap()
+        let chart = app.descendants(matching: .any)["a2ui.readonly"].firstMatch
+        XCTAssertTrue(chart.waitForExistence(timeout: 10))
+        XCTAssertFalse(retry.exists)
+        XCTAssertEqual(first.label, "2025 Q1，甲 11%")
+        XCTAssertEqual(last.label, "2025 Q4，甲 26%")
+        XCTAssertTrue(composer.exists)
+        XCTAssertLessThan(chart.frame.maxY, composer.frame.minY)
+        shot("18-recovered")
     }
 
     func test19PortfolioRequiresLogin() async throws {
@@ -542,6 +536,38 @@ final class LocalReplayTests: XCTestCase {
         XCTAssertTrue(header.wait(for: \.frame, toEqual: original, timeout: 3))
         XCTAssertTrue((header.value as? String ?? "").isEmpty)
         shot("20-complete")
+    }
+
+    func test21SignOutReturnsToWelcome() async throws {
+        try await start()
+        XCTAssertTrue(containing("普通消息").waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["home.scheduledTasks"].exists)
+        XCTAssertFalse(app.buttons["login-provider-google"].exists)
+        tap("account-profile")
+        let signOut = app.buttons["退出登录"].firstMatch
+        for _ in 0..<4 where !signOut.isHittable { app.swipeUp() }
+        tap("退出登录")
+        XCTAssertTrue(containing("退出后将清除本机缓存").waitForExistence(timeout: 5))
+        // 设置行与确认按钮同名，只有弹窗中的确认操作可以点击。
+        let confirm = try XCTUnwrap(app.buttons.matching(identifier: "退出登录")
+            .allElementsBoundByIndex.first(where: \.isHittable))
+        confirm.tap()
+        XCTAssertTrue(app.buttons["login-provider-google"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["浏览公开公司研究"].exists)
+        XCTAssertFalse(app.navigationBars["设置"].exists)
+        XCTAssertFalse(app.buttons["home.scheduledTasks"].exists)
+        XCTAssertFalse(app.scrollViews["chat.timeline"].exists)
+        XCTAssertFalse(containing("普通消息").exists)
+        app.dragFromLeftEdge()
+        app.assertNoWorkspaceNavigation()
+        shot("21-signed-out")
+        app.terminate()
+        app.launchEnvironment.removeValue(forKey: "SPONTRA_DEBUG_BEARER")
+        app.launch()
+        XCTAssertTrue(app.buttons["login-provider-google"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["浏览公开公司研究"].exists)
+        XCTAssertFalse(app.scrollViews["chat.timeline"].exists)
+        app.assertNoWorkspaceNavigation()
     }
 }
 #endif

@@ -1,10 +1,10 @@
 import { z } from "zod";
-import type { WorkspaceWebState } from "../../../../ai/computer/contract.ts";
 import { parseModelJson, SecModelOutputError } from "../../../../ai/model-stream.ts";
 import { publicUrl } from "../../../../ai/web-search/validation.ts";
 import { stripInstructions } from "../../../../ai/web-search/read-page.ts";
 import type { NewsEvidence, NewsFinding } from "../../news-contract.ts";
 import type { SourceDocument } from "../business/evidence.ts";
+import type { ResearchWebSnapshot } from "../types.ts";
 import type { NewsContext } from "./index.ts";
 import { assessDevelopment, freshnessSchema } from "./freshness.ts";
 
@@ -60,12 +60,30 @@ export function newsDraftNeedsRepair(raw: string): boolean {
   }
 }
 
+type NewsWebPageLike = {
+  id: string;
+  url: string;
+  finalUrl?: string;
+  title: string;
+  publishedAt?: string | null;
+  text: string;
+};
+
+type NewsWebInput = ResearchWebSnapshot | { fetched?: Record<string, NewsWebPageLike> };
+
+function extractNewsWebPages(web: NewsWebInput): NewsWebPageLike[] {
+  if ("pages" in web && Array.isArray(web.pages) && web.pages.length > 0) return web.pages;
+  if ("fetched" in web && web.fetched) return Object.values(web.fetched);
+  if ("pages" in web && Array.isArray(web.pages)) return web.pages;
+  return [];
+}
+
 /** Bind links to the host's source ledger. A model may omit a quote or paraphrase in its own summary. */
 export function newsFinding(
   raw: string,
   fingerprint: string,
   context: NewsContext,
-  web: WorkspaceWebState,
+  web: NewsWebInput,
   filings: SourceDocument[],
   automatic = false,
 ): NewsFinding {
@@ -77,9 +95,10 @@ export function newsFinding(
       const accepted = context.index.find(entry => f.id.startsWith("sec-" + entry.accession + "-"))?.date;
       return f.url && f.text.trim() ? [{ ...f, kind: "filing" as const, url: f.url, publishedAt: accepted ?? f.date ?? "" }] : [];
     }),
-    ...Object.values(web.fetched).map((p) => ({
+    ...extractNewsWebPages(web).map((p) => ({
       ...p,
       url: p.finalUrl || p.url,
+      requestedUrl: p.url,
       kind: p.finalUrl ? webKind(p.finalUrl, context) : ("media" as const),
       publishedAt: p.publishedAt ?? "",
     })),
@@ -89,7 +108,7 @@ export function newsFinding(
     const parsed = citation.safeParse(ref);
     if (!parsed.success) continue;
     const { id, quote } = parsed.data;
-    const doc = docs.find((d) => d.id === id || d.url === id);
+    const doc = docs.find((d) => d.id === id || d.url === id || ("requestedUrl" in d && d.requestedUrl === id));
     if (!doc || sources.some((s) => s.url === doc.url)) continue;
     let url: string;
     try {

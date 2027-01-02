@@ -1,7 +1,45 @@
+import { SecModelHttpError } from "../../../ai/model-recovery.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import { previewImpact } from "./impact.ts";
 import { analyzeInquiry } from "./analyze.ts";
 import { INQUIRY_ID, INQUIRY_TIMEOUT, type InquiryPhase, type InquiryRequest, type InquiryReport, type InquiryStatus } from "./contract.ts";
+
+const MAX_INQUIRY_ATTEMPTS = 3;
+const MIN_RETRY_HEADROOM_MS = 15_000;
+
+export function peekInquiryTable(sql: SqlStorage): boolean {
+  try {
+    return (
+      sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type='table' AND name='inquiry'").toArray()
+        .length > 0
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isTransientInquiryError(error: unknown): boolean {
+  if (error instanceof SecModelHttpError) {
+    return error.status === 408 || error.status === 429 || error.status >= 500;
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  if (
+    message === "INQUIRY_NO_EVIDENCE"
+    || message === "INQUIRY_UNSUPPORTED"
+    || message === "Research unavailable"
+    || message === "Inquiry expired"
+    || message === "Inquiry budget exhausted"
+    || message === "Invalid inquiry"
+    || message === "Inquiry unavailable"
+    || /API key is not configured|not registered in pi-ai/i.test(message)
+  ) {
+    return false;
+  }
+  if (error instanceof TypeError) return true;
+  return /stream-stall|first-response|timeout|timed out|fetch failed|network|econnreset|etimedout|rate.?limit|429|502|503|504|unavailable|busy|lease_lost/i.test(
+    message,
+  );
+}
 
 // One private ResearchAgent instance per question. It has no public run,
 // publication pointer, outbox event, or access to the caller's chat history.
@@ -73,16 +111,45 @@ export function privateInquiry(sql: SqlStorage) {
       const row = sql.exec<{report: string | null}>("SELECT report FROM inquiry WHERE k=1 AND owner=?", owner).toArray()[0];
       return row?.report ? JSON.parse(row.report) : null;
     },
-    async execute(env: AnalysisEnv, owner: string) {
+    async recoverInterrupted(
+      owner: string,
+      opts: { scheduleRetry: (delaySec: number) => Promise<void>; createdAt?: number },
+    ): Promise<void> {
       if (status(owner)?.status !== "pending") return;
-      const row = read(owner)!;
-      if (row.attempts >= 2) {
+      const row = read(owner);
+      if (!row) return;
+      const req = JSON.parse(row.request) as InquiryRequest;
+      const remainingMs = Date.parse(req.asOf) + INQUIRY_TIMEOUT - Date.now();
+      const staleFiber = typeof opts.createdAt === "number" && Date.now() - opts.createdAt > INQUIRY_TIMEOUT;
+      if (row.attempts >= MAX_INQUIRY_ATTEMPTS || remainingMs < MIN_RETRY_HEADROOM_MS || staleFiber) {
         finish({ status: "failed", reason: "研究中断，请稍后重试。" });
         return;
       }
+      console.warn(
+        JSON.stringify({
+          event: "private-research-fiber-recovered",
+          id: req.id,
+          attempts: row.attempts,
+        }),
+      );
+      await opts.scheduleRetry(2);
+    },
+    async execute(
+      env: AnalysisEnv,
+      owner: string,
+      opts?: { scheduleRetry?: (delaySec: number) => Promise<void> },
+    ) {
+      if (status(owner)?.status !== "pending") return;
+      const row = read(owner)!;
+      if (row.attempts >= MAX_INQUIRY_ATTEMPTS) {
+        finish({ status: "failed", reason: "研究中断，请稍后重试。" });
+        return;
+      }
+      const nextAttempts = row.attempts + 1;
       sql.exec("UPDATE inquiry SET attempts=attempts+1 WHERE k=1");
+      const req = JSON.parse(row.request) as InquiryRequest;
       try {
-        const {visual, ...report} = await analyzeInquiry(env, JSON.parse(row.request), row.plan ? JSON.parse(row.plan) : undefined,
+        const {visual, ...report} = await analyzeInquiry(env, req, row.plan ? JSON.parse(row.plan) : undefined,
           checkpoint => sql.exec("UPDATE inquiry SET plan=? WHERE k=1 AND result IS NULL", JSON.stringify(checkpoint)), sql, {
             instructions,
             seal: () => { sql.exec("INSERT OR IGNORE INTO inquiry_steering VALUES('','')"); },
@@ -93,10 +160,41 @@ export function privateInquiry(sql: SqlStorage) {
         const impactPreview = report.impact && previewImpact(report.impact);
         finish({ status: "completed", title, summary, asOf, impactPreview, visual:visual??[] }, report);
       } catch (e) {
+        // A retry may take time to schedule. The failed operation has already stopped.
+        phase = undefined;
+        const remainingMs = Date.parse(req.asOf) + INQUIRY_TIMEOUT - Date.now();
+        const errorName = e instanceof Error ? e.name : "unknown";
+        const errorMessage = (e instanceof Error ? e.message : String(e)).slice(0, 300);
+        if (
+          opts?.scheduleRetry
+          && isTransientInquiryError(e)
+          && nextAttempts < MAX_INQUIRY_ATTEMPTS
+          && remainingMs > MIN_RETRY_HEADROOM_MS
+        ) {
+          const delaySec = nextAttempts === 1 ? 3 : 8;
+          console.warn(
+            JSON.stringify({
+              event: "private-research-retry",
+              id: req.id,
+              attempt: nextAttempts,
+              delaySec,
+              error: errorName,
+              message: errorMessage,
+            }),
+          );
+          await opts.scheduleRetry(delaySec);
+          return;
+        }
         const reason = e instanceof Error && e.message === "INQUIRY_NO_EVIDENCE" ? "可用的 SEC 原文不足以交叉验证，暂时无法得出可靠结论。"
           : e instanceof Error && e.message === "INQUIRY_UNSUPPORTED" ? "报告未通过引文和结论核对，暂不展示未经证实的分析。"
           : "研究服务暂不可用，请稍后重试。";
-        console.warn(JSON.stringify({ event: "private-research-failed", id: JSON.parse(row.request).id, error: e instanceof Error ? e.name : "unknown" }));
+        console.warn(JSON.stringify({
+          event: "private-research-failed",
+          id: req.id,
+          attempt: nextAttempts,
+          error: errorName,
+          message: errorMessage,
+        }));
         finish({ status: "failed", reason });
       } finally {
         phase = undefined;

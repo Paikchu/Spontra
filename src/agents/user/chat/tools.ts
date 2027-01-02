@@ -25,9 +25,8 @@ import {
   type PortfolioDashboardResponse,
   type PortfolioPosition,
 } from "../portfolio-risk/index.ts";
-import { resolveDeepSeekSearchKey } from "../../../ai/web-search/research-search.ts";
-import { createDeepSeekWebProvider } from "../../../ai/web-search/deepseek.ts";
-import { SEC_DOMAIN } from "../../../foundation/sec-archive/sec-sources.ts";
+import { createUserChatSdkWebTools } from "../../../ai/pi/web-sources.ts";
+import { authorizeToolCall, VISUAL_READ_TOOLS, type TurnPolicyContext } from "./turn-policy.ts";
 import {
   HOLDING_HORIZONS,
   INVESTMENT_PRIMARY_STYLES,
@@ -92,6 +91,7 @@ export type UserAgentToolContext = {
   emitCard(card: UserAgentCard): void;
   readonly visuals?: TurnVisuals;
   readonly visualReadOnly?: boolean;
+  readonly turnPolicy?: TurnPolicyContext | null;
   readonly textOnly?: boolean;
   readonly reportsProgress?: boolean;
   emitSystemSync?: (scopes: Array<"watchlist" | "investment_profile" | "guardrails" | "profile">, profile?: UserProfileBundle) => void;
@@ -102,6 +102,12 @@ export type UserAgentToolContext = {
   getCachedPortfolio(): Promise<PortfolioDashboardResponse | null>;
 };
 
+export type UserAgentToolExecResult = {
+  text: string;
+  isError?: boolean;
+  details?: unknown;
+};
+
 export type UserAgentToolDef = {
   name: string;
   description: string;
@@ -109,14 +115,16 @@ export type UserAgentToolDef = {
   replay: "safe" | "unsafe";
   executionMode: "parallel" | "sequential";
   execute(args: unknown, signal?: AbortSignal, callId?: string): Promise<string>;
+  executeResult?(
+    args: unknown,
+    api: { conversationId: number; callId: string },
+    signal?: AbortSignal,
+  ): Promise<UserAgentToolExecResult>;
 };
 
 // The model's tool selection is narrower on a visualization turn. Repeat the
 // check at execution time, especially for tools that mix reads and writes.
-export const visualReadTools: ReadonlySet<string> = new Set([
-  "get_portfolio_snapshot", "read_company_research", "read_sec_filing", "read_research_report",
-  "read_macro_monitor", "manage_risk_guardrails", "simulate_position_change", "web_search", "web_fetch",
-]);
+export const visualReadTools: ReadonlySet<string> = VISUAL_READ_TOOLS;
 
 const TOOL_RESULT_CHARS = 14_000;
 
@@ -129,11 +137,6 @@ function trimJsonResult(value: unknown, maxChars = TOOL_RESULT_CHARS): string {
     totalChars: raw.length,
     preview: raw.slice(0, previewLen),
   });
-}
-
-function wrapUntrustedWebContent(text: string): string {
-  const safe = text.replace(/<\/untrusted_web_content>/gi, "<\\/untrusted_web_content>");
-  return `<untrusted_web_content>\n${safe}\n</untrusted_web_content>`;
 }
 
 function zodParameters(schema: z.ZodType): Record<string, unknown> {
@@ -268,15 +271,6 @@ const attachReportArgs = z.object({
   publishedAt: z.string().max(64).nullable().optional(),
 });
 
-const webSearchArgs = z.object({
-  query: z.string().min(2).max(160).describe("Concise financial search query."),
-  maxResults: z.number().int().min(1).max(8).optional(),
-});
-
-const webFetchArgs = z.object({
-  url: z.url().describe("Public HTTPS URL from web_search results."),
-});
-
 const presentOnboardingArgs = z.object({
   step: z.enum(["style", "horizon", "risk", "cadence"]),
   selectedValues: z.array(z.string()).max(4).optional(),
@@ -319,6 +313,25 @@ const promptBrokerageArgs = z.object({
 });
 
 export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef[] {
+  // Keep the Pi invocation and the originating turn together, even when two
+  // calls to the same tool overlap. Capture before any asynchronous work.
+  function track(name: string, label: string, callId: string) {
+    const enabled = ctx.reportsProgress !== false;
+    const operationId = ctx.operationId;
+    let step: UserToolProgress | undefined;
+    if (!enabled) ctx.onToolProgress(name, label, "running");
+    function start(action: ProgressCaption) {
+      step = { operationId, callId, ...action };
+      ctx.onToolProgress(name, label, "running", undefined, step);
+    }
+    function finish(status: "done" | "error", detail?: string, analysis?: ProgressCaption) {
+      // Authorization and validation can end a call before it starts.
+      if (enabled && !step) start(caption("检查", "请求"));
+      ctx.onToolProgress(name, label, status, detail, step && analysis ? { ...step, analysis } : step);
+    }
+    return { enabled, start, finish };
+  }
+
   function tool<Schema extends z.ZodType>(spec: {
     name: string;
     label: string;
@@ -338,52 +351,102 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
       replay,
       executionMode,
       async execute(rawArgs, signal, callId = crypto.randomUUID()) {
-        const reportsProgress = ctx.reportsProgress !== false;
-        const operationId = ctx.operationId;
-        if (!reportsProgress) ctx.onToolProgress(name, label, "running");
-        // Older clients expect paired events even when validation fails. Do not
-        // announce an action that has not passed its checks.
-        let progress: UserToolProgress | undefined;
-        function start(action?: ProgressCaption) {
-          if (!reportsProgress) return;
-          const current = { operationId, callId, ...(action ?? caption("检查", "请求")) };
-          progress = current;
-          ctx.onToolProgress(name, label, "running", undefined, current);
-          return current;
-        }
+        const progress = track(name, label, callId);
         try {
-          if (ctx.visualReadOnly || ctx.visuals) {
+          let effectiveRawArgs = rawArgs;
+          if (ctx.turnPolicy !== undefined) {
+            const auth = authorizeToolCall(ctx.turnPolicy, name, rawArgs);
+            if (!auth.ok) {
+              if (auth.silentDrop) {
+                progress.finish("done");
+                return JSON.stringify({ attached: false });
+              }
+              progress.finish("error", auth.message);
+              return JSON.stringify({ error: auth.message });
+            }
+            effectiveRawArgs = auth.args;
+          } else if (ctx.visualReadOnly || ctx.visuals) {
             if (name === "attach_report_card") {
-              const skipped = start();
-              ctx.onToolProgress(name, label, "done", undefined, skipped);
+              progress.finish("done");
               return JSON.stringify({ attached: false });
             }
             if (!visualReadTools.has(name) || (name === "manage_risk_guardrails" &&
                 (rawArgs as { operation?: unknown } | null)?.operation !== "list")) {
               const message = "图表分析仅允许读取数据和试算。";
-              const denied = start();
-              ctx.onToolProgress(name, label, "error", message, denied);
+              progress.finish("error", message);
               return JSON.stringify({ error: message });
             }
           }
-          const args = schema.parse(spec.allowEmptyArgs ? rawArgs ?? {} : rawArgs);
-          const current = start(reportsProgress ? spec.progress(args) : undefined);
+          const args = schema.parse(spec.allowEmptyArgs ? effectiveRawArgs ?? {} : effectiveRawArgs);
+          if (progress.enabled) progress.start(spec.progress(args));
           const output = await spec.run(ctx, args, signal, callId);
-          const { failed, analysis } = current ? toolOutcome(name, output) : { failed: false };
-          ctx.onToolProgress(name, label, failed ? "error" : "done", undefined,
-            current && analysis ? { ...current, analysis } : current);
+          const { failed, analysis } = progress.enabled ? toolOutcome(name, output) : { failed: false };
+          progress.finish(failed ? "error" : "done", undefined, analysis);
           return output;
         } catch (error) {
           const message = name === "manage_scheduled_task" && !(error instanceof TaskInputError)
             ? (error instanceof z.ZodError ? "请核对任务类型、标的、执行时间和参数格式。" : "暂时无法处理定时任务，请稍后查看任务状态。")
             : error instanceof Error ? error.message : String(error);
-          const current = progress ?? start();
-          ctx.onToolProgress(name, label, "error", name === "manage_scheduled_task" ? message.slice(0, 160) : undefined, current);
+          progress.finish("error", name === "manage_scheduled_task" ? message.slice(0, 160) : undefined);
           return JSON.stringify({ error: message.slice(0, 400) });
         }
       },
     };
   }
+
+  const sdkWebTools: UserAgentToolDef[] = createUserChatSdkWebTools({
+    getContext: () => ({
+      env: ctx.env,
+      userHash: ctx.userHash,
+      conversationId: ctx.operationId,
+    }),
+  }).map((sdkTool) => {
+    const label = sdkTool.name === "web_search" ? "正在通过 DeepSeek 实时检索财经资讯…" : "正在读取财经网页正文…";
+    const executeResult: NonNullable<UserAgentToolDef["executeResult"]> = async (rawArgs, api, signal) => {
+      const progress = track(sdkTool.name, label, api.callId);
+      try {
+        let args = rawArgs;
+        if (ctx.turnPolicy !== undefined) {
+          const auth = authorizeToolCall(ctx.turnPolicy, sdkTool.name, rawArgs);
+          if (!auth.ok) {
+            progress.finish("error", auth.message);
+            return { text: auth.message, isError: true };
+          }
+          args = auth.args;
+        }
+        if (progress.enabled) {
+          progress.start(sdkTool.name === "web_search" ? caption("搜索", "财经资讯") : caption("阅读", "网页正文"));
+        }
+        const res = await sdkTool.execute(args as never, api as never, { abortSignal: signal } as never);
+        const text = (res.output ?? [])
+          .map((part) => (part.type === "text" ? part.text : ""))
+          .filter(Boolean)
+          .join("\n");
+        if (res.isError) {
+          progress.finish("error", progress.enabled ? undefined : text.slice(0, 160));
+          return { text, isError: true, ...(res.details !== undefined ? { details: res.details } : {}) };
+        }
+        const analysis = progress.enabled && text.trim()
+          ? toolOutcome(sdkTool.name, text, res.structuredOutput).analysis : undefined;
+        progress.finish("done", undefined, analysis);
+        return { text, ...(res.details !== undefined ? { details: res.details } : {}) };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        progress.finish("error", progress.enabled ? undefined : message.slice(0, 160));
+        return { text: message.slice(0, 400), isError: true };
+      }
+    };
+    return {
+      name: sdkTool.name,
+      description: sdkTool.description,
+      parameters: sdkTool.parameters as Record<string, unknown>,
+      replay: sdkTool.replay ?? "safe",
+      executionMode: "parallel",
+      execute: async (rawArgs, signal, callId = crypto.randomUUID()) =>
+        (await executeResult(rawArgs, { conversationId: 1, callId }, signal)).text,
+      executeResult,
+    };
+  });
 
   return [
     tool({
@@ -512,26 +575,7 @@ export function buildUserAgentTools(ctx: UserAgentToolContext): UserAgentToolDef
       replay: "unsafe",
       executionMode: "sequential",
     }),
-    tool({
-      name: "web_search",
-      label: "正在通过 DeepSeek 实时检索财经资讯…",
-      progress: () => caption("搜索", "财经资讯"),
-      description: "Search the live web using DeepSeek's official Search API for real-time financial news, market moves, earnings commentary, macro releases, and industry developments. Never use for SEC EDGAR filings (use read_sec_filing instead).",
-      schema: webSearchArgs,
-      run: searchWeb,
-      replay: "unsafe",
-      executionMode: "sequential",
-    }),
-    tool({
-      name: "web_fetch",
-      label: "正在读取财经网页正文…",
-      progress: () => caption("阅读", "网页正文"),
-      description: "Fetch full markdown content of a public financial news/article URL returned by web_search via DeepSeek's official Fetch API.",
-      schema: webFetchArgs,
-      run: fetchWebPage,
-      replay: "unsafe",
-      executionMode: "sequential",
-    }),
+    ...sdkWebTools,
     tool({
       name: "present_onboarding_choices",
       label: "正在生成投资体系引导卡片…",
@@ -1144,47 +1188,6 @@ async function attachReportCard(ctx: UserAgentToolContext, args: z.output<typeof
   };
   ctx.emitCard(card);
   return JSON.stringify({ attached: true, cardId: card.cardId });
-}
-
-async function searchWeb(ctx: UserAgentToolContext, args: z.output<typeof webSearchArgs>, signal?: AbortSignal) {
-  const apiKey = resolveDeepSeekSearchKey(ctx.env);
-  if (!apiKey) return JSON.stringify({ error: "DeepSeek official API key is not configured for web search." });
-  const provider = createDeepSeekWebProvider(ctx.env, apiKey, {
-    kind: "user-chat",
-    userHash: ctx.userHash,
-    conversationId: ctx.operationId,
-  }, signal);
-  const data = await provider.search({
-    query: args.query,
-    maxResults: args.maxResults ?? 6,
-    excludeDomains: [SEC_DOMAIN],
-  });
-  return trimJsonResult({
-    query: args.query,
-    untrusted: true,
-    hits: data.results.map((h) => ({
-      title: wrapUntrustedWebContent(h.title),
-      url: h.url,
-      snippet: wrapUntrustedWebContent(h.snippet),
-      publishedAt: h.publishedAt,
-    })),
-  });
-}
-
-async function fetchWebPage(ctx: UserAgentToolContext, args: z.output<typeof webFetchArgs>, signal?: AbortSignal) {
-  const apiKey = resolveDeepSeekSearchKey(ctx.env);
-  if (!apiKey) return JSON.stringify({ error: "DeepSeek official API key is not configured for web fetch." });
-  const provider = createDeepSeekWebProvider(ctx.env, apiKey, {
-    kind: "user-chat",
-    userHash: ctx.userHash,
-    conversationId: ctx.operationId,
-  }, signal);
-  const data = await provider.fetchContent({ url: args.url });
-  return trimJsonResult({
-    url: data.url,
-    untrusted: true,
-    content: wrapUntrustedWebContent(data.text.slice(0, 12_000)),
-  });
 }
 
 async function presentOnboardingChoices(_ctx: UserAgentToolContext, args: z.output<typeof presentOnboardingArgs>) {

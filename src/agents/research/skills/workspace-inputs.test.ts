@@ -122,14 +122,14 @@ test("report skills mount matching financials while short news tasks receive eve
       assert.equal(JSON.parse(workspace.contextSummary).article.title, event.title);
       continue;
     }
-    const earningsJournal = new Map<string, string>();
+    const frozenJournal = new Map<string, string>();
     const workspace = await skill.prepareWorkspace(env, {
-      journal: skill.id === "earnings"
+      journal: skill.id === "earnings" || skill.id === "business"
         ? {
-            get: (key) => earningsJournal.get(key) ?? null,
+            get: (key) => frozenJournal.get(key) ?? null,
             putOnce: (key, value) => {
-              if (!earningsJournal.has(key)) earningsJournal.set(key, value);
-              return earningsJournal.get(key)!;
+              if (!frozenJournal.has(key)) frozenJournal.set(key, value);
+              return frozenJournal.get(key)!;
             },
           }
         : { get: key => key === "snapshot" ? JSON.stringify(snapshot) : key === "valuation" ? JSON.stringify({

@@ -7,7 +7,7 @@ import { TurnVisuals } from "./visual-layout.ts";
 import { toolOutcome } from "./tool-progress.ts";
 import { buildUserAgentTools, type UserAgentToolContext } from "./tools.ts";
 
-function chatWithoutPortfolio(env = {} as AnalysisEnv, display: Pick<UserAgentToolContext, "visuals" | "textOnly"> = {}) {
+function chatWithoutPortfolio(env = {} as AnalysisEnv, display: Pick<UserAgentToolContext, "visuals" | "textOnly" | "turnPolicy"> = {}) {
   const rules = new Map<string, UserRiskGuardrail>();
   const cards: UserAgentCard[] = [];
   const progress: string[] = [];
@@ -176,10 +176,70 @@ test("only supported destinations can create new report cards", async t => {
   assert.deepEqual(chat.progress.slice(-2), ["running", "done"]);
 });
 
-test("web tools return a configuration error when no DeepSeek key is available", async () => {
+test("SDK web tools expose pagination schemas, block SEC URLs, and report missing configuration", async () => {
   const chat = chatWithoutPortfolio();
-  assert.match((await chat.run("web_search", { query: "earnings" })).error, /not configured/);
-  assert.match((await chat.run("web_fetch", { url: "https://example.test/news" })).error, /not configured/);
+  const searchTool = chat.tools.find((t) => t.name === "web_search");
+  const fetchTool = chat.tools.find((t) => t.name === "web_fetch");
+  assert.ok(searchTool && fetchTool);
+  assert.equal(searchTool.replay, "safe");
+  assert.equal(fetchTool.replay, "safe");
+  assert.ok("limit" in (searchTool.parameters.properties as Record<string, unknown>));
+  assert.ok("offset" in (fetchTool.parameters.properties as Record<string, unknown>));
+  assert.ok("format" in (fetchTool.parameters.properties as Record<string, unknown>));
+
+  const searchMissing = await searchTool.executeResult!({ query: "earnings" }, { conversationId: 1, callId: "s1" });
+  assert.equal(searchMissing.isError, true);
+  assert.match(searchMissing.text, /web_search_unauthorized/);
+  assert.match(String((searchMissing.details as { message?: string } | undefined)?.message), /not configured/);
+
+  const fetchMissing = await fetchTool.executeResult!({ url: "https://ir.example.com/news" }, { conversationId: 1, callId: "f1" });
+  assert.equal(fetchMissing.isError, true);
+  assert.match(String((fetchMissing.details as { message?: string } | undefined)?.message), /not configured/);
+
+  const secBlocked = await fetchTool.executeResult!(
+    { url: "https://www.sec.gov/Archives/edgar/data/1/10k.htm" },
+    { conversationId: 1, callId: "f2" },
+  );
+  assert.equal(secBlocked.isError, true);
+  assert.equal((secBlocked.details as { code?: string } | undefined)?.code, "web_fetch_disallowed_url");
+  assert.match(String((secBlocked.details as { message?: string } | undefined)?.message), /read_sec_filing/);
+  assert.deepEqual(chat.events.map(e => e.step?.callId), ["s1", "s1", "f1", "f1", "f2", "f2"]);
+  assert.ok(chat.events.every(e => !e.step?.analysis));
+});
+
+test("SDK web progress follows actual filtered items and page windows while keeping their contents private", async t => {
+  const url = "https://ir.example.com/private";
+  const env = { DEEPSEEK_API_KEY: "mock" } as AnalysisEnv;
+  let searches = 0;
+  t.mock.method(globalThis, "fetch", async (input: string) => {
+    if (input.endsWith("/search")) {
+      const hit = { title: "private result", snippet: "private data", date: null, rerank_score: 1 };
+      return Response.json({ results: [{ ...hit, url: searches++ ? "https://www.sec.gov/Archives/1.htm" : url }] });
+    }
+    assert.ok(input.endsWith("/fetch"));
+    return Response.json({ content: "private document ".repeat(10) });
+  });
+  const { tools, events } = chatWithoutPortfolio(env, { turnPolicy: { profile: "chat_full" } });
+  const search = tools.find(t => t.name === "web_search")!;
+  const fetchPage = tools.find(t => t.name === "web_fetch")!;
+  const first = await search.executeResult!({ query: "private query" }, { conversationId: 1, callId: "a" });
+  assert.match(first.text, /private result/);
+  const empty = await search.executeResult!({ query: "private query" }, { conversationId: 1, callId: "b" });
+  assert.equal(empty.isError, undefined);
+  assert.doesNotMatch(empty.text, /private result/);
+  assert.match(await fetchPage.execute({ url }, undefined, "c"), /private document/);
+  assert.deepEqual(events.map(e => e.step?.callId), ["a", "a", "b", "b", "c", "c"]);
+  assert.deepEqual(events.filter(e => e.state === "done").map(e => e.step?.analysis?.title), [
+    "正在筛选搜索结果", undefined, "正在分析网页资料",
+  ]);
+  assert.doesNotMatch(JSON.stringify(events), /private|example\.com/i);
+  const denied = chatWithoutPortfolio(env, { turnPolicy: null });
+  const blocked = await denied.tools.find(t => t.name === "web_search")!.executeResult!(
+    { query: "private query" }, { conversationId: 1, callId: "d" });
+  assert.equal(blocked.isError, true);
+  assert.equal(searches, 2);
+  assert.deepEqual(denied.progress, ["running", "error"]);
+  assert.ok(denied.events.every(e => e.step?.title === "正在检查请求" && !e.step.analysis));
 });
 
 test("invalid guardrail kinds and rebalance actions fail tool schema validation", async () => {
@@ -251,7 +311,9 @@ test("progress distinguishes actual read and write operations without copying ar
     ["manage_risk_guardrails", { operation: "bad argument" }, "正在检查请求"],
   ];
   for (const [name, input, title] of cases) {
-    await chat.run(name, input);
+    // SDK tools return Markdown/plain text. Exercise the same execute path
+    // without assuming every tool speaks JSON.
+    await chat.tools.find(t => t.name === name)!.execute(input);
     const [running, terminal] = chat.events.splice(0);
     assert.equal(running.state, "running");
     assert.equal(running.step?.title, title);

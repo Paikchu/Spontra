@@ -1,6 +1,10 @@
+import type { AssistantMessage } from "@earendil-works/pi-ai";
+import { estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { z } from "zod";
 import { classificationPrompt, classifyLines, filingLeads } from "./skills/business/classifier.ts";
 import { callPiJsonModel } from "../../ai/pi/json-model.ts";
+import { initializeRequestMeter, reserveRequest } from "../../ai/pi/request-budget.ts";
+import { aiUsageFromMetrics } from "../../ai/runs/usage.ts";
 import type { AnalysisEnv } from "../../operations.ts";
 import type {
   ResearchPlan,
@@ -70,6 +74,7 @@ export async function generateInitialPlan(
     productLeads?: string[];
     referenceInputs: ResearchReferenceInput[];
     runId: string;
+    sql?: SqlStorage;
   },
 ): Promise<ResearchPlan> {
   const leads = input.productLeads?.length ? input.productLeads : filingLeads(input.referenceInputs);
@@ -87,21 +92,50 @@ export async function generateInitialPlan(
   };
 
   try {
+    const systemPrompt = plannerInstructions(skill);
+    const maxTokens = skill.skillId === "business" ? 4096 : 2048;
+    let settle: ReturnType<typeof reserveRequest> = null;
+    if (input.sql) {
+      initializeRequestMeter(input.sql);
+      const estimate = estimateTextTokens(systemPrompt + JSON.stringify(payload)) + maxTokens + 256;
+      settle = reserveRequest(input.sql, input.runId, `${input.runId}:plan`, estimate, skill.maxTokens);
+      if (!settle) {
+        const plan = buildFallbackPlan(skill.skillId, input.ticker, input.objective);
+        if (skill.skillId === "business") plan.businessLines = classifyLines(null, leads);
+        return plan;
+      }
+    }
     const raw = await callPiJsonModel(
       env,
       fetch,
       `research-plan-${skill.skillId}`,
-      plannerInstructions(skill),
+      systemPrompt,
       payload,
       skill.modelId,
       90_000,
       {
         providerId: skill.providerId ?? undefined,
         reasoning: skill.skillId === "business" && skill.isDefault ? "low" : skill.reasoningEffort as "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max",
-        maxTokens: skill.skillId === "business" ? 4096 : 2048,
+        maxTokens,
         ticker: input.ticker,
         runId: input.runId,
         kind: `research-${skill.skillId}-plan`,
+        ...(settle
+          ? {
+              onMetrics: (metrics) => {
+                const u = aiUsageFromMetrics(metrics, { at: "", durationMs: 0, provider: skill.providerId ?? "" });
+                settle?.({
+                  stopReason: metrics.error ? "error" : "stop",
+                  usage: {
+                    input: u.inputTokens - u.cachedTokens,
+                    cacheRead: u.cachedTokens,
+                    cacheWrite: 0,
+                    output: u.outputTokens,
+                  } as AssistantMessage["usage"],
+                });
+              },
+            }
+          : {}),
       },
     );
     const parsed = generatedPlanSchema.parse(raw);

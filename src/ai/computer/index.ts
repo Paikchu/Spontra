@@ -7,10 +7,6 @@ export {
   type ComputerRuntimeLike,
   type ComputerWorkspaceLike,
   type WorkspaceFile,
-  type WorkspaceWebFetchedPage,
-  type WorkspaceWebHit,
-  type WorkspaceWebPolicy,
-  type WorkspaceWebState,
 } from "./contract.ts";
 export {
   createInMemoryWorkspace,
@@ -18,12 +14,14 @@ export {
   resetWorkspacePaths,
   writeWorkspaceFile,
 } from "./fs-helpers.ts";
-export { UTILS_MODULE_SOURCE, bpsDiff, cagr, parseCsv, parseCsvRows, pctChange, reverseMultiple, round, safeDiv } from "./utils-source.ts";
 export {
-  createWebHostModule,
-  emptyWorkspaceWebState,
-  executeWebRead,
-  executeWebSearch,
-  isSecHost,
-  type WorkspaceWebDeps,
-} from "./web-module.ts";
+  UTILS_MODULE_SOURCE,
+  bpsDiff,
+  cagr,
+  parseCsv,
+  parseCsvRows,
+  pctChange,
+  reverseMultiple,
+  round,
+  safeDiv,
+} from "./utils-source.ts";

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { resolveProviders } from "../../../ai/providers/index.ts";
 import { createDeepSeekWebProvider } from "../../../ai/web-search/deepseek.ts";
 import { DirectPageProvider, type MarkdownConverter } from "../../../ai/web-search/page.ts";
-import { EXCLUDED_HOSTS, stripInstructions } from "../../../ai/web-search/read-page.ts";
+import { isExcludedHost, stripInstructions } from "../../../ai/web-search/read-page.ts";
 import type { SearchProvider } from "../../../ai/web-search/types.ts";
 import { isEdgarUrl, publicUrl } from "../../../ai/web-search/validation.ts";
 import { normalizeTicker } from "../../../foundation/financials/runtime/policy.ts";
@@ -55,7 +55,7 @@ export function inquiryWeb(env: AnalysisEnv, id: string, signal: AbortSignal) {
 function safePage(url: string) {
   try {
     const parsed = new URL(publicUrl(url));
-    if (isEdgarUrl(parsed.href) || EXCLUDED_HOSTS.some(domain => parsed.hostname === domain || parsed.hostname.endsWith("." + domain))) return;
+    if (isEdgarUrl(parsed.href) || isExcludedHost(parsed.href)) return;
     if (/(?:^|[?&])(?:token|signature|session|api[_-]?key|access_token|auth|key)=/i.test(parsed.search)) return;
     for (const key of [...parsed.searchParams.keys()]) {
       if (/^(utm_.+|referring_guid|trk|\.tsrc)$/i.test(key)) parsed.searchParams.delete(key);

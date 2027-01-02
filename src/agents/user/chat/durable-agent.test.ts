@@ -781,3 +781,126 @@ test("concurrent proposal confirmations share an ID and a late retry cannot re-e
   await agent.upsertGuardrailRpc(caller, { ...input, ruleId: "gr_proposal_2" });
   assert.equal(rows().length, 2);
 });
+
+test("proactive portfolio_sync isolates read-only TurnProfile, commits once with completed fallback, and does not consume hash on dashboard failure", async (t) => {
+  const seenProfiles: string[] = [];
+  const { agent, db, session } = await fixture(t, undefined);
+  Object.assign(agent, {
+    configureRootModel: async (_tool: string, _unavailable: unknown, profile: string) => {
+      seenProfiles.push(profile);
+      return { providerId: "offline", model: "stub", effort: "off" };
+    },
+  });
+  await agent.upsertGuardrailRpc(caller, { kind: "min_cash_pct", threshold: 5 });
+
+  // 1. Dashboard read returns null -> hash & guardrail state MUST NOT be consumed so retry succeeds.
+  const firstAttempt = await agent.ingestProactiveEvent({ ...caller, hasPortfolioAccess: true }, {
+    kind: "portfolio_sync", eventKey: "portfolio_retry", payloadHash: "hash_1", syncedAt: new Date().toISOString(),
+  });
+  assert.equal(firstAttempt.accepted, false);
+  assert.equal(db.prepare("SELECT last_portfolio_hash FROM user_thread_meta").get()?.last_portfolio_hash, null);
+
+  // 2. Dashboard recovers, model fails -> fallback bubble MUST be status='completed', briefing visible, and retry deduplicated.
+  (agent["env"] as unknown as { dashboard: unknown }).dashboard = {
+    connections: [{ disabled: false }],
+    snapshot: { positions: [], exposure: { cashWeightPct: 1, underlyingExposures: [] } },
+  };
+  session.wait = async () => ({ status: "unanswered", reason: "model_error" } as never);
+  const secondAttempt = await agent.ingestProactiveEvent({ ...caller, hasPortfolioAccess: true }, {
+    kind: "portfolio_sync", eventKey: "portfolio_retry", payloadHash: "hash_1", syncedAt: new Date().toISOString(),
+  });
+  assert.equal(secondAttempt.accepted, true);
+  assert.deepEqual(seenProfiles, ["proactive_briefing_readonly"]);
+
+  const items = db.prepare("SELECT origin, status FROM user_thread_items WHERE origin='proactive_event'").all() as Array<{ origin: string; status: string }>;
+  assert.equal(items.length, 1);
+  assert.equal(items[0]?.status, "completed");
+  const state = await agent.readState({ ...caller, hasPortfolioAccess: true });
+  assert.equal(state.briefings.length, 1);
+  assert.notEqual(state.briefings[0]?.threadItemUnavailable, true);
+  assert.equal(typeof state.briefings[0]?.threadSeq, "number");
+
+  // 3. Replaying same event is a no-op (no duplicate item or briefing).
+  const duplicate = await agent.ingestProactiveEvent({ ...caller, hasPortfolioAccess: true }, {
+    kind: "portfolio_sync", eventKey: "portfolio_retry", payloadHash: "hash_1", syncedAt: new Date().toISOString(),
+  });
+  assert.equal(duplicate.accepted, false);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM user_thread_items WHERE origin='proactive_event'").get()?.n, 1);
+});
+
+test("visual turn keeps system prompt static across tool rounds and abortTurn uses persisted fallback piOperationId after eviction", async (t) => {
+  const { agent, db, aborted } = await fixture(t);
+  await agent.readState(caller);
+  const { TurnVisuals } = await import("./visual-layout.ts");
+  const { upsertActiveTurn } = await import("./turn-policy.ts");
+  const visuals = new TurnVisuals("对比营收", async () => undefined);
+  agent["activeRuns"].set("op_viz", {
+    operationId: "op_viz",
+    piOperationId: "op_viz",
+    kind: "user-chat",
+    turnProfile: "chat_visual_readonly",
+    userPrompt: "对比营收",
+    providerId: "openai",
+    model: "gpt-6",
+    effort: "low",
+    hasOutput: false,
+    cards: [],
+    visuals,
+    toolSteps: [],
+    toolsInvoked: [],
+    research: new (await import("./research-context.ts")).TurnResearchContext(),
+    investmentStyle: "",
+    compactions: 0,
+    createdAt: Date.now(),
+  });
+  agent["currentTurnOpId"] = "op_viz";
+  const promptBeforeData = agent["buildSystemPrompt"]();
+  visuals.add({
+    requiresPortfolio: false,
+    data: {
+      title: "季度营收",
+      axis: "time",
+      key: "季度",
+      columns: [{ name: "营收", unit: "亿美元" }],
+      rows: [{ label: "2026Q1", values: [10] }, { label: "2026Q2", values: [12] }],
+    },
+  });
+  assert.equal(visuals.available, true);
+  assert.equal(agent["buildSystemPrompt"](), promptBeforeData);
+
+  // Evict in-memory activeRuns and verify abortTurn finds persisted 404-fallback piOperationId.
+  agent["activeRuns"].clear();
+  agent["currentTurnOpId"] = null;
+  db.prepare("UPDATE user_thread_meta SET active_operation_id = 'op_evicted' WHERE k = 1").run();
+  upsertActiveTurn(agent["db"](), {
+    operation_id: "op_evicted",
+    pi_operation_id: "pi_fallback_999",
+    kind: "user-chat",
+    turn_profile: "chat_full",
+    provider_id: "deepseek",
+    model: "deepseek-chat",
+    effort: "low",
+    task_action: null,
+    task_receipt: null,
+    task_error: null,
+    text_only: 0,
+    show_simulation: 0,
+    compose: 0,
+    user_prompt: "hello",
+    investment_style: "",
+    cards_json: "[]",
+    pending_simulation_json: null,
+    visual_sources_json: "[]",
+    visual_id: null,
+    tool_steps_json: "[]",
+    tools_invoked_json: "[]",
+    entry_data_json: null,
+    status: "running",
+    created_at: Date.now(),
+    updated_at: Date.now(),
+  });
+  const abortRes = await agent.abortTurn("op_evicted");
+  assert.equal(abortRes.aborted, true);
+  assert.deepEqual(aborted, ["pi_fallback_999"]);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM user_active_turns").get()?.n, 0);
+});

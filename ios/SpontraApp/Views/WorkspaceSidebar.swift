@@ -336,7 +336,7 @@ struct WorkspaceSidebar: View {
                     .padding(.trailing, outerHorizontalInset + 4)
                     .accessibilityLabel("将 \(normalizedTicker) 移出自选")
                     .accessibilityIdentifier("sidebar-remove-\(normalizedTicker)")
-                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.9)))
                 }
             }
             .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: removalTicker == normalizedTicker)
@@ -779,6 +779,7 @@ private struct SidebarPositionMeter: View {
 }
 
 struct PositionWeightIndicator: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let weightPct: Double
     var isCompact = false
 
@@ -830,7 +831,7 @@ struct PositionWeightIndicator: View {
             }
             .frame(width: ringSize, height: ringSize)
         }
-        .animation(.smooth(duration: 0.35), value: weightPct)
+        .animation(DesignTokens.Motion.spatial(.smooth(duration: 0.35), reduceMotion: reduceMotion), value: weightPct)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Self.accessibilityDescription(weightPct))
     }

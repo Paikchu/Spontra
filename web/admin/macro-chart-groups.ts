@@ -119,14 +119,14 @@ export const MACRO_CHART_GROUPS: ReadonlyArray<MacroChartGroupSpec> = [
     id: "usd_liquidity_plumbing",
     category: "liquidity",
     title: "美元流动性管道核心规模",
-    subtitle: "净流动性 · 银行准备金 · TGA · ON RRP · 抽水合集 (USD Bn)",
+    subtitle: "净流动性 · 银行准备金 · TGA · ON RRP · TGA+RRP 合计 (USD Bn)",
     defaultScale: "raw",
     series: [
       { seriesId: "macro_liq_net_liquidity", shortLabel: "净流动性" },
       { seriesId: "macro_liq_bank_reserves", shortLabel: "银行准备金" },
       { seriesId: "macro_liq_tga_balance", shortLabel: "财政部 TGA" },
       { seriesId: "macro_liq_on_rrp", shortLabel: "隔夜逆回购 RRP" },
-      { seriesId: "macro_liq_tga_rrp_drain", shortLabel: "TGA+RRP 合集" },
+      { seriesId: "macro_liq_tga_rrp_drain", shortLabel: "TGA+RRP 合计" },
     ],
   },
   {
@@ -155,7 +155,7 @@ export const MACRO_CHART_GROUPS: ReadonlyArray<MacroChartGroupSpec> = [
   {
     id: "stablecoin_supply",
     category: "liquidity",
-    title: "离岸美元稳定币市值与 7D 净铸造",
+    title: "美元稳定币总市值与 7D 净铸造",
     subtitle: "右轴总市值 ($Bn) · 左轴 7D 净变化 ($Bn)",
     defaultScale: "raw",
     series: [
@@ -211,7 +211,7 @@ export const MACRO_CHART_GROUPS: ReadonlyArray<MacroChartGroupSpec> = [
       { seriesId: "macro_us_ig_oas", shortLabel: "投资级 IG OAS (右)", axis: "right" },
       { seriesId: "macro_us_bbb_oas", shortLabel: "BBB 级 OAS (右)", axis: "right" },
       { seriesId: "macro_us_hy_oas", shortLabel: "高收益 HY OAS (右)", axis: "right" },
-      { seriesId: "macro_us_ccc_oas", shortLabel: "垃圾级 CCC OAS (右)", axis: "right" },
+      { seriesId: "macro_us_ccc_oas", shortLabel: "CCC 及以下 OAS (右)", axis: "right" },
       { seriesId: "macro_us_implied_erp", shortLabel: "隐含 ERP % (左)", axis: "left" },
     ],
   },
@@ -243,12 +243,12 @@ export const MACRO_CHART_GROUPS: ReadonlyArray<MacroChartGroupSpec> = [
   {
     id: "vol_breadth",
     category: "credit_vol",
-    title: "股市波动率、尾部偏度 (SKEW) 与广度动量",
+    title: "股市波动率、偏度 (SKEW) 与市场广度",
     subtitle: "VIX · SKEW · SPX 20D RV · 期限比 · RSP/SPY · 200D 均线偏离（默认涨跌幅 %）",
     defaultScale: "pct",
     series: [
-      { seriesId: "macro_us_vix_proxy", shortLabel: "VIX 恐慌指数" },
-      { seriesId: "macro_pos_cboe_skew", shortLabel: "CBOE SKEW 尾部" },
+      { seriesId: "macro_us_vix_proxy", shortLabel: "VIX 波动率指数" },
+      { seriesId: "macro_pos_cboe_skew", shortLabel: "CBOE SKEW 偏度" },
       { seriesId: "macro_pos_spx_rv_20d", shortLabel: "标普 20D 波动" },
       { seriesId: "macro_pos_vix_term_ratio", shortLabel: "VIX 期限结构比" },
       { seriesId: "macro_pos_breadth_rsp_spy", shortLabel: "RSP/SPY 等权广度" },
@@ -335,7 +335,7 @@ export const MACRO_CHART_GROUPS: ReadonlyArray<MacroChartGroupSpec> = [
     id: "fx_rates",
     category: "fx_commodities",
     title: "美元指数、USD/JPY 与 EUR/USD 汇率",
-    subtitle: "DXY 美元指数 · USD/JPY 套息 · EUR/USD 欧元（默认涨跌幅 % 同屏对比）",
+    subtitle: "DXY 美元指数 · USD/JPY 美元兑日元 · EUR/USD 欧元兑美元（默认涨跌幅 % 同屏对比）",
     defaultScale: "pct",
     series: [
       { seriesId: "macro_fx_broad_usd", shortLabel: "美元指数 DXY" },

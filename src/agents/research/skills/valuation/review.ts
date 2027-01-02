@@ -132,12 +132,13 @@ export async function reviewValuation(
     remainingMs: number;
     draft: Draft;
     docs: SourceDocument[];
+    digest?: string;
     cancelled: () => boolean;
   },
   call: typeof callPiJsonModel = callPiJsonModel,
 ): Promise<ValuationReview> {
   const { draft, round, skill, runId } = opts;
-  const digest = await draftHash(draft);
+  const digest = opts.digest ?? (await draftHash(draft));
   let tokens = 0,
     requests = 0;
   const result = (status: ValuationReview["status"], checks: ValuationReview["checks"] = []): ValuationReview => ({
@@ -187,6 +188,7 @@ export async function reviewValuation(
         kind: "research-valuation-review",
         reasoning: "low",
         maxTokens: cap,
+        cacheRetention: "short",
         onMetrics(metrics) {
           const u = aiUsageFromMetrics(metrics, { at: "", durationMs: 0, provider: skill.providerId ?? "" });
           tokens += u.inputTokens - u.cachedTokens + u.outputTokens;

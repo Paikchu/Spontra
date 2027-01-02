@@ -17,10 +17,18 @@ const decisionSchema = actionSchema.extend({
 });
 type Plan = z.infer<typeof planSchema>;
 export type Ask = (stage: "plan" | "investigate" | "draft" | "review" | "revise", prompt: string, input: unknown, maxTokens: number) => Promise<unknown>;
+export type InquiryWriteCheckpoint = {
+  attempt: number;
+  reviews: number;
+  issues: string[];
+  previous?: unknown;
+  pendingDraft?: { raw: unknown; draftRevision: number };
+};
 export type Investigation = {
   version: 2; plan: Plan; book: Notebook;
   decisions: Array<z.infer<typeof decisionSchema>>;
   applied: number; complete: boolean;
+  writeState?: InquiryWriteCheckpoint;
 };
 export type Study = Evidence & Pick<Plan, "tests">;
 

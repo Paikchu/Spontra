@@ -11,6 +11,7 @@ export type ProviderKeySource = "admin" | "env" | "none";
 export const DEEPSEEK_BASE_URL = "https://api.deepseek.com";
 export const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 export const OPENAI_BASE_URL = "https://api.openai.com/v1";
+export const OPENAI_USER_MODEL = "gpt-6-luna";
 
 export const DEEPSEEK_SUGGESTED_MODELS = ["deepseek-flash", "deepseek-v4-pro"] as const;
 export const DEEPSEEK_VISION_MODEL = "deepseek-flash";

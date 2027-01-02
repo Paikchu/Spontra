@@ -1,9 +1,14 @@
 import { WORKSPACE_IN } from "../../../ai/computer/contract.ts";
 import { initializeRequestMeter } from "../../../ai/pi/request-budget.ts";
-import { emptySdkWebCounters, type SdkWebCounters, type StoredSdkWebPage } from "../../../ai/pi/web-sources.ts";
+import {
+  emptySdkWebCounters,
+  type SdkWebCounters,
+  type SdkWebHitMeta,
+  type StoredSdkWebPage,
+} from "../../../ai/pi/web-sources.ts";
 import type { ResearchPlan, ResearchRunStatus } from "../contract.ts";
-import type { ResearchJournal } from "../tools/host.ts";
-import { ensureInputFilesTable } from "../tools/input-mount.ts";
+import type { ResearchJournal, ResearchWebSnapshot } from "../skills/types.ts";
+import { ensureInputFilesTable, type PriorFilingManifestEntry } from "../tools/input-mount.ts";
 
 import { parseJson } from "../../../foundation/storage/d1-support.ts";
 export { parseJson };
@@ -50,6 +55,7 @@ export type RunControlRow = Pick<
   | "execution_started_at"
   | "last_model_error"
   | "yield_repairs"
+  | "guardrail_json"
   | "updated_at"
 >;
 
@@ -182,14 +188,18 @@ export function readResearchState(sql: SqlStorage): StateRow | undefined {
 }
 
 export function readRunControl(sql: SqlStorage): RunControlRow | undefined {
-  return sql
-    .exec<RunControlRow>(
-      `SELECT run_id, status, stopped, session_id, conversation_id, operation_id,
-              model_calls, tokens_used, searches_used, execution_started_at,
-              last_model_error, yield_repairs, updated_at
-       FROM research_state WHERE k = 1`,
-    )
-    .toArray()[0];
+  try {
+    return sql
+      .exec<RunControlRow>(
+        `SELECT run_id, status, stopped, session_id, conversation_id, operation_id,
+                model_calls, tokens_used, searches_used, execution_started_at,
+                last_model_error, yield_repairs, guardrail_json, updated_at
+         FROM research_state WHERE k = 1`,
+      )
+      .toArray()[0];
+  } catch {
+    return readResearchState(sql);
+  }
 }
 
 export function upsertResearchWebPage(sql: SqlStorage, page: StoredSdkWebPage): void {
@@ -276,12 +286,24 @@ export function listResearchWebPages(sql: SqlStorage): StoredSdkWebPage[] {
 export function readSdkWebCounters(sql: SqlStorage): SdkWebCounters {
   const raw = sql.exec<{ web_state_json: string }>("SELECT web_state_json FROM research_state WHERE k = 1").toArray()[0]?.web_state_json;
   const parsed = parseJson<Partial<SdkWebCounters> & { used?: { searches?: number; webReads?: number } }>(raw, {});
+  const hitMeta: Record<string, SdkWebHitMeta> = {};
+  if (parsed.hitMeta && typeof parsed.hitMeta === "object" && !Array.isArray(parsed.hitMeta)) {
+    for (const [k, v] of Object.entries(parsed.hitMeta)) {
+      if (v && typeof v === "object") {
+        hitMeta[k] = {
+          ...(typeof v.title === "string" ? { title: v.title } : {}),
+          publishedAt: typeof v.publishedAt === "string" ? v.publishedAt : null,
+        };
+      }
+    }
+  }
   return {
     searches: typeof parsed.searches === "number" ? parsed.searches : Number(parsed.used?.searches ?? 0),
     searchAttempts: typeof parsed.searchAttempts === "number" ? parsed.searchAttempts : Number(parsed.used?.searches ?? 0),
     webReads: typeof parsed.webReads === "number" ? parsed.webReads : Number(parsed.used?.webReads ?? 0),
     readAttempts: typeof parsed.readAttempts === "number" ? parsed.readAttempts : Number(parsed.used?.webReads ?? 0),
     rejectedUrls: Array.isArray(parsed.rejectedUrls) ? parsed.rejectedUrls.filter((u): u is string => typeof u === "string") : [],
+    hitMeta,
   };
 }
 
@@ -292,12 +314,28 @@ export function saveSdkWebCounters(sql: SqlStorage, next: SdkWebCounters): void 
       ...emptySdkWebCounters(),
       ...next,
       used: { searches: next.searches, webReads: next.webReads },
-      hits: [],
-      fetched: {},
     }),
     next.searches,
     Date.now(),
   );
+}
+
+export function readVerifiedWebState(sql: SqlStorage): ResearchWebSnapshot {
+  const counters = readSdkWebCounters(sql);
+  const pages = listResearchWebPages(sql);
+  return {
+    used: {
+      searches: counters.searches,
+      webReads: Math.max(counters.webReads, pages.length),
+    },
+    pages,
+  };
+}
+
+export function appendSteeringInstruction(prior: string[], next: string, maxItems = 12): string[] {
+  const cleaned = next.trim();
+  if (!cleaned) return prior;
+  return [...prior, cleaned].slice(-maxItems);
 }
 
 export function createSkillJournal(sql: SqlStorage): ResearchJournal {
@@ -326,6 +364,14 @@ export function claimPriorFilingReadStep(
   if (journal.get(key) !== null) return null;
   journal.putOnce(key, "1");
   return fileName;
+}
+
+export function listReadPriorFilings(
+  journal: ResearchJournal,
+  runId: string,
+  priorFilings: ReadonlyArray<PriorFilingManifestEntry>,
+): PriorFilingManifestEntry[] {
+  return priorFilings.filter((entry) => journal.get(`step-prior-filing:${runId}:${entry.fileName}`) !== null);
 }
 
 export function buildLiveState(

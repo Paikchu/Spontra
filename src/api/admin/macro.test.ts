@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { MACRO_SERIES_CATALOG, type MacroAdminSeriesPointsResponse } from "../../foundation/macro/index.ts";
 import type { AnalysisEnv } from "../../operations.ts";
@@ -88,4 +89,17 @@ describe("admin/macro API", () => {
     );
     assert.equal(unknownGwRes.status, 404);
   });
+
+  it("omits removed pre-written interpretations from admin UI sources", () => {
+    const checks: Array<[string, RegExp]> = [
+      ["web/admin/valuation-insights.tsx", /现有假设无法反推出唯一门槛|>上调　|>下调　/],
+      ["web/admin/portfolio-admin.tsx", /宏观体制|宏观风险预警|美债倒挂预警|曲线解倒挂预警|与波动率飙升/],
+      ["web/admin/macro-chart-groups.ts", /抽水合集|恐慌指数|垃圾级|套息|离岸美元稳定币|尾部偏度|CBOE SKEW 尾部/],
+    ];
+    for (const [path, forbidden] of checks) {
+      const source = readFileSync(path, "utf8");
+      assert.doesNotMatch(source, forbidden, `${path} still contains removed pre-written interpretation`);
+    }
+  });
 });
+

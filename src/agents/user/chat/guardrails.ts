@@ -10,6 +10,59 @@ export type GuardrailEvalResult = {
   detail: string;
 };
 
+export type GuardrailUpdatePlan = {
+  updatedRules: UserRiskGuardrail[];
+  newlyBreached: Array<{ rule: UserRiskGuardrail; detail: string }>;
+  cooldownKeys: string[];
+};
+
+/** Pure read-only guardrail planner: never mutates SQLite or caller objects. */
+export function planGuardrailUpdates(
+  store: UserAgentStore,
+  guardrails: UserRiskGuardrail[],
+  evaluations: GuardrailEvalResult[],
+  cooldownMs: number,
+  nowIso: string,
+): GuardrailUpdatePlan {
+  const updatedRules: UserRiskGuardrail[] = [];
+  const newlyBreached: Array<{ rule: UserRiskGuardrail; detail: string }> = [];
+  const cooldownKeys: string[] = [];
+  const seenCooldown = new Set<string>();
+  for (const ev of evaluations) {
+    const source = guardrails.find((g) => g.ruleId === ev.ruleId);
+    if (!source) continue;
+    const rule: UserRiskGuardrail = { ...source };
+    rule.lastState = ev.nextState;
+    rule.lastObservedValue = ev.observedValue;
+    if (ev.newlyBreached) {
+      rule.lastTriggeredAt = nowIso;
+      const key = `guardrail:${rule.ruleId}`;
+      if (!seenCooldown.has(key) && !store.isOnCooldown(key, cooldownMs)) {
+        seenCooldown.add(key);
+        newlyBreached.push({ rule, detail: ev.detail });
+        cooldownKeys.push(key);
+      }
+    }
+    rule.updatedAt = nowIso;
+    updatedRules.push(rule);
+  }
+  return { updatedRules, newlyBreached, cooldownKeys };
+}
+
+/** Commit planned guardrail updates and cooldowns (call inside a SQLite transaction). */
+export function commitGuardrailUpdates(
+  store: UserAgentStore,
+  plan: GuardrailUpdatePlan,
+  nowIso: string,
+): void {
+  for (const key of plan.cooldownKeys) {
+    store.markCooldown(key, "guardrail_breach", nowIso);
+  }
+  for (const rule of plan.updatedRules) {
+    store.upsertGuardrail(rule);
+  }
+}
+
 export function evaluateAndPersistGuardrails(
   store: UserAgentStore,
   guardrails: UserRiskGuardrail[],
@@ -17,24 +70,9 @@ export function evaluateAndPersistGuardrails(
   cooldownMs: number,
   nowIso: string,
 ): Array<{ rule: UserRiskGuardrail; detail: string }> {
-  const newlyBreached: Array<{ rule: UserRiskGuardrail; detail: string }> = [];
-  for (const ev of evaluations) {
-    const rule = guardrails.find((g) => g.ruleId === ev.ruleId);
-    if (!rule) continue;
-    rule.lastState = ev.nextState;
-    rule.lastObservedValue = ev.observedValue;
-    if (ev.newlyBreached) {
-      rule.lastTriggeredAt = nowIso;
-      const key = `guardrail:${rule.ruleId}`;
-      if (!store.isOnCooldown(key, cooldownMs)) {
-        newlyBreached.push({ rule, detail: ev.detail });
-        store.markCooldown(key, "guardrail_breach", nowIso);
-      }
-    }
-    rule.updatedAt = nowIso;
-    store.upsertGuardrail(rule);
-  }
-  return newlyBreached;
+  const plan = planGuardrailUpdates(store, guardrails, evaluations, cooldownMs, nowIso);
+  commitGuardrailUpdates(store, plan, nowIso);
+  return plan.newlyBreached;
 }
 
 export async function loadPersonalizedMacroContext(

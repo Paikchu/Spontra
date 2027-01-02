@@ -105,32 +105,74 @@ export async function createResearchRunRow(
   maxFollowupRounds: number,
   now = new Date().toISOString(),
 ): Promise<ResearchRunRecord> {
-  await db
-    .prepare(
-      `INSERT INTO research_runs (
-        run_id, skill_id, skill_version, trigger_mode, subject_key, ticker, accession_number,
-        source_fingerprint, objective, reference_inputs_json, status, plan_revision,
-        followup_round, max_followup_rounds, progress_summary, sources_read_json,
-        parent_run_id, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planning', 0, 0, ?, '正在准备基础资料与研究计划…', '[]', ?, ?, ?)`,
-    )
-    .bind(
-      spec.runId,
-      spec.skillId,
-      spec.skillVersion,
-      spec.triggerMode,
-      spec.subjectKey,
-      spec.ticker,
-      spec.accessionNumber,
-      spec.sourceFingerprint,
-      spec.objective,
-      JSON.stringify(spec.referenceInputs),
-      maxFollowupRounds,
-      spec.parentRunId,
-      now,
-      now,
-    )
-    .run();
+  const baseInsert = async () => {
+    await db
+      .prepare(
+        `INSERT INTO research_runs (
+          run_id, skill_id, skill_version, trigger_mode, subject_key, ticker, accession_number,
+          source_fingerprint, objective, reference_inputs_json, status, plan_revision,
+          followup_round, max_followup_rounds, progress_summary, sources_read_json,
+          parent_run_id, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planning', 0, 0, ?, '正在准备基础资料与研究计划…', '[]', ?, ?, ?)`,
+      )
+      .bind(
+        spec.runId,
+        spec.skillId,
+        spec.skillVersion,
+        spec.triggerMode,
+        spec.subjectKey,
+        spec.ticker,
+        spec.accessionNumber,
+        spec.sourceFingerprint,
+        spec.objective,
+        JSON.stringify(spec.referenceInputs),
+        maxFollowupRounds,
+        spec.parentRunId,
+        now,
+        now,
+      )
+      .run();
+  };
+
+  if (spec.basePublicationId !== undefined) {
+    try {
+      await db
+        .prepare(
+          `INSERT INTO research_runs (
+            run_id, skill_id, skill_version, trigger_mode, subject_key, ticker, accession_number,
+            source_fingerprint, objective, reference_inputs_json, status, plan_revision,
+            followup_round, max_followup_rounds, progress_summary, sources_read_json,
+            parent_run_id, base_publication_id, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planning', 0, 0, ?, '正在准备基础资料与研究计划…', '[]', ?, ?, ?, ?)`,
+        )
+        .bind(
+          spec.runId,
+          spec.skillId,
+          spec.skillVersion,
+          spec.triggerMode,
+          spec.subjectKey,
+          spec.ticker,
+          spec.accessionNumber,
+          spec.sourceFingerprint,
+          spec.objective,
+          JSON.stringify(spec.referenceInputs),
+          maxFollowupRounds,
+          spec.parentRunId,
+          spec.basePublicationId,
+          now,
+          now,
+        )
+        .run();
+    } catch (error) {
+      if (String(error).includes("base_publication_id")) {
+        await baseInsert();
+      } else {
+        throw error;
+      }
+    }
+  } else {
+    await baseInsert();
+  }
   const created = await getResearchRun(db, spec.runId);
   if (!created) throw new Error("Failed to read created research run");
   return created;

@@ -7,94 +7,23 @@ import {
   type ResearchSkillId,
   type ResearchSkillPatch,
 } from "../contract.ts";
-import { BUSINESS_SKILL_MD, EARNINGS_SKILL_MD, EXPECTATIONS_SKILL_MD, NEWS_SKILL_MD, VALUATION_SKILL_MD } from "../prompts-source.ts";
+import {
+  DEFAULT_BUSINESS_OBJECTIVE,
+  DEFAULT_EARNINGS_OBJECTIVE,
+  DEFAULT_EXPECTATIONS_OBJECTIVE,
+  SKILL_DEFAULTS,
+  type SkillDefaults,
+} from "../skills/specs.ts";
 
-export const DEFAULT_BUSINESS_OBJECTIVE =
-  "给初次了解 {{companyName}}（{{ticker}}）的投资者讲清各主要产品如何解决客户问题、如何运作和赚钱、谁供货与谁付费。用产品资料、客户和对手证据交叉检验护城河与替代风险，结合年报和电话会判断重点投入是否值得、外部变化的利弊，以及哪些可跟踪的业务信号会改变估值假设。";
-
-const BUSINESS_DEFAULT_VERSION = 3;
-
-export const DEFAULT_EARNINGS_OBJECTIVE =
-  "深度分析 {{companyName}}（{{ticker}}）本次披露的 {{form}}（报告期 {{periodEnd}}）财报与电话会，拆解核心财务表现、经营趋势、管理层指引与口径变化、潜在风险，并与历史季度进行对比。";
-
-export const DEFAULT_EXPECTATIONS_OBJECTIVE =
-  "从 {{companyName}}（{{ticker}}）的当前股价倒推未来必须兑现的经营结果。选取合适的估值方法和独立参照，比较多种假设，解释现价能容纳哪些落差、还需要哪些增长，以及下一项披露怎样才会形成预期差。";
-
-export type SkillDefaults = {
-  skillId: ResearchSkillId;
-  displayName: string;
-  reasoningEffort: string;
-  webSearchEnabled: boolean;
-  maxWallMs: number;
-  maxTokens: number;
-  maxSearches: number;
-  maxFollowupRounds: number;
-  defaultObjective: string;
-  instructionsMd: string;
+export {
+  DEFAULT_BUSINESS_OBJECTIVE,
+  DEFAULT_EARNINGS_OBJECTIVE,
+  DEFAULT_EXPECTATIONS_OBJECTIVE,
+  SKILL_DEFAULTS,
+  type SkillDefaults,
 };
 
-export const SKILL_DEFAULTS: Record<ResearchSkillId, SkillDefaults> = {
-  news: {
-    skillId: "news",
-    displayName: "新闻调研",
-    reasoningEffort: "off",
-    webSearchEnabled: true,
-    maxWallMs: 90_000,
-    maxTokens: 48_000,
-    maxSearches: 3,
-    maxFollowupRounds: 0,
-    defaultObjective: "核查整篇新闻的新增事实、各方角色和依据，优先看公司原始披露与监管原文。{{companyName}}（{{ticker}}）仅是检索入口。证据足够时立即结束。",
-    instructionsMd: NEWS_SKILL_MD,
-  },
-  valuation: {
-    skillId: "valuation",
-    displayName: "公司估值",
-    reasoningEffort: "high",
-    webSearchEnabled: false,
-    maxWallMs: 20 * 60_000,
-    maxTokens: 4_000_000,
-    maxSearches: 8,
-    maxFollowupRounds: 2,
-    defaultObjective: "基于 {{companyName}}（{{ticker}}）已披露财务和经审查的业务假设，建立独立五年预测，对比保守、基准、乐观情景，列出估值依据、反证与复核条件。",
-    instructionsMd: VALUATION_SKILL_MD,
-  },
-  expectations: {
-    skillId: "expectations",
-    displayName: "市场预期",
-    reasoningEffort: "high",
-    webSearchEnabled: true,
-    maxWallMs: 20 * 60_000,
-    maxTokens: 8_000_000,
-    maxSearches: 16,
-    maxFollowupRounds: 2,
-    defaultObjective: DEFAULT_EXPECTATIONS_OBJECTIVE,
-    instructionsMd: EXPECTATIONS_SKILL_MD,
-  },
-  business: {
-    skillId: "business",
-    displayName: "公司业务分析",
-    reasoningEffort: "high",
-    webSearchEnabled: true,
-    maxWallMs: 20 * 60_000,
-    maxTokens: 8_000_000,
-    maxSearches: 20,
-    maxFollowupRounds: 2,
-    defaultObjective: DEFAULT_BUSINESS_OBJECTIVE,
-    instructionsMd: BUSINESS_SKILL_MD,
-  },
-  earnings: {
-    skillId: "earnings",
-    displayName: "财报分析",
-    reasoningEffort: "high",
-    webSearchEnabled: true,
-    maxWallMs: 25 * 60_000,
-    maxTokens: 10_000_000,
-    maxSearches: 12,
-    maxFollowupRounds: 2,
-    defaultObjective: DEFAULT_EARNINGS_OBJECTIVE,
-    instructionsMd: EARNINGS_SKILL_MD,
-  },
-};
+const BUSINESS_DEFAULT_VERSION = 4;
 
 type SkillRow = {
   skill_id: ResearchSkillId;
@@ -170,7 +99,7 @@ function rowToConfig(row: SkillRow): ResearchSkillConfig {
     createdAt: row.created_at,
     isDefault: false,
   };
-  return config.skillId === "news" ? limitSkill(config) : config;
+  return limitSkill(config);
 }
 
 export function buildDefaultSkillConfig(env: AnalysisEnv, skillId: ResearchSkillId): ResearchSkillConfig {
@@ -221,7 +150,7 @@ export async function getResearchSkillVersion(
     .prepare("SELECT * FROM research_skills WHERE skill_id = ? AND version = ? LIMIT 1")
     .bind(skillId, version)
     .first<SkillRow>();
-  // Migration 0096 archived implicit v1/v2 prompts for runs that selected
+  // Migrations 0096 and 0109 archived implicit v1/v2/v3 prompts for runs that selected
   // them before deployment. Their provider and model were resolved at launch.
   if (row?.skill_id === "business" && row.updated_by === `system:default-v${row.version}` && !row.model_id) {
     return { ...rowToConfig(row), ...defaultModelAndProvider(env, skillId), isDefault: true };
