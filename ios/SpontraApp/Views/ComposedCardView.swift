@@ -65,6 +65,14 @@ struct ChatVisualStandby: UIViewRepresentable {
 }
 
 struct ComposedCardView: View {
+    struct LayoutReady: PreferenceKey {
+        static let defaultValue = false
+
+        static func reduce(value: inout Bool, nextValue: () -> Bool) {
+            value = value || nextValue()
+        }
+    }
+
     let surface: ComposedSurface
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -75,51 +83,109 @@ struct ComposedCardView: View {
     @State private var visible = false
 
     var body: some View {
-        if !slot.failed {
-            ZStack(alignment: .topLeading) {
-                if !slot.ready {
-                    HStack(spacing: 8) {
-                        Text(surface.title)
-                            .font(DesignTokens.Typography.cardTitle)
-                            .foregroundStyle(DesignTokens.Colors.textPrimary)
-                            .lineLimit(1)
-                        Spacer()
-                        ProgressView().controlSize(.small)
-                    }
-                    .padding(DesignTokens.Layout.cardSpacing)
-                    .accessibilityHidden(true)
-                }
-                GeometryReader { frame in
-                    if let page = slot.page {
-                        CatalogWebView(page: page, request: .init(
-                            id: surface.id, payload: surface.json, width: frame.size.width.rounded(),
-                            dark: scheme == .dark, contrast: contrast == .increased, size: typeSize
-                        ))
-                        .id(ObjectIdentifier(page))
-                        .frame(height: slot.height ?? surface.estimatedHeight, alignment: .top)
-                        .opacity(slot.ready ? 1 : 0.01)
-                        .allowsHitTesting(false)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            .frame(height: slot.height, alignment: .top)
-            .clipped()
-            .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous))
-            .cardSurface(lineWidth: 0.75)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: slot.height)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(surface.accessibilityText)
-            .accessibilityIdentifier("a2ui.readonly")
-            .onScrollVisibilityChange(threshold: 0.01) { visible = $0 }
-            .task(id: visible) {
-                if visible { await slot.show(using: pages) } else { slot.hide() }
-            }
-            .onDisappear {
-                visible = false
-                slot.hide()
+        let shouldRender = visible && !slot.failed
+        VStack(spacing: 0) {
+            if slot.failed {
+                fallback
+            } else {
+                chart
             }
         }
+        .cardSurface(lineWidth: 0.75)
+        .preference(key: LayoutReady.self, value: slot.ready || slot.failed)
+        .onScrollVisibilityChange(threshold: 0.01) { visible = $0 }
+        .task(id: shouldRender) {
+            if shouldRender { await slot.show(using: pages) } else { slot.hide() }
+        }
+        .onDisappear {
+            visible = false
+            slot.hide()
+        }
+    }
+
+    private var chart: some View {
+        ZStack(alignment: .topLeading) {
+            if !slot.ready {
+                HStack(spacing: 8) {
+                    Text(surface.title)
+                        .font(DesignTokens.Typography.cardTitle)
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                        .lineLimit(1)
+                    Spacer()
+                    ProgressView().controlSize(.small)
+                }
+                .padding(DesignTokens.Layout.cardSpacing)
+                .accessibilityHidden(true)
+            }
+            GeometryReader { frame in
+                if let page = slot.page {
+                    CatalogWebView(page: page, request: .init(
+                        id: surface.id, payload: surface.json, width: frame.size.width.rounded(),
+                        dark: scheme == .dark, contrast: contrast == .increased, size: typeSize
+                    ))
+                    .id(ObjectIdentifier(page))
+                    .frame(height: slot.height ?? surface.estimatedHeight, alignment: .top)
+                    .opacity(slot.ready ? 1 : 0.01)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(height: slot.height, alignment: .top)
+        .clipped()
+        .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Layout.cardRadius, style: .continuous))
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: slot.height)
+        .accessibilityRepresentation {
+            readings
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier(slot.ready ? "a2ui.readonly" : "a2ui.loading")
+        }
+    }
+
+    private var fallback: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("图表暂不可用")
+                    .font(DesignTokens.Typography.bodyCompact)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .accessibilityIdentifier("a2ui.fallback")
+                Spacer()
+                Button(action: slot.retry) {
+                    Label("重试", systemImage: "arrow.clockwise")
+                        .font(DesignTokens.Typography.ctaLabel)
+                        .foregroundStyle(DesignTokens.Colors.techBlue)
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .buttonStyle(LiquidGlassPressStyle())
+                .accessibilityIdentifier("a2ui.retry")
+            }
+            if surface.plots.reduce(0, { $0 + $1.rows.count }) > 6 {
+                ScrollView { readings }.frame(height: 260)
+            } else {
+                readings
+            }
+        }
+        .padding(DesignTokens.Layout.cardSpacing)
+    }
+
+    private var readings: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(surface.plots.indices, id: \.self) { index in
+                let plot = surface.plots[index]
+                Text(verbatim: plot.title)
+                    .font(DesignTokens.Typography.cardTitle)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(plot.rows.indices, id: \.self) { row in
+                    Text(verbatim: plot.rows[row])
+                        .font(DesignTokens.Typography.bodyCompactNumeric)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("a2ui.plot.\(index).row.\(row)")
+                }
+            }
+        }
+        .foregroundStyle(DesignTokens.Colors.textPrimary)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -132,20 +198,31 @@ final class ChartSlot {
     private(set) var failed = false
     private(set) var ready = false
     @ObservationIgnored private var release: Task<Void, Never>?
+    #if DEBUG && SPONTRA_LOCAL_REPLAY && targetEnvironment(simulator)
+    @ObservationIgnored private var failFirstRender = ProcessInfo.processInfo.arguments.contains("-failFirstChartRender")
+    #endif
 
     func show(using pages: ChatVisualPages?) async {
         release?.cancel()
         release = nil
         guard page == nil, !failed else { return }
         let html = await ChatVisualResource.load.value
-        guard !Task.isCancelled, page == nil else { return }
+        guard !Task.isCancelled, page == nil, !failed else { return }
         guard let html else { failed = true; return }
         let renderer = pages?.take(html: html) ?? ChartPage(html: html)
-        renderer.measure = { [weak self] h in
-            guard let self else { return }
+        renderer.measure = { [weak self, weak renderer] measuredHeight in
+            guard let self, let renderer, self.page === renderer else { return }
+            #if DEBUG && SPONTRA_LOCAL_REPLAY && targetEnvironment(simulator)
+            let h = failFirstRender ? nil : measuredHeight
+            failFirstRender = false
+            #else
+            let h = measuredHeight
+            #endif
             guard let h else {
-                page?.invalidate()
+                renderer.invalidate()
                 page = nil
+                height = nil
+                ready = false
                 failed = true
                 return
             }
@@ -153,6 +230,11 @@ final class ChartSlot {
             ready = true
         }
         page = renderer
+    }
+
+    // Re-enable the visibility-bound task so scrolling away still cancels a retry.
+    func retry() {
+        failed = false
     }
 
     func hide() {
@@ -212,6 +294,7 @@ final class ChartPage: NSObject, WKNavigationDelegate {
         web.scrollView.isScrollEnabled = false
         web.isUserInteractionEnabled = false
         web.allowsLinkPreview = false
+        web.accessibilityElementsHidden = true
         web.navigationDelegate = self
         web.loadHTMLString(html, baseURL: nil)
     }

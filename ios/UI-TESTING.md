@@ -74,7 +74,7 @@
 
 ### 隔离的补充检查
 
-运行 `./ios/run-ui-tests.sh LocalReplayTests` 按 01–17 的顺序使用全新的模拟器和本机模拟服务。单项示例为 `./ios/run-ui-tests.sh LocalReplayTests/test16Picker`。端口 18789 仅监听本机，已被占用时脚本停止。脚本退出时关闭本次服务并删除自己创建的设备，保留测试报告和截图。可用 `DEVICE_TYPE=com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation` 复查小屏。该组只在 Debug 且指定 SPONTRA_LOCAL_REPLAY 时编译，不加入日常访客方案。
+运行 `./ios/run-ui-tests.sh LocalReplayTests` 按 01–18 的顺序使用全新的模拟器和本机模拟服务。单项示例为 `./ios/run-ui-tests.sh LocalReplayTests/test16Picker`。端口 18789 仅监听本机，已被占用时脚本停止。脚本退出时关闭本次服务并删除自己创建的设备，保留测试报告和截图。可用 `DEVICE_TYPE=com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation` 复查小屏。该组只在 Debug 且指定 SPONTRA_LOCAL_REPLAY 时编译，不加入日常访客方案。
 
 此组用合成账户和本地回放切换外部条件，检查画面、控件、点击、拖动及重启。不能替代真实邮箱登录、真实推送、设备性能或管理员实际变更授权。12 要逐张检查系统多任务缩略图是否仅有遮罩，拍到桌面不算通过。13 要另做同机 Release 性能记录。运行真实账号验收时不使用上述回放参数。
 
@@ -86,6 +86,7 @@
 | 07–09 | 看公司目录、申报及事件，检查缓存缺失后恢复。首次离线失败要有重试入口。图标服务失败显示占位，恢复后能重新加载。请求去向另用单元测试核实。 |
 | 10–13 | 关闭最后一个推送开关，断网重试且重开后不自动开启。A、B 调整自选，来回切换保持独立。核实四类私有页面的系统预览和恢复。对比含图的 100、600 条历史和重开结果。 |
 | 14–17 | 未覆盖时首屏明确标注，已覆盖时消失。长按持仓行不弹菜单，点按可进详情。加号选股在输入框上方展开，保留文字和光标。概览、技术面、估值和私有报告不再显示整行 Spontra 引导按钮。 |
+| 18 | 打开含图表的历史，首次绘制失败时仍能读到 2025 Q1 的 11% 和 Q4 的 26%。点「重试」后恢复图表，重试按钮消失，逐行读数和输入框保留。仅隔离回放注入首次绘制失败。 |
 
 用 `./ios/run-ui-tests.sh WatchlistSimulationTests` 验证长按切换删除目标、拖动排序、普通点按、长列表滚动，以及模拟自选保存延迟与失败恢复。从自选打开 INTC 后，核对顶部只显示公司图标和代码，轻点不打开搜索，长按仍能看到「让 Spontra 解读 INTC」。使用隔离的 Debug 预览，不向真实自选列表写入。另用 GuestJourneyTests/testSidebarStockTabsAndAdd 验证加号只出现在自选标签页。
 
