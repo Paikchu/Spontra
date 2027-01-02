@@ -491,7 +491,7 @@ struct HomeStageView<Header: View>: View {
                     }
                     .buttonStyle(LiquidGlassPressStyle())
                     .padding(.bottom, 8)
-                    .transition(.scale(scale: 0.85).combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.85).combined(with: .opacity))
                     .accessibilityLabel("回到底部最新消息")
                 }
             }

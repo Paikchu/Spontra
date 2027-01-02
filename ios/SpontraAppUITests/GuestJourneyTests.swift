@@ -97,6 +97,30 @@ final class GuestJourneyTests: XCTestCase {
         capture("侧栏分组")
     }
 
+    func testDrawerGestureAndDismissal() {
+        let app = launchGuest()
+        let open = app.buttons["打开侧边栏"]
+        let chat = app.buttons["sidebar.chat"]
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.47))
+        let short = app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.47))
+        let full = app.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.47))
+
+        edge.press(forDuration: 0.1, thenDragTo: short, withVelocity: .slow, thenHoldForDuration: 0.35)
+        capture("侧栏短拖取消")
+        visible(open)
+        visible(app.buttons["登录账号"])
+        XCTAssertFalse(chat.exists && chat.isHittable)
+        edge.press(forDuration: 0.1, thenDragTo: full)
+        visible(chat)
+        capture("侧栏手势展开")
+        app.swipeLeft()
+        visible(open)
+        open.tap()
+        visible(chat)
+        chat.tap()
+        visible(app.buttons["登录账号"])
+    }
+
     func testPortfolioRequiresLogin() {
         let app = launchGuest()
         app.buttons["打开侧边栏"].tap()
