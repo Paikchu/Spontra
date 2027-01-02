@@ -61,23 +61,179 @@ struct AgentAppPolishTests {
     @Test func progressFollowsTheForegroundMessageAndReturnsToBackgroundResearch() throws {
         let store = SpontraStore()
         #expect(store.agentActivity == nil)
-        store.pendingResearchCount = 1
+        store.updatePendingResearch(count: 1)
         #expect(store.agentActivity == .research(1))
+        #expect(store.agentActivity?.title == "等待研究结果")
         store.agentSendQueue.enqueue(.init(text: "分析持仓", attachments: [], createdAt: "now"))
         let next = store.agentSendQueue.startNext()
         let attempt = try #require(next)
         store.isAgentStreaming = true
-        let guardEvent = Data(#"{"toolName":"financial_guard","label":"内部核验","status":"running"}"#.utf8)
-        store.agentActivities[attempt.token] = try JSONDecoder().decode(UserToolStepDTO.self, from: guardEvent).activity
-        #expect(store.agentActivity?.title == "Spontra")
-        store.agentActivities[attempt.token] = UserToolStepDTO(toolName: "get_portfolio_snapshot", label: "", status: "running").activity
-        store.agentActivities[UUID()] = .thinking
-        #expect(store.agentActivity?.title == "核对持仓")
+        #expect(store.agentActivity?.title == "正在发送")
+        var progress = AgentTurnProgress()
+        let guardEvent = Data(#"{"type":"tool_status","step":{"toolName":"financial_guard","label":"内部核验","status":"running"}}"#.utf8)
+        progress.receive(try UserAgentSseEventDTO.decode(from: guardEvent))
+        store.agentActivities[attempt.token] = progress.activity
+        #expect(store.agentActivity?.title == "正在理解问题")
+        progress.receive(.toolStatus(step: .init(toolName: "financial_guard", label: "", status: "done")))
+        #expect(progress.activity == .processing)
+        progress.receive(.toolStatus(step: .init(toolName: "get_portfolio_snapshot", label: "", status: "running")))
+        store.agentActivities[attempt.token] = progress.activity
+        store.agentActivities[UUID()] = .processing
+        #expect(store.agentActivity?.title == "正在核对持仓")
         #expect(HomeChatTimeline(items: []).appendingTail(streamingKey: "turn").rows.isEmpty)
         store.agentSendQueue.finish(attempt.token)
         #expect(store.agentActivity == .research(1))
         store.clearAgentState()
         #expect(store.agentActivity == nil)
+    }
+
+    @Test func progressTracksOverlappingToolsUntilEachCallFinishes() {
+        var progress = AgentTurnProgress()
+        func step(_ name: String, _ status: String) -> UserAgentSseEventDTO {
+            .toolStatus(step: .init(toolName: name, label: "内部信息", status: status))
+        }
+        progress.receive(step("read_sec_filing", "running"))
+        progress.receive(step("read_sec_filing", "running"))
+        progress.receive(step("read_macro_monitor", "running"))
+        #expect(progress.activity.title == "正在查询宏观数据")
+        progress.receive(step("read_sec_filing", "done"))
+        #expect(progress.activity.title == "正在查询宏观数据")
+        progress.receive(step("read_macro_monitor", "error"))
+        #expect(progress.activity.title == "正在核对 SEC 申报原文")
+        progress.receive(step("read_sec_filing", "done"))
+        #expect(progress.activity == .processing)
+        progress.receive(step("unknown_tool", "running"))
+        #expect(progress.activity.title == "正在处理")
+        progress.receive(step("unknown_tool", "done"))
+        progress.receive(step("manage_watchlist", "running"))
+        #expect(progress.activity.title == "正在处理自选股")
+        progress.receive(step("manage_watchlist", "error"))
+        #expect(progress.activity == .processing)
+        progress.receive(.bubbleDelta)
+        #expect(progress.activity == .writing)
+    }
+
+    @Test func serverProgressOverridesLegacyEventsOnlyForTheMatchingRequest() throws {
+        var progress = AgentTurnProgress()
+        let item = AgentOutgoingMessage(text: "测试", attachments: [], createdAt: "now").item
+        progress.receive(.ack(userItem: item, operationId: "a"))
+        #expect(progress.activity == .processing)
+
+        let analysis = Data(#"{"type":"progress","operationId":"a","progress":{"phase":"analyzing","title":"正在分析 NVDA 毛利率","compactTitle":"分析毛利率"}}"#.utf8)
+        #expect((try? UserAgentSseEventDTO.decode(from: analysis, expectedOperationId: "b")) == nil)
+        let missingID = Data(#"{"type":"progress","progress":{"phase":"writing","title":"错误轮次","compactTitle":"错误"}}"#.utf8)
+        #expect((try? UserAgentSseEventDTO.decode(from: missingID, expectedOperationId: "a")) == nil)
+
+        progress.receive(try UserAgentSseEventDTO.decode(from: analysis, expectedOperationId: "a"))
+        progress.receive(.toolStatus(step: .init(toolName: "get_portfolio_snapshot", label: "内部信息", status: "running")))
+        progress.receive(.bubbleDelta)
+        progress.receive(.toolStatus(step: .init(toolName: "get_portfolio_snapshot", label: "内部信息", status: "error")))
+        progress.receive(.card(card: .insight(cardId: "c", ui: nil)))
+        #expect(progress.activity.title == "正在分析 NVDA 毛利率")
+        #expect(progress.activity.compactTitle == "分析毛利率")
+
+        let writing = Data(#"{"type":"progress","operationId":"a","progress":{"phase":"writing","title":"正在撰写回复","compactTitle":"撰写回复"}}"#.utf8)
+        progress.receive(try UserAgentSseEventDTO.decode(from: writing, expectedOperationId: "a"))
+        #expect(progress.activity.title == "正在撰写回复")
+    }
+
+    @Test func invalidServerProgressDoesNotExposeRawOrStaleText() throws {
+        var progress = AgentTurnProgress()
+        for (phase, title, short) in [
+            ("unsupported", "未知阶段", "未知"),
+            ("thinking", "内部\n说明", "说明"),
+            ("tool", "测试", "标题\u{202E}"),
+            ("analyzing", String(repeating: "长", count: 19), "正常"),
+            ("writing", "正常", String(repeating: "长", count: 9)),
+            ("waiting", " ", "等待")
+        ] {
+            let event = try JSONSerialization.data(withJSONObject: [
+                "type": "progress", "operationId": "a", "detail": "内部错误", "text": "原始正文",
+                "progress": ["phase": phase, "title": title, "compactTitle": short]
+            ] as [String: Any])
+            progress.receive(try UserAgentSseEventDTO.decode(from: event, expectedOperationId: "a"))
+            progress.receive(.bubbleDelta)
+            #expect(progress.activity.title == "正在处理")
+        }
+    }
+
+    @Test func researchStageFollowsFreshSingleTaskSnapshotsAndClearsOnLogout() throws {
+        let store = SpontraStore()
+        func state(_ phase: String) throws -> UserAgentStateResponseDTO {
+            let data = Data(#"{"hasPortfolioAccess":false,"lastSeq":3,"items":[],"briefings":[],"guardrails":[],"pendingResearchCount":1,"pendingResearchProgress":{"phase":"\#(phase)","title":"正在交叉核对资料","compactTitle":"核对资料"}}"#.utf8)
+            return try JSONDecoder().decode(UserAgentStateResponseDTO.self, from: data)
+        }
+        let snapshot = try state("reviewing")
+        let stage = try #require(snapshot.pendingResearchProgress)
+        store.updatePendingResearch(count: snapshot.pendingResearchCount ?? 0, progress: stage)
+        #expect(store.agentActivity?.title == "正在交叉核对资料")
+        #expect(store.agentActivity?.compactTitle == "核对资料")
+        store.updatePendingResearch(count: 2, progress: stage)
+        #expect(store.agentActivity?.title == "2 项研究待完成")
+        let unknown = try state("not_supported")
+        #expect(unknown.pendingResearchProgress == nil && unknown.pendingResearchCount == 1)
+        store.updatePendingResearch(count: 1, progress: try state("tool").pendingResearchProgress)
+        #expect(store.agentActivity == .research(1))
+        store.updatePendingResearch(count: 0, progress: stage)
+        #expect(store.agentActivity == nil)
+        store.updatePendingResearch(count: 1, progress: stage)
+        store.clearAgentState()
+        #expect(store.agentActivity == nil && store.pendingResearchCount == 0)
+    }
+
+    @Test func progressRecognizesRepliesWithoutTextDeltas() {
+        var progress = AgentTurnProgress()
+        progress.receive(.bubbleDone(bubbleIndex: 0, bubble: .init(bubbleId: "b", text: "内容", emphasis: nil)))
+        #expect(progress.activity == .writing)
+        var cardOnly = AgentTurnProgress()
+        cardOnly.receive(.card(card: .insight(cardId: "c", ui: nil)))
+        #expect(cardOnly.activity == .writing)
+    }
+
+    @Test func chatHistoryOmitsProgressWithoutFilteringAnswerWords() {
+        func item(_ seq: Int, _ role: String, _ status: String, _ text: String) -> UserThreadItemDTO {
+            UserThreadItemDTO(
+                seq: seq, itemId: "id\(seq)", clientMessageId: nil, role: role, status: status,
+                bubbles: [.init(bubbleId: "b\(seq)", text: text, emphasis: nil)],
+                cards: [], attachments: [], createdAt: "now"
+            )
+        }
+        let history = HomeChatTimeline(items: [
+            item(1, "thinking", "completed", "思考"),
+            item(2, "tool", "completed", "工具操作"),
+            item(3, "assistant", "streaming", "未确认草稿")
+        ])
+        #expect(history.rows.isEmpty && history.latestSequence == 3)
+        let confirmed = HomeChatTimeline(items: [
+            item(4, "user", "streaming", "正在核对什么？"),
+            item(5, "assistant", "completed", "正在核对是原文中的表述。"),
+            item(6, "assistant", "failed", "请求失败")
+        ], extending: history)
+        #expect(Set(confirmed.firstRowIDs.keys) == ["id4", "id5", "id6"])
+    }
+
+    @Test func activityReturnsToResearchOnlyAfterStopAcknowledgement() throws {
+        let store = SpontraStore()
+        store.isLoadingAgentState = true
+        #expect(store.agentActivity == .syncing)
+        store.updatePendingResearch(count: 2)
+        store.agentSendQueue.enqueue(.init(text: "测试", attachments: [], createdAt: "now"))
+        let started = store.agentSendQueue.startNext()
+        let attempt = try #require(started)
+        store.agentSendQueue.finish(attempt.token, cancelled: true)
+        #expect(store.agentActivity == .stopping)
+        let stopped = store.agentSendQueue.finishAbort(attempt.token)
+        #expect(stopped)
+        #expect(store.agentActivity == .research(2))
+    }
+
+    @Test func longProgressFitsWithoutExposingRawToolNames() {
+        let filing = AgentActivity.tool("read_sec_filing")
+        #expect(filing.compactTitle == "核对 SEC 原文")
+        #expect(filing.title == "正在核对 SEC 申报原文")
+        #expect(AgentActivity.research(Int.max).compactTitle == "等待研究结果")
+        let unknown = AgentActivity.tool(String(repeating: "internal-tool-", count: 100))
+        #expect(unknown.title == "正在处理")
     }
 
     @Test func draftCharacterCounterThresholdsAndAttachmentDeduplication() {
@@ -126,6 +282,28 @@ struct AgentAppPolishTests {
         #expect(draft.pendingSuggestion == nil)
     }
 
+    @Test func guestLoginUsesWelcomeInsteadOfPresentingAnotherSheetOnHome() {
+        let store = SpontraStore()
+        store.activeDestination = .home
+        store.isMenuOpen = true
+        store.companyLookupSheet = .search
+        store.presentLogin()
+        if store.account.isSignedIn {
+            #expect(store.companyLookupSheet == .search)
+            #expect(store.isMenuOpen)
+        } else {
+            #expect(store.companyLookupSheet == nil)
+            #expect(!store.isMenuOpen)
+            for destination in [WorkspaceDestination.company, .portfolio] {
+                store.activeDestination = destination
+                store.presentLogin()
+                #expect(store.companyLookupSheet == .login)
+                #expect(store.activeDestination == destination)
+                store.companyLookupSheet = nil
+            }
+        }
+    }
+
     @Test func askAgentRoutesSignedOutUsersToLoginAndClearsModals() {
         let store = SpontraStore()
         store.activeDestination = .portfolio
@@ -143,7 +321,9 @@ struct AgentAppPolishTests {
         #expect(store.homeSheet == nil)
         #expect(store.activeResearchPublicationId == nil)
         if !store.account.isSignedIn {
-            #expect(store.companyLookupSheet == .login)
+            #expect(store.companyLookupSheet == nil)
+            #expect(!store.homeChatDraft.hasPayload)
+            #expect(!store.shouldFocusHomeComposer)
         } else {
             #expect(store.homeChatDraft.text == "解读当前美债利差")
             #expect(store.homeChatDraft.attachments.count == 1)

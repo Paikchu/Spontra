@@ -10,7 +10,12 @@ export type ProviderRequestSettlement = Pick<AssistantMessage, "usage" | "stopRe
   billingState?: MeterBillingState;
 };
 
-export type ProviderRequestGate = (estimate: number, reserveAfter?: number) => Promise<(message: ProviderRequestSettlement) => void>;
+type SettleRequest = ((message: ProviderRequestSettlement) => void) & {
+  /** Scoped to one physical attempt. Never called on rejection or a transport failure. */
+  onAccepted?: () => void;
+};
+
+export type ProviderRequestGate = (estimate: number, reserveAfter?: number) => Promise<SettleRequest>;
 
 export type MeterStatus = {
   spent: number;
@@ -106,6 +111,7 @@ export function installProviderRequestGate(
         const entry = { settle, preflightRejected: false };
         settlements.push(entry);
         const response = await send(request, init);
+        if (response.ok) settle.onAccepted?.();
         // Explicit client-side / auth / validation 4xx rejections did not bill generation tokens.
         if ([400, 401, 403, 404, 422].includes(response.status)) {
           entry.preflightRejected = true;

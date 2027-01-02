@@ -298,7 +298,8 @@ async function handleAgentRoute(input: {
   const supportsA2UI = clientCaps.includes("a2ui_v1");
   const supportsCharts = supportsA2UI && clientCaps.includes("a2ui_charts_v1");
   const supportsComposition = supportsA2UI && clientCaps.includes("a2ui_compose_v1");
-  const capabilities = { supportsMacroSignalCard, supportsPrivateResearch, supportsCompanionV1, supportsA2UI, supportsCharts, supportsComposition };
+  const supportsProgress = clientCaps.includes("progress_v1");
+  const capabilities = { supportsMacroSignalCard, supportsPrivateResearch, supportsCompanionV1, supportsA2UI, supportsCharts, supportsComposition, supportsProgress };
 
   try {
     if (input.isAgentState) {

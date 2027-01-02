@@ -37,6 +37,7 @@ test("installProviderRequestGate enforces maxTokens window bounds and releases r
   initializeRequestMeter(sql);
 
   let settledCount = 0;
+  let acceptedCount = 0;
   let capturedMaxTokens: number | undefined;
   const fakeModels = {
     streamSimple(_model: unknown, _context: unknown, options: { maxTokens?: number; fetch?: typeof fetch }) {
@@ -56,7 +57,7 @@ test("installProviderRequestGate enforces maxTokens window bounds and releases r
   installProviderRequestGate(fakeModels, async () => async (estimate) => {
     const settle = reserveRequest(sql, "gate-op", `a_${settledCount++}`, estimate, 5000)!;
     assert.ok(settle);
-    return settle;
+    return Object.assign(settle, { onAccepted: () => { acceptedCount++; } });
   });
 
   const okRes = await fakeModels.streamSimple(
@@ -65,7 +66,15 @@ test("installProviderRequestGate enforces maxTokens window bounds and releases r
     { fetch: async () => new Response("ok") } as never,
   ).result();
   assert.equal(okRes.stopReason, "stop");
+  assert.equal(acceptedCount, 1);
   assert.ok(capturedMaxTokens !== undefined && capturedMaxTokens <= 16384 && capturedMaxTokens >= 256);
+
+  await fakeModels.streamSimple(
+    { id: "m1", contextWindow: 4000, maxTokens: 1024 } as never,
+    { messages: [{ role: "user", content: "hi", timestamp: 0 }] } as never,
+    { fetch: async () => new Response("rejected", { status: 403 }) } as never,
+  ).result();
+  assert.equal(acceptedCount, 1);
 
   await assert.rejects(
     fakeModels.streamSimple(

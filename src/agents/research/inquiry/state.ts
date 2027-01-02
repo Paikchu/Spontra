@@ -2,7 +2,7 @@ import { SecModelHttpError } from "../../../ai/model-recovery.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import { previewImpact } from "./impact.ts";
 import { analyzeInquiry } from "./analyze.ts";
-import { INQUIRY_ID, INQUIRY_TIMEOUT, type InquiryRequest, type InquiryReport, type InquiryStatus } from "./contract.ts";
+import { INQUIRY_ID, INQUIRY_TIMEOUT, type InquiryPhase, type InquiryRequest, type InquiryReport, type InquiryStatus } from "./contract.ts";
 
 const MAX_INQUIRY_ATTEMPTS = 3;
 const MIN_RETRY_HEADROOM_MS = 15_000;
@@ -44,6 +44,8 @@ export function isTransientInquiryError(error: unknown): boolean {
 // One private ResearchAgent instance per question. It has no public run,
 // publication pointer, outbox event, or access to the caller's chat history.
 export function privateInquiry(sql: SqlStorage) {
+  // A durable checkpoint says where to resume, not what is running after an eviction.
+  let phase: InquiryPhase | undefined;
   sql.exec(`CREATE TABLE IF NOT EXISTS inquiry (
     k INTEGER PRIMARY KEY CHECK (k = 1), owner TEXT NOT NULL, request TEXT NOT NULL,
     plan TEXT, attempts INTEGER DEFAULT 0, result TEXT, report TEXT
@@ -73,7 +75,7 @@ export function privateInquiry(sql: SqlStorage) {
       finish(timedOut);
       return timedOut;
     }
-    return { status: "pending" };
+    return phase ? { status: "pending", phase } : { status: "pending" };
   }
   return {
     status,
@@ -151,12 +153,15 @@ export function privateInquiry(sql: SqlStorage) {
           checkpoint => sql.exec("UPDATE inquiry SET plan=? WHERE k=1 AND result IS NULL", JSON.stringify(checkpoint)), sql, {
             instructions,
             seal: () => { sql.exec("INSERT OR IGNORE INTO inquiry_steering VALUES('','')"); },
+            onPhase: current => { phase = current; },
           });
         if (status(owner)?.status !== "pending") return;
         const { title, summary, asOf } = report;
         const impactPreview = report.impact && previewImpact(report.impact);
         finish({ status: "completed", title, summary, asOf, impactPreview, visual:visual??[] }, report);
       } catch (e) {
+        // A retry may take time to schedule. The failed operation has already stopped.
+        phase = undefined;
         const remainingMs = Date.parse(req.asOf) + INQUIRY_TIMEOUT - Date.now();
         const errorName = e instanceof Error ? e.name : "unknown";
         const errorMessage = (e instanceof Error ? e.message : String(e)).slice(0, 300);
@@ -191,6 +196,8 @@ export function privateInquiry(sql: SqlStorage) {
           message: errorMessage,
         }));
         finish({ status: "failed", reason });
+      } finally {
+        phase = undefined;
       }
     },
   };

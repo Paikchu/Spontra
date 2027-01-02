@@ -16,7 +16,7 @@ const decisionSchema = actionSchema.extend({
   keep: z.array(z.number().int().positive()).max(84).default([]),
 });
 type Plan = z.infer<typeof planSchema>;
-export type Ask = (stage: string, prompt: string, input: unknown, maxTokens: number) => Promise<unknown>;
+export type Ask = (stage: "plan" | "investigate" | "draft" | "review" | "revise", prompt: string, input: unknown, maxTokens: number) => Promise<unknown>;
 export type InquiryWriteCheckpoint = {
   attempt: number;
   reviews: number;
@@ -74,12 +74,13 @@ export function selectEvidence(state: Investigation): Study {
 export async function investigate(input: {
   env: AnalysisEnv; request: InquiryRequest; ask: Ask; web: SearchProvider | null; maxSearches: number;
   signal: AbortSignal; saved?: Investigation; save: (state: Investigation) => void;
+  onCollect?: () => void;
 }): Promise<Study> {
   const { env, request, web, ask, signal, maxSearches, save } = input;
   const { topic, scope, asOf } = request;
   const initial = { topic, scope, asOf, searchesAvailable: web ? maxSearches : 0 };
   let repaired = false;
-  async function decide<T>(stage: string, prompt: string, payload: unknown, schema: z.ZodType<T>): Promise<T> {
+  async function decide<T>(stage: "plan" | "investigate", prompt: string, payload: unknown, schema: z.ZodType<T>): Promise<T> {
     try {
       return schema.parse(await ask(stage, prompt, payload, stage === "plan" ? 8192 : 6500));
     } catch (error) {
@@ -101,7 +102,7 @@ export async function investigate(input: {
     save(state);
   }
   const { book, plan, decisions } = state;
-  const tools = researchTools(env,request,book,web,maxSearches,signal);
+  const tools = researchTools(env,request,book,web,maxSearches,signal,input.onCollect);
   // Plan → observe → choose another action or stop. Save the action before
   // executing and its receipts afterwards so a wake resumes at the right step.
   const maxRounds = 4;

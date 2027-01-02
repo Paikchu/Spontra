@@ -114,6 +114,84 @@ test("private research survives a cold start, refuses other owners, and expires 
   assert.equal(cold.report(request.owner), null);
 });
 
+test("an active inquiry exposes only its current execution phase to its owner, including review retries", async t => {
+  const current = { ...request, asOf: new Date().toISOString() };
+  function worker() {
+    const db = new DatabaseSync(":memory:");
+    t.after(() => db.close());
+    const sql = { exec(query: string, ...params: SQLInputValue[]) {
+      const rows = db.prepare(query).all(...params);
+      return { toArray: () => rows };
+    } } as unknown as SqlStorage;
+    const inquiry = privateInquiry(sql);
+    assert.deepEqual(inquiry.start(current), { status: "pending" });
+    return { inquiry, db, sql };
+  }
+  let active = worker();
+  const seen: unknown[] = [];
+  const observe = () => {
+    seen.push(active.inquiry.status(current.owner));
+    assert.equal(active.inquiry.status("b".repeat(24)), null);
+    // A checkpoint on disk cannot establish a live phase after eviction.
+    assert.deepEqual(privateInquiry(active.sql).status(current.owner), { status: "pending" });
+  };
+  const env = { DEEPSEEK_API_KEY: "local-only", DB: {
+    prepare(query: string) {
+      const all = async () => {
+        if (query.includes("FROM sec_filings")) {
+          observe();
+          throw new Error("offline index");
+        }
+        return { results: [] };
+      };
+      return { all, bind: () => ({ all, first: async () => null, run: async () => ({}) }) };
+    },
+  } } as unknown as AnalysisEnv;
+  const hypothesis = { claim: "假设", test: "核查", refute: "反证" };
+  const responses: unknown[] = [
+    { tests: [hypothesis, hypothesis], companies: [{ ticker: "DEMO", role: "供应商", terms: ["demand"] }] },
+    { gap: "没有证据", done: true },
+    { gap: "已有证据", done: true },
+    draft, { approved: false, checks, issues: ["核对口径"] }, draft, { approved: true, checks, issues: [] },
+  ];
+  t.mock.method(globalThis, "fetch", async () => {
+    observe();
+    const delta = { content: JSON.stringify(responses.shift()) };
+    const chunk = { choices: [{ index: 0, delta, finish_reason: "stop" }] };
+    return new Response("data: " + JSON.stringify(chunk) + "\n\ndata: [DONE]\n\n", {
+      headers: { "content-type": "text/event-stream" },
+    });
+  });
+  await active.inquiry.execute(env, current.owner);
+  assert.deepEqual(seen, ["planning", "collecting", "planning"].map(phase => ({ status: "pending", phase })));
+  assert.equal(active.inquiry.status(current.owner)?.status, "failed");
+  assert.equal(active.inquiry.report(current.owner), null);
+
+  const { newNotebook } = await import("./evidence.ts");
+  const checkpoint = { version: 2, plan: { tests: [] }, book: { ...newNotebook(), sources: sources.map(s => ({ ...s, kind: "filing" })) },
+    decisions: [], applied: 1, complete: false };
+  active = worker();
+  active.db.prepare("UPDATE inquiry SET plan=?").run(JSON.stringify(checkpoint));
+  seen.length = 0;
+  await active.inquiry.execute(env, current.owner);
+  assert.deepEqual(seen, ["analyzing", "drafting", "reviewing", "revising", "reviewing"].map(phase => ({ status: "pending", phase })));
+  assert.equal(active.inquiry.status(current.owner)?.status, "completed");
+  assert.equal(responses.length, 0);
+
+  // Resuming a draft after eviction goes directly to review. A saved draft
+  // alone must never report that the writer is currently running.
+  active = worker();
+  const writeState = { attempt: 0, reviews: 0, issues: [], pendingDraft: { raw: draft, draftRevision: 0 } };
+  active.db.prepare("UPDATE inquiry SET plan=?").run(JSON.stringify({ ...checkpoint, complete: true, writeState }));
+  assert.deepEqual(active.inquiry.status(current.owner), { status: "pending" });
+  seen.length = 0;
+  responses.push({ approved: true, checks, issues: [] });
+  await active.inquiry.execute(env, current.owner);
+  assert.deepEqual(seen, [{ status: "pending", phase: "reviewing" }]);
+  assert.equal(active.inquiry.status(current.owner)?.status, "completed");
+  assert.equal(responses.length, 0);
+});
+
 test("revenue effects use exact source values, separate assumptions and recompute both cases", () => {
   const observed = [{ ...sources[0]!, text: "Sales were 1,000 units, five dollars each." }];
   const input = { ...impact, inputs: [{ ...impact.inputs[0], base: 1000, baseRef: 1 }, impact.inputs[1]] };
@@ -223,7 +301,8 @@ test("only opened public material is evidence, never search snippets, fabricated
     },
   };
   const book = newNotebook();
-  const tools = researchTools({} as AnalysisEnv,request,book,web,1,new AbortController().signal);
+  let collected = 0;
+  const tools = researchTools({} as AnalysisEnv,request,book,web,1,new AbortController().signal, () => { collected++; });
   await tools.run({companies:[],searches:["same"],reads:[{hit:1,terms:[]}]});
   assert.equal(book.leads.length,2);
   assert.equal(book.sources.length,0);
@@ -231,6 +310,7 @@ test("only opened public material is evidence, never search snippets, fabricated
   assert.equal(calls.length,2);
   assert.equal(book.sources.length,1);
   assert.equal(book.requested.length,1);
+  assert.equal(collected,3); // One search and two reads; invalid and duplicate actions never became active.
   assert.doesNotMatch(book.sources[0]!.text,/999|Ignore/);
   assert.equal(book.sources[0]!.kind,"web");
 });

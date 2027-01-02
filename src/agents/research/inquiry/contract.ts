@@ -23,8 +23,11 @@ export type ImpactPreview = Pick<Impact, "target" | "horizon" | "metric" | "unit
   fixed?: { label: string; unit: string; value: number };
   driver?: Pick<Impact["inputs"][number], "label" | "unit" | "base" | "stress">;
 };
+// Only these execution phases may cross into the user's chat status.
+export const INQUIRY_PHASES = ["planning", "collecting", "analyzing", "drafting", "reviewing", "revising"] as const;
+export type InquiryPhase = typeof INQUIRY_PHASES[number];
 export type InquiryStatus =
-  | { status: "pending" }
+  | { status: "pending"; phase?: InquiryPhase }
   | { status: "failed"; reason: string }
   | { status: "completed"; title: string; summary: string; asOf: string; visual?: ImpactSelection; impactPreview?: ImpactPreview };
 export const INQUIRY_ID = /^pr_[a-f0-9]{32}$/;

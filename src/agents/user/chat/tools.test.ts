@@ -2,14 +2,16 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { publishedResearchFixture } from "../../../interface/services/research.test-fixture.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
-import type { UserAgentCard, UserRiskGuardrail } from "./contract.ts";
+import type { UserAgentCard, UserRiskGuardrail, UserToolProgress } from "./contract.ts";
 import { TurnVisuals } from "./visual-layout.ts";
+import { toolOutcome } from "./tool-progress.ts";
 import { buildUserAgentTools, type UserAgentToolContext } from "./tools.ts";
 
-function chatWithoutPortfolio(env = {} as AnalysisEnv, display: Pick<UserAgentToolContext, "visuals" | "textOnly"> = {}) {
+function chatWithoutPortfolio(env = {} as AnalysisEnv, display: Pick<UserAgentToolContext, "visuals" | "textOnly" | "turnPolicy"> = {}) {
   const rules = new Map<string, UserRiskGuardrail>();
   const cards: UserAgentCard[] = [];
   const progress: string[] = [];
+  const events: Array<{ state: string; detail?: string; step?: UserToolProgress }> = [];
   let portfolioReads = 0;
   const tools = buildUserAgentTools({
     env,
@@ -22,7 +24,10 @@ function chatWithoutPortfolio(env = {} as AnalysisEnv, display: Pick<UserAgentTo
     upsertGuardrail: rule => rules.set(rule.ruleId, rule),
     deleteGuardrail: id => rules.delete(id),
     emitCard: card => cards.push(card),
-    onToolProgress: (_name, _label, state) => progress.push(state),
+    onToolProgress: (_name, _label, state, detail, step) => {
+      progress.push(state);
+      events.push({ state, detail, step });
+    },
     getCachedPortfolio: async () => {
       portfolioReads++;
       return null;
@@ -33,7 +38,7 @@ function chatWithoutPortfolio(env = {} as AnalysisEnv, display: Pick<UserAgentTo
     assert.ok(tool, name);
     return JSON.parse(await tool.execute(input));
   }
-  return { tools, run, cards, progress, rules, portfolioReads: () => portfolioReads };
+  return { tools, run, cards, progress, events, rules, portfolioReads: () => portfolioReads };
 }
 
 test("portfolio pagination is optional in the model-facing tool schema, matching its zero default", () => {
@@ -198,6 +203,43 @@ test("SDK web tools expose pagination schemas, block SEC URLs, and report missin
   assert.equal(secBlocked.isError, true);
   assert.equal((secBlocked.details as { code?: string } | undefined)?.code, "web_fetch_disallowed_url");
   assert.match(String((secBlocked.details as { message?: string } | undefined)?.message), /read_sec_filing/);
+  assert.deepEqual(chat.events.map(e => e.step?.callId), ["s1", "s1", "f1", "f1", "f2", "f2"]);
+  assert.ok(chat.events.every(e => !e.step?.analysis));
+});
+
+test("SDK web progress follows actual filtered items and page windows while keeping their contents private", async t => {
+  const url = "https://ir.example.com/private";
+  const env = { DEEPSEEK_API_KEY: "mock" } as AnalysisEnv;
+  let searches = 0;
+  t.mock.method(globalThis, "fetch", async (input: string) => {
+    if (input.endsWith("/search")) {
+      const hit = { title: "private result", snippet: "private data", date: null, rerank_score: 1 };
+      return Response.json({ results: [{ ...hit, url: searches++ ? "https://www.sec.gov/Archives/1.htm" : url }] });
+    }
+    assert.ok(input.endsWith("/fetch"));
+    return Response.json({ content: "private document ".repeat(10) });
+  });
+  const { tools, events } = chatWithoutPortfolio(env, { turnPolicy: { profile: "chat_full" } });
+  const search = tools.find(t => t.name === "web_search")!;
+  const fetchPage = tools.find(t => t.name === "web_fetch")!;
+  const first = await search.executeResult!({ query: "private query" }, { conversationId: 1, callId: "a" });
+  assert.match(first.text, /private result/);
+  const empty = await search.executeResult!({ query: "private query" }, { conversationId: 1, callId: "b" });
+  assert.equal(empty.isError, undefined);
+  assert.doesNotMatch(empty.text, /private result/);
+  assert.match(await fetchPage.execute({ url }, undefined, "c"), /private document/);
+  assert.deepEqual(events.map(e => e.step?.callId), ["a", "a", "b", "b", "c", "c"]);
+  assert.deepEqual(events.filter(e => e.state === "done").map(e => e.step?.analysis?.title), [
+    "正在筛选搜索结果", undefined, "正在分析网页资料",
+  ]);
+  assert.doesNotMatch(JSON.stringify(events), /private|example\.com/i);
+  const denied = chatWithoutPortfolio(env, { turnPolicy: null });
+  const blocked = await denied.tools.find(t => t.name === "web_search")!.executeResult!(
+    { query: "private query" }, { conversationId: 1, callId: "d" });
+  assert.equal(blocked.isError, true);
+  assert.equal(searches, 2);
+  assert.deepEqual(denied.progress, ["running", "error"]);
+  assert.ok(denied.events.every(e => e.step?.title === "正在检查请求" && !e.step.analysis));
 });
 
 test("invalid guardrail kinds and rebalance actions fail tool schema validation", async () => {
@@ -217,4 +259,177 @@ test("invalid guardrail kinds and rebalance actions fail tool schema validation"
   assert.equal(chat.cards.length, 0);
   assert.equal(chat.portfolioReads(), 0);
   assert.deepEqual(chat.progress, ["running", "error", "running", "error"]);
+});
+
+test("parallel research calls pair by invocation and only actual data names the next analysis", async t => {
+  const { env, business } = publishedResearchFixture(t);
+  const { events, run } = chatWithoutPortfolio(env);
+  await Promise.all([
+    run("read_company_research", { ticker: "alpha", sections: ["business"] }),
+    run("read_company_research", { ticker: "bravo-a", sections: ["expectations"] }),
+    run("read_company_research", { ticker: "alpha", sections: ["valuation"] }),
+    run("read_research_report", { publicationId: business, sectionIndex: 2 }),
+  ]);
+  const starts = events.filter(e => e.state === "running").map(e => e.step!);
+  assert.equal(starts.length, 4);
+  assert.equal(new Set(starts.map(s => s.callId)).size, 4);
+  assert.deepEqual(starts.map(s => s.title), [
+    "正在查阅 ALPHA 公司业务", "正在查阅 BRAVO.A 市场预期", "正在查阅 ALPHA 估值资料", "正在阅读研报章节",
+  ]);
+  const analyses = starts.map(start => {
+    assert.equal(start.analysis, undefined);
+    const matching = events.filter(e => e.step?.callId === start.callId);
+    assert.deepEqual(matching.map(e => e.state), ["running", "done"]);
+    return matching[1].step?.analysis?.title;
+  });
+  assert.deepEqual(analyses, [
+    "正在分析 ALPHA 公司业务", "正在分析 BRAVO.A 市场预期", undefined, "正在分析 ALPHA 研报内容",
+  ]);
+  assert.equal(JSON.stringify(events).includes(business), false);
+});
+
+test("progress distinguishes actual read and write operations without copying arguments or exception text", async () => {
+  const chat = chatWithoutPortfolio();
+  const cases: [string, unknown, string][] = [
+    ["manage_watchlist", { operation: "add", items: [{ query: "private query" }] }, "正在检查账号权限"],
+    ["save_investment_profile", { maxDrawdownPct: 25 }, "正在检查账号权限"],
+    ["manage_scheduled_task", { operation: "list" }, "正在查询定时任务"],
+    ["manage_scheduled_task", { operation: "pause", taskId: "tsk_123456789012" }, "正在核对任务变更"],
+    ["manage_risk_guardrails", { operation: "list" }, "正在检查风控规则"],
+    ["manage_risk_guardrails", { operation: "delete", ruleId: "private-id" }, "正在删除风控规则"],
+    ["read_sec_filing", { ticker: "abcd" }, "正在查询 ABCD 申报目录"],
+    ["read_sec_filing", { ticker: "abcd", terms: ["confidential terms"] }, "正在核对 ABCD 申报原文"],
+    ["read_company_research", { ticker: "ABCD", compareWith: ["PEER"], metrics: ["gross_margin"] }, "正在查询多家财务数据"],
+    ["read_company_research", { ticker: "abcd", metrics: ["gross_margin"] }, "正在查询 ABCD 毛利率"],
+    ["read_company_research", { ticker: "PRIVATE/MESSAGE" }, "正在检查公司代码"],
+    ["read_macro_monitor", { focus: "yield_curve" }, "正在查询收益率曲线"],
+    ["read_macro_monitor", { focus: "series", seriesId: "private-id" }, "正在查询指标目录"],
+    ["web_search", { query: "sensitive query" }, "正在搜索财经资讯"],
+    ["web_fetch", { url: "https://example.test/secret" }, "正在阅读网页正文"],
+    ["get_portfolio_snapshot", {}, "正在检查持仓权限"],
+    ["simulate_position_change", { actions: [{ ticker: "TEST", action: "trim_pct", value: 25 }] }, "正在检查持仓权限"],
+    ["manage_risk_guardrails", { operation: "bad argument" }, "正在检查请求"],
+  ];
+  for (const [name, input, title] of cases) {
+    // SDK tools return Markdown/plain text. Exercise the same execute path
+    // without assuming every tool speaks JSON.
+    await chat.tools.find(t => t.name === name)!.execute(input);
+    const [running, terminal] = chat.events.splice(0);
+    assert.equal(running.state, "running");
+    assert.equal(running.step?.title, title);
+    assert.ok(running.step!.compactTitle.length <= 8);
+    assert.ok(running.step!.title.length <= 18);
+    assert.equal(terminal.step?.callId, running.step?.callId);
+    assert.equal(terminal.step?.analysis, undefined);
+    const display = JSON.stringify([running, terminal], (key, value) => key === "callId" ? undefined : value);
+    assert.doesNotMatch(display, /private|sensitive|example\.test|secret|confidential|tsk_|25|bad argument/i);
+  }
+});
+
+test("watchlist progress follows the validated operation and keeps the original Pi call and turn IDs", async () => {
+  const events: UserToolProgress[] = [];
+  let operationId = "first-turn";
+  const ctx = {
+    env: { DB: { prepare() { throw new Error("private failure"); } } },
+    callerIdentity: { id: "subject", email: "test@example.test" },
+    get operationId() { return operationId; },
+    onToolProgress(_name: string, _label: string, _state: string, detail: string | undefined, step: UserToolProgress) {
+      assert.equal(detail, undefined);
+      events.push(step);
+    },
+  } as unknown as UserAgentToolContext;
+  const tool = buildUserAgentTools(ctx).find(t => t.name === "manage_watchlist")!;
+  for (const [operation, title] of [["list", "正在查询自选股"], ["remove", "正在移除自选股"], ["add", "正在添加自选股"]]) {
+    operationId = "first-turn";
+    const pending = tool.execute({ operation, items: [{ query: "private query" }] }, undefined, "pi-call");
+    operationId = "next-turn";
+    await pending;
+    assert.equal(events.length, 2);
+    for (const step of events.splice(0)) {
+      assert.equal(step.operationId, "first-turn");
+      assert.equal(step.callId, "pi-call");
+      assert.equal(step.title, title);
+      assert.equal(step.analysis, undefined);
+    }
+  }
+});
+
+test("read-only restrictions and invalid data never claim a mutation or trigger analysis", async () => {
+  const chat = chatWithoutPortfolio(undefined, { visuals: new TurnVisuals("test", async () => ({})) });
+  await chat.run("manage_watchlist", { operation: "add", items: [{ ticker: "TEST" }] });
+  await chat.run("manage_risk_guardrails", { operation: "apply", kind: "macro_hy_oas_above", threshold: 410 });
+  assert.deepEqual(chat.progress, ["running", "error", "running", "error"]);
+  for (const { step } of chat.events) {
+    assert.equal(step?.title, "正在检查请求");
+    assert.equal(step.analysis, undefined);
+  }
+});
+
+test("analysis uses data presence and trusted metric names, including zero-valued observations", () => {
+  function result(ticker: string, value: string | null, metric = "gross_margin") {
+    return { ticker, status: "ready", series: [{ metric, available: true, points: [{ value }] }] };
+  }
+  const report = (...financials: unknown[]) =>
+    toolOutcome("read_company_research", JSON.stringify({ financials })).analysis;
+  assert.equal(report(result("TEST", null)), undefined);
+  assert.equal(report(result("TEST", "0"), result("PEER", null))?.title, "正在分析 TEST 毛利率");
+  assert.equal(report(result("TEST", "0"), result("PEER", "2"))?.title, "正在对比毛利率");
+  assert.equal(report(result("not-a-symbol", "2", "private message"))?.title, "正在分析财务数据");
+  assert.equal(toolOutcome("read_macro_monitor", '{"available":false,"seriesDetail":{}}').analysis, undefined);
+  assert.equal(toolOutcome("manage_risk_guardrails", '{"evaluations":[{"observedValue":null}]}').analysis, undefined);
+  assert.equal(toolOutcome("manage_risk_guardrails", '{"evaluations":[{"observedValue":0}]}').analysis?.title, "正在分析风控检查结果");
+  assert.equal(toolOutcome("web_search", '{"query":"private","hits":[]}').analysis, undefined);
+  assert.equal(toolOutcome("web_search", '{"hits":[{"title":"private"}]}').analysis?.title, "正在筛选搜索结果");
+  assert.equal(toolOutcome("web_fetch", '{"content":"<untrusted_web_content></untrusted_web_content>"}').analysis, undefined);
+  assert.equal(toolOutcome("read_sec_filing", '{"ticker":"TEST","excerpts":[{"text":"private"}]}').analysis?.title, "正在分析 TEST 申报原文");
+  assert.equal(toolOutcome("read_sec_filing", '{"ticker":"TEST","excerpts":[{},{"text":" "}]}').analysis, undefined);
+  assert.equal(toolOutcome("read_research_report", '{"bodyMarkdown":" ","valuationDrivers":{"drivers":[]}}').analysis, undefined);
+  assert.equal(toolOutcome("read_research_report", '{"publication":{"ticker":"TEST","summary":"private"}}').analysis?.title, "正在分析 TEST 研报摘要");
+  assert.deepEqual(toolOutcome("get_portfolio_snapshot", '{"error":"private"}'), { failed: true });
+});
+
+test("company and macro progress requires observations in actual tool payloads", () => {
+  const company = (data: unknown) => toolOutcome("read_company_research", JSON.stringify(data)).analysis?.title;
+  const macro = (data: object) => toolOutcome("read_macro_monitor", JSON.stringify({ available: true, ...data })).analysis?.title;
+  const financials = (value: unknown) => [{ ticker: "TEST", status: "ready",
+    series: [{ available: true, metric: "total_revenue", points: [{ value }] }] }];
+  for (const value of [null, " ", "NaN", "Infinity", "1e700", false, {}]) {
+    assert.equal(company({ financials: financials(value) }), undefined);
+  }
+  assert.equal(company({ financials: financials(0) }), "正在分析 TEST 营收");
+  assert.equal(company({ events: { recent: [] } }), undefined);
+  assert.equal(company({ events: { recent: [{ form: "8-K" }] } }), "正在分析公司动态");
+  const valuation = { prices: { base: 10 } };
+  assert.equal(company({ valuation, valuationStatus: "unavailable" }), undefined);
+  assert.equal(company({ valuation, valuationStatus: "ready" }), "正在分析估值资料");
+  assert.equal(macro({ yieldCurveAnalysis: { spreads: [{ spreadBps: null }] }, seriesDetail: { points: [] },
+    valuationPack: { discountAnchors: { impliedErp: 4.5 } }, signals: [{ metrics: [{ value: "—" }] }] }), undefined);
+  assert.equal(macro({ seriesDetail: { points: [{ value: 0 }] } }), "正在分析宏观指标");
+  assert.equal(macro({ yields: [{ yieldPct: 0 }] }), "正在分析收益率曲线");
+  assert.equal(macro({ observations: [{ values: [null] }] }), undefined);
+  assert.equal(macro({ observations: [{ label: "2026-12-01", values: [0] }] }), "正在分析宏观指标");
+  assert.equal(macro({ seriesId: "macro_us_ust_10y", title: "private", observations: [{ values: [0] }] }), "正在分析美债 10 年期收益率");
+  assert.equal(macro({ seriesDetail: { series: { seriesId: "private" }, points: [{ value: 0 }] } }), "正在分析宏观指标");
+  assert.equal(macro({ signals: [{ metrics: [{ value: "4.1%" }] }] }), "正在分析宏观信号");
+  const header = "web_fetch: https://example.test · 200 · text/html → markdown\n";
+  const page = "<untrusted_web_content>\n# Example\n</untrusted_web_content>";
+  assert.equal(toolOutcome("web_fetch", JSON.stringify({ content: page })).analysis?.title, "正在分析网页资料");
+  assert.equal(toolOutcome("web_fetch", header + page).analysis?.title, "正在分析网页资料");
+  assert.equal(toolOutcome("web_fetch", header + page.replace("# Example", "")).analysis, undefined);
+});
+
+test("scheduled tasks preserve call ID and uninstrumented callers retain paired legacy events", async () => {
+  const calls: string[] = [];
+  const events: Parameters<UserAgentToolContext["onToolProgress"]>[] = [];
+  const tool = buildUserAgentTools({
+    reportsProgress: false,
+    operationId: "test-turn",
+    manageScheduledTask: async (_input, _signal, callId) => { calls.push(callId!); return { tasks: [] }; },
+    onToolProgress(...event) { events.push(event); },
+  } as UserAgentToolContext).find(t => t.name === "manage_scheduled_task")!;
+  assert.deepEqual(JSON.parse(await tool.execute({ operation: "list" }, undefined, "pi-actual")), { tasks: [] });
+  await tool.execute({ operation: "unrecognized" });
+  assert.deepEqual(calls, ["pi-actual"]);
+  assert.deepEqual(events.map(e => e[2]), ["running", "done", "running", "error"]);
+  assert.ok(events.every(e => e[4] === undefined));
 });

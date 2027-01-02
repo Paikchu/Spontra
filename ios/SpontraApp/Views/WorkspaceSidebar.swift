@@ -183,7 +183,6 @@ struct WorkspaceSidebar: View {
 
     @ViewBuilder
     private func emptyCompanyList(_ list: SidebarCompanyList) -> some View {
-        let signedIn = store.account.isSignedIn
         let dashboard = store.displayPortfolioDashboard
         let loading = list == .holdings
             ? store.isLoadingPortfolio && dashboard == nil
@@ -194,12 +193,6 @@ struct WorkspaceSidebar: View {
                 Label("暂无持仓访问权限", systemImage: "lock.shield")
             } else if !hasSnapshot && (store.isBootstrapping || loading) {
                 StageLoadingRow("加载\(list.rawValue)…", verticalPadding: 4)
-            } else if !signedIn && !(list == .holdings && store.isPortfolioPreviewActive) {
-                Button {
-                    store.companyLookupSheet = .login
-                } label: {
-                    Label("登录后查看\(list.rawValue)", systemImage: "person.crop.circle")
-                }
             } else if list == .watchlist {
                 Button {
                     store.companyLookupSheet = .manage

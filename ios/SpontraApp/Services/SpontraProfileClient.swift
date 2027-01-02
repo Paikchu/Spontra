@@ -93,7 +93,7 @@ enum PortfolioFetchResult: Sendable {
 
 @MainActor
 final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationContextProviding {
-    private static let agentCapabilities = "macro_signal,private_research,companion_v1,a2ui_v1,a2ui_charts_v1,a2ui_compose_v1"
+    private static let agentCapabilities = "macro_signal,private_research,companion_v1,a2ui_v1,a2ui_charts_v1,a2ui_compose_v1,progress_v1"
     nonisolated static let callbackScheme = "com.spontra.ios"
     nonisolated static let defaultOrigin = URL(string: "https://account.businessview.info")!
     private static let origin: URL = {
@@ -427,7 +427,7 @@ final class SpontraProfileClient: NSObject, ASWebAuthenticationPresentationConte
                         let joined = dataLines.joined(separator: "\n")
                         dataLines.removeAll(keepingCapacity: true)
                         if let jsonData = joined.data(using: .utf8),
-                           let event = try? UserAgentSseEventDTO.decode(from: jsonData) {
+                           let event = try? UserAgentSseEventDTO.decode(from: jsonData, expectedOperationId: message.clientMessageId) {
                             continuation.yield(event)
                         }
                     }

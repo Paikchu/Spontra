@@ -44,33 +44,82 @@ struct UserAgentBubbleDTO: Codable, Equatable, Sendable, Identifiable {
     var isMuted: Bool { emphasis == "muted" }
 }
 
+/// 只解码进度协议的展示字段，工具参数、原始标签及模型输出均不参与顶栏渲染。
+struct UserAgentProgressDTO: Codable, Equatable, Sendable {
+    enum Phase: String, Codable, Sendable {
+        case waiting, checking, preparing, requesting, thinking, tool, analyzing, writing, layout
+        case delegating, retrying, finishing, planning, collecting, drafting, reviewing, revising
+
+        var isResearch: Bool {
+            switch self {
+            case .planning, .collecting, .analyzing, .drafting, .reviewing, .revising: true
+            default: false
+            }
+        }
+    }
+
+    let phase: Phase
+    let title: String
+    let compactTitle: String
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        phase = try values.decode(Phase.self, forKey: .phase)
+        func caption(_ key: CodingKeys, limit: Int) throws -> String {
+            let value = try values.decode(String.self, forKey: key)
+            guard (1...limit).contains(value.utf16.count),
+                  value == value.trimmingCharacters(in: .whitespacesAndNewlines),
+                  value.rangeOfCharacter(from: CharacterSet.controlCharacters.union(.newlines)) == nil else {
+                throw DecodingError.dataCorruptedError(forKey: key, in: values, debugDescription: "进度标签无效")
+            }
+            return value
+        }
+        title = try caption(.title, limit: 18)
+        compactTitle = try caption(.compactTitle, limit: 8)
+    }
+}
+
 enum AgentActivity: Equatable {
-    case preparing, thinking, writing, tool(String), research(Int)
+    case syncing, sending, understanding, processing, writing, stopping, tool(String), research(Int)
+    case reported(UserAgentProgressDTO)
+
+    var compactTitle: String {
+        switch self {
+        case .tool("read_sec_filing"): "核对 SEC 原文"
+        case .research: "等待研究结果"
+        case .reported(let progress): progress.compactTitle
+        default: title.hasPrefix("正在") ? String(title.dropFirst(2)) : title
+        }
+    }
 
     var title: String {
         switch self {
-        case .preparing: "Spontra"
-        case .thinking: "正在思考"
+        case .syncing: "正在同步对话"
+        case .sending: "正在发送"
+        case .understanding: "正在理解问题"
+        case .processing: "正在处理"
         case .writing: "正在回复"
-        case .research(let count): count == 1 ? "深度研究中" : "正在研究 \(count) 个课题"
+        case .stopping: "正在停止生成"
+        case .reported(let progress): progress.title
+        case .research(let count): count == 1 ? "等待研究结果" : "\(count) 项研究待完成"
         case .tool(let name):
             switch name {
-            case "get_portfolio_snapshot": "核对持仓"
-            case "read_company_research": "查阅公司资料"
-            case "read_sec_filing": "核对申报原文"
-            case "read_research_report": "阅读研报"
-            case "read_macro_monitor": "查询宏观数据"
-            case "manage_scheduled_task": "核对定时任务"
-            case "manage_risk_guardrails": "检查风险限额"
-            case "simulate_position_change": "模拟调仓"
-            case "attach_report_card": "整理报告"
-            case "web_search": "搜索资料"
-            case "web_fetch": "阅读网页"
-            case "save_investment_profile": "保存投资偏好"
-            case "manage_watchlist": "更新自选股"
-            case "prompt_brokerage_connection": "准备券商连接"
-            case "present_onboarding_choices": "整理选项"
-            case "deep_research": "启动深度研究"
+            case "get_portfolio_snapshot": "正在核对持仓"
+            case "read_company_research": "正在查阅公司资料"
+            case "read_sec_filing": "正在核对 SEC 申报原文"
+            case "read_research_report": "正在阅读研报"
+            case "read_macro_monitor": "正在查询宏观数据"
+            case "manage_scheduled_task": "正在核对定时任务"
+            case "manage_risk_guardrails": "正在检查风险限额"
+            case "simulate_position_change": "正在模拟调仓"
+            case "attach_report_card": "正在整理报告"
+            case "web_search": "正在搜索财经资讯"
+            case "web_fetch": "正在阅读网页"
+            case "save_investment_profile": "正在保存投资偏好"
+            case "manage_watchlist": "正在处理自选股"
+            case "prompt_brokerage_connection": "正在准备券商连接"
+            case "present_onboarding_choices": "正在整理选项"
+            case "deep_research": "正在启动深度研究"
             default: "正在处理"
             }
         }
@@ -79,14 +128,48 @@ enum AgentActivity: Equatable {
 
 struct UserToolStepDTO: Decodable, Equatable, Sendable {
     var toolName: String? = nil
-    var activity: AgentActivity {
-        guard status == "running" else { return .thinking }
-        guard let toolName, toolName != "financial_guard" else { return .preparing }
-        return .tool(toolName)
-    }
-
     let label: String
     let status: String
+}
+
+/// 每条消息独立跟踪。工具可以并行，甚至同时调用多次同一个工具。
+struct AgentTurnProgress {
+    private var runningTools: [String] = []
+    private var serverReported = false
+    private(set) var activity: AgentActivity = .sending
+
+    mutating func receive(_ event: UserAgentSseEventDTO) {
+        switch event {
+        case .progress(let progress):
+            serverReported = true
+            runningTools.removeAll()
+            activity = progress.map(AgentActivity.reported) ?? .processing
+        case _ where serverReported:
+            // 兼容事件仍用于接收回执、正文与卡片，不能覆盖后端已确认的阶段。
+            break
+        case .ack:
+            activity = .processing
+        case .toolStatus(let step):
+            let name = step.toolName ?? ""
+            switch step.status {
+            case "running":
+                runningTools.append(name)
+            case "done", "error":
+                if let index = runningTools.firstIndex(of: name) { runningTools.remove(at: index) }
+            default:
+                return
+            }
+            switch runningTools.last {
+            case "financial_guard": activity = .understanding
+            case let tool?: activity = .tool(tool)
+            case nil: activity = .processing
+            }
+        case .bubbleDelta, .bubbleDone, .card:
+            if runningTools.isEmpty { activity = .writing }
+        case .systemSync, .guardBlocked, .done, .error:
+            break
+        }
+    }
 }
 
 enum UserBriefingTargetDTO: Codable, Equatable, Sendable {
@@ -889,6 +972,7 @@ struct UserAgentStateResponseDTO: Codable, Equatable, Sendable {
     let guardrails: [UserRiskGuardrailDTO]
     var scheduledTasks: [UserScheduledTaskDTO]? = nil
     var pendingResearchCount: Int? = nil
+    var pendingResearchProgress: UserAgentProgressDTO? = nil
 }
 
 extension UserAgentStateResponseDTO {
@@ -901,6 +985,7 @@ extension UserAgentStateResponseDTO {
         guardrails = try values.decode([UserRiskGuardrailDTO].self, forKey: .guardrails)
         // 任务字段缺失或不兼容时，仍然同步对话、简报与风控规则。
         pendingResearchCount = try? values.decode(Int.self, forKey: .pendingResearchCount)
+        pendingResearchProgress = try? values.decode(UserAgentProgressDTO.self, forKey: .pendingResearchProgress)
         scheduledTasks = try? values.decode([UserScheduledTaskDTO].self, forKey: .scheduledTasks)
     }
 }
@@ -914,9 +999,10 @@ struct UserAgentGuardrailsResponseDTO: Decodable, Equatable, Sendable {
 }
 
 enum UserAgentSseEventDTO: Sendable {
+    case progress(UserAgentProgressDTO?)
     case ack(userItem: UserThreadItemDTO, operationId: String?)
     case toolStatus(step: UserToolStepDTO)
-    case bubbleDelta(bubbleIndex: Int, bubbleId: String, text: String)
+    case bubbleDelta
     case bubbleDone(bubbleIndex: Int, bubble: UserAgentBubbleDTO)
     case card(card: UserAgentCardDTO)
     case systemSync(scopes: [String], profile: SpontraProfile?)
@@ -924,15 +1010,18 @@ enum UserAgentSseEventDTO: Sendable {
     case done(assistantItem: UserThreadItemDTO, lastSeq: Int)
     case error(message: String, assistantItem: UserThreadItemDTO?)
 
-    static func decode(from data: Data) throws -> UserAgentSseEventDTO {
+    static func decode(from data: Data, expectedOperationId: String? = nil) throws -> UserAgentSseEventDTO {
+        struct ProgressPayload: Decodable {
+            let value: UserAgentProgressDTO?
+            init(from decoder: Decoder) { value = try? UserAgentProgressDTO(from: decoder) }
+        }
         struct Envelope: Decodable {
             let type: String
             let operationId: String?
+            let progress: ProgressPayload?
             let userItem: UserThreadItemDTO?
             let step: UserToolStepDTO?
             let bubbleIndex: Int?
-            let bubbleId: String?
-            let text: String?
             let bubble: UserAgentBubbleDTO?
             let card: UserAgentCardDTO?
             let scopes: [String]?
@@ -942,7 +1031,13 @@ enum UserAgentSseEventDTO: Sendable {
             let message: String?
         }
         let env = try JSONDecoder().decode(Envelope.self, from: data)
+        if let expectedOperationId, let id = env.operationId, id != expectedOperationId {
+            throw ProfileLoginError.invalidResponse
+        }
         switch env.type {
+        case "progress":
+            guard let id = env.operationId, !id.isEmpty else { throw ProfileLoginError.invalidResponse }
+            return .progress(env.progress?.value)
         case "ack":
             guard let userItem = env.userItem else { throw ProfileLoginError.invalidResponse }
             return .ack(userItem: userItem, operationId: env.operationId)
@@ -950,11 +1045,8 @@ enum UserAgentSseEventDTO: Sendable {
             guard let step = env.step else { throw ProfileLoginError.invalidResponse }
             return .toolStatus(step: step)
         case "bubble_delta":
-            return .bubbleDelta(
-                bubbleIndex: env.bubbleIndex ?? 0,
-                bubbleId: env.bubbleId ?? "live_0",
-                text: env.text ?? ""
-            )
+            // 中间草稿可能是工具调用前的操作说明。只记录阶段，不把草稿传给消息列表。
+            return .bubbleDelta
         case "bubble_done":
             guard let bubble = env.bubble else { throw ProfileLoginError.invalidResponse }
             return .bubbleDone(bubbleIndex: env.bubbleIndex ?? 0, bubble: bubble)
@@ -1087,23 +1179,12 @@ enum AgentPreviewFixtures {
                 try await Task.sleep(for: .milliseconds(900))
                 continuation.yield(.toolStatus(step: UserToolStepDTO(toolName: "get_portfolio_snapshot", label: "正在读取持仓快照…", status: "done")))
 
-                for (index, full) in replyBubbles.enumerated() {
-                    let chars = Array(full)
-                    var cursor = 0
-                    while cursor < chars.count {
-                        cursor = min(chars.count, cursor + Int.random(in: 6...22))
-                        continuation.yield(.bubbleDelta(
-                            bubbleIndex: index,
-                            bubbleId: "live_\(op.prefix(6))_\(index + 1)", text: String(chars[0..<cursor])
-                        ))
-                        try await Task.sleep(for: .milliseconds(Int.random(in: 140...260)))
-                    }
-                }
-
                 let finalBubbles = replyBubbles.enumerated().map {
                     UserAgentBubbleDTO(bubbleId: "ab_\(op.prefix(6))_\($0.offset + 1)", text: $0.element, emphasis: "normal")
                 }
                 for (idx, bubble) in finalBubbles.enumerated() {
+                    continuation.yield(.bubbleDelta)
+                    try await Task.sleep(for: .milliseconds(1_500))
                     continuation.yield(.bubbleDone(bubbleIndex: idx, bubble: bubble))
                 }
                 let assistant = UserThreadItemDTO(

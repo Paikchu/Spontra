@@ -359,7 +359,7 @@ extension SpontraStore {
                 } else if !self.portfolioDenied || self.agentHasPortfolioAccess || self.portfolioDashboard != nil {
                     self.revokePortfolioAccess()
                 }
-                self.pendingResearchCount = state.pendingResearchCount ?? 0
+                self.updatePendingResearch(count: state.pendingResearchCount ?? 0, progress: state.pendingResearchProgress)
                 let briefings = self.briefingChanges.acceptsSnapshot(startedAt: revision)
                     ? state.briefings.filter { !$0.isBrokerDisconnectionNotice } : self.agentBriefings
                 // 刷新期间可能收到本轮 SSE 回执。合并到最新内存状态，绝不以旧的窗口覆盖它。
@@ -392,6 +392,7 @@ extension SpontraStore {
                 return
             } catch {
                 if self.account.sessionGeneration == generation, !Task.isCancelled {
+                    self.updatePendingResearch(count: 0)
                     self.agentTaskSyncFailed = true
                     if self.agentItems.isEmpty { self.agentError = error.localizedDescription }
                 }
@@ -405,7 +406,7 @@ extension SpontraStore {
         for task in agentStreamTasks.values { task.cancel() }
         agentStreamTasks.removeAll()
         agentActivities.removeAll()
-        pendingResearchCount = 0
+        updatePendingResearch(count: 0)
         unconfirmedStops.removeAll()
         agentAbortTask?.cancel()
         agentAbortTask = nil
@@ -461,7 +462,7 @@ extension SpontraStore {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachments.isEmpty else { return false }
         guard account.isSignedIn else {
-            companyLookupSheet = .login
+            selectDestination(.home)
             return false
         }
         guard !portfolioDenied || (!attachments.contains(where: \.requiresPortfolio) && replyTo?.requiresPortfolioAccess != true) else {
@@ -512,10 +513,15 @@ extension SpontraStore {
             guard let self, !Task.isCancelled, self.account.sessionGeneration == generation else { return }
             do {
                 let stream = try await self.openAgentStream(message, lastSeq: lastSeq)
+                var progress = AgentTurnProgress()
                 for try await event in stream {
                     guard !Task.isCancelled, self.account.sessionGeneration == generation,
                           self.agentStreamTasks[attempt.token] != nil else { return }
                     let foreground = self.agentSendQueue.active?.token == attempt.token && self.agentSendQueue.aborting == nil
+                    progress.receive(event)
+                    if self.agentActivities[attempt.token] != progress.activity {
+                        self.agentActivities[attempt.token] = progress.activity
+                    }
                     switch event {
                     case .ack(let item, let operationId):
                         self.agentSendQueue.acknowledge(attempt.token)
@@ -523,18 +529,8 @@ extension SpontraStore {
                         self.replaceOrAppendThreadItem(item, replacingPendingId: message.pendingId)
                         self.persistAgentStateToDisk()
                         self.startNextAgentMessage()
-                    case .toolStatus(let step):
-                        self.agentActivities[attempt.token] = step.activity
-                    case .bubbleDelta(let index, let bubbleId, let text):
-                        guard foreground else { continue }
-                        if self.agentActivities[attempt.token] != .writing {
-                            self.agentActivities[attempt.token] = .writing
-                        }
-                        let next = UserAgentBubbleDTO(bubbleId: bubbleId, text: text, emphasis: "normal")
-                        self.setStreamingBubble(next, index: index)
-                        if index == 0, self.streamingBubbles.count > 1 {
-                            self.streamingBubbles.removeSubrange(1...)
-                        }
+                    case .progress, .toolStatus, .bubbleDelta:
+                        break
                     case .bubbleDone(let index, let bubble):
                         guard foreground else { continue }
                         self.setStreamingBubble(bubble, index: index)
@@ -836,7 +832,7 @@ extension SpontraStore {
     }
 
     /// 从任意分析页面一键携带上下文跳转到首页对话。
-    /// 若用户未登录，打开登录面板并保留意图。
+    /// 访客回到登录引导，只有已登录的账号才能写入对话草稿。
     func askAgent(
         prompt: String,
         attachments: [UserChatAttachmentDTO] = []
@@ -854,12 +850,8 @@ extension SpontraStore {
         withAnimation(DesignTokens.Motion.transitionSpring) {
             isMenuOpen = false
         }
-        guard account.isSignedIn else {
-            activeDestination = .home
-            companyLookupSheet = .login
-            return
-        }
         activeDestination = .home
+        guard account.isSignedIn else { return }
         homeChatDraft.suggest(trimmed, attachments: attachments)
         shouldFocusHomeComposer = homeChatDraft.pendingSuggestion == nil
     }

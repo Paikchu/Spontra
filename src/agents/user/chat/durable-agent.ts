@@ -162,7 +162,9 @@ import {
 } from "./turn-policy.ts";
 import { buildUserSystemPrompt } from "./prompts.ts";
 import { ensureUserAgentTables } from "./schema.ts";
-import { collectInquiries, delegateResearch, steeringTargets, steerResearch, type SteeringTarget } from "./inquiry.ts";
+import { collectInquiries, delegateResearch, steeringTargets, steerResearch, type InquiryPhase, type SteeringTarget } from "./inquiry.ts";
+import { inquiryProgress, TurnProgress } from "./progress.ts";
+import { scheduledTaskProgress } from "./tool-progress.ts";
 import { TurnResearchContext, withInvestmentStyle } from "./research-context.ts";
 import { UserAgentStore } from "./store.ts";
 import { checkConfiguration, checkScheduledTask } from "./scheduled/check.ts";
@@ -197,6 +199,7 @@ import {
 type TurnModel = { providerId: string; model: string; effort: ReasoningEffort };
 
 type ActiveRunContext = TurnModel & {
+  progress?: TurnProgress;
   operationId: string;
   piOperationId: string;
   kind: "user-chat" | "user-briefing";
@@ -777,7 +780,7 @@ export class UserAgent extends Agent<Env> {
           userHash: this.cachedUserHash ?? "anonymous",
         };
         const mergedSignal = signal ? AbortSignal.any([askSignal, signal]) : askSignal;
-        return requestLayout(this.analysisEnv, callRoute, payload, mergedSignal, (metrics) => {
+        const plan = () => requestLayout(this.analysisEnv, callRoute, payload, mergedSignal, (metrics) => {
           const usage = aiUsageFromMetrics(metrics, { at: new Date().toISOString(), durationMs: 0, provider: callRoute.providerId });
           settle({
             stopReason: metrics.error ? "error" : "stop",
@@ -791,6 +794,8 @@ export class UserAgent extends Agent<Env> {
             },
           });
         });
+        const progress = this.activeRuns.get(operationId)?.progress;
+        return progress ? progress.withLayout(plan) : plan();
       },
       options,
     );
@@ -932,7 +937,8 @@ export class UserAgent extends Agent<Env> {
           if (!settle) {
             throw new Error(`Token budget exceeded for UserAgent operation ${opId}`);
           }
-          return Promise.resolve(settle);
+          const onAccepted = this.activeRuns.get(opId)?.progress?.requesting();
+          return Promise.resolve(onAccepted ? Object.assign(settle, { onAccepted }) : settle);
         };
       });
     }
@@ -1047,7 +1053,7 @@ ${macroContextBlock}${proactiveBlock}
       readGuardrails: () => this.listGuardrails(),
       upsertGuardrail: (rule) => this.upsertGuardrail(rule),
       deleteGuardrail: (ruleId) => this.deleteGuardrail(ruleId),
-      manageScheduledTask: async (input, signal) => {
+      manageScheduledTask: async (input, signal, callId) => {
         const run = getRun();
         const meta = this.readMeta();
         if (!meta || run?.kind !== "user-chat" || (input.operation !== "list" && run.taskAction !== input.operation)) {
@@ -1056,6 +1062,9 @@ ${macroContextBlock}${proactiveBlock}
         if (run.taskReceipt && input.operation !== "list") throw new TaskInputError("本轮已处理一个任务，请勿重复操作。");
         const { profile } = await readInvestmentProfileAndPolicy(this.analysisEnv.DB, meta.user_sub);
         if (getRun() !== run) throw new Error("本轮对话已结束。");
+        if (callId) run.progress?.tool("running", {
+          operationId: run.operationId, callId, ...scheduledTaskProgress(input.operation),
+        });
         const result = await this.scheduledTasks.manage(input, run.operationId, profile.timezone, signal);
         if (result.task || run.taskAction === "list") {
           run.taskReceipt = taskReceipt(result);
@@ -1068,6 +1077,7 @@ ${macroContextBlock}${proactiveBlock}
         return run?.simulationOnly ? undefined : run?.visuals;
       },
       get visualReadOnly() { return getRun()?.turnProfile === "chat_visual_readonly"; },
+      get reportsProgress() { return !!getRun()?.progress; },
       get turnPolicy(): TurnPolicyContext | null {
         const run = getRun();
         return run ? { profile: run.turnProfile, taskAction: run.taskAction } : null;
@@ -1110,9 +1120,10 @@ ${macroContextBlock}${proactiveBlock}
       onProfileUpdated: async (bundle) => {
         await this.ensureDigestSchedule(bundle.investmentProfile, bundle.reportingPolicy);
       },
-      onToolProgress: (toolName, label, status, detail) => {
+      onToolProgress: (toolName, label, status, detail, stepProgress) => {
         const run = getRun();
-        if (!run) return;
+        if (!run || (stepProgress && stepProgress.operationId !== run.operationId)) return;
+        if (stepProgress) run.progress?.tool(status, stepProgress);
         if (toolName === "manage_scheduled_task" && status === "error") run.taskError = detail;
         if (toolName === "simulate_position_change" && status === "running") run.pendingSimulation = undefined;
         if (status === "running" && !run.toolsInvoked.includes(toolName)) {
@@ -1195,7 +1206,7 @@ ${macroContextBlock}${proactiveBlock}
             ...(result.details !== undefined && result.isError ? { details: result.details } : {}),
           };
         }
-        const raw = await toolDef.execute(auth.args, context.abortSignal);
+        const raw = await toolDef.execute(auth.args, context.abortSignal, _api.callId);
         const outputText = research.record(toolDef.name, _api.callId, raw);
         return { output: [{ type: "text" as const, text: outputText }] };
       },
@@ -1213,7 +1224,7 @@ ${macroContextBlock}${proactiveBlock}
       tools: piTools,
       hooks: [
         hook(GenerationTask, {
-          beforeRequest: async ({ messages }: { messages: readonly Message[] }) => {
+          beforeRequest: async ({ messages }: { messages: readonly Message[] }, api: HookApi) => {
             const run = this.resolveActiveRun();
             const current = (run?.research ?? new TurnResearchContext()).restore(messages);
             // A pasted table is already complete. For tools, the model may read
@@ -1243,11 +1254,16 @@ ${macroContextBlock}${proactiveBlock}
                 }
               }
             }
+            run?.progress?.prepare(api.taskId, current);
             return { messages: run ? withInvestmentStyle(current, run.investmentStyle) : current };
           },
-          afterResponse: async (message: AssistantMessage) => {
+          beforeProviderRequest: (_request: unknown, api: HookApi) => {
+            this.resolveActiveRun()?.progress?.arm(api.taskId);
+          },
+          afterResponse: async (message: AssistantMessage, api: HookApi) => {
             const run = this.resolveActiveRun();
             if (!run) return;
+            run.progress?.response(api.taskId, message.stopReason, message.content.some(p => p.type === "text" && !!p.text.trim()));
             run.modelError = modelErrorCode(message);
             if (message.content?.length) run.hasOutput = true;
             if (run.modelError) {
@@ -1599,12 +1615,13 @@ ${macroContextBlock}${proactiveBlock}
         if (call.kind !== "value") return;
         if (this.currentTurnOpId !== operationId) return;
         const liveDoc = call.value.docs?.["pi.live"] as
-          | { generation?: { operationId?: string; message?: unknown } }
+          | { run?: { taskId: number }; generation?: { operationId?: string; message?: unknown } }
           | undefined;
         const run = this.activeRuns.get(operationId);
         if (!run || (liveDoc?.generation?.operationId && liveDoc.generation.operationId !== run.piOperationId)) {
           return;
         }
+        run.progress?.partial(liveDoc?.run?.taskId, liveDoc?.generation?.message);
         const rawText = extractAssistantText(liveDoc?.generation?.message);
         const liveText = run.visuals ? visualAnswerText(rawText, true) : rawText;
         this.sendDraft(run, stripTrailingPartialBubbleMarker(liveText));
@@ -1617,6 +1634,7 @@ ${macroContextBlock}${proactiveBlock}
   }
 
   private async runPiTurn(input: {
+    progress?: TurnProgress;
     onSubmitted?: () => void;
     showSimulation?: boolean;
     compose?: boolean;
@@ -1640,6 +1658,7 @@ ${macroContextBlock}${proactiveBlock}
     error?: string;
   }> {
     input.signal?.throwIfAborted();
+    input.progress?.show("preparing", "准备分析资料");
     const turnProfile = resolveTurnProfile({
       kind: input.kind,
       compose: input.compose,
@@ -1678,6 +1697,7 @@ ${macroContextBlock}${proactiveBlock}
     const fullPrompt = [turnContextPrefix, taskContext, input.prompt].filter(Boolean).join("\n\n");
 
     const runCtx: ActiveRunContext = {
+      progress: input.progress,
       operationId: input.operationId,
       kind: input.kind,
       turnProfile,
@@ -1752,6 +1772,7 @@ ${macroContextBlock}${proactiveBlock}
       // before any output or tools, under the original timeout and token budget.
       if (result.status === "unanswered" && result.reason === "model_error"
           && runCtx.modelError === "http:404" && fallback && !runCtx.hasOutput && !runCtx.toolsInvoked.length) {
+        input.progress?.show("retrying", "切换模型重试");
         timeoutCtrl.signal.throwIfAborted();
         await this.selectRootModel(fallback, turnProfile);
         timeoutCtrl.signal.throwIfAborted();
@@ -2093,7 +2114,7 @@ ${macroContextBlock}${proactiveBlock}
   }
 
   private async syncInquiries(owner: string) {
-    await collectInquiries(this.db(), this.analysisEnv, owner, (id, text, card) => {
+    return collectInquiries(this.db(), this.analysisEnv, owner, (id, text, card) => {
       const itemId = "inquiry_" + id;
       if (this.db().exec("SELECT 1 FROM user_thread_items WHERE item_id=?", itemId).toArray().length) return;
       this.insertItem({
@@ -2116,10 +2137,11 @@ ${macroContextBlock}${proactiveBlock}
     this.syncMeta(caller);
     this.pruneOldRowsIfDue();
     const owner = await this.userHashFor(caller.userId);
+    let phases: Map<string, InquiryPhase> | undefined;
     if (!options.threadItemId) {
       await this.seedInitialStateIfNeeded(caller);
       if (beforeSeq === undefined) {
-        await this.syncInquiries(owner);
+        phases = await this.syncInquiries(owner);
         await this.syncActiveMacroSignalsIfNeeded(caller);
       }
     }
@@ -2166,6 +2188,10 @@ ${macroContextBlock}${proactiveBlock}
       await this.ensureDigestSchedule(bundle.investmentProfile, bundle.reportingPolicy).catch(() => undefined);
     }
 
+    const pending = this.db().exec<{ n: number; id: string | null }>(
+      "SELECT COUNT(*) AS n, MIN(id) AS id FROM user_inquiries",
+    ).toArray()[0];
+    const phase = pending?.n === 1 && pending.id ? phases?.get(pending.id) : undefined;
     return {
       schemaVersion: USER_AGENT_STATE_SCHEMA_VERSION,
       userId: caller.userId,
@@ -2173,9 +2199,8 @@ ${macroContextBlock}${proactiveBlock}
       hasPortfolioAccess: caller.hasPortfolioAccess,
       lastSeq: meta.last_seq,
       activeOperationId: meta.active_operation_id ?? null,
-      pendingResearchCount: this.db().exec<{ n: number }>(
-        "SELECT COUNT(*) AS n FROM user_inquiries",
-      ).toArray()[0]?.n ?? 0,
+      pendingResearchCount: pending?.n ?? 0,
+      ...(phase ? { pendingResearchProgress: inquiryProgress(phase) } : {}),
       items: rows.map((row) => this.rowToItem(row, caller)),
       briefings,
       unreadBriefingsCount,
@@ -3371,6 +3396,7 @@ ${breachSummary}
       supportsA2UI?: boolean;
       supportsCharts?: boolean;
       supportsComposition?: boolean;
+      supportsProgress?: boolean;
     };
     try {
       body = (await request.json()) as typeof body;
@@ -3390,6 +3416,7 @@ ${breachSummary}
     }
 
     const sseOpts = {
+      supportsProgress: body.supportsProgress === true,
       supportsMacroSignalCard, supportsCompanionV1, hasPortfolioAccess: caller.hasPortfolioAccess,
       supportsPrivateResearch: body.supportsPrivateResearch === true, supportsA2UI: body.supportsA2UI === true,
       supportsCharts: body.supportsCharts === true && body.supportsA2UI === true,
@@ -3487,6 +3514,11 @@ ${breachSummary}
       resolveCompletion = res;
     });
     const controller = new AbortController();
+    const progress = sseOpts.supportsProgress ? new TurnProgress(value => {
+      if (!controller.signal.aborted && this.pendingChats.get(clientMessageId)?.controller === controller) {
+        sendEvent({ type: "progress", operationId: clientMessageId, progress: value });
+      }
+    }) : undefined;
     this.pendingChats.set(clientMessageId, { controller, completionPromise });
     const previousRoute = this.routingQueue;
     const routed = Promise.withResolvers<void>();
@@ -3495,11 +3527,13 @@ ${breachSummary}
     const work = (async () => {
       try {
         sendEvent({ type: "ack", userItem, operationId: clientMessageId });
+        if (this.pendingChats.size > 1) progress?.show("waiting", "等待处理");
 
         await previousRoute;
         controller.signal.throwIfAborted();
         const shortcut = !targetId && !attachments.length && taskShortcut(text);
         if (shortcut) {
+          progress?.show("tool", scheduledTaskProgress(shortcut.operation));
           const step = { toolName: "manage_scheduled_task", label: "核对定时任务" };
           let reply: string;
           let ok = false;
@@ -3518,6 +3552,7 @@ ${breachSummary}
           return;
         }
 
+        progress?.show("checking", "核对问题");
         sendEvent({
           type: "tool_status",
           operationId: clientMessageId,
@@ -3601,6 +3636,7 @@ ${breachSummary}
 
         if (verdict.steerTarget != null) {
           const target = targets[verdict.steerTarget - 1];
+          if (target) progress?.show("delegating", "转交补充要求");
           const error = target
             ? await this.steerChat(target, userHash, clientMessageId, text)
             : "你想调整哪一份研究？请告诉我研究主题，或引用对应的消息。";
@@ -3624,6 +3660,7 @@ ${breachSummary}
           return;
         }
         if (verdict.research) {
+          progress?.show("delegating", "委托深度研究");
           const brief = verdict.research;
           const step = { toolName: "deep_research", label: "正在委托研究助手调查和验证…" };
           sendEvent({ type: "tool_status", operationId: clientMessageId, step: { ...step, status: "running" } });
@@ -3641,8 +3678,10 @@ ${breachSummary}
         const prompt = quotedMessage ? JSON.stringify({ quotedMessage, userMessage }) : userMessage;
         const showSimulation = wantsRebalanceCard(verdict, text, attachments);
         const compose = sseOpts.supportsComposition && canCompose(verdict,text,attachments);
+        if (this.currentTurnOpId) progress?.show("waiting", "等待分析");
         const queued = this.enqueueTurn(() =>
           this.runPiTurn({
+            progress,
             onSubmitted: routed.resolve,
             caller,
             operationId: clientMessageId,
@@ -3661,6 +3700,7 @@ ${breachSummary}
         const run = await queued;
         controller.signal.throwIfAborted();
 
+        if (run.status === "completed") progress?.show("finishing", "整理回复");
         const assistantItem = this.persistAssistantTurnIdempotent({
           clientMessageId,
           status: run.status,

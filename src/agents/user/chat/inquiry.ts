@@ -1,7 +1,9 @@
-import { getInquiryAgent, INQUIRY_TIMEOUT, type InquiryStatus, type ResearchBrief } from "../../research/reader.ts";
+import { getInquiryAgent, INQUIRY_PHASES, INQUIRY_TIMEOUT, type InquiryPhase, type InquiryStatus, type ResearchBrief } from "../../research/reader.ts";
 import { sha256 } from "../../../lib/sha256.ts";
 import type { AnalysisEnv } from "../../../operations.ts";
 import type { ReportLinkCard } from "./contract.ts";
+
+export type { InquiryPhase };
 
 export function ensureInquiryLinks(sql: SqlStorage) {
   sql.exec(`CREATE TABLE IF NOT EXISTS user_inquiries (
@@ -70,6 +72,7 @@ export async function delegateResearch(
 type Pending = { id: string; topic: string; requested_at: number; text_only: number };
 export async function collectInquiries(sql: SqlStorage, env: AnalysisEnv, owner: string,
   deliver: (id: string, text: string, card: ReportLinkCard | null) => void) {
+  const phases = new Map<string, InquiryPhase>();
   const rows = sql.exec<Pending>("SELECT id,topic,requested_at,text_only FROM user_inquiries ORDER BY requested_at LIMIT 5").toArray();
   for (const row of rows) {
     let result: InquiryStatus | null = null;
@@ -78,7 +81,10 @@ export async function collectInquiries(sql: SqlStorage, env: AnalysisEnv, owner:
       result = await agent.inquiryStatus(owner);
     } catch { /* A transient read failure must not break the chat timeline. */ }
     if (!result || result.status === "pending") {
-      if (Date.now() - row.requested_at < INQUIRY_TIMEOUT + 30_000) continue;
+      if (Date.now() - row.requested_at < INQUIRY_TIMEOUT + 30_000) {
+        if (result?.phase && INQUIRY_PHASES.includes(result.phase)) phases.set(row.id, result.phase);
+        continue;
+      }
       result = { status: "failed", reason: "未能及时取回研究结果，请稍后重试。" };
     }
     if (!sql.exec("SELECT id FROM user_inquiries WHERE id=?", row.id).toArray().length) continue;
@@ -94,4 +100,5 @@ export async function collectInquiries(sql: SqlStorage, env: AnalysisEnv, owner:
     }
     sql.exec("DELETE FROM user_inquiries WHERE id=?", row.id);
   }
+  return phases;
 }

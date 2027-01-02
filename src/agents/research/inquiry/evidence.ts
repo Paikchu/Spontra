@@ -113,7 +113,8 @@ async function transcripts(env: AnalysisEnv, ticker: string, asOf: string) {
   return rows.results;
 }
 
-export function researchTools(env: AnalysisEnv, request: InquiryRequest, book: Notebook, web: SearchProvider | null, searchLimit: number, signal: AbortSignal) {
+export function researchTools(env: AnalysisEnv, request: InquiryRequest, book: Notebook, web: SearchProvider | null,
+  searchLimit: number, signal: AbortSignal, onCollect?: () => void) {
   const reader = createFilingReader(env, signal);
   const pages = new Map<number, { url: string; text: string; retrievedAt: string }>();
   const { sources, leads, gaps, log } = book;
@@ -130,6 +131,7 @@ export function researchTools(env: AnalysisEnv, request: InquiryRequest, book: N
     const key = JSON.stringify([ticker, c.form, c.accessionNumber, terms.map(t=>t.toLowerCase()).sort()]);
     if (book.lookups.includes(key) || capacity().lookups <= 0) return;
     book.lookups.push(key);
+    onCollect?.();
     const before = sources.length;
     const result = await querySecFilings(env, {
       ticker, terms, form: c.form ?? undefined, accessionNumber: c.accessionNumber ?? undefined,
@@ -161,6 +163,7 @@ export function researchTools(env: AnalysisEnv, request: InquiryRequest, book: N
     if (!web || book.requested.includes(query) || capacity().searches <= 0) return;
     if (/https?:|@|[0-9]{10,}|api[_-]?key|pr_[a-f0-9]{10}|我的持仓|我的账户|my (?:account|portfolio)/i.test(query)) return;
     book.requested.push(query);
+    onCollect?.();
     const result = await web.search({ query, maxResults: 6 }).catch(() => null);
     const prior = leads.length;
     for (const hit of result?.results ?? []) {
@@ -178,6 +181,7 @@ export function researchTools(env: AnalysisEnv, request: InquiryRequest, book: N
     const key = JSON.stringify([read.hit, read.terms.map(t => t.toLowerCase()).sort()]);
     if (!web || capacity().reads <= 0 || book.reads.includes(key) || !lead) return;
     book.reads.push(key);
+    onCollect?.();
     let page = pages.get(read.hit);
     if (!page) {
       const content = await web.fetchContent({ url: lead.url, depth: "advanced" }).catch(() => null);

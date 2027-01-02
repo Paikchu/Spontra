@@ -133,7 +133,7 @@ export class ResearchAgent extends Agent<Env> {
   private starting = false;
   private finishing = false;
   private committing = false;
-  private inquiryRunning = false;
+  private runningInquiry?: ReturnType<typeof privateInquiry>;
   private compactions = 0;
   private lastModelError: string | null = null;
   private cachedPrepared: PreparedSkillContext | null = null;
@@ -269,14 +269,14 @@ export class ResearchAgent extends Agent<Env> {
   }
 
   async runInquiry(owner: string) {
-    if (this.inquiryRunning) return;
-    this.inquiryRunning = true;
-    const execute = () =>
-      privateInquiry(this.ctx.storage.sql).execute(this.analysisEnv, owner, {
-        scheduleRetry: async (delaySec) => {
-          await this.schedule(delaySec, "runInquiry", owner, { idempotent: true });
-        },
-      });
+    if (this.runningInquiry) return;
+    const inquiry = privateInquiry(this.ctx.storage.sql);
+    this.runningInquiry = inquiry;
+    const execute = () => inquiry.execute(this.analysisEnv, owner, {
+      scheduleRetry: async (delaySec) => {
+        await this.schedule(delaySec, "runInquiry", owner, { idempotent: true });
+      },
+    });
     try {
       if (typeof this.runFiber === "function") {
         await this.runFiber(`inquiry:${owner}`, async () => execute());
@@ -284,7 +284,7 @@ export class ResearchAgent extends Agent<Env> {
         await execute();
       }
     } finally {
-      this.inquiryRunning = false;
+      this.runningInquiry = undefined;
     }
   }
 
@@ -306,7 +306,7 @@ export class ResearchAgent extends Agent<Env> {
   }
 
   async inquiryStatus(owner: string) {
-    return privateInquiry(this.ctx.storage.sql).status(owner);
+    return (this.runningInquiry ?? privateInquiry(this.ctx.storage.sql)).status(owner);
   }
 
   async inquiryReport(owner: string) {

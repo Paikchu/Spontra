@@ -12,14 +12,15 @@ final class LocalReplayTests: XCTestCase {
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 204)
     }
 
-    func start(_ mode: String = "allowed", signedIn: Bool = true) async throws {
+    func start(_ mode: String = "allowed", signedIn: Bool = true, entry: String? = nil) async throws {
         continueAfterFailure = false
         try await scenario(mode)
         app.launchEnvironment["SPONTRA_API_ORIGIN"] = origin + "/session-" + UUID().uuidString
         app.launchEnvironment["SPONTRA_PROFILE_ORIGIN"] = origin
         if signedIn { app.launchEnvironment["SPONTRA_DEBUG_BEARER"] = "local-simulator-only" }
         app.launch()
-        XCTAssertTrue(app.buttons["sidebar.left"].waitForExistence(timeout: 10))
+        let button = entry ?? (signedIn ? "workspace.sidebar" : "login-provider-google")
+        XCTAssertTrue(app.buttons[button].waitForExistence(timeout: 10))
     }
 
     func shot(_ name: String) {
@@ -40,7 +41,7 @@ final class LocalReplayTests: XCTestCase {
     }
 
     func navigate(_ id: String) {
-        tap("sidebar.left")
+        tap("workspace.sidebar")
         tap("sidebar." + id)
     }
 
@@ -64,7 +65,7 @@ final class LocalReplayTests: XCTestCase {
         XCTAssertTrue(containing("当前账号无权").waitForExistence(timeout: 6))
         XCTAssertFalse(containing("35,000").exists)
         shot("01-denied")
-        tap("sidebar.left")
+        tap("workspace.sidebar")
         tap("持仓")
         XCTAssertFalse(containing("INTC", in: app.buttons).exists)
         shot("01-sidebar")
@@ -145,15 +146,35 @@ final class LocalReplayTests: XCTestCase {
 
     func test06Stop() async throws {
         try await start("stop")
+        let header = app.buttons["home.scheduledTasks"]
+        let messages = app.scrollViews["chat.timeline"].staticTexts
+        let original = header.frame
         let field = app.textFields.firstMatch
         field.tap()
         field.typeText("123")
         tap("发送消息")
-        XCTAssertTrue(containing("正在整理测试资料").waitForExistence(timeout: 8))
+        let checking = app.buttons.matching(NSPredicate(format: "value == %@", "正在核对 SEC 申报原文"))["home.scheduledTasks"]
+        XCTAssertTrue(checking.waitForExistence(timeout: 6))
+        shot("06-tool")
+        XCTAssertGreaterThan(header.frame.width, header.frame.height)
+        XCTAssertLessThan(header.frame.maxX, app.buttons["account-profile"].frame.minX)
+        XCTAssertGreaterThan(header.frame.minX, app.buttons["workspace.sidebar"].frame.maxX)
+        XCTAssertEqual(header.frame.height, original.height, accuracy: 1)
+        XCTAssertFalse(containing("核对 SEC 申报原文", in: messages).exists)
+        let replying = app.buttons.matching(NSPredicate(format: "value == %@", "正在回复"))["home.scheduledTasks"]
+        XCTAssertTrue(replying.waitForExistence(timeout: 8))
+        XCTAssertFalse(containing("正在整理测试资料", in: messages).exists)
+        XCTAssertTrue(containing("测试回复正文", in: messages).waitForExistence(timeout: 6))
+        XCTAssertFalse(containing("正在整理测试资料", in: messages).exists)
+        shot("06-confirmed")
         tap("停止生成")
-        XCTAssertTrue(containing("正在停止", in: app.descendants(matching: .any)).waitForExistence(timeout: 2))
+        let stopping = app.buttons.matching(NSPredicate(format: "value == %@", "正在停止生成"))["home.scheduledTasks"]
+        XCTAssertTrue(stopping.waitForExistence(timeout: 2))
+        XCTAssertFalse(containing("正在停止生成", in: messages).exists)
         shot("06-stopping")
         XCTAssertTrue(containing("停止未确认").waitForExistence(timeout: 8))
+        XCTAssertTrue((header.value as? String ?? "").isEmpty)
+        XCTAssertTrue(header.wait(for: \.frame, toEqual: original, timeout: 2))
         shot("06-unconfirmed")
         try await scenario("stopRetry")
         tap("重试停止")
@@ -162,7 +183,22 @@ final class LocalReplayTests: XCTestCase {
     }
 
     func openCatalog() {
-        tap("浏览公开公司研究")
+        tap("workspace.sidebar")
+        tap("自选")
+        tap("sidebar-add-stock")
+        XCTAssertTrue(app.navigationBars["添加自选股"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.textFields["company-search-field"].exists)
+    }
+
+    func catalogRow(_ symbol: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", symbol + ",")).firstMatch
+    }
+
+    func openRecoveredCatalogCompany() {
+        // MSFT 也在模拟账号的自选中。先等仅由目录返回的 NVDA，避免点到自选占位行。
+        XCTAssertTrue(app.buttons["retry-catalog"].waitForNonExistence(timeout: 6))
+        XCTAssertTrue(catalogRow("NVDA").waitForExistence(timeout: 6))
+        catalogRow("MSFT").tap()
     }
 
     func openCompany(_ symbol: String) {
@@ -172,41 +208,43 @@ final class LocalReplayTests: XCTestCase {
     }
 
     func test07CatalogRecovery() async throws {
-        try await start("missing", signedIn: false)
+        try await start("missing")
         openCatalog()
-        openCompany("MSFT")
+        openRecoveredCatalogCompany()
         XCTAssertTrue(containing("季度财报样例", in: app.descendants(matching: .any)).waitForExistence(timeout: 8))
         XCTAssertTrue(containing("管理层公告样例", in: app.descendants(matching: .any)).waitForExistence(timeout: 8))
         shot("07-recovered")
     }
 
     func test08Reconnect() async throws {
-        try await start("noCatalog", signedIn: false)
+        try await start("noCatalog")
         openCatalog()
         XCTAssertTrue(app.buttons["retry-catalog"].waitForExistence(timeout: 5))
         shot("08-error")
         try await scenario("allowed")
         XCUIDevice.shared.press(.home)
         app.activate()
-        openCompany("MSFT")
+        openRecoveredCatalogCompany()
         XCTAssertTrue(app.tabBars.buttons["业务"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.tabBars.buttons["估值"].exists)
         shot("08-online")
     }
 
     func test09IconFailure() async throws {
-        try await start("logos", signedIn: false)
+        try await start("logos")
         openCatalog()
-        XCTAssertTrue(containing("EXAM", in: app.buttons).waitForExistence(timeout: 5))
+        // 图标缺失时，首字母占位会显示在股票代码前面。
+        let sample = containing("EXAM, 图标样例", in: app.buttons)
+        XCTAssertTrue(sample.waitForExistence(timeout: 5))
         shot("09-fallback")
         try await scenario("iconOk")
         app.terminate()
         app.launch()
         openCatalog()
-        XCTAssertTrue(containing("EXAM", in: app.buttons).waitForExistence(timeout: 5))
+        XCTAssertTrue(sample.waitForExistence(timeout: 5))
         try await Task.sleep(for: .milliseconds(700))
         shot("09-loaded")
-        openCompany("EXAM")
+        sample.tap()
         XCTAssertTrue(app.tabBars.buttons["业务"].waitForExistence(timeout: 5))
     }
 
@@ -242,7 +280,7 @@ final class LocalReplayTests: XCTestCase {
     func test11Order() async throws {
         for (i, owner) in ["ownerA","ownerB","ownerA","ownerB"].enumerated() {
             try await start(owner)
-            tap("sidebar.left")
+            tap("workspace.sidebar")
             tap("自选")
             let a = app.buttons["sidebar-watchlist-AAPL"]
             let m = app.buttons["sidebar-watchlist-MSFT"]
@@ -323,7 +361,7 @@ final class LocalReplayTests: XCTestCase {
         XCTAssertTrue(status.waitForExistence(timeout: 6))
         XCTAssertEqual(status.label, "深度研究未覆盖")
         shot("14-uncovered")
-        tap("sidebar.left")
+        tap("workspace.sidebar")
         tap("自选")
         tap("sidebar-watchlist-MSFT")
         XCTAssertTrue(app.tabBars.buttons["业务"].waitForExistence(timeout: 6))
@@ -421,7 +459,7 @@ final class LocalReplayTests: XCTestCase {
         XCTAssertTrue(containing("数据来源与计算方法", in: app.descendants(matching: .any)).waitForExistence(timeout: 5))
         XCTAssertFalse(containing("结合基本面解读", in: app.buttons).exists)
         shot("17-technical")
-        tap("sidebar.left")
+        tap("workspace.sidebar")
         tap("自选")
         tap("sidebar-watchlist-MSFT")
         if !app.tabBars.buttons["估值"].exists && app.tabBars.buttons["技术面"].exists {
@@ -459,6 +497,77 @@ final class LocalReplayTests: XCTestCase {
         XCTAssertTrue(composer.exists)
         XCTAssertLessThan(chart.frame.maxY, composer.frame.minY)
         shot("18-recovered")
+    }
+
+    func test19PortfolioRequiresLogin() async throws {
+        app.launchArguments = ["-tab", "portfolio", "-openMenu"]
+        try await start(signedIn: false, entry: "前往登录")
+        app.assertNoWorkspaceNavigation()
+        XCTAssertTrue(app.staticTexts["登录后同步只读风控快照"].exists)
+        shot("19-guest-portfolio")
+        tap("前往登录")
+        XCTAssertTrue(app.buttons["login-provider-google"].waitForExistence(timeout: 5))
+        tap("login-close")
+        XCTAssertTrue(app.buttons["前往登录"].waitForExistence(timeout: 5))
+        tap("返回登录页")
+        XCTAssertTrue(app.buttons["login-provider-google"].waitForExistence(timeout: 5))
+        app.assertNoWorkspaceNavigation()
+    }
+
+    func test20BackendProgressStaysInHeader() async throws {
+        try await start("progress")
+        let header = app.buttons["home.scheduledTasks"]
+        let original = header.frame
+        let timeline = app.scrollViews["chat.timeline"].staticTexts
+        let field = app.textFields.firstMatch
+        field.tap()
+        field.typeText("DEMO")
+        tap("发送消息")
+        for (stage, title) in [("query", "正在查询 DEMO 毛利率"), ("analyze", "正在对比毛利率")] {
+            let button = app.buttons.matching(NSPredicate(format: "value == %@", title))["home.scheduledTasks"]
+            XCTAssertTrue(button.waitForExistence(timeout: 7))
+            shot("20-" + stage)
+            XCTAssertFalse(containing(title, in: timeline).exists)
+            XCTAssertEqual(header.frame.height, original.height, accuracy: 1)
+            XCTAssertGreaterThan(header.frame.minX, app.buttons["workspace.sidebar"].frame.maxX)
+            XCTAssertLessThan(header.frame.maxX, app.buttons["account-profile"].frame.minX)
+        }
+        XCTAssertTrue(containing("测试回复正文", in: timeline).waitForExistence(timeout: 8))
+        XCTAssertTrue(header.wait(for: \.frame, toEqual: original, timeout: 3))
+        XCTAssertTrue((header.value as? String ?? "").isEmpty)
+        shot("20-complete")
+    }
+
+    func test21SignOutReturnsToWelcome() async throws {
+        try await start()
+        XCTAssertTrue(containing("普通消息").waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["home.scheduledTasks"].exists)
+        XCTAssertFalse(app.buttons["login-provider-google"].exists)
+        tap("account-profile")
+        let signOut = app.buttons["退出登录"].firstMatch
+        for _ in 0..<4 where !signOut.isHittable { app.swipeUp() }
+        tap("退出登录")
+        XCTAssertTrue(containing("退出后将清除本机缓存").waitForExistence(timeout: 5))
+        // 设置行与确认按钮同名，只有弹窗中的确认操作可以点击。
+        let confirm = try XCTUnwrap(app.buttons.matching(identifier: "退出登录")
+            .allElementsBoundByIndex.first(where: \.isHittable))
+        confirm.tap()
+        XCTAssertTrue(app.buttons["login-provider-google"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["浏览公开公司研究"].exists)
+        XCTAssertFalse(app.navigationBars["设置"].exists)
+        XCTAssertFalse(app.buttons["home.scheduledTasks"].exists)
+        XCTAssertFalse(app.scrollViews["chat.timeline"].exists)
+        XCTAssertFalse(containing("普通消息").exists)
+        app.dragFromLeftEdge()
+        app.assertNoWorkspaceNavigation()
+        shot("21-signed-out")
+        app.terminate()
+        app.launchEnvironment.removeValue(forKey: "SPONTRA_DEBUG_BEARER")
+        app.launch()
+        XCTAssertTrue(app.buttons["login-provider-google"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["浏览公开公司研究"].exists)
+        XCTAssertFalse(app.scrollViews["chat.timeline"].exists)
+        app.assertNoWorkspaceNavigation()
     }
 }
 #endif

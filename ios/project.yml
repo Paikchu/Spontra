@@ -106,11 +106,11 @@ schemes:
           parallelizable: false
           selectedTests:
             - GuestJourneyTests/testGuestLoginAndReturn()
-            - GuestJourneyTests/testGuestScheduledTasksRequiresLogin()
-            - GuestJourneyTests/testPublicSearchAndClear()
-            - GuestJourneyTests/testSidebarStockTabsAndAdd()
-            - GuestJourneyTests/testPortfolioRequiresLogin()
-            - GuestJourneyTests/testCancelCacheCleanup()
+            - GuestJourneyTests/testGuestEdgeSwipeStaysOnWelcome()
+            - GuestJourneyTests/testGuestCannotOpenCompanySearch()
+            - GuestJourneyTests/testWelcomeInLandscape()
+            - GuestJourneyTests/testGuestWelcomeAfterBackgrounding()
+            - GuestJourneyTests/testLargeTextWelcome()
     profile:
       config: Release
     analyze:

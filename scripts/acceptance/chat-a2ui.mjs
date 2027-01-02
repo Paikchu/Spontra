@@ -217,6 +217,12 @@ export function simulatorChat(body, slow) {
   const bodyStream = new ReadableStream({
     async start(controller) {
       const write = (data) => controller.enqueue(new TextEncoder().encode("data: " + data + "\n\n"));
+      // The interactive simulator models time to first token too. Only the
+      // provider fixture waits. It never sends progress labels to the client.
+      if (slow) {
+        controller.enqueue(new TextEncoder().encode(": connected\n\n"));
+        await sleep(call ? 700 : 1800);
+      }
       for (const [i, delta] of pieces.entries()) {
         const last = i === pieces.length - 1;
         write(
@@ -430,9 +436,8 @@ export async function assertCharts(request, calls) {
     if (updates.length === 2) {
       assert.equal(updates[0].card.ui.createSurface.components.length, 2);
       assert.deepEqual(updates[0].card.ui.createSurface.dataModel.plot0, dataModel.plot0);
-      assert.ok(
-        events.findIndex((e) => e.type === "bubble_delta") < events.findIndex((e) => e.type === "card"),
-      );
+      const start = events.findIndex(e => e.type === "bubble_delta" || e.progress?.phase === "writing");
+      assert.ok(start >= 0 && start < events.findIndex(e => e.type === "card"));
     }
     return { item, dataModel, updates: updates.length };
   };
@@ -496,10 +501,36 @@ export async function assertCharts(request, calls) {
     progressive > 0,
     "a complete first widget must be visible before the second in at least one streaming case",
   );
-  const reversed = inspect(
-    await send("先列 DEMO 和 PEER 最近四季的毛利率，再比较两家过去八季的差距。", "reverse"),
-    ["Table", "BarChart"],
-  );
+  // Run the new iOS wire format through existing turns, with the same
+  // provider call budget. Earlier cases still exercise legacy draft delivery.
+  const nativeCaps = caps + ",progress_v1";
+  const checkProgress = (events, id) => {
+    const progress = events.filter(e => e.type === "progress");
+    const phases = progress.map(e => e.progress.phase);
+    console.log("PROGRESS", id, progress.map(e => e.progress.title).join(" → "));
+    assert.equal(events[0].type, "ack");
+    assert.equal(events.at(-1).type, "done");
+    assert.ok(events.every(e => e.operationId === id && e.type !== "tool_status" && e.type !== "bubble_delta"));
+    assert.deepEqual(events.at(-1).assistantItem.toolSteps, []);
+    assert.ok(phases.includes("requesting") && phases.includes("tool"), JSON.stringify(phases));
+    assert.equal(phases.includes("thinking"), false);
+    assert.ok(phases.includes("writing"));
+    return progress.map(e => e.progress);
+  };
+  const reverseText = "先列 DEMO 和 PEER 最近四季的毛利率，再比较两家过去八季的差距。";
+  const beforeReverse = calls.length;
+  const reverseEvents = await send(reverseText, "reverse", nativeCaps);
+  const reversed = inspect(reverseEvents, ["Table", "BarChart"]);
+  const steps = checkProgress(reverseEvents, "reverse");
+  assert.ok(steps.findIndex(p => p.phase === "analyzing" && p.title === "正在对比毛利率") > steps.findIndex(p => p.phase === "tool"));
+  assert.ok(steps.some(p => p.phase === "layout"));
+  const currentState = await (await request("state", "simulator", undefined, nativeCaps)).json();
+  assert.ok(currentState.items.some(i => i.itemId === reversed.item.itemId));
+  assert.ok(currentState.items.every(i => i.toolSteps.length === 0));
+  const oldState = await (await request("state", "simulator", undefined, caps)).json();
+  assert.ok(oldState.items.find(i => i.itemId === reversed.item.itemId).toolSteps.some(s => s.toolName === "read_company_research"));
+  assert.deepEqual((await send(reverseText, "reverse", nativeCaps)).map(e => e.type), ["ack", "done"]);
+  assert.deepEqual(calls.slice(beforeReverse).map(c => c.step), ["guard", "chat", "chat", "layout"]);
   assert.equal(reversed.dataModel.plot1.rows.at(-1).values[0], 4);
   assert.equal(reversed.dataModel.plot1.columns[0].unit, "百分点");
   const beforeSplit = calls.length;
@@ -517,9 +548,9 @@ export async function assertCharts(request, calls) {
   const trial = inspect(await send("DEMO 减仓 25% 后风险怎么变？", "composed-sim"), ["BarChart", "Table"]);
   assert.deepEqual(trial.dataModel.plot0.rows[0].values, [40, 30]);
   for (const [id, question, cap, who, noLayout] of [
-    ["plain", "只用文字总结持仓分布", caps, "simulator", true],
+    ["plain", "只用文字总结持仓分布", nativeCaps, "simulator", true],
     ["single", "DEMO 与 PEER 中我只想知道 DEMO 最新一季毛利率是多少？", caps, "simulator", true],
-    ["denied", scenarios.allocation[0], caps, "second-user", true],
+    ["denied", scenarios.allocation[0], nativeCaps, "second-user", true],
     ["legacy", scenarios.allocation[0], "macro_signal", "simulator", true],
     ["malformed", "持仓分布，非法输出", caps, "simulator", false],
     ["empty", "持仓分布，模拟拒绝", caps, "simulator", false],
@@ -527,6 +558,11 @@ export async function assertCharts(request, calls) {
     const count = calls.length;
     const events = await send(question, "none-" + id, cap, who);
     assert.equal(events.at(-1).type, "done", id);
+    if (cap === nativeCaps) {
+      const progress = checkProgress(events, "none-" + id);
+      assert.equal(progress.some(p => p.phase === "analyzing"), id === "plain");
+      if (id === "plain") assert.ok(progress.some(p => p.title === "正在分析持仓敞口"));
+    }
     assert.equal(events.at(-1).assistantItem.cards.length, 0, id);
     assert.ok(events.at(-1).assistantItem.bubbles.length && events.every((e) => e.type !== "card"), id);
     if (id === "plain") assert.ok(calls.slice(count).find(c => c.step === "chat")?.hasProfileWrites,
