@@ -4,7 +4,11 @@ import { estimateContextTokens, estimateTextTokens } from "@earendil-works/pi-ai
 const MIN_COMPLETION_TOKENS = 256;
 const OUTPUT_HEADROOM_TOKENS = 512;
 
-export type ProviderRequestGate = (estimate: number, reserveAfter?: number) => Promise<(message: Pick<AssistantMessage, "usage" | "stopReason">) => void>;
+type RequestSettlement = ((message: Pick<AssistantMessage, "usage" | "stopReason">) => void) & {
+  /** Scoped to one physical attempt. Never called on rejection or a transport failure. */
+  onAccepted?: () => void;
+};
+export type ProviderRequestGate = (estimate: number, reserveAfter?: number) => Promise<RequestSettlement>;
 
 export type MeterStatus = {
   spent: number;
@@ -91,7 +95,9 @@ export function installProviderRequestGate(
         const gate = await resolve(options?.sessionId);
         const settle = await gate(input + maxTokens, policy?.reserveAfter);
         settlements.push(settle);
-        return send(request, init);
+        const response = await send(request, init);
+        if (response.ok) settle.onAccepted?.();
+        return response;
       },
     });
     const zeroUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } as AssistantMessage["usage"];

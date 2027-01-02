@@ -62,6 +62,17 @@ export type UserToolStepSummary = {
   detail?: string | null;
 };
 
+export type ProgressCaption = { title: string; compactTitle: string };
+
+// Ephemeral, bounded display data. Never serialize the internal tool invocation
+// or reasoning, tool arguments, search terms or provider output as progress.
+export type UserToolProgress = ProgressCaption & { operationId: string; callId: string; analysis?: ProgressCaption };
+export type UserAgentProgress = ProgressCaption & {
+  phase: "waiting" | "checking" | "preparing" | "requesting" | "thinking" | "tool" | "analyzing"
+    | "writing" | "layout" | "delegating" | "retrying" | "finishing"
+    | "planning" | "collecting" | "drafting" | "reviewing" | "revising";
+};
+
 export type UserBriefingTarget =
   | { kind: "private_research"; reportId: string }
   | {
@@ -534,6 +545,7 @@ export type UserAgentStateResponse = {
   lastSeq: number;
   activeOperationId: string | null;
   pendingResearchCount?: number;
+  pendingResearchProgress?: UserAgentProgress;
   items: UserThreadItem[];
   briefings: UserBriefingItem[];
   unreadBriefingsCount: number;
@@ -562,6 +574,11 @@ export type GuardVerdict = {
 };
 
 export type UserAgentSseEvent =
+  | {
+      type: "progress";
+      operationId: string;
+      progress: UserAgentProgress;
+    }
   | {
       type: "ack";
       userItem: UserThreadItem;

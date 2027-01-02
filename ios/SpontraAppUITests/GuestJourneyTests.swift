@@ -6,52 +6,129 @@ final class GuestJourneyTests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launch()
-        let login = app.buttons["登录账号"]
-        XCTAssertTrue(app.buttons["打开侧边栏"].waitForExistence(timeout: 12))
+        let login = app.buttons["login-provider-google"]
+        XCTAssertTrue(app.staticTexts["欢迎使用 Spontra"].waitForExistence(timeout: 12))
         for _ in 0..<5 where !login.isHittable { app.swipeUp() }
         visible(login)
+        assertGuestWelcome(app)
         return app
     }
 
-    private func visible(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+    private func assertGuestWelcome(_ app: XCUIApplication) {
+        app.assertNoWorkspaceNavigation()
+        XCTAssertTrue(app.buttons["login-provider-google"].isHittable)
+        XCTAssertFalse(app.buttons["home.scheduledTasks"].exists)
+        XCTAssertFalse(app.scrollViews["chat.timeline"].exists)
+        XCTAssertFalse(app.textFields["给 Spontra 发消息"].exists)
+        XCTAssertFalse(app.buttons["登录账号"].exists)
+        XCTAssertFalse(app.buttons["浏览公开公司研究"].exists)
+        XCTAssertFalse(app.textFields["company-search-field"].exists)
+        XCTAssertFalse(app.buttons["login-close"].exists)
+    }
+
+    func testGuestLoginAndReturn() {
+        let app = launchGuest()
+        visible(app.staticTexts["欢迎使用 Spontra"])
+        visible(app.descendants(matching: .any)["login-privacy-link"])
+        capture("G01 登录引导")
+        app.terminate()
+        app.launch()
+        visible(app.buttons["login-provider-google"])
+        assertGuestWelcome(app)
+        capture("G01 重开后仍显示登录引导")
+    }
+
+    func testGuestEdgeSwipeStaysOnWelcome() {
+        let app = launchGuest()
+        app.dragFromLeftEdge()
+        assertGuestWelcome(app)
+        XCTAssertFalse(app.navigationBars["定时任务"].exists)
+        capture("G03 登录页右滑后")
+    }
+
+    func testGuestWelcomeAfterBackgrounding() {
+        let app = launchGuest()
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        visible(app.buttons["login-provider-google"])
+        assertGuestWelcome(app)
+    }
+
+    func testGuestCannotOpenCompanySearch() {
+        let app = launchGuest()
+        app.typeKey("k", modifierFlags: .command)
+        XCTAssertFalse(app.textFields["company-search-field"].waitForExistence(timeout: 2))
+        assertGuestWelcome(app)
+        capture("G02 访客搜索快捷键")
+    }
+
+    func testWelcomeInLandscape() {
+        let app = launchGuest()
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let login = app.buttons["login-provider-google"]
+        for _ in 0..<4 where !login.isHittable { app.swipeUp() }
+        visible(login)
+        XCTAssertGreaterThan(app.frame.width, app.frame.height)
+        assertGuestWelcome(app)
+        capture("G10 横屏登录引导")
+    }
+
+    func testLargeTextWelcome() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["欢迎使用 Spontra"].waitForExistence(timeout: 12))
+        let login = app.buttons["login-provider-google"]
+        for _ in 0..<5 where !login.isHittable { app.swipeUp() }
+        visible(login)
+        assertGuestWelcome(app)
+        let privacy = app.descendants(matching: .any)["login-privacy-link"]
+        for _ in 0..<5 where !privacy.isHittable { app.swipeUp() }
+        visible(privacy)
+        capture("G11 大字号登录引导")
+    }
+}
+
+@MainActor
+private extension XCTestCase {
+    func visible(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(element.waitForExistence(timeout: 10), "\(element)", file: file, line: line)
         XCTAssertTrue(element.wait(for: \.isHittable, toEqual: true, timeout: 5),
                       "\(element)", file: file, line: line)
     }
 
-    private func capture(_ name: String) {
+    func capture(_ name: String) {
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)
     }
+}
 
-    func testGuestLoginAndReturn() {
-        let app = launchGuest()
-        capture("G01 首页")
-        app.buttons["登录账号"].tap()
-        visible(app.buttons["login-provider-google"])
-        capture("G01 登录入口")
-        app.buttons["login-close"].tap()
-        visible(app.buttons["登录账号"])
+#if DEBUG
+@MainActor
+final class AuthenticatedResearchTests: XCTestCase {
+    private func launchResearch(largeText: Bool = false) -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-agentPreview", "-portfolioPreview", "syncing"]
+        if largeText {
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        }
+        app.launch()
+        visible(app.buttons["home.scheduledTasks"])
+        return app
     }
 
-    func testGuestScheduledTasksRequiresLogin() {
-        let app = launchGuest()
-        let header = app.buttons["home.scheduledTasks"]
-        visible(header)
-        XCTAssertEqual(header.label, "Spontra 金融智能体")
-        header.tap()
-        visible(app.buttons["login-provider-google"])
-        XCTAssertFalse(app.navigationBars["定时任务"].exists)
-        capture("访客打开定时任务入口")
-        app.buttons["login-close"].tap()
-        visible(header)
-        visible(app.buttons["登录账号"])
+    private func openSearch(_ app: XCUIApplication) {
+        app.typeKey("k", modifierFlags: .command)
+        visible(app.textFields["company-search-field"])
     }
 
     func testPublicSearchAndClear() {
-        let app = launchGuest()
+        let app = launchResearch()
         openSearch(app)
         let field = app.textFields["company-search-field"]
         visible(field)
@@ -66,122 +143,24 @@ final class GuestJourneyTests: XCTestCase {
         XCTAssertEqual(field.value as? String, "输入 Ticker 或公司名")
         capture("G02 清空")
         app.buttons["company-search-close"].tap()
-        visible(app.buttons["登录账号"])
+        visible(app.buttons["home.scheduledTasks"])
     }
 
-    func testSidebarStockTabsAndAdd() {
-        let app = launchGuest()
-        app.buttons["打开侧边栏"].tap()
-        let chat = app.buttons["sidebar.chat"]
-        let portfolio = app.buttons["sidebar.portfolio"]
-        let add = app.buttons["sidebar-add-stock"]
-        let holdings = app.buttons["持仓"]
-        let watchlist = app.buttons["自选"]
-        visible(chat)
-        visible(portfolio)
-        visible(add)
-        XCTAssertEqual(chat.frame.height, portfolio.frame.height, accuracy: 1)
-        XCTAssertEqual(add.frame.midY, holdings.frame.midY, accuracy: 2)
-        XCTAssertGreaterThan(add.frame.minX, watchlist.frame.maxX)
-        holdings.tap()
-        XCTAssertTrue(holdings.wait(for: \.isSelected, toEqual: true, timeout: 5))
-        XCTAssertTrue(add.waitForNonExistence(timeout: 3))
-        watchlist.tap()
-        XCTAssertTrue(watchlist.wait(for: \.isSelected, toEqual: true, timeout: 5))
-        visible(add)
-        add.tap()
-        XCTAssertTrue(app.navigationBars["添加自选股"].waitForExistence(timeout: 6))
+    func testEdgeSwipeAfterCompanySearch() {
+        let app = launchResearch()
+        openSearch(app)
         app.buttons["company-search-close"].tap()
-        visible(add)
-        XCTAssertTrue(watchlist.isSelected)
-        capture("侧栏分组")
-    }
-
-    func testPortfolioRequiresLogin() {
-        let app = launchGuest()
-        app.buttons["打开侧边栏"].tap()
-        visible(app.buttons["sidebar.portfolio"])
-        let chat = app.buttons["sidebar.chat"]
-        visible(chat)
-        let brand = app.staticTexts["sidebar.brand"]
-        XCTAssertTrue(brand.waitForExistence(timeout: 4))
-        XCTAssertEqual(brand.label, "Spontra")
-        XCTAssertEqual(chat.label, "对话")
-        XCTAssertLessThanOrEqual(brand.frame.maxY, chat.frame.minY)
-        XCTAssertFalse(app.buttons["sidebar.brand"].exists)
-        XCTAssertLessThan(chat.frame.maxY, app.buttons["sidebar.portfolio"].frame.midY)
-        capture("G03 侧边栏")
-        app.buttons["sidebar.portfolio"].tap()
-        visible(app.staticTexts["登录后同步只读风控快照"])
-        capture("G03 访客持仓")
-        app.buttons["前往登录"].tap()
-        visible(app.buttons["login-provider-google"])
-        app.buttons["login-close"].tap()
-        visible(app.buttons["前往登录"])
-        app.buttons["打开侧边栏"].tap()
-        visible(chat)
-        chat.tap()
-        visible(app.buttons["登录账号"])
-    }
-
-    func testCancelCacheCleanup() {
-        let app = launchGuest()
-        let avatar = app.buttons["account-profile"]
-        visible(avatar)
-        XCTAssertGreaterThan(avatar.frame.minX, app.buttons["home.scheduledTasks"].frame.maxX)
-        XCTAssertEqual(avatar.frame.midY, app.buttons["打开侧边栏"].frame.midY, accuracy: 1)
-        capture("G04 首页头像")
-        avatar.tap()
-        let cleanup = app.buttons["清理本地研究缓存"]
-        visible(cleanup)
-        cleanup.tap()
-        let confirm = app.buttons["确认清理"]
-        visible(confirm)
-        capture("G04 二次确认")
-        let cancel = app.buttons["取消"]
-        if cancel.exists && cancel.isHittable {
-            cancel.tap()
-        } else {
-            // Compact popovers can use an outside tap instead of a cancel row.
-            app.navigationBars["设置"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        }
-        XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
-        visible(cleanup)
-    }
-
-    func testAppearancePersistsAfterRelaunch() {
-        let app = launchGuest()
-        app.buttons["account-profile"].tap()
-        let picker = app.buttons["外观模式"]
-        visible(picker)
-        picker.tap()
-        app.buttons["深色"].tap()
-        visible(picker.staticTexts["深色"])
-        app.terminate()
-        app.launch()
-        app.buttons["account-profile"].tap()
-        visible(picker)
-        visible(picker.staticTexts["深色"])
-        capture("G05 重启后深色模式")
-        picker.tap()
-        app.buttons["跟随系统"].tap()
-        visible(picker.staticTexts["跟随系统"])
-    }
-
-    private func openSearch(_ app: XCUIApplication) {
-        let browse = app.buttons["浏览公开公司研究"]
-        for _ in 0..<5 where !browse.isHittable { app.swipeUp() }
-        visible(browse)
-        browse.tap()
-        visible(app.textFields["company-search-field"])
+        visible(app.buttons["home.scheduledTasks"])
+        app.dragFromLeftEdge()
+        visible(app.buttons["sidebar.chat"])
+        app.buttons["sidebar.chat"].tap()
+        visible(app.buttons["home.scheduledTasks"])
+        openSearch(app)
+        visible(app.buttons["company-search-close"])
     }
 
     func testAccessibleSearchList() {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
-        app.launch()
-        XCTAssertTrue(app.buttons["打开侧边栏"].waitForExistence(timeout: 12))
+        let app = launchResearch(largeText: true)
         openSearch(app)
         let stock = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "AMZN,")).firstMatch
         visible(stock)
@@ -201,7 +180,7 @@ final class GuestJourneyTests: XCTestCase {
             visible(business)
             business.tap()
         }
-        let app = launchGuest()
+        let app = launchResearch()
         openBusiness(app)
         let title = app.staticTexts["report.title"]
         XCTAssertTrue(title.waitForExistence(timeout: 20))
@@ -217,7 +196,8 @@ final class GuestJourneyTests: XCTestCase {
         XCTAssertTrue(title.exists)
         capture("C03 下拉刷新")
         app.terminate()
-        _ = launchGuest()
+        app.launch()
+        visible(app.buttons["home.scheduledTasks"])
         openBusiness(app)
         XCTAssertTrue(title.waitForExistence(timeout: 3))
         XCTAssertEqual(title.label, initial)
@@ -247,7 +227,7 @@ final class GuestJourneyTests: XCTestCase {
     }
 
     func testBusinessReportHeader() {
-        let app = launchGuest()
+        let app = launchResearch()
         openSearch(app)
         let field = app.textFields["company-search-field"]
         field.tap()
@@ -278,7 +258,7 @@ final class GuestJourneyTests: XCTestCase {
     }
 
     func testTechnicalMoneyFlow() {
-        let app = launchGuest()
+        let app = launchResearch()
         openSearch(app)
         let field = app.textFields["company-search-field"]
         field.tap()
@@ -316,7 +296,7 @@ final class GuestJourneyTests: XCTestCase {
     }
 
     func testNoResultsAndRecovery() {
-        let app = launchGuest()
+        let app = launchResearch()
         openSearch(app)
         capture("S01 默认列表")
         let field = app.textFields["company-search-field"]
@@ -354,6 +334,7 @@ final class GuestJourneyTests: XCTestCase {
         }
     }
 }
+#endif
 
 extension GuestJourneyTests {
     func testSECReplay() async throws {
@@ -422,5 +403,20 @@ extension GuestJourneyTests {
         if !source.isHittable { app.swipeUp() }
         source.tap()
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 8) || app.state == .runningBackgroundSuspended)
+    }
+}
+
+extension XCUIApplication {
+    func dragFromLeftEdge() {
+        let start = coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.42))
+        let end = coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.42))
+        start.press(forDuration: 0.08, thenDragTo: end)
+    }
+
+    func assertNoWorkspaceNavigation(file: StaticString = #filePath, line: UInt = #line) {
+        for id in ["打开侧边栏", "收起侧边栏", "workspace.sidebar", "account-profile", "sidebar.chat", "sidebar.portfolio"] {
+            XCTAssertFalse(buttons[id].exists, id, file: file, line: line)
+        }
+        XCTAssertFalse(staticTexts["sidebar.brand"].exists, file: file, line: line)
     }
 }

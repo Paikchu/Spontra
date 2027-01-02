@@ -358,6 +358,7 @@ type ChatCapabilities = {
   supportsA2UI: boolean;
   supportsCharts?: boolean;
   supportsComposition?: boolean;
+  supportsProgress?: boolean;
 };
 
 function clientCards(
@@ -415,12 +416,14 @@ export function adaptUserAgentStateForClient(
 ): UserAgentStateResponse {
   const items = state.items.map((item) => ({
     ...item,
+    toolSteps: options.supportsProgress ? [] : item.toolSteps,
     cards: clientCards(item.cards, options, state.hasPortfolioAccess, item.origin === "chat" && item.status === "completed"),
   }));
   const briefings = (options.supportsMacroSignalCard ? state.briefings : adaptUserBriefingsForLegacyClient(state.briefings))
     .map((b) => (options.supportsCompanionV1 ? b : { ...b, category: adaptBriefingCategoryForLegacy(b.category) }));
   return {
     ...state,
+    ...(!options.supportsProgress ? { pendingResearchProgress: undefined } : {}),
     items,
     briefings,
     ...(options.supportsCompanionV1
@@ -433,6 +436,11 @@ export function adaptUserAgentSseEventForClient(
   event: UserAgentSseEvent,
   options: ChatCapabilities & { hasPortfolioAccess: boolean },
 ): UserAgentSseEvent | null {
+  if (event.type === "progress" && !options.supportsProgress) return null;
+  if (options.supportsProgress && (event.type === "tool_status" || event.type === "bubble_delta")) return null;
+  if (options.supportsProgress && event.type === "ack") {
+    return { ...event, userItem: { ...event.userItem, toolSteps: [] } };
+  }
   if (!options.supportsCompanionV1 && event.type === "system_sync") return null;
   if (event.type === "card") {
     const [card] = clientCards([event.card], options, options.hasPortfolioAccess, true);
@@ -441,7 +449,7 @@ export function adaptUserAgentSseEventForClient(
   if ("assistantItem" in event && event.assistantItem) {
     const item = event.assistantItem;
     const cards = clientCards(item.cards, options, options.hasPortfolioAccess, event.type === "done");
-    return { ...event, assistantItem: { ...item, cards } };
+    return { ...event, assistantItem: { ...item, cards, toolSteps: options.supportsProgress ? [] : item.toolSteps } };
   }
   return event;
 }

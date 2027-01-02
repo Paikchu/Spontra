@@ -28,6 +28,16 @@ final class UnreadSimulationTests: XCTestCase {
         let schedule = app.buttons["home.scheduledTasks"]
         XCTAssertTrue(schedule.isHittable)
         XCTAssertEqual(schedule.label, "Spontra 金融智能体")
+        let left = app.buttons["打开侧边栏"].frame
+        let right = app.buttons["account-profile"].frame
+        XCTAssertEqual(schedule.frame.midX, (left.midX + right.midX) / 2, accuracy: 1)
+        XCTAssertEqual(schedule.frame.midY, left.midY, accuracy: 1)
+        XCTAssertEqual(schedule.frame.width, schedule.frame.height, accuracy: 1)
+        XCTAssertTrue((schedule.value as? String ?? "").isEmpty)
+        XCTAssertFalse(app.buttons["login-provider-google"].exists)
+        XCTAssertFalse(app.buttons["登录账号"].exists)
+        XCTAssertFalse(app.buttons["浏览公开公司研究"].exists)
+        record("UA01 已登录的聊天首页")
         schedule.tap()
         XCTAssertTrue(app.navigationBars["定时任务"].waitForExistence(timeout: 5))
         record("UA01 定时任务")
@@ -40,6 +50,38 @@ final class UnreadSimulationTests: XCTestCase {
         XCTAssertTrue(field.isHittable)
         XCTAssertLessThan(field.frame.minY - last.frame.maxY, 90)
         record("UA02 对话末尾")
+    }
+
+    func testProgressExpandsInHeaderAndCollapsesAfterReply() {
+        let app = launchHistory()
+        let header = app.buttons["home.scheduledTasks"]
+        let unread = app.buttons["跳到未读消息"]
+        let original = header.frame
+        let unreadTop = unread.frame.minY
+        XCTAssertEqual(original.width, original.height, accuracy: 1)
+        XCTAssertTrue((header.value as? String ?? "").isEmpty)
+        let field = app.textFields.firstMatch
+        field.tap()
+        field.typeText("review")
+        let send = app.buttons["发送消息"]
+        XCTAssertTrue(send.wait(for: \.isHittable, toEqual: true, timeout: 4))
+        send.tap()
+        let replying = app.buttons.matching(NSPredicate(format: "value == %@", "正在回复"))["home.scheduledTasks"]
+        XCTAssertTrue(replying.waitForExistence(timeout: 6))
+        let expanded = header.frame
+        XCTAssertGreaterThan(expanded.width, original.width)
+        XCTAssertEqual(expanded.height, original.height, accuracy: 1)
+        XCTAssertEqual(expanded.midX, original.midX, accuracy: 1)
+        XCTAssertEqual(expanded.midY, original.midY, accuracy: 1)
+        XCTAssertGreaterThan(expanded.minX, app.buttons["打开侧边栏"].frame.maxX)
+        XCTAssertLessThan(expanded.maxX, app.buttons["account-profile"].frame.minX)
+        XCTAssertEqual(unread.frame.minY, unreadTop, accuracy: 1)
+        record("UA08 胶囊内的回复进度")
+        XCTAssertTrue(app.buttons["停止生成"].waitForNonExistence(timeout: 15))
+        XCTAssertTrue((header.value as? String ?? "").isEmpty)
+        // 停止按钮先消失，胶囊在收起动画完成后才恢复到原来的位置和大小。
+        XCTAssertTrue(header.wait(for: \.frame, toEqual: original, timeout: 2))
+        record("UA08 回复结束")
     }
 
     private func quoteVisibleMessage(_ app: XCUIApplication) -> String {
@@ -178,7 +220,13 @@ final class UnreadSimulationTests: XCTestCase {
         let stop = app.buttons["停止生成"]
         XCTAssertTrue(stop.waitForExistence(timeout: 3))
         XCTAssertFalse(app.buttons["发送消息"].exists)
-        app.scrollViews["chat.timeline"].swipeDown(velocity: .slow)
+        // 列表延伸到键盘下方。让手势始终落在顶部进度和输入栏之间的消息区。
+        let unread = app.buttons["跳到未读消息"]
+        let start = unread.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 1))
+            .withOffset(CGVector(dx: 0, dy: 24))
+        let end = field.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0))
+            .withOffset(CGVector(dx: 0, dy: -40))
+        start.press(forDuration: 0.08, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.15)
         let bottom = app.buttons["回到底部最新消息"]
         XCTAssertTrue(bottom.waitForExistence(timeout: 5))
         XCTAssertTrue(stop.waitForNonExistence(timeout: 15))
@@ -203,6 +251,134 @@ final class UnreadSimulationTests: XCTestCase {
         unread.tap()
         XCTAssertTrue(unread.waitForNonExistence(timeout: 8))
         record("U05 第二条跳转")
+    }
+}
+
+@MainActor
+final class AuthenticatedNavigationTests: XCTestCase {
+    private func launchChat() -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-agentPreview"]
+        app.launch()
+        visible(app.buttons["home.scheduledTasks"])
+        visible(app.buttons["打开侧边栏"])
+        return app
+    }
+
+    private func visible(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(element.waitForExistence(timeout: 10), "\(element)", file: file, line: line)
+        XCTAssertTrue(element.wait(for: \.isHittable, toEqual: true, timeout: 5),
+                      "\(element)", file: file, line: line)
+    }
+
+    private func capture(_ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    func testSignedInEdgeSwipeOpensSidebar() {
+        let app = launchChat()
+        let chat = app.buttons["sidebar.chat"]
+        let portfolio = app.buttons["sidebar.portfolio"]
+        // 登录后的抽屉收在屏幕左侧，展开前不应接收点击。
+        XCTAssertFalse(chat.exists && chat.isHittable)
+        app.dragFromLeftEdge()
+        visible(chat)
+        visible(portfolio)
+        let brand = app.staticTexts["sidebar.brand"]
+        XCTAssertTrue(brand.waitForExistence(timeout: 4))
+        XCTAssertEqual(brand.label, "Spontra")
+        XCTAssertEqual(chat.label, "对话")
+        XCTAssertLessThanOrEqual(brand.frame.maxY, chat.frame.minY)
+        XCTAssertFalse(app.buttons["sidebar.brand"].exists)
+        XCTAssertLessThan(chat.frame.maxY, portfolio.frame.midY)
+        capture("登录后从左边缘打开侧边栏")
+        chat.tap()
+        visible(app.buttons["home.scheduledTasks"])
+        XCTAssertFalse(chat.exists && chat.isHittable)
+        visible(app.textFields.firstMatch)
+    }
+
+    func testSidebarStockTabsAndAdd() {
+        let app = launchChat()
+        app.buttons["打开侧边栏"].tap()
+        let chat = app.buttons["sidebar.chat"]
+        let portfolio = app.buttons["sidebar.portfolio"]
+        let add = app.buttons["sidebar-add-stock"]
+        let holdings = app.buttons["持仓"]
+        let watchlist = app.buttons["自选"]
+        visible(chat)
+        visible(portfolio)
+        visible(watchlist)
+        if !watchlist.isSelected { watchlist.tap() }
+        visible(add)
+        XCTAssertEqual(chat.frame.height, portfolio.frame.height, accuracy: 1)
+        XCTAssertEqual(add.frame.midY, holdings.frame.midY, accuracy: 2)
+        XCTAssertGreaterThan(add.frame.minX, watchlist.frame.maxX)
+        holdings.tap()
+        XCTAssertTrue(holdings.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        XCTAssertTrue(add.waitForNonExistence(timeout: 3))
+        watchlist.tap()
+        XCTAssertTrue(watchlist.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        visible(add)
+        add.tap()
+        XCTAssertTrue(app.navigationBars["添加自选股"].waitForExistence(timeout: 6))
+        app.buttons["company-search-close"].tap()
+        visible(add)
+        XCTAssertTrue(watchlist.isSelected)
+        capture("登录后的侧栏分组")
+    }
+
+    private func showSetting(_ setting: XCUIElement, in app: XCUIApplication) {
+        let avatar = app.buttons["account-profile"]
+        visible(avatar)
+        avatar.tap()
+        XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 5))
+        for _ in 0..<4 where !setting.isHittable { app.swipeUp() }
+        visible(setting)
+    }
+
+    func testCancelCacheCleanup() {
+        let app = launchChat()
+        let avatar = app.buttons["account-profile"]
+        visible(avatar)
+        XCTAssertGreaterThan(avatar.frame.minX, app.buttons["home.scheduledTasks"].frame.maxX)
+        XCTAssertEqual(avatar.frame.midY, app.buttons["打开侧边栏"].frame.midY, accuracy: 1)
+        capture("登录后的首页头像")
+        let cleanup = app.buttons["清理本地研究缓存"]
+        showSetting(cleanup, in: app)
+        cleanup.tap()
+        let confirm = app.buttons["确认清理"]
+        visible(confirm)
+        capture("清理缓存二次确认")
+        let cancel = app.buttons["取消"]
+        if cancel.exists && cancel.isHittable {
+            cancel.tap()
+        } else {
+            app.navigationBars["设置"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
+        visible(cleanup)
+    }
+
+    func testAppearancePersistsAfterRelaunch() {
+        let app = launchChat()
+        let picker = app.buttons["外观模式"]
+        showSetting(picker, in: app)
+        picker.tap()
+        app.buttons["深色"].tap()
+        visible(picker.staticTexts["深色"])
+        app.terminate()
+        app.launch()
+        showSetting(picker, in: app)
+        visible(picker.staticTexts["深色"])
+        capture("重启后深色模式")
+        picker.tap()
+        app.buttons["跟随系统"].tap()
+        visible(picker.staticTexts["跟随系统"])
     }
 }
 

@@ -96,7 +96,9 @@ final class HomeChatScroll {
         let initial = !hasShownEnd || old?.lastRowID == nil || (old?.content ?? 0) < 45
         // 输入框本身已逐帧改变高度，列表随每一帧对齐，避免叠加第二段滚动动画。
         let inputFrame = resizing && abs((old?.height ?? 0) - new.height) < 120
-        let animation: Animation? = initial || reduceMotion || inputFrame ? nil :
+        // 流式换行时连续的 scrollTo 动画会在手指仍拖动时报告已停在底部。
+        let streamingUpdate = !resizing && !new.streamingBubbles.isEmpty
+        let animation: Animation? = initial || reduceMotion || inputFrame || streamingUpdate ? nil :
             .smooth(duration: resizing ? 0.25 : 0.24)
         alignEnd(proxy, animation: animation)
     }

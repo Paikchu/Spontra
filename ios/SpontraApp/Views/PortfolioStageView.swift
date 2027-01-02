@@ -78,7 +78,7 @@ struct PortfolioStageView: View {
 
             Button {
                 DesignTokens.lightImpact()
-                store.companyLookupSheet = .login
+                store.presentLogin()
             } label: {
                 Text("前往登录")
                     .font(DesignTokens.Typography.ctaLabel)

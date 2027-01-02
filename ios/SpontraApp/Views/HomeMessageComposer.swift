@@ -96,10 +96,7 @@ struct HomeMessageComposer: View {
             if showAttachments {
                 attachmentPicker
             }
-            if store.agentSendQueue.aborting != nil {
-                Label("正在停止生成…", systemImage: "stop.circle")
-                    .font(.footnote)
-            } else if let id = store.unconfirmedStops.sorted().first {
+            if store.agentSendQueue.aborting == nil, let id = store.unconfirmedStops.sorted().first {
                 HStack {
                     Text("停止未确认，仍可能收到回复。")
                     Spacer()

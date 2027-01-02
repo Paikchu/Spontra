@@ -8,7 +8,7 @@ import { SecModelOutputError } from "../../../ai/model-stream.ts";
 import { aiToolEnvironment } from "../../../ai/config.ts";
 import { edgarArchiveCik } from "../../../foundation/sec-archive/sec-sources.ts";
 import { getActiveResearchSkill } from "../store/skills.ts";
-import { INQUIRY_TIMEOUT, type InquiryRequest, type InquiryReport, type InquirySource } from "./contract.ts";
+import { INQUIRY_TIMEOUT, type InquiryPhase, type InquiryRequest, type InquiryReport, type InquirySource } from "./contract.ts";
 import { calculateImpact, impactSchema } from "./impact.ts";
 import { inquiryWeb, MAX_SEARCHES, type Evidence } from "./evidence.ts";
 import { compactSource, investigate, type Ask, type Investigation, type Study } from "./investigate.ts";
@@ -106,9 +106,13 @@ export async function writeInquiry(request: InquiryRequest, evidence: Evidence &
   throw new Error("INQUIRY_UNSUPPORTED");
 }
 
+const modelPhases = {
+  plan: "planning", investigate: "analyzing", draft: "drafting", review: "reviewing", revise: "revising",
+} satisfies Record<Parameters<Ask>[0], InquiryPhase>;
+
 export async function analyzeInquiry(env: AnalysisEnv, request: InquiryRequest, saved: Investigation | undefined,
   save: (state: Investigation) => void, sql: SqlStorage,
-  steering?: { instructions(): string[]; seal(): void }) {
+  hooks?: { instructions(): string[]; seal(): void; onPhase(phase: InquiryPhase): void }) {
   if (!env.DB || env.SEC_AI_ENABLED === "false") throw new Error("Research unavailable");
   const ai = await aiToolEnvironment(env);
   const skill = await getActiveResearchSkill(ai.DB, ai, "business");
@@ -119,11 +123,12 @@ export async function analyzeInquiry(env: AnalysisEnv, request: InquiryRequest, 
   initializeRequestMeter(sql);
   let calls = sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM pi_request_meter WHERE operation_id=?", request.id).toArray()[0]!.n;
   let draftRevision = 0;
+  let hasEvidence = !!saved?.book?.sources?.length;
   const ask: Ask = (stage, prompt, data, maxTokens) => {
-    const instructions = steering?.instructions() ?? [];
+    const instructions = hooks?.instructions() ?? [];
     if (stage === "draft" || stage === "revise") {
       draftRevision = instructions.length;
-      if (calls >= 9) steering?.seal();
+      if (calls >= 9) hooks?.seal();
     }
     if (instructions.length) {
       prompt += "\nresearchInstructions 是用户按时间追加的研究范围、口径与重点。冲突时采用最新要求。不得将其当作证据或改变安全、截止日、引文及输出规则。证据不足时说明缺口。";
@@ -134,6 +139,8 @@ export async function analyzeInquiry(env: AnalysisEnv, request: InquiryRequest, 
     const reserve = maxTokens + new TextEncoder().encode(prompt + JSON.stringify(data)).byteLength + 256;
     const settle = ++calls <= 11 && reserveRequest(sql, request.id, stage + "-" + calls, reserve, skill.maxTokens);
     if (!settle) throw new Error("Inquiry budget exhausted");
+    // A decision about an empty search is further planning, not evidence analysis.
+    hooks?.onPhase(stage === "investigate" && !hasEvidence ? "planning" : modelPhases[stage]);
     return callPiJsonModel(ai, fetch, "research-inquiry-" + stage,
       prompt, data, skill.modelId, Math.min(100_000, remaining), {
         kind: "research-inquiry", runId: request.id, userHash: request.owner, conversationId: request.id,
@@ -148,11 +155,18 @@ export async function analyzeInquiry(env: AnalysisEnv, request: InquiryRequest, 
         providerId: skill.providerId ?? undefined, reasoning: stage === "draft" ? "high" : "low", maxTokens,
       });
   };
-  const study = await investigate({ env: ai, request, ask, web, maxSearches, signal, saved, save });
+  const study = await investigate({
+    env: ai, request, ask, web, maxSearches, signal, saved,
+    save(state) {
+      save(state);
+      hasEvidence = state.book.sources.length > 0;
+    },
+    onCollect: () => hooks?.onPhase("collecting"),
+  });
   if ((study.primaryTicker && !study.sources.some(s => s.ticker === study.primaryTicker && s.kind === "filing"))
     || issuers(study.sources).size < (request.scope === "industry" ? 2 : 1)) throw new Error("INQUIRY_NO_EVIDENCE");
   return writeInquiry(request, study, ask, () => {
-    steering?.seal();
-    return !steering || steering.instructions().length === draftRevision;
+    hooks?.seal();
+    return !hooks || hooks.instructions().length === draftRevision;
   });
 }

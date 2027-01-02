@@ -68,19 +68,19 @@
                   Identifier = "GuestJourneyTests/testGuestLoginAndReturn()">
                </Test>
                <Test
-                  Identifier = "GuestJourneyTests/testGuestScheduledTasksRequiresLogin()">
+                  Identifier = "GuestJourneyTests/testGuestEdgeSwipeStaysOnWelcome()">
                </Test>
                <Test
-                  Identifier = "GuestJourneyTests/testPublicSearchAndClear()">
+                  Identifier = "GuestJourneyTests/testGuestCannotOpenCompanySearch()">
                </Test>
                <Test
-                  Identifier = "GuestJourneyTests/testSidebarStockTabsAndAdd()">
+                  Identifier = "GuestJourneyTests/testWelcomeInLandscape()">
                </Test>
                <Test
-                  Identifier = "GuestJourneyTests/testPortfolioRequiresLogin()">
+                  Identifier = "GuestJourneyTests/testGuestWelcomeAfterBackgrounding()">
                </Test>
                <Test
-                  Identifier = "GuestJourneyTests/testCancelCacheCleanup()">
+                  Identifier = "GuestJourneyTests/testLargeTextWelcome()">
                </Test>
             </SelectedTests>
          </TestableReference>

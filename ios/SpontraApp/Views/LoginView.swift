@@ -1,6 +1,10 @@
 import SwiftUI
 
 struct LoginView: View {
+    enum Presentation { case welcome, sheet }
+
+    var presentation: Presentation = .sheet
+
     @Environment(SpontraStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
@@ -9,59 +13,60 @@ struct LoginView: View {
     private static let privacyURL = URL(string: "https://businessview.info/spontra-ios/")!
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                backgroundLayer
-
-                GeometryReader { proxy in
-                    ScrollView(.vertical, showsIndicators: false) {
-                        VStack(spacing: 0) {
-                            Spacer(minLength: 24)
-
-                            VStack(spacing: 28) {
-                                heroSection
-                                if let error = store.account.error {
-                                    errorBanner(error)
-                                }
-                                providerSection
+        Group {
+            switch presentation {
+            case .welcome:
+                loginContent
+            case .sheet:
+                NavigationStack {
+                    loginContent
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                SheetCloseButton(fallbackTitle: "关闭") { dismiss() }
+                                    .accessibilityIdentifier("login-close")
                             }
-                            .frame(maxWidth: 420)
-                            .frame(maxWidth: .infinity)
-
-                            Spacer(minLength: 24)
-
-                            footerSection
                         }
-                        .padding(.horizontal, 24)
-                        .padding(.bottom, 16)
-                        .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+                }
+            }
+        }
+        .onChange(of: store.account.error) { _, error in
+            if error != nil { DesignTokens.notifyError() }
+        }
+        .onDisappear {
+            if !store.account.isSignedIn && !store.account.isMutating {
+                store.account.error = nil
+            }
+        }
+    }
+
+    private var loginContent: some View {
+        ZStack {
+            backgroundLayer
+
+            GeometryReader { proxy in
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 24)
+
+                        VStack(spacing: presentation == .welcome ? 36 : 28) {
+                            heroSection
+                            if let error = store.account.error {
+                                errorBanner(error)
+                            }
+                            providerSection
+                        }
+                        .frame(maxWidth: 380)
+                        .frame(maxWidth: .infinity)
+
+                        Spacer(minLength: 24)
+                        footerSection
                     }
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 16)
+                    .frame(maxWidth: .infinity, minHeight: proxy.size.height)
                 }
-            }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    SheetCloseButton(fallbackTitle: "关闭") {
-                        dismiss()
-                    }
-                    .accessibilityIdentifier("login-close")
-                }
-            }
-            .onChange(of: store.account.isSignedIn) { oldValue, newValue in
-                if !oldValue && newValue {
-                    DesignTokens.notifySuccess()
-                    dismiss()
-                }
-            }
-            .onChange(of: store.account.error) { _, newValue in
-                if newValue != nil {
-                    DesignTokens.notifyError()
-                }
-            }
-            .onDisappear {
-                if !store.account.isSignedIn && !store.account.isMutating {
-                    store.account.error = nil
-                }
+                .scrollBounceBehavior(.basedOnSize)
             }
         }
     }
@@ -98,11 +103,21 @@ struct LoginView: View {
                 .shadow(color: DesignTokens.Colors.ambientShadow, radius: 14, x: 0, y: 8)
                 .accessibilityHidden(true)
 
-            Text("登录 Spontra")
-                .font(.title.weight(.bold))
-                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(spacing: 10) {
+                Text(presentation == .welcome ? "欢迎使用 Spontra" : "登录 Spontra")
+                    .font(.title.bold())
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+
+                if presentation == .welcome {
+                    Text("登录后即可与金融助手对话，\n查阅公司财报，跟踪自选股和持仓动态。")
+                        .font(.subheadline)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .lineSpacing(4)
+                }
+            }
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -226,8 +241,8 @@ private struct AuthProviderButton: View {
     }
 }
 
-#Preview("Light") {
-    LoginView()
+#Preview("登录引导") {
+    LoginView(presentation: .welcome)
         .environment(SpontraStore())
         .preferredColorScheme(.light)
 }

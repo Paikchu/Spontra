@@ -196,7 +196,7 @@ createServer(async (req, res) => {
     mode = path.split("/").at(-1);
     if (mode === "proposal") rules = [];
     if (mode === "missing") retries.clear();
-    if (mode === "stop") streamed = [];
+    if (mode === "stop" || mode === "progress") streamed = [];
     res.writeHead(204);
     res.end();
     return;
@@ -255,11 +255,40 @@ createServer(async (req, res) => {
         }) +
         "\n\n",
     );
+    if (mode === "progress") {
+      // A deterministic wire fixture for the native UI only. The Worker
+      // acceptance suite checks these phases against actual tool executions.
+      const emit = event => res.write(`data: ${JSON.stringify({ operationId: clientMessageId, ...event })}\n\n`);
+      if (!req.headers["x-spontra-agent-capabilities"]?.split(",").includes("progress_v1")) return res.end();
+      emit({ type: "progress", progress: { phase: "tool", title: "正在查询 DEMO 毛利率", compactTitle: "查询毛利率" } });
+      await new Promise(resolve => setTimeout(resolve, 3800));
+      emit({ type: "progress", progress: { phase: "analyzing", title: "正在对比毛利率", compactTitle: "对比毛利率" } });
+      await new Promise(resolve => setTimeout(resolve, 3800));
+      const assistantItem = { ...msg(11, "result_" + clientMessageId, "测试回复正文"), clientMessageId };
+      streamed.push(assistantItem);
+      emit({ type: "done", assistantItem, lastSeq: assistantItem.seq });
+      return res.end();
+    }
+    if (mode === "stop") {
+      const tool = (status) => {
+        const step = { toolName: "read_sec_filing", label: "核对申报原文", status };
+        res.write(`data: ${JSON.stringify({ type: "tool_status", step })}\n\n`);
+      };
+      tool("running");
+      await new Promise((resolve) => setTimeout(resolve, 5000));
+      tool("done");
+      await new Promise((resolve) => setTimeout(resolve, 1600));
+    }
     res.write(
       "data: " +
         JSON.stringify({ type: "bubble_delta", text: "正在整理测试资料" }) +
         "\n\n",
     );
+    if (mode === "stop") {
+      await new Promise((resolve) => setTimeout(resolve, 2200));
+      const bubble = { bubbleId: "confirmed", text: "测试回复正文" };
+      res.write(`data: ${JSON.stringify({ type: "bubble_done", bubbleIndex: 0, bubble })}\n\n`);
+    }
     return;
   }
   if (req.method === "POST" && path.endsWith("/agent/abort")) {
@@ -352,7 +381,7 @@ createServer(async (req, res) => {
     ];
     if (mode === "research") all.push(reportLink);
     if (mode.startsWith("proposal")) all.push(proposal);
-    if (mode.startsWith("stop")) all.push(...streamed);
+    if (mode.startsWith("stop") || mode === "progress") all.push(...streamed);
     return send(200, {
       hasPortfolioAccess: allowed,
       lastSeq: all.at(-1).seq,

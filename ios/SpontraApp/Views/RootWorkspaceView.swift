@@ -18,69 +18,14 @@ struct RootWorkspaceView: View {
     var body: some View {
         @Bindable var bindableStore = store
 
-        GeometryReader { geo in
-            let width = geo.size.width
-            let dockedWidth = min(max(width * 0.28, 188), 280)
-            let usesSplitLayout = width - dockedWidth - 1 >= DesignTokens.Layout.minimumStageWidth
-            let drawerWidth = width * DesignTokens.Layout.sidebarWidthRatio
-            let progress = usesSplitLayout ? 0 : drawerProgress(width: drawerWidth)
-            let isDrawerOpen = !usesSplitLayout && store.isMenuOpen
-
-            HStack(spacing: 0) {
-                if usesSplitLayout && isDockedSidebarOpen {
-                    WorkspaceSidebar(isDocked: true)
-                        .frame(width: dockedWidth)
-                        .overlay(alignment: .trailing) {
-                            Rectangle()
-                                .fill(DesignTokens.Colors.hairline)
-                                .frame(width: 1)
-                                .allowsHitTesting(false)
-                        }
-                        .transition(.move(edge: .leading).combined(with: .opacity))
-                }
-
-                mainContentLayer(docked: usesSplitLayout, companySubView: $bindableStore.companySubView)
-                    .blur(radius: reduceMotion ? 0 : (colorScheme == .dark ? 18 : 14) * progress)
-                    .saturation(1 - (reduceMotion ? 0.25 : 0.55) * progress)
-                    .allowsHitTesting(!isDrawerOpen)
-                    .accessibilityHidden(isDrawerOpen)
+        ZStack {
+            if store.account.isSignedIn {
+                signedInWorkspace(companySubView: $bindableStore.companySubView)
+            } else if store.activeDestination == .home {
+                LoginView(presentation: .welcome)
+            } else {
+                mainContentLayer(docked: false, companySubView: $bindableStore.companySubView)
             }
-            .overlay(alignment: .leading) {
-                if !usesSplitLayout {
-                    ZStack(alignment: .leading) {
-                        drawerBackdrop(width: drawerWidth)
-                            .opacity(progress)
-                            .contentShape(Rectangle())
-                            .onTapGesture { toggleMenu(open: false) }
-                            .allowsHitTesting(isDrawerOpen)
-                            .accessibilityHidden(true)
-
-                        WorkspaceSidebar(
-                            topSafeAreaInset: geo.safeAreaInsets.top,
-                            bottomSafeAreaInset: geo.safeAreaInsets.bottom
-                        )
-                        .frame(width: drawerWidth)
-                        .ignoresSafeArea(edges: [.top, .bottom])
-                        .offset(x: reduceMotion ? 0 : -drawerWidth * (1 - progress))
-                        .blur(radius: reduceMotion ? 0 : DesignTokens.Motion.menuEntryBlurRadius * (1 - progress))
-                        .opacity(progress)
-                        .allowsHitTesting(isDrawerOpen)
-                        .accessibilityHidden(!isDrawerOpen)
-                        .accessibilityAction(.escape) { toggleMenu(open: false) }
-                    }
-                }
-            }
-            .padding(.top, UIDevice.current.userInterfaceIdiom == .pad && !usesSplitLayout ? max(0, 32 - geo.safeAreaInsets.top) : 0)
-            .background(DesignTokens.Colors.canvas.ignoresSafeArea())
-            .onChange(of: usesSplitLayout) { _, _ in
-                store.isMenuOpen = false
-                dragTranslation = 0
-            }
-            .gesture(
-                DrawerPanGesture(isMenuOpen: store.isMenuOpen, isEnabled: !usesSplitLayout) { pan in
-                    updateDrawer(with: pan, width: drawerWidth)
-                }
-            )
         }
         .allowsHitTesting(store.briefingAnalysis == nil)
         .accessibilityElement(children: .contain)
@@ -114,10 +59,12 @@ struct RootWorkspaceView: View {
             Group {
                 Button("") { store.selectDestination(.home) }
                     .keyboardShortcut("1", modifiers: .command)
-                Button("") { store.selectDestination(.portfolio) }
-                    .keyboardShortcut("2", modifiers: .command)
-                Button("") { store.companyLookupSheet = .search }
-                    .keyboardShortcut("k", modifiers: .command)
+                if store.account.isSignedIn {
+                    Button("") { store.selectDestination(.portfolio) }
+                        .keyboardShortcut("2", modifiers: .command)
+                    Button("") { store.companyLookupSheet = .search }
+                        .keyboardShortcut("k", modifiers: .command)
+                }
             }
             .frame(width: 0, height: 0)
             .opacity(0)
@@ -143,7 +90,7 @@ struct RootWorkspaceView: View {
             await store.bootstrap()
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("-openAccountLogin") {
-                store.companyLookupSheet = .login
+                store.presentLogin()
             }
             #endif
         }
@@ -153,6 +100,14 @@ struct RootWorkspaceView: View {
             }
         }
         .onChange(of: AccountSession(signedIn: store.account.isSignedIn, generation: store.account.sessionGeneration)) { old, new in
+            if old.signedIn != new.signedIn {
+                dragTranslation = 0
+                store.isMenuOpen = false
+                store.companyLookupSheet = nil
+                store.activeResearchPublicationId = nil
+                store.activeDestination = .home
+                if new.signedIn { DesignTokens.notifySuccess() }
+            }
             // 多次状态变化可能合并成同一帧，此时两个账号都显示为已登录。
             if old.signedIn && new.signedIn {
                 store.clearPortfolioState()
@@ -202,6 +157,74 @@ struct RootWorkspaceView: View {
             Button("知道了", role: .cancel) { store.archivedReportAlertMessage = nil }
         } message: {
             Text(store.archivedReportAlertMessage ?? "")
+        }
+    }
+
+    // 仅在登录后创建侧边栏、背景遮罩和拖动手势。
+    private func signedInWorkspace(companySubView: Binding<CompanySubView>) -> some View {
+        GeometryReader { geo in
+            let width = geo.size.width
+            let dockedWidth = min(max(width * 0.28, 188), 280)
+            let usesSplitLayout = width - dockedWidth - 1 >= DesignTokens.Layout.minimumStageWidth
+            let drawerWidth = width * DesignTokens.Layout.sidebarWidthRatio
+            let progress = usesSplitLayout ? 0 : drawerProgress(width: drawerWidth)
+            let isDrawerOpen = !usesSplitLayout && store.isMenuOpen
+
+            HStack(spacing: 0) {
+                if usesSplitLayout && isDockedSidebarOpen {
+                    WorkspaceSidebar(isDocked: true)
+                        .frame(width: dockedWidth)
+                        .overlay(alignment: .trailing) {
+                            Rectangle()
+                                .fill(DesignTokens.Colors.hairline)
+                                .frame(width: 1)
+                                .allowsHitTesting(false)
+                        }
+                        .transition(.move(edge: .leading).combined(with: .opacity))
+                }
+
+                mainContentLayer(docked: usesSplitLayout, companySubView: companySubView)
+                    .blur(radius: reduceMotion ? 0 : (colorScheme == .dark ? 18 : 14) * progress)
+                    .saturation(1 - (reduceMotion ? 0.25 : 0.55) * progress)
+                    .allowsHitTesting(!isDrawerOpen)
+                    .accessibilityHidden(isDrawerOpen)
+            }
+            .overlay(alignment: .leading) {
+                if !usesSplitLayout {
+                    ZStack(alignment: .leading) {
+                        drawerBackdrop(width: drawerWidth)
+                            .opacity(progress)
+                            .contentShape(Rectangle())
+                            .onTapGesture { toggleMenu(open: false) }
+                            .allowsHitTesting(isDrawerOpen)
+                            .accessibilityHidden(true)
+
+                        WorkspaceSidebar(
+                            topSafeAreaInset: geo.safeAreaInsets.top,
+                            bottomSafeAreaInset: geo.safeAreaInsets.bottom
+                        )
+                        .frame(width: drawerWidth)
+                        .ignoresSafeArea(edges: [.top, .bottom])
+                        .offset(x: reduceMotion ? 0 : -drawerWidth * (1 - progress))
+                        .blur(radius: reduceMotion ? 0 : DesignTokens.Motion.menuEntryBlurRadius * (1 - progress))
+                        .opacity(progress)
+                        .allowsHitTesting(isDrawerOpen)
+                        .accessibilityHidden(!isDrawerOpen)
+                        .accessibilityAction(.escape) { toggleMenu(open: false) }
+                    }
+                }
+            }
+            .padding(.top, UIDevice.current.userInterfaceIdiom == .pad && !usesSplitLayout ? max(0, 32 - geo.safeAreaInsets.top) : 0)
+            .background(DesignTokens.Colors.canvas.ignoresSafeArea())
+            .onChange(of: usesSplitLayout) { _, _ in
+                store.isMenuOpen = false
+                dragTranslation = 0
+            }
+            .gesture(
+                DrawerPanGesture(isMenuOpen: store.isMenuOpen, isEnabled: !usesSplitLayout) { pan in
+                    updateDrawer(with: pan, width: drawerWidth)
+                }
+            )
         }
     }
 
@@ -262,7 +285,7 @@ struct RootWorkspaceView: View {
 
             // Keep the chat's native scroll position, including offsets inside long messages.
             let home = store.activeDestination == .home
-            if home || store.account.isSignedIn {
+            if store.account.isSignedIn {
                 HomeStageView(header: Group {
                     if home {
                         topFloatingHeader(docked: docked)
@@ -371,39 +394,40 @@ struct RootWorkspaceView: View {
 
         return HStack(alignment: .center) {
             Button {
-                toggleSidebar(docked: docked)
+                if store.account.isSignedIn {
+                    toggleSidebar(docked: docked)
+                } else {
+                    store.selectDestination(.home)
+                }
             } label: {
-                Image(systemName: "sidebar.left")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    .frame(
-                        width: DesignTokens.Layout.floatingButtonSize,
-                        height: DesignTokens.Layout.floatingButtonSize
-                    )
-                    .liquidGlass(Circle())
+                Group {
+                    if store.account.isSignedIn {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Capsule().frame(width: 20, height: 2)
+                            Capsule().frame(width: 14, height: 2)
+                        }
+                    } else {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 17, weight: .semibold))
+                    }
+                }
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .frame(width: DesignTokens.Layout.floatingButtonSize,
+                       height: DesignTokens.Layout.floatingButtonSize)
+                .liquidGlass(Circle())
+                .contentShape(Circle())
             }
             .buttonStyle(LiquidGlassPressStyle())
-            .accessibilityLabel(docked && isDockedSidebarOpen ? "收起侧边栏" : "打开侧边栏")
+            .accessibilityIdentifier(store.account.isSignedIn ? "workspace.sidebar" : "workspace.backToLogin")
+            .accessibilityLabel(store.account.isSignedIn
+                ? (docked && isDockedSidebarOpen ? "收起侧边栏" : "打开侧边栏")
+                : "返回登录页")
 
             Spacer()
 
             switch store.activeDestination {
             case .home:
-                Button {
-                    DesignTokens.selectionTick()
-                    if store.account.isSignedIn {
-                        store.homeSheet = .scheduledTasks
-                    } else {
-                        store.companyLookupSheet = .login
-                    }
-                } label: {
-                    homeActivityHeader
-                }
-                .buttonStyle(LiquidGlassPressStyle())
-                .accessibilityLabel("Spontra 金融智能体")
-                .accessibilityValue(store.agentActivity.map { $0 == .preparing ? "正在处理" : $0.title } ?? "")
-                .accessibilityIdentifier("home.scheduledTasks")
-                .accessibilityHint(store.account.isSignedIn ? "查看定时任务" : "登录后查看定时任务")
+                HomeAgentHeader()
 
             case .company:
                 companyHeaderLabel(ticker: currentTicker).contextMenu {
@@ -441,7 +465,11 @@ struct RootWorkspaceView: View {
                 }
 
             case .portfolio:
-                portfolioHeaderButton(docked: docked)
+                if store.account.isSignedIn {
+                    portfolioHeaderButton(docked: docked)
+                } else {
+                    Text("持仓").pageHeaderTitleStyle()
+                }
             }
 
             Spacer()
@@ -488,41 +516,6 @@ struct RootWorkspaceView: View {
         }
         .padding(.horizontal, DesignTokens.Layout.horizontalPadding)
         .padding(.top, docked ? 4 : portraitTopPadding)
-    }
-
-    private var homeActivityHeader: some View {
-        let activity = store.agentActivity
-        return HStack(spacing: 10) {
-            Image("SpontraAvatar")
-                .resizable()
-                .scaledToFill()
-                .frame(width: 28, height: 28)
-                .clipShape(Circle())
-                .overlay {
-                    Circle().strokeBorder(
-                        colorScheme == .dark ? Color.white.opacity(0.22) : DesignTokens.Colors.glassBorder,
-                        lineWidth: 0.75
-                    )
-                    if activity != nil {
-                        AgentActivityRing(animated: !reduceMotion && scenePhase == .active)
-                            .frame(width: 35, height: 35)
-                    }
-                }
-
-            Text(activity?.title ?? "Spontra")
-                .font(DesignTokens.Typography.rowTitleStrong)
-                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.72)
-                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                .contentTransition(.opacity)
-        }
-        .padding(.leading, 10)
-        .padding(.trailing, 15)
-        .frame(height: DesignTokens.Layout.floatingButtonSize)
-        .liquidGlass(Capsule())
-        .contentShape(Capsule())
-        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: activity)
     }
 
     private func companyHeaderLabel(ticker: String) -> some View {
@@ -1141,6 +1134,68 @@ private struct HoldingAssetStageView: View {
     RootWorkspaceView()
         .environment(SpontraStore())
         .preferredColorScheme(.light)
+}
+
+private struct HomeAgentHeader: View {
+    @Environment(SpontraStore.self) private var store
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let activity = store.agentActivity
+        let size = DesignTokens.Layout.floatingButtonSize
+        Button {
+            DesignTokens.selectionTick()
+            store.homeSheet = .scheduledTasks
+        } label: {
+            HStack(spacing: 0) {
+                Image("SpontraAvatar")
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 34, height: 34)
+                    .clipShape(Circle())
+                    .overlay {
+                        Circle().strokeBorder(
+                            colorScheme == .dark ? Color.white.opacity(0.22) : DesignTokens.Colors.glassBorder,
+                            lineWidth: 0.75
+                        )
+                        if activity != nil {
+                            AgentActivityRing(animated: !reduceMotion && scenePhase == .active)
+                                .frame(width: 40, height: 40)
+                        }
+                    }
+                    .frame(width: size, height: size)
+
+                if let activity {
+                    ViewThatFits(in: .horizontal) {
+                        Text(activity.title).fixedSize()
+                        Text(activity.compactTitle)
+                            .minimumScaleFactor(0.72)
+                            .truncationMode(.tail)
+                    }
+                    .font(DesignTokens.Typography.bodyCompactEmphasis)
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    .lineLimit(1)
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    .contentTransition(.opacity)
+                    .padding(.leading, 5)
+                    .padding(.trailing, 15)
+                    .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .leading)))
+                }
+            }
+            .frame(height: size)
+            .clipShape(Capsule())
+            .liquidGlass(Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(LiquidGlassPressStyle())
+        .accessibilityLabel("Spontra 金融智能体")
+        .accessibilityValue(activity?.title ?? "")
+        .accessibilityIdentifier("home.scheduledTasks")
+        .accessibilityHint("查看定时任务")
+        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: activity)
+    }
 }
 
 private struct AgentActivityRing: View {

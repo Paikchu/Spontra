@@ -197,13 +197,35 @@ final class SpontraStore {
     var agentHasPortfolioAccess: Bool = false
     var isLoadingAgentState: Bool = false
     var isAgentStreaming: Bool = false
-    var pendingResearchCount = 0
+    private(set) var pendingResearchCount = 0
+    private var pendingResearchProgress: UserAgentProgressDTO?
+    @ObservationIgnored private var researchProgressExpiry: Task<Void, Never>?
+
+    func updatePendingResearch(count: Int, progress: UserAgentProgressDTO? = nil) {
+        researchProgressExpiry?.cancel()
+        researchProgressExpiry = nil
+        pendingResearchCount = max(0, count)
+        pendingResearchProgress = count == 1 && progress?.phase.isResearch == true ? progress : nil
+        guard count > 0 else { return }
+        // 正常轮询间隔为 8 或 25 秒。长时间未收到新快照时撤下状态，不推测阶段。
+        researchProgressExpiry = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.pendingResearchCount = 0
+            self.pendingResearchProgress = nil
+            self.researchProgressExpiry = nil
+        }
+    }
+
     var agentActivities: [UUID: AgentActivity] = [:]
     var agentActivity: AgentActivity? {
+        if agentSendQueue.aborting != nil { return .stopping }
         if isAgentStreaming, let active = agentSendQueue.active {
-            return agentActivities[active.token] ?? .preparing
+            return agentActivities[active.token] ?? .sending
         }
-        return pendingResearchCount > 0 ? .research(pendingResearchCount) : nil
+        if let pendingResearchProgress { return .reported(pendingResearchProgress) }
+        if pendingResearchCount > 0 { return .research(pendingResearchCount) }
+        return isLoadingAgentState && agentItems.isEmpty ? .syncing : nil
     }
     var streamingBubbles: [UserAgentBubbleDTO] = []
     var streamingCards: [UserAgentCardDTO] = []
@@ -757,7 +779,7 @@ final class SpontraStore {
            let pref = ColorSchemePreference(rawValue: args[idx + 1]) {
             colorSchemePreference = pref
         }
-        if args.contains("-openMenu") {
+        if account.isSignedIn, args.contains("-openMenu") {
             isMenuOpen = true
         }
         if let idx = args.firstIndex(of: "-portfolioPreview"), idx + 1 < args.count {
@@ -775,6 +797,17 @@ final class SpontraStore {
         pendingRemovals.removeAll()
     }
 
+    func presentLogin() {
+        guard !account.isSignedIn else { return }
+        if activeDestination == .home {
+            // 首页已经是登录引导，收起遮挡它的抽屉或弹层即可。
+            companyLookupSheet = nil
+            isMenuOpen = false
+        } else {
+            companyLookupSheet = .login
+        }
+    }
+
     func toggleWatchlist(_ ticker: String) {
         setWatched(!isWatched(ticker), ticker: ticker)
     }
@@ -786,7 +819,7 @@ final class SpontraStore {
             return
         }
         guard account.isSignedIn else {
-            companyLookupSheet = .login
+            presentLogin()
             return
         }
         let revealWatchlist = adding && companyLookupSheet == .manage
